@@ -7,7 +7,7 @@ internal static partial class OpenXmlFormat
 {
     private static void WritePivotParts(PackageWriter package, WorkbookDocument workbook, Worksheet sheet, int sheetIndex,
         List<(string Id, string Type, string Target)> worksheet, List<(string Id, string Type, string Target)> main,
-        List<XElement> cacheLinks, Dictionary<string, int> numberFormats, SlicerExport slicers)
+        List<XElement> cacheLinks, Dictionary<string, int> numberFormats, SlicerExport slicers, PivotChartExport pivotCharts)
     {
         int slot = 0;
         foreach (var pivot in sheet.PivotTables)
@@ -18,6 +18,7 @@ internal static partial class OpenXmlFormat
             var dates = WorkbookPivots.PrepareDates(definition.DateGroups, cache);
             var state = WorkbookPivots.Project(definition, cache, pivot.NativeView, dates: dates, slicerCriteria: pivot.SlicerCriteria);
             var group = slicers.Group(pivot);
+            var linkedCharts = pivotCharts.Report(definition.Id);
             bool writeCache = group is null || group.CacheId == 0;
             int cacheId = writeCache ? cacheLinks.Count + 1 : group!.CacheId;
             int pivotNumber = ++slicers.NextPivotNumber;
@@ -77,7 +78,7 @@ internal static partial class OpenXmlFormat
             }
 
             var origin = workbook.Sheets.First(item => item.Id == definition.Source.SheetId);
-            int cacheVersion = group is null && pivot.SlicerCriteria.IsEmpty && dates.Fields.IsEmpty && definition.CalculatedFields.IsEmpty && definition.CalculatedItems.IsEmpty &&
+            int cacheVersion = group is null && linkedCharts.Count == 0 && pivot.SlicerCriteria.IsEmpty && dates.Fields.IsEmpty && definition.CalculatedFields.IsEmpty && definition.CalculatedItems.IsEmpty &&
                 !definition.Measures.Any(UsesPivotValueExtension) ? 3 : 6;
             if (writeCache)
             {
@@ -132,14 +133,15 @@ internal static partial class OpenXmlFormat
                     SheetMime + "pivotCacheRecords+xml");
                 package.Relationships(cachePart, ("rId1", "pivotCacheRecords", dataName));
             }
-            package.Add(pivotPart, WritePivotDefinition(pivot, state, cacheId, fields, calculations, retained, cacheVersion, numberFormats), SheetMime + "pivotTable+xml");
+            package.Add(pivotPart, WritePivotDefinition(pivot, state, cacheId, fields, calculations, retained, cacheVersion, numberFormats, linkedCharts), SheetMime + "pivotTable+xml");
             package.Relationships(pivotPart, ("rId1", "pivotCacheDefinition", "../pivotCache/" + cacheName));
         }
     }
 
     private static XElement WritePivotDefinition(WorkbookPivotTable table, WorkbookPivots.ProjectionState state, int cacheId,
         Dictionary<FormulaValue, int>[] memberIndices, Dictionary<int, HashSet<FormulaValue>> calculated,
-        Dictionary<int, HashSet<FormulaValue>> retained, int cacheVersion, Dictionary<string, int> numberFormats)
+        Dictionary<int, HashSet<FormulaValue>> retained, int cacheVersion, Dictionary<string, int> numberFormats,
+        IReadOnlyList<PivotChartOutput> linkedCharts)
     {
         var definition = table.Definition;
         bool multiMeasure = definition.Measures.Length > 1;
@@ -234,6 +236,7 @@ internal static partial class OpenXmlFormat
                 {
                     WorkbookPivotAggregate.Count => "count", WorkbookPivotAggregate.Average => "average", _ => "sum"
                 }), WritePivotValueOptions(measure, numberFormats)))),
+            WritePivotChartFormats(linkedCharts, itemPositions),
             new XElement(S + "pivotTableStyleInfo", new XAttribute("name", "PivotStyleMedium9"),
                 new XAttribute("showRowHeaders", 1), new XAttribute("showColHeaders", 1),
                 new XAttribute("showRowStripes", 0), new XAttribute("showColStripes", 0), new XAttribute("showLastColumn", 1)),

@@ -22,6 +22,7 @@ public partial class ExcelEditor
         private WorkbookPivotSource? _loadedSource;
         private WorkbookPivotCache? _cache;
         private Guid _sheetId, _draftId;
+        private Guid? _chartContext;
         private int _sourceIndex, _detailIndex = -1;
         private bool _open, _rowTotals = true, _columnTotals = true;
         private string _name = "", _sourceRange = "", _destination = "", _status = "";
@@ -29,7 +30,7 @@ public partial class ExcelEditor
         internal PivotTools(ExcelEditor owner)
         {
             _owner = owner;
-            Toggle = new(TogglePanel, () => owner.ActiveSheet is not null);
+            Toggle = new(TogglePanel, () => IsOpen || owner.ActiveSheet is not null);
             Load = new(LoadSource, () => owner.ActiveSheet is not null);
             ReportOptions = new(() =>
             {
@@ -59,7 +60,7 @@ public partial class ExcelEditor
             Apply = new(ApplyLayout, () => owner.CanEdit && HasMeasures());
             Refresh = new(RefreshPivot, () => owner.CanEdit && _current is not null);
             Delete = new(DeletePivot, () => owner.CanEdit && _current is not null);
-            Drill = new(DrillDown, () => _current is not null && owner._grid is not null);
+            Drill = new(DrillDown, () => _chartContext is null && _current is not null && owner._grid is not null);
             ToggleDetails = new(() => ChangeSelectionDetails(null), CanChangeDetails);
             ExpandField = new(() => ChangeSelectionDetails(true), CanChangeDetails);
             CollapseField = new(() => ChangeSelectionDetails(false), CanChangeDetails);
@@ -83,7 +84,8 @@ public partial class ExcelEditor
         public bool IsOpen { get => _open; private set { if (Set(ref _open, value)) Notify(nameof(Visibility)); } }
         public Visibility Visibility => UiState.Visible(_open);
         public Visibility ExistingVisibility => UiState.Visible(_current is not null);
-        public Visibility HierarchyVisibility => UiState.Visible(_current is { } pivot &&
+        public string PanelTitle => _chartContext is null ? "数据透视表" : "透视图字段布局";
+        public Visibility HierarchyVisibility => UiState.Visible(_chartContext is null && _current is { } pivot &&
             (pivot.Definition.RowFields.Length > 1 || pivot.Definition.ColumnFields.Length > 1));
         public string BranchLabel => _current is { } pivot && _activeBranch is { } branch
             ? $"{(branch.Axis == WorkbookPivotAxis.Row ? "行" : "列")} · {BranchFieldName(pivot, branch.Member.Field)} · {Display(branch.Member.Value)}"
@@ -100,11 +102,39 @@ public partial class ExcelEditor
         public int SourceIndex { get => _sourceIndex; set => Set(ref _sourceIndex, value); }
         public int DetailIndex { get => _detailIndex; set { if (Set(ref _detailIndex, value)) Locate.Requery(); } }
 
-        internal void Close() => IsOpen = false;
+        internal void Close()
+        {
+            _chartContext = null;
+            IsOpen = false;
+        }
+
+        internal void OpenForChart(WorksheetChart chart, int measure)
+        {
+            if (!_owner.TryCommitPendingInput() || _owner._workbook is not { } workbook ||
+                chart.Pivot is not { } link || WorkbookPivotCharts.Resolve(workbook, link) is not { } source) return;
+            _chartContext = chart.Id;
+            ShowPanel();
+            Reset(source.Sheet, source.Table.Output, source.Table);
+            if ((uint)measure < source.Table.Definition.Measures.Length) FieldSelection = new(PivotFieldArea.Value, measure);
+        }
+
+        internal bool SyncChartContext()
+        {
+            if (!IsOpen || _chartContext is not { } id) return false;
+            var chart = _owner.ActiveTab?.Charts.FirstOrDefault(item => item.Id == id);
+            if (_owner._workbook is not { } workbook || chart?.Pivot is not { } link ||
+                WorkbookPivotCharts.Resolve(workbook, link) is not { } source)
+            {
+                Close();
+                return true;
+            }
+            if (!ReferenceEquals(_current, source.Table)) Reset(source.Sheet, source.Table.Output, source.Table);
+            return true;
+        }
 
         internal void Sync(Worksheet sheet, CellAddress address, CellRange selection)
         {
-            if (!IsOpen) return;
+            if (!IsOpen || SyncChartContext()) return;
             var pivot = sheet.PivotAt(address);
             if (_current is { } previous && pivot is { } next && !ReferenceEquals(previous, next) &&
                 ReferenceEquals(previous.Cache, next.Cache) &&
@@ -191,14 +221,21 @@ public partial class ExcelEditor
             if (IsOpen) { Close(); _owner.Activate(); return; }
             if (_owner.ActiveSheet is not { } sheet || _owner._grid is not { } grid) return;
             _owner.CommitPendingInput();
+            ShowPanel();
+            Reset(sheet, grid.Selection, sheet.PivotAt(grid.Anchor));
+        }
+
+        private void ShowPanel()
+        {
             var tools = _owner._tools;
             tools.SortOpen = false;
             tools.Names.Close(); tools.Validation.Close(); tools.Conditions.Close(); tools.Filters.Close();
             tools.Tables.Close(); tools.Print.Close(); tools.Cleanup.Close(); tools.Charts.Close();
             tools.CloseAnnotations(); tools.Audit.Close(); tools.Outline.Close(); tools.GoalSeek.Close(); tools.ArrayFormulas.Close();
-            tools.Sparklines.Close();
+            tools.Sparklines.Close(); tools.PivotCharts.Close(); tools.Slicers.Close();
             IsOpen = true;
-            Reset(sheet, grid.Selection, sheet.PivotAt(grid.Anchor));
+            Notify(nameof(PanelTitle));
+            Toggle.Requery();
         }
 
         private void Reset(Worksheet sheet, CellRange selection, WorkbookPivotTable? pivot)
@@ -320,8 +357,8 @@ public partial class ExcelEditor
                 var definition = Draft();
                 _ = WorkbookPivots.Preview(definition, _cache!, _current);
                 if (!_owner.Execute(new SetWorksheetPivot(_sheetId, definition))) return;
-                _owner._grid?.Select(definition.Anchor, definition.Anchor, scroll: true);
-                Status = "已应用透视表布局。选择汇总值可查看源记录。";
+                if (_chartContext is null) _owner._grid?.Select(definition.Anchor, definition.Anchor, scroll: true);
+                Status = _chartContext is null ? "已应用透视表布局。选择汇总值可查看源记录。" : "已更新报表布局和透视图系列。";
             }
             catch (WorksheetPivotException error) { Status = error.Message; }
         }
@@ -329,7 +366,7 @@ public partial class ExcelEditor
         private void RefreshPivot()
         {
             if (_current is not { } pivot || !_owner.Execute(new RefreshWorksheetPivot(_sheetId, pivot.Definition.Id))) return;
-            if (_owner.ActiveSheet is { } sheet && _owner._grid is { } grid)
+            if (!SyncChartContext() && _owner.ActiveSheet is { } sheet && _owner._grid is { } grid)
                 Reset(sheet, grid.Selection, sheet.PivotTables.FirstOrDefault(item => item.Definition.Id == pivot.Definition.Id));
             Status = "已从源区域刷新缓存和汇总值。";
         }

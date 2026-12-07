@@ -8,7 +8,7 @@ internal static partial class OpenXmlFormat
 {
     private static ImmutableArray<Worksheet> ReadPivotTables(PackageReader package, string workbookPart, XElement workbook,
         ImmutableArray<Worksheet> sheets, IReadOnlyList<string> sheetParts, ImmutableArray<CompatibilityNotice>.Builder notices,
-        IReadOnlyDictionary<int, string> numberFormats, WorkbookDateSystem dateSystem, NativeSlicers slicers)
+        IReadOnlyDictionary<int, string> numberFormats, WorkbookDateSystem dateSystem, NativeSlicers slicers, PivotChartImport pivotCharts)
     {
         var links = new Dictionary<int, string>();
         foreach (var pivotCache in Items(Child(workbook, "pivotCaches"), "pivotCache"))
@@ -56,7 +56,7 @@ internal static partial class OpenXmlFormat
                     Attr(table, "dataOnRows") is "1" or "true" ||
                     table.Elements().Any(element => element.Name.LocalName is not
                         ("location" or "pivotFields" or "rowFields" or "rowItems" or "colFields" or "colItems" or "pageFields" or
-                         "dataFields" or "pivotTableStyleInfo" or "filters") && !IsPivotLayoutExtension(element)) ||
+                         "dataFields" or "chartFormats" or "pivotTableStyleInfo" or "filters") && !IsPivotLayoutExtension(element)) ||
                     !TryPivotRange(Attr(Child(table, "location"), "ref"), out var location) ||
                     Integer(Attr(table, "cacheId"), -1) is not (>= 0 and var cacheId) || !links.TryGetValue(cacheId, out var cachePart) ||
                     !string.Equals(package.Related(part, "pivotCacheDefinition"), cachePart, StringComparison.OrdinalIgnoreCase))
@@ -138,11 +138,16 @@ internal static partial class OpenXmlFormat
                     var state = WorkbookPivots.Project(definition, cache, dates: dates, slicerCriteria: sliceFilters);
                     if (dateGroups.IsEmpty && calculatedItems.IsEmpty && options.IsEmpty && Matches(state) &&
                         PivotValuesMatch(sheet, state, nativeOrder: false))
+                    {
+                        pivotCharts.RememberFormats(definition, table, metadata, members, fieldOrder);
                         return new(definition, cache, summary) { SlicerCriteria = sliceFilters };
+                    }
                     if (ReadPivotNativeView(table, definition, metadata, members) is not { } native) return null;
                     state = WorkbookPivots.Project(definition, cache, native.View, dates: dates, slicerCriteria: sliceFilters);
-                    return Matches(state) && PivotRowsMatch(state, native.Rows) && PivotValuesMatch(sheet, state, nativeOrder: true)
-                        ? new WorkbookPivotTable(definition, cache, summary) { NativeView = native.View, SlicerCriteria = sliceFilters } : null;
+                    if (!Matches(state) || !PivotRowsMatch(state, native.Rows) || !PivotValuesMatch(sheet, state, nativeOrder: true))
+                        return null;
+                    pivotCharts.RememberFormats(definition, table, metadata, members, fieldOrder);
+                    return new WorkbookPivotTable(definition, cache, summary) { NativeView = native.View, SlicerCriteria = sliceFilters };
                 }
                 catch (WorksheetPivotException) { return null; }
 

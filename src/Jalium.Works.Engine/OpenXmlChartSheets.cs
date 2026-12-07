@@ -7,7 +7,7 @@ internal static partial class OpenXmlFormat
 {
     private static Worksheet ReadChartSheet(PackageReader package, XElement definition, XElement sheet, string part,
         int index, WorksheetDrawingReadBudget budget, WorkbookColors palette, ImmutableArray<CompatibilityNotice>.Builder notices,
-        bool bindsVba, out bool selected)
+        bool bindsVba, PivotChartImport pivotCharts, out bool selected)
     {
         if (sheet.Name.LocalName != "chartsheet")
             throw new InvalidDataException("图表工作表部件的类型无效。");
@@ -46,7 +46,7 @@ internal static partial class OpenXmlFormat
         }
         if (unsupported)
             notices.Add(Loss("XLS-CHARTSHEET-SETTINGS", part, "图表工作表的扩展视图、保护选项或其他设置需随原文件保留。"));
-        var drawing = ReadWorksheetDrawing(package, sheet, part, index, budget, notices, chartSheet: true);
+        var drawing = ReadWorksheetDrawing(package, sheet, part, index, budget, notices, chartSheet: true, pivotCharts: pivotCharts);
         selected = view is not null && Flag(view, "tabSelected");
         return new Worksheet(package.Identity($"sheet:{index}"), Attr(definition, "name") ?? $"Chart{index + 1}",
             ImmutableDictionary<CellAddress, Cell>.Empty)
@@ -68,7 +68,7 @@ internal static partial class OpenXmlFormat
     }
 
     private static void WriteChartSheet(PackageWriter package, string path, Worksheet sheet, int index,
-        WorkbookCalculation calculation, ImmutableArray<WorkbookWindowView> windows, ref int chartId, string? codeName)
+        WorkbookCalculation calculation, ImmutableArray<WorkbookWindowView> windows, ref int chartId, string? codeName, PivotChartExport pivotCharts)
     {
         var relations = new List<(string Id, string Type, string Target)>();
         var protection = sheet.ChartSheetProtection;
@@ -79,7 +79,7 @@ internal static partial class OpenXmlFormat
                 new XAttribute("content", protection.Content), new XAttribute("objects", protection.Objects)) : null,
             WriteWorksheetPrinting(sheet.PrintSettings, chartSheet: true),
             WriteWorksheetPageBands(sheet.PrintSettings?.PageBands),
-            WriteWorksheetDrawing(package, sheet, index, calculation, relations, ref chartId),
+            WriteWorksheetDrawing(package, sheet, index, calculation, relations, ref chartId, pivotCharts: pivotCharts),
             WriteWorksheetPageBandPictures(package, sheet.PrintSettings?.PageBands, index, relations),
             WriteWorksheetPaperExtension(sheet.PrintSettings, S) is { } paper ? new XElement(S + "extLst", paper) : null),
             SheetMime + "chartsheet+xml");

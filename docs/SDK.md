@@ -862,6 +862,26 @@ var state = ExcelSdk.GetSlicerState(session, slicer.Id);
 
 JWORK 保存完整的选择与连接。XLSX 使用原生表格切片器、同缓存透视表切片器和同缓存透视表时间线。跨多个普通表格、普通表格的时间线以及部分共享字段的组合，在 XLSX 中把筛选后的结果交给 Excel，并用工作簿扩展保存 Jalium Works 可编辑的连接。保存预览通过 `XLS-SLICER-CONNECTION` 标记这些连接。
 
+### Excel 透视图
+
+`ExcelSdk.CreatePivotChart` 根据现有透视表生成分类图表。调用 `SetPivotChart` 可插入同表或跨表图表，`CalculateChart` 返回当前分类与数值。图表和报表共享同一份字段布局、筛选及缓存。刷新报表或与它相连的切片器时，相关图表会在当前修订中更新。
+
+```csharp
+var chart = ExcelSdk.CreatePivotChart(session, reportSheetId, pivotId,
+    WorksheetChartKind.Column, "订单收入", anchor: new(new(new(2, 1))));
+ExcelSdk.SetPivotChart(session, dashboardSheetId, chart);
+
+ExcelSdk.SelectPivotChartMembers(session, dashboardSheetId, chart.Id, channelField,
+    [FormulaValue.String("Web"), FormulaValue.String("Store")]);
+
+var report = ExcelSdk.GetPivotTables(session, reportSheetId).Single(pivot => pivot.Definition.Id == pivotId);
+ExcelSdk.SetPivotChartLayout(session, dashboardSheetId, chart.Id, report.Definition with { RowFields = [productField] });
+```
+
+`GetPivotChartMembers` 返回类型化项目及其筛选状态。分类与系列字段可多选，报表页筛选可选择单个项目或全部，传入空数组可清除该字段的选择。图表从报表明细构建分类，保留多级标签与空白交叉点。分类汇总和总计留在报表中，折叠时以合并后的分类值绘制。 [Excel 透视图](https://support.microsoft.com/en-us/excel/overview-of-pivottables-and-pivotcharts)
+
+系列样式随值字段和对应的列分组保留。重新显示被筛选掉的系列时，可恢复原有配色。`WorksheetPivotChartBinding.Buttons` 设置报表筛选、分类、系列和值字段按钮的显示状态。支持工作表源原生透视图、跨表放置和图表工作表的 XLSX 往返。JWORK 也保存暂时切换到其他字段布局时的样式。工作簿级隐藏透视表和数据模型透视图的编辑仍需支持。 [Excel 字段按钮](https://learn.microsoft.com/en-us/openspecs/office_standards/ms-odrawxml/bd33a182-eb53-4b5b-bd88-ce01922cd301)
+
 ### Excel 数据透视表层级
 
 `ExcelSdk.GetPivotBranches` 返回可操作的父级标签地址、所在轴、路径和展开状态。`SetPivotMemberDetails` 指定源字段索引和类型化成员，可展开或折叠其所有出现位置。`SetPivotFieldDetails` 操作该字段的全部成员。下级分组隐藏时，求和、计数和平均值按源记录聚合。下钻仍返回参与汇总的原始行。输出扩大时会检查现有单元格和结构。有冲突时保留原修订。刷新后，退出源数据的成员清除折叠状态，新成员默认展开。

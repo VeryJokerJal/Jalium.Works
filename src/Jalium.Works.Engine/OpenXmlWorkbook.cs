@@ -75,6 +75,7 @@ internal static partial class OpenXmlFormat
         var commentPeople = ReadWorkbookCommentPeople(package, part, notices);
         var commentBudget = new WorksheetCommentRules.Budget();
         var drawingBudget = new WorksheetDrawingReadBudget();
+        var pivotCharts = new PivotChartImport();
         long sharedFormulaCharacters = PackageReader.MaximumPatchedPartBytes;
         int totalArrays = 0, totalArrayCells = 0;
         foreach (var item in Items(Child(main, "sheets"), "sheet"))
@@ -93,7 +94,7 @@ internal static partial class OpenXmlFormat
             var sheet = package.Xml(sheetPart);
             if (chartSheetPart is not null)
             {
-                var chartSheet = ReadChartSheet(package, item, sheet, chartSheetPart, sheets.Count, drawingBudget, palette, notices, bindsVba, out bool selected);
+                var chartSheet = ReadChartSheet(package, item, sheet, chartSheetPart, sheets.Count, drawingBudget, palette, notices, bindsVba, pivotCharts, out bool selected);
                 sheets.Add(chartSheet);
                 if (bindsVba) vbaBindings.Add(chartSheet.Id, new(chartSheet.Kind, Attr(Child(sheet, "sheetPr"), "codeName")));
                 workbookWindows.ReadWorksheet(sheet, chartSheet, sheetPart, notices);
@@ -223,7 +224,7 @@ internal static partial class OpenXmlFormat
             var legacyArrays = ReadLegacyArrays(package, sheetPart, sheets.Count, cells, legacyRanges, merges, nativeTables,
                 ref totalArrays, ref totalArrayCells, notices);
             string sheetName = Attr(item, "name") ?? $"Sheet{sheets.Count + 1}";
-            var worksheetDrawing = ReadWorksheetDrawing(package, sheet, sheetPart, sheets.Count, drawingBudget, notices);
+            var worksheetDrawing = ReadWorksheetDrawing(package, sheet, sheetPart, sheets.Count, drawingBudget, notices, pivotCharts: pivotCharts);
             var nativeFilter = Child(sheet, "autoFilter");
             var modeledFilter = ReadWorksheetFilter(nativeFilter, filterContext, sheetPart, notices);
             var annotations = ReadWorksheetAnnotations(package, sheet, sheetPart, sheets.Count, commentPeople, noteBudget, commentBudget, notices);
@@ -289,7 +290,7 @@ internal static partial class OpenXmlFormat
             throw new NotSupportedException("工作簿没有可读取的工作表。");
         var withSparklines = ReadSparklines(package, part, sheets.ToImmutable(), sparklineExtensions, notices);
         var slicers = ReadNativeSlicers(package, part, main, withSparklines, sheetParts, scopes, notices);
-        var withPivots = ReadPivotTables(package, part, main, withSparklines, sheetParts, notices, formatsById, dateSystem, slicers);
+        var withPivots = ReadPivotTables(package, part, main, withSparklines, sheetParts, notices, formatsById, dateSystem, slicers, pivotCharts);
         WorkbookVbaProject? project = bindsVba
             ? new(macroBytes, Attr(Child(main, "workbookPr"), "codeName"), vbaBindings.ToImmutable()) : null;
         if (project is not null)
@@ -319,7 +320,7 @@ internal static partial class OpenXmlFormat
         var advancedNames = new HashSet<XElement>();
         workbook = ReadAdvancedFilters(package, workbook, nativeNames, scopes, advancedFilterMarks, explicitManualRows, advancedNames, notices);
         workbook = workbook with { DefinedNames = ReadDefinedNames(package, nativeNames, scopes, advancedNames, part, notices) };
-        workbook = slicers.Finish(workbook, part, notices);
+        workbook = pivotCharts.Finish(slicers.Finish(workbook, part, notices), notices);
         workbook = SeparateFilteredRows(workbook with
         {
             DataConnections = ReadWorkbookDataConnections(workbook, main, part, notices),
@@ -476,6 +477,7 @@ internal static partial class OpenXmlFormat
         var externalReferences = WriteExternalWorkbookLinks(package, document, relationship);
         var cacheLinks = new List<XElement>();
         var slicerExport = new SlicerExport(document);
+        var pivotCharts = new PivotChartExport(document, format);
         var sheetList = new XElement(S + "sheets");
         var calculation = new WorkbookCalculation(document);
         var sourceNames = document.Sheets.ToDictionary(sheet => sheet.Id, sheet => sheet.Name);
@@ -498,7 +500,7 @@ internal static partial class OpenXmlFormat
                 }, new XAttribute(R + "id", relationshipId)));
             if (sheet.IsChartSheet)
             {
-                WriteChartSheet(package, "xl/" + filename, sheet, i, calculation, windows, ref chartId, codeName);
+                WriteChartSheet(package, "xl/" + filename, sheet, i, calculation, windows, ref chartId, codeName, pivotCharts);
                 continue;
             }
             var visibility = calculation.GetRowVisibility(sheet.Id);
@@ -582,7 +584,7 @@ internal static partial class OpenXmlFormat
                 })));
             string worksheetPart = "xl/" + filename;
             var sheetRelationships = new List<(string Id, string Type, string Target)>();
-            WritePivotParts(package, document, sheet, i, sheetRelationships, relationship, cacheLinks, numberFormats, slicerExport);
+            WritePivotParts(package, document, sheet, i, sheetRelationships, relationship, cacheLinks, numberFormats, slicerExport, pivotCharts);
             WriteWorksheetManualVisibility(package, sheet, visibility, i, sheetRelationships);
             WriteAdvancedFilterSupplement(package, document, sheet, i, sheetRelationships);
             package.Add(worksheetPart, new XElement(S + "worksheet",
@@ -604,7 +606,7 @@ internal static partial class OpenXmlFormat
                 WriteWorksheetPageBands(sheet.PrintSettings?.PageBands),
                 CreateWorksheetBreakGroup(S, rows: true, sheet.PrintSettings?.ManualRowBreaks ?? []),
                 CreateWorksheetBreakGroup(S, rows: false, sheet.PrintSettings?.ManualColumnBreaks ?? []),
-                WriteWorksheetDrawing(package, sheet, i, calculation, sheetRelationships, ref chartId, slicerExport.Views(sheet.Id)),
+                WriteWorksheetDrawing(package, sheet, i, calculation, sheetRelationships, ref chartId, slicerExport.Views(sheet.Id), pivotCharts),
                 WriteWorksheetNotes(package, sheet, i, sheetRelationships),
                 WriteWorksheetPageBandPictures(package, sheet.PrintSettings?.PageBands, i, sheetRelationships),
                 WriteTableParts(package, document, sheet, calculation, filterDifferential, sortDifferential, i, sheetRelationships, ref tableId),

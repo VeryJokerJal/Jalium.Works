@@ -74,6 +74,10 @@ public partial class ExcelEditor : DocumentPane, ICellGridEditHost
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(CleanupTools.DelimitedColumnRow))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(CleanupTools.DelimitedHistoryRow))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(ChartTools))]
+    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(PivotChartTools))]
+    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(PivotChartFieldBarModel))]
+    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(PivotChartFieldButton))]
+    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(PivotChartMemberOption))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(NoteTools))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(NoteLocation))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(CommentTools))]
@@ -530,6 +534,7 @@ public partial class ExcelEditor : DocumentPane, ICellGridEditHost
         _tools.Conditions.CopyRules.Requery();
         _tools.Tables.Refresh(sheet, grid.Anchor, selected);
         _tools.Pivots.Sync(sheet, grid.Anchor, selected);
+        _tools.PivotCharts.Refresh();
         _tools.ArrayFormulas.Sync(sheet, grid.Anchor, selected);
         _tools.Sparklines.Sync(sheet, grid.Anchor, selected);
         _tools.Protection.Refresh();
@@ -917,6 +922,7 @@ public partial class ExcelEditor : DocumentPane, ICellGridEditHost
             Conditions = new ConditionalTools(owner);
             Tables = new TableTools(owner);
             Pivots = new PivotTools(owner);
+            PivotCharts = new PivotChartTools(owner);
             Slicers = new SlicerTools(owner);
             Print = new PrintTools(owner);
             PageBreaks = new PageBreakTools(owner);
@@ -991,6 +997,7 @@ public partial class ExcelEditor : DocumentPane, ICellGridEditHost
         public ProtectionTools Protection { get; }
         public CleanupTools Cleanup { get; }
         public ChartTools Charts { get; }
+        public PivotChartTools PivotCharts { get; }
         public NoteTools Notes { get; }
         public CommentTools Comments { get; }
         public FormulaAuditTools Audit { get; }

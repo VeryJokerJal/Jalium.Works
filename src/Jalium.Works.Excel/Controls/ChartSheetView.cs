@@ -10,6 +10,7 @@ public partial class ExcelEditor
 {
     private WorksheetChartView? _chartSheetView;
     private ScrollViewer? _chartSheetViewport;
+    private WorksheetPivotChartFieldBar? _chartSheetFields;
     private WorkbookCalculation? _chartSheetCalculation;
     private bool _chartSheetActive;
 
@@ -17,6 +18,7 @@ public partial class ExcelEditor
     {
         UnbindChartSheetParts();
         _chartSheetView = GetTemplateChild("PART_ChartSheetView") as WorksheetChartView;
+        _chartSheetFields = GetTemplateChild("PART_ChartSheetFieldBar") as WorksheetPivotChartFieldBar;
         _chartSheetViewport = GetTemplateChild("PART_ChartSheetViewport") as ScrollViewer;
         if (_chartSheetViewport is not null) _chartSheetViewport.SizeChanged += ChartSheetViewportChanged;
     }
@@ -27,6 +29,7 @@ public partial class ExcelEditor
         if (_chartSheetView is not null) _chartSheetView.Projection = null;
         _chartSheetViewport = null;
         _chartSheetView = null;
+        _chartSheetFields = null;
         _chartSheetCalculation = null;
     }
 
@@ -42,12 +45,15 @@ public partial class ExcelEditor
         if (current && !_chartSheetActive) _tools.CloseGridPanels();
         _chartSheetActive = current;
         _tools.RefreshChartSheet();
+        _tools.PivotCharts.Refresh();
+        _tools.Pivots.SyncChartContext();
         if (_chartSheetView is not { } view) return;
         if (ActiveTab is { IsChartSheet: true } sheet && sheet.Charts.FirstOrDefault() is { } chart && _calculation is { } calculation)
         {
             if (view.Projection?.Chart != chart || _chartSheetCalculation != calculation)
                 view.Projection = calculation.CalculateChart(sheet.Id, chart);
             _chartSheetCalculation = calculation;
+            if (_chartSheetFields is { } bar) RefreshPivotChartBar(bar, chart);
             AutomationProperties.SetName(view, string.IsNullOrWhiteSpace(chart.Title) ? sheet.Name : chart.Title);
             AutomationProperties.SetHelpText(view, chart.Formatting?.Description ?? "");
             SizeChartSheet();
@@ -56,6 +62,7 @@ public partial class ExcelEditor
         {
             _chartSheetCalculation = null;
             view.Projection = null;
+            if (_chartSheetFields is { } bar) bar.Visibility = Visibility.Collapsed;
         }
     }
 
@@ -104,6 +111,7 @@ public partial class ExcelEditor
             Filters.Close();
             Tables.Close();
             Pivots.Close();
+            PivotCharts.Close();
             Protection.Close();
             Cleanup.Close();
             Outline.Close();

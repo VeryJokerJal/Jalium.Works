@@ -33,6 +33,8 @@ public sealed record WorksheetChartSeries(Guid Id, string Name, WorksheetChartSo
 {
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public WorksheetChartSeriesFormatting? Formatting { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Guid? PivotKey { get; init; }
 }
 
 public sealed record WorksheetChart(Guid Id, string Title, WorksheetChartKind Kind, WorksheetChartAnchor Anchor,
@@ -46,6 +48,8 @@ public sealed record WorksheetChart(Guid Id, string Title, WorksheetChartKind Ki
     public uint NativeNonvisualId { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public WorksheetChartFormatting? Formatting { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public WorksheetPivotChartBinding? Pivot { get; init; }
 }
 
 public sealed record SetWorksheetChart(Guid SheetId, Guid ChartId, WorksheetChart? Chart) : DocumentEdit
@@ -63,13 +67,14 @@ public sealed record SetWorksheetChart(Guid SheetId, Guid ChartId, WorksheetChar
             throw new SpreadsheetProtectionException("图表工作表已保护。", SheetId);
         var prior = sheet.Charts.FirstOrDefault(item => item.Id == ChartId);
         if (prior == Chart) return workbook;
-        if (Chart is not null && !WorkbookCharts.Valid(Chart))
+        var prepared = Chart is null ? null : WorkbookPivotCharts.Prepare(workbook, Chart);
+        if (prepared is not null && !WorkbookCharts.Valid(prepared))
             throw new InvalidDataException("图表类型、位置或数据系列无效。");
         if (sheet.IsChartSheet && (prior is null && (!sheet.Charts.IsEmpty || !sheet.DrawingPassthrough.IsEmpty) ||
             prior is not null && Chart is null))
             throw new InvalidOperationException("图表工作表只容纳一个主图表。请使用工作表管理删除此页。");
-        var replacement = sheet.IsChartSheet && Chart is not null
-            ? Chart with { Anchor = prior?.Anchor ?? WorksheetChartSheets.PageAnchor } : Chart;
+        var replacement = sheet.IsChartSheet && prepared is not null
+            ? prepared with { Anchor = prior?.Anchor ?? WorksheetChartSheets.PageAnchor } : prepared;
         var charts = Chart is null ? sheet.Charts.Remove(prior!)
             : prior is null ? sheet.Charts.Add(replacement!) : sheet.Charts.Replace(prior, replacement!);
         var sheets = workbook.Sheets.SetItem(index, sheet with { Charts = charts });
@@ -162,20 +167,24 @@ internal static class WorkbookCharts
     private const int MaximumCachedPoints = 131_072;
     private const long MaximumEmu = 2_147_483_647;
 
-    internal static bool Valid(WorksheetChart chart)
+    internal static bool Valid(WorksheetChart chart, bool pivotImport = false)
     {
+        bool pivot = chart.Pivot is not null || pivotImport;
+        int maximumPoints = pivot ? WorkbookPivotCharts.MaximumPoints : MaximumPoints;
+        int maximumSeries = pivot ? WorkbookPivotCharts.MaximumSeries : MaximumSeries;
         if (chart.Id == Guid.Empty || !ValidText(chart.Title, 255) || !Enum.IsDefined(chart.Kind) || !Enum.IsDefined(chart.Blanks) ||
             !ValidAnchor(chart.Anchor) ||
-            chart.Series.IsDefaultOrEmpty || chart.Series.Length > MaximumSeries ||
-            (chart.Kind is WorksheetChartKind.Pie or WorksheetChartKind.Doughnut && chart.Series.Length != 1) ||
+            chart.Series.IsDefault || !pivot && chart.Series.IsEmpty || chart.Series.Length > maximumSeries ||
+            chart.Pivot is { } link && (!WorkbookPivotCharts.Valid(link) || chart.Kind == WorksheetChartKind.Scatter || chart.DateAxis) ||
+            (chart.Kind is WorksheetChartKind.Pie or WorksheetChartKind.Doughnut && chart.Series.Length > 1) ||
             (chart.DateAxis && chart.Kind is WorksheetChartKind.Pie or WorksheetChartKind.Doughnut or WorksheetChartKind.Scatter) ||
             !ChartFormattingRules.Valid(chart))
             return false;
         var seriesIds = new HashSet<Guid> { chart.Id };
         return chart.Series.All(series => series is not null && series.Id != Guid.Empty && seriesIds.Add(series.Id) &&
-            ValidText(series.Name, 255) && series.Values is { Kind: WorksheetChartDataKind.Numbers } && ValidSource(series.Values) &&
-            (series.Categories is null || ValidSource(series.Categories)) &&
-            (series.NameSource is null || ValidSource(series.NameSource) && series.NameSource.Cache.Length <= 1) &&
+            ValidText(series.Name, 255) && series.Values is { Kind: WorksheetChartDataKind.Numbers } && ValidSource(series.Values, maximumPoints) &&
+            (series.Categories is null || ValidSource(series.Categories, maximumPoints)) &&
+            (series.NameSource is null || ValidSource(series.NameSource, 1)) &&
             (!(chart.DateAxis || chart.Kind == WorksheetChartKind.Scatter) ||
                 series.Categories is { Kind: WorksheetChartDataKind.Numbers }));
 
@@ -212,10 +221,10 @@ internal static class WorkbookCharts
         }
     }
 
-    private static bool ValidSource(WorksheetChartSource source) => Enum.IsDefined(source.Kind) &&
+    private static bool ValidSource(WorksheetChartSource source, int maximumPoints) => Enum.IsDefined(source.Kind) &&
         (source.Formula is null || source.Formula.StartsWith('=') && source.Formula.Length > 1 &&
             ValidText(source.Formula, WorkbookNames.MaximumFormulaLength)) &&
-        ValidText(source.FormatCode, 255) && !source.Cache.IsDefault && source.Cache.Length <= MaximumPoints &&
+        ValidText(source.FormatCode, 255) && !source.Cache.IsDefault && source.Cache.Length <= maximumPoints &&
         source.Cache.All(point => Enum.IsDefined(point.Kind) && double.IsFinite(point.Number) &&
             (point.Text is null || ValidText(point.Text, 32_767)));
 
@@ -404,13 +413,14 @@ public sealed partial class WorkbookCalculation
         {
             EnsureSpillPlan();
             _remaining = EvaluationBudget;
+            int maximumPoints = chart.Pivot is null ? WorkbookCharts.MaximumPoints : WorkbookPivotCharts.MaximumPoints;
             var series = chart.Series.Select(item =>
             {
                 var name = item.NameSource is { } nameSource ? ChartVector(sheet, nameSource, maximumLength: 1) : null;
                 string title = name?.Points.FirstOrDefault()?.Value.Display(culture: CultureInfo.InvariantCulture) ?? "";
                 return new WorksheetChartSeriesProjection(title.Length != 0 ? title : item.Name,
-                    ChartVector(sheet, item.Values, WorkbookCharts.MaximumPoints),
-                    item.Categories is { } category ? ChartVector(sheet, category, WorkbookCharts.MaximumPoints) : null,
+                    ChartVector(sheet, item.Values, maximumPoints),
+                    item.Categories is { } category ? ChartVector(sheet, category, maximumPoints) : null,
                     name?.Warning);
             }).ToImmutableArray();
             return new WorksheetChartProjection(chart, series, DateSystem);

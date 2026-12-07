@@ -11,6 +11,37 @@
   <SolidColorBrush x:Key="Works.ThreadAccent" Color="#5D4B96" />
   <SolidColorBrush x:Key="Works.ThreadWash" Color="#F0ECF8" />
   <SolidColorBrush x:Key="Works.ThreadCard" Color="#FBFAFD" />
+  <DataTemplate x:Key="Works.PivotChartField">
+    <sdk:WorkButton Style="{StaticResource Works.Outline}" Height="27" Padding="8,0" Margin="0,0,4,0"
+                    Command="{Binding Command}" IsCurrent="{Binding Filtered}" AccessibleName="{Binding AccessibleName}"
+                    ToolTip="{Binding AccessibleName}">
+      <StackPanel Orientation="Horizontal">
+        <TextBlock Text="{Binding Caption}" FontSize="12" FontWeight="Medium" MaxWidth="128"
+                   TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+        <sdk:WorkGlyph Text="&#xE70D;" FontSize="9" Margin="7,0,0,0" Foreground="{DynamicResource Works.Muted}" />
+      </StackPanel>
+    </sdk:WorkButton>
+  </DataTemplate>
+  <Style TargetType="works:WorksheetPivotChartFieldBar">
+    <Setter Property="Template">
+      <Setter.Value>
+        <ControlTemplate TargetType="works:WorksheetPivotChartFieldBar">
+          <Border Padding="7,4" Background="{DynamicResource Works.Paper}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="1,1,1,0">
+            <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled" Focusable="False">
+              <ItemsControl ItemsSource="{Binding Fields}" ItemTemplate="{StaticResource Works.PivotChartField}">
+                <ItemsControl.ItemsPanel><ItemsPanelTemplate><StackPanel Orientation="Horizontal" /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+              </ItemsControl>
+            </ScrollViewer>
+          </Border>
+        </ControlTemplate>
+      </Setter.Value>
+    </Setter>
+  </Style>
+  <DataTemplate x:Key="Works.PivotChartMember">
+    <Border Background="{DynamicResource Works.Paper}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,0,0,1" Padding="5,0">
+      <CheckBox Grid.Row="0" Height="29" Content="{Binding Label}" IsChecked="{Binding Selected, Mode=TwoWay}" />
+    </Border>
+  </DataTemplate>
   <Style x:Key="Works.SlicerChip" TargetType="sdk:WorkButton">
     <Setter Property="Height" Value="30" />
     <Setter Property="Padding" Value="7,0" />
@@ -989,6 +1020,8 @@
                                     AccessibleName="结构化表格" />
                     <sdk:WorkButton Height="30" Padding="8,0" Content="透视表" IsCurrent="{Binding Pivots.IsOpen}" Command="{Binding Pivots.Toggle}"
                                     AccessibleName="数据透视表" />
+                    <sdk:WorkButton Height="30" Padding="8,0" Content="透视图" Icon="&#xE9FA;"
+                                    Command="{Binding Charts.CreatePivot}" AccessibleName="从透视表插入透视图" />
                     <sdk:WorkButton Height="30" Padding="8,0" Content="切片器" IsCurrent="{Binding Slicers.IsOpen}"
                                     Command="{Binding Slicers.Toggle}" AccessibleName="切片器与时间线" />
                   </StackPanel>
@@ -3856,22 +3889,31 @@
                                      automation:AutomationProperties.Name="图表纵向位置" />
                           </Grid>
                         </StackPanel>
-                        <TextBlock Style="{StaticResource Works.SecondaryText}" Text="数据系列" Margin="0,0,0,4" />
-                        <ComboBox Style="{StaticResource Works.ValidationSelect}" ItemContainerStyle="{StaticResource Works.ValidationOption}"
-                                  ItemsSource="{Binding Charts.SeriesNames}" SelectedIndex="{Binding Charts.SeriesIndex, Mode=TwoWay}"
-                                  Height="34" Margin="0,0,0,6" automation:AutomationProperties.Name="选择图表系列" />
-                        <TextBox Style="{StaticResource Works.Field}" Height="33" MaxLength="255" Margin="0,0,0,6" PlaceholderText="系列名称"
-                                 Text="{Binding Charts.SeriesName, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
-                                 automation:AutomationProperties.Name="系列名称" />
-                        <TextBox Style="{StaticResource Works.Field}" Height="33" MaxLength="8193" Margin="0,0,0,6" PlaceholderText="数值引用"
-                                 Text="{Binding Charts.Values, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
-                                 automation:AutomationProperties.Name="图表数值引用" />
-                        <TextBox Style="{StaticResource Works.Field}" Height="33" MaxLength="8193" Margin="0,0,0,10" PlaceholderText="类别或横坐标引用"
-                                 Text="{Binding Charts.CategoryValues, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
-                                 automation:AutomationProperties.Name="图表类别引用" />
+                        <StackPanel Visibility="{Binding Charts.SeriesSourceVisibility}">
+                          <TextBlock Style="{StaticResource Works.SecondaryText}" Text="数据系列" Margin="0,0,0,4" />
+                          <ComboBox Style="{StaticResource Works.ValidationSelect}" ItemContainerStyle="{StaticResource Works.ValidationOption}"
+                                    ItemsSource="{Binding Charts.SeriesNames}" SelectedIndex="{Binding Charts.SeriesIndex, Mode=TwoWay}"
+                                    Height="34" Margin="0,0,0,6" automation:AutomationProperties.Name="选择图表系列" />
+                          <TextBox Style="{StaticResource Works.Field}" Height="33" MaxLength="255" Margin="0,0,0,6" PlaceholderText="系列名称"
+                                   Text="{Binding Charts.SeriesName, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                   automation:AutomationProperties.Name="系列名称" />
+                          <TextBox Style="{StaticResource Works.Field}" Height="33" MaxLength="8193" Margin="0,0,0,6" PlaceholderText="数值引用"
+                                   Text="{Binding Charts.Values, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                   automation:AutomationProperties.Name="图表数值引用" />
+                          <TextBox Style="{StaticResource Works.Field}" Height="33" MaxLength="8193" Margin="0,0,0,10" PlaceholderText="类别或横坐标引用"
+                                   Text="{Binding Charts.CategoryValues, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                   automation:AutomationProperties.Name="图表类别引用" />
+                        </StackPanel>
+                        <StackPanel Visibility="{Binding Charts.PivotOptionsVisibility}" Margin="0,0,0,9">
+                          <TextBlock Style="{StaticResource Works.GroupLabel}" Text="透视图字段按钮" Margin="0,0,0,5" />
+                          <CheckBox Content="报表筛选" IsChecked="{Binding Charts.PivotReportButtons, Mode=TwoWay}" Margin="0,0,0,4" />
+                          <CheckBox Content="分类字段" IsChecked="{Binding Charts.PivotCategoryButtons, Mode=TwoWay}" Margin="0,0,0,4" />
+                          <CheckBox Content="系列字段" IsChecked="{Binding Charts.PivotSeriesButtons, Mode=TwoWay}" Margin="0,0,0,4" />
+                          <CheckBox Content="值字段" IsChecked="{Binding Charts.PivotValueButtons, Mode=TwoWay}" />
+                        </StackPanel>
                         <CheckBox Content="显示图例" IsChecked="{Binding Charts.Legend, Mode=TwoWay}" Margin="0,0,0,5" />
-                        <CheckBox Content="包括隐藏行" IsChecked="{Binding Charts.Hidden, Mode=TwoWay}" Margin="0,0,0,5" />
-                        <CheckBox Content="按日期间距排列类别" IsChecked="{Binding Charts.Dates, Mode=TwoWay}" Margin="0,0,0,5" />
+                        <CheckBox Content="包括隐藏行" IsChecked="{Binding Charts.Hidden, Mode=TwoWay}" Visibility="{Binding Charts.SeriesSourceVisibility}" Margin="0,0,0,5" />
+                        <CheckBox Content="按日期间距排列类别" IsChecked="{Binding Charts.Dates, Mode=TwoWay}" Visibility="{Binding Charts.SeriesSourceVisibility}" Margin="0,0,0,5" />
                         <CheckBox Content="空单元格绘为零" IsChecked="{Binding Charts.Zeros, Mode=TwoWay}" Margin="0,0,0,5" />
                         <CheckBox Content="随工作表打印" IsChecked="{Binding Charts.Print, Mode=TwoWay}" Visibility="{Binding Charts.PlacementVisibility}" />
                       </StackPanel>
@@ -4237,6 +4279,56 @@
                 </ScrollViewer>
               </DockPanel>
             </Border>
+            <Border DockPanel.Dock="Right" Width="306" Visibility="{Binding PivotCharts.Visibility}"
+                    Background="{DynamicResource Works.Paper}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="1,0,0,0" Padding="14,13">
+              <DockPanel LastChildFill="True">
+                <StackPanel DockPanel.Dock="Top" Margin="0,0,0,10">
+                  <DockPanel LastChildFill="True">
+                    <sdk:WorkButton DockPanel.Dock="Right" Style="{StaticResource Works.IconButton}" Height="28" Width="28"
+                                    Icon="&#xE8BB;" Command="{Binding PivotCharts.ClosePanel}" AccessibleName="关闭透视图筛选" />
+                    <TextBlock Text="{Binding PivotCharts.Heading}" Style="{StaticResource Works.SectionTitle}" FontSize="16"
+                               TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                  </DockPanel>
+                  <TextBlock Text="{Binding PivotCharts.Source}" Style="{StaticResource Works.SecondaryText}" TextTrimming="CharacterEllipsis"
+                             Margin="0,4,0,0" />
+                </StackPanel>
+                <StackPanel DockPanel.Dock="Bottom" Margin="0,10,0,0">
+                  <DockPanel LastChildFill="True" Visibility="{Binding PivotCharts.PageVisibility}" Margin="0,0,0,7">
+                    <sdk:WorkButton DockPanel.Dock="Right" Style="{StaticResource Works.IconButton}" Height="24" Width="26" Icon="&#xE76C;"
+                                    Command="{Binding PivotCharts.Next}" AccessibleName="下一页项目" />
+                    <sdk:WorkButton DockPanel.Dock="Right" Style="{StaticResource Works.IconButton}" Height="24" Width="26" Icon="&#xE76B;"
+                                    Command="{Binding PivotCharts.Previous}" AccessibleName="上一页项目" />
+                    <TextBlock Text="{Binding PivotCharts.PageLabel}" Style="{StaticResource Works.SecondaryText}" VerticalAlignment="Center" />
+                  </DockPanel>
+                  <WrapPanel Visibility="{Binding PivotCharts.DetailsVisibility}" Margin="0,0,0,7">
+                    <sdk:WorkButton Style="{StaticResource Works.Outline}" Content="展开下级" Height="28" Padding="9,0" Margin="0,0,5,0"
+                                    Command="{Binding PivotCharts.Expand}" />
+                    <sdk:WorkButton Style="{StaticResource Works.Outline}" Content="折叠下级" Height="28" Padding="9,0"
+                                    Command="{Binding PivotCharts.Collapse}" />
+                  </WrapPanel>
+                  <Grid>
+                    <Grid.ColumnDefinitions><ColumnDefinition Width="Auto" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                    <sdk:WorkButton Style="{StaticResource Works.Outline}" Content="清除筛选" Height="34" Margin="0,0,7,0"
+                                    Command="{Binding PivotCharts.Clear}" />
+                    <sdk:WorkButton Grid.Column="1" Style="{StaticResource Works.Primary}" Content="应用筛选" Height="34"
+                                    Command="{Binding PivotCharts.Apply}" />
+                  </Grid>
+                  <WrapPanel Margin="0,7,0,0">
+                    <sdk:WorkButton Content="字段布局" Padding="7,0" Height="28" Command="{Binding PivotCharts.Layout}" />
+                    <sdk:WorkButton Content="刷新源数据" Padding="7,0" Height="28" Command="{Binding PivotCharts.RefreshSource}" />
+                  </WrapPanel>
+                </StackPanel>
+                <Grid>
+                  <ComboBox Style="{StaticResource Works.ValidationSelect}" Height="34" VerticalAlignment="Top"
+                            Visibility="{Binding PivotCharts.ReportVisibility}" ItemsSource="{Binding PivotCharts.ReportChoices}"
+                            SelectedIndex="{Binding PivotCharts.ReportChoice, Mode=TwoWay}"
+                            automation:AutomationProperties.Name="透视图报表筛选成员" />
+                  <ScrollViewer Visibility="{Binding PivotCharts.AxisVisibility}" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                    <ItemsControl ItemsSource="{Binding PivotCharts.PageMembers}" ItemTemplate="{StaticResource Works.PivotChartMember}" />
+                  </ScrollViewer>
+                </Grid>
+              </DockPanel>
+            </Border>
             <Border DockPanel.Dock="Right" Width="374" Visibility="{Binding Pivots.Visibility}"
                     Background="{DynamicResource Works.Surface}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="1,0,0,0">
               <DockPanel Margin="15,13,15,12" LastChildFill="True">
@@ -4250,7 +4342,7 @@
                                   Padding="9,0" Margin="0,0,6,0" Content="日期分组" Icon="&#xE787;"
                                   Command="{Binding Pivots.DateOptions}" IsCurrent="{Binding Pivots.DateOptionsOpen}"
                                   Visibility="{Binding Pivots.DateGroupVisibility}" />
-                  <TextBlock Style="{StaticResource Works.SectionTitle}" Text="数据透视表" FontSize="17" VerticalAlignment="Center" />
+                  <TextBlock Style="{StaticResource Works.SectionTitle}" Text="{Binding Pivots.PanelTitle}" FontSize="17" VerticalAlignment="Center" />
                 </DockPanel>
                 <Border DockPanel.Dock="Top" Visibility="{Binding Pivots.AxisRuleContextVisibility}"
                         Background="{DynamicResource Works.Paper}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="1"
@@ -4861,13 +4953,15 @@
               </Grid>
               <Border Background="{DynamicResource Works.Paper}" Visibility="{Binding ChartSheetVisibility}">
                 <Grid>
-                  <ScrollViewer x:Name="PART_ChartSheetViewport" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto"
+                  <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="*" /></Grid.RowDefinitions>
+                  <works:WorksheetPivotChartFieldBar x:Name="PART_ChartSheetFieldBar" Visibility="Collapsed" />
+                  <ScrollViewer Grid.Row="1" x:Name="PART_ChartSheetViewport" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto"
                                 HorizontalContentAlignment="Center" VerticalContentAlignment="Center" Focusable="True"
                                 automation:AutomationProperties.Name="图表工作表画布">
                     <works:WorksheetChartView x:Name="PART_ChartSheetView" Margin="24,18" HorizontalAlignment="Center" VerticalAlignment="Center"
                                               Visibility="{Binding ChartContentVisibility}" />
                   </ScrollViewer>
-                  <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" MaxWidth="430" Margin="22"
+                  <StackPanel Grid.Row="1" HorizontalAlignment="Center" VerticalAlignment="Center" MaxWidth="430" Margin="22"
                               Visibility="{Binding ChartEmptyVisibility}">
                     <Border Background="{DynamicResource Works.Selection}" Width="44" Height="44" CornerRadius="10" HorizontalAlignment="Center">
                       <sdk:WorkGlyph Text="&#xE9FA;" FontSize="21" Foreground="{DynamicResource Works.Accent}" />

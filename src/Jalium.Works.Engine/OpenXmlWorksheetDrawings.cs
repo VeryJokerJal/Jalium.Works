@@ -20,7 +20,8 @@ internal static partial class OpenXmlFormat
     }
 
     private static WorksheetDrawingContent ReadWorksheetDrawing(PackageReader package, XElement worksheet, string sheetPart,
-        int sheetIndex, WorksheetDrawingReadBudget budget, ImmutableArray<CompatibilityNotice>.Builder notices, bool chartSheet = false)
+        int sheetIndex, WorksheetDrawingReadBudget budget, ImmutableArray<CompatibilityNotice>.Builder notices, bool chartSheet = false,
+        PivotChartImport? pivotCharts = null)
     {
         if (Child(worksheet, "drawing") is not { } link) return WorksheetDrawingContent.Empty;
         if (RelationshipId(link) is not { } linkId || package.Related(sheetPart, "drawing", linkId) is not { } drawingPart ||
@@ -49,7 +50,7 @@ internal static partial class OpenXmlFormat
             if (hasAnchor && chartLink is not null && charts.Count < (chartSheet ? 1 : WorkbookCharts.MaximumChartsPerSheet) &&
                 budget.Charts < WorkbookCharts.MaximumCharts && RelationshipId(chartLink) is { } chartId &&
                 package.Related(drawingPart, "chart", chartId) is { } chartPart && package.TryXml(chartPart) is { } chartXml &&
-                ReadWorksheetChart(package, chartXml, chartPart, ChartIdentity(sheetIndex, order), anchor, print, notices) is { } chart)
+                ReadWorksheetChart(package, chartXml, chartPart, ChartIdentity(sheetIndex, order), anchor, print, notices, pivotCharts: pivotCharts) is { } chart)
             {
                 var description = Attr(NonvisualProperties(frame!), "descr");
                 var format = description is { Length: > 0 and <= 2048 } ?
@@ -260,7 +261,7 @@ internal static partial class OpenXmlFormat
 
     private static XElement? WriteWorksheetDrawing(PackageWriter package, Worksheet sheet, int sheetIndex,
         WorkbookCalculation calculation, List<(string Id, string Type, string Target)> sheetRelationships, ref int nextChartId,
-        IEnumerable<(WorkbookSlicer Slicer, WorksheetSlicerView View)>? slicers = null)
+        IEnumerable<(WorkbookSlicer Slicer, WorksheetSlicerView View)>? slicers = null, PivotChartExport? pivotCharts = null)
     {
         var slicerViews = slicers?.ToArray() ?? [];
         if (sheet.Charts.IsEmpty && sheet.Drawings.IsEmpty && sheet.DrawingPassthrough.IsEmpty && slicerViews.Length == 0) return null;
@@ -301,7 +302,7 @@ internal static partial class OpenXmlFormat
                 package.Identity(identity, chart.Id);
                 for (int series = 0; series < chart.Series.Length; series++)
                     package.Identity(identity + ":series:" + series, chart.Series[series].Id);
-                package.Add("xl/charts/" + chartFile, WriteWorksheetChart(projection), ChartMime);
+                package.Add("xl/charts/" + chartFile, WriteWorksheetChart(projection, pivotCharts?.Chart(chart.Id)), ChartMime);
                 local.Add((relation, "chart", "../charts/" + chartFile));
                 root.Add(CreateWorksheetAnchor(chart.Anchor,
                     WriteWorksheetChartFrame(Allocate(chart.NativeNonvisualId), relation, chart.Formatting?.Description), chart.PrintWithSheet));

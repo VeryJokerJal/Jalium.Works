@@ -200,6 +200,7 @@ public abstract record DocumentEdit
             DeleteWorksheetAxis or MoveWorksheetAxis or SetWorkbookTable or ConvertWorkbookTableToRange)
             after = WorkbookCharts.PreserveLostSources(before, after);
         after = WorkbookSlicers.AfterCommand(before, after, this);
+        after = WorkbookPivotCharts.AfterCommand(before, after);
         return WorkbookCoordinateHistory.AfterCommand(before, after, this);
     }
 }

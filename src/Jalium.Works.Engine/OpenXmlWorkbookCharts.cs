@@ -62,8 +62,11 @@ internal static partial class OpenXmlFormat
 
     private static WorksheetChart? ReadWorksheetChart(PackageReader package, XElement space, string file, string identity,
         WorksheetChartAnchor anchor, bool printWithSheet, ImmutableArray<CompatibilityNotice>.Builder notices,
-        bool reportWorksheetDesign = true)
+        bool reportWorksheetDesign = true, PivotChartImport? pivotCharts = null)
     {
+        var pivot = pivotCharts is null ? null : ReadPivotChartReference(space, file);
+        int maxSeries = pivot is null ? WorkbookCharts.MaximumSeries : WorkbookPivotCharts.MaximumSeries;
+        int maxPoints = pivot is null ? WorkbookCharts.MaximumPoints : WorkbookPivotCharts.MaximumPoints;
         var chart = space.Element(ChartXml + "chart");
         var plot = chart?.Element(ChartXml + "plotArea");
         if (plot is null) return null;
@@ -82,19 +85,21 @@ internal static partial class OpenXmlFormat
             "scatterChart" => WorksheetChartKind.Scatter,
             _ => (WorksheetChartKind)(-1)
         };
-        if (!Enum.IsDefined(kind)) return null;
-        bool dates = plot.Element(ChartXml + "dateAx") is not null;
+        if (!Enum.IsDefined(kind) || pivot is not null && kind == WorksheetChartKind.Scatter) return null;
+        bool dates = pivot is null && plot.Element(ChartXml + "dateAx") is not null;
         var series = ImmutableArray.CreateBuilder<WorksheetChartSeries>();
-        foreach (var item in group.Elements(ChartXml + "ser").Take(WorkbookCharts.MaximumSeries + 1))
+        foreach (var item in group.Elements(ChartXml + "ser").Take(maxSeries + 1))
         {
             bool scatter = kind == WorksheetChartKind.Scatter;
-            if (series.Count == WorkbookCharts.MaximumSeries ||
-                !TryReadChartSource(item.Element(ChartXml + (scatter ? "yVal" : "val")), out var values) || values is null ||
-                !TryReadChartSource(item.Element(ChartXml + (scatter ? "xVal" : "cat")), out var categories))
+            if (series.Count == maxSeries ||
+                !TryReadChartSource(item.Element(ChartXml + (scatter ? "yVal" : "val")), out var values, maxPoints, pivot is not null) || values is null ||
+                !TryReadChartSource(item.Element(ChartXml + (scatter ? "xVal" : "cat")), out var categories, maxPoints, pivot is not null))
                 return null;
             var title = item.Element(ChartXml + "tx");
             WorksheetChartSource? nameSource = null;
-            if (title?.Element(ChartXml + "strRef") is not null && !TryReadChartSource(title, out nameSource)) return null;
+            if (title is not null && (title.Element(ChartXml + "strRef") is not null ||
+                pivot is not null && title.Element(ChartXml + "multiLvlStrRef") is not null) &&
+                !TryReadChartSource(title, out nameSource, 1, pivot is not null)) return null;
             string name = title?.Element(ChartXml + "v")?.Value ?? nameSource?.Cache.FirstOrDefault().Text ?? $"系列 {series.Count + 1}";
             series.Add(new WorksheetChartSeries(package.Identity(identity + ":series:" + series.Count), name, values, categories, nameSource)
             {
@@ -110,12 +115,14 @@ internal static partial class OpenXmlFormat
         {
             Formatting = reportWorksheetDesign ? ReadWorksheetChartFormatting(chart, plot, group, kind, dates) : null
         };
-        if (!WorkbookCharts.Valid(result)) return null;
+        if (!WorkbookCharts.Valid(result, pivotImport: pivot is not null)) return null;
+        if (pivot is not null) pivotCharts!.Attach(result.Id, pivot with { Paints = ReadPivotChartPaints(chart!, kind) });
         if (reportWorksheetDesign && (Val(group, "grouping") is { } grouping && grouping is not ("standard" or "clustered") ||
             Val(group, "scatterStyle") is { } style && style != "marker" ||
             Val(chart, "dispBlanksAs") == "span" ||
             space.Descendants().Any(item => item.Name.Namespace == ChartXml && (item.Name.LocalName is
-                "multiLvlStrRef" or "pivotSource" or "externalData" or "style" or "dTable" ||
+                "externalData" or "style" or "dTable" ||
+                pivot is null && item.Name.LocalName is ("multiLvlStrRef" or "pivotSource") ||
                 item.Name.LocalName == "dLbls" && (item.Parent != group || item.Elements(ChartXml + "dLbl").Any() ||
                     ChartFlag(item, "showSerName") || ChartFlag(item, "showLegendKey")) ||
                 item.Name.LocalName == "trendline" && (Val(item, "trendlineType") != "linear" || item.Elements().Any(child =>
@@ -131,21 +138,22 @@ internal static partial class OpenXmlFormat
         return result;
     }
 
-    private static bool TryReadChartSource(XElement? container, out WorksheetChartSource? result)
+    private static bool TryReadChartSource(XElement? container, out WorksheetChartSource? result, int maximumPoints, bool pivot)
     {
         result = null;
         if (container is null) return true;
         if (container.Elements().FirstOrDefault() is not { } node || node.Name.Namespace != ChartXml ||
             container.Elements().Skip(1).Any()) return false;
         string name = node.Name.LocalName;
+        if (pivot && name == "multiLvlStrRef") return TryReadPivotChartLabels(node, maximumPoints, out result);
         bool numbers = name is "numRef" or "numLit";
         bool reference = name is "numRef" or "strRef";
         if (!numbers && name is not ("strRef" or "strLit")) return false;
         string? formula = reference ? node.Element(ChartXml + "f")?.Value : null;
-        if (reference && string.IsNullOrWhiteSpace(formula)) return false;
+        if (reference && !pivot && string.IsNullOrWhiteSpace(formula)) return false;
         var cache = reference ? node.Element(ChartXml + (numbers ? "numCache" : "strCache")) : node;
         int count = Integer(Val(cache, "ptCount"));
-        if (count is < 0 or > WorkbookCharts.MaximumPoints) return false;
+        if (count < 0 || count > maximumPoints) return false;
         var points = new FormulaValue[count];
         var unique = new HashSet<int>();
         foreach (var point in cache?.Elements(ChartXml + "pt") ?? [])
@@ -157,7 +165,7 @@ internal static partial class OpenXmlFormat
                 ? FormulaValue.Numeric(value) : token.StartsWith('#') ? FormulaValue.Error(token) : FormulaValue.Blank
                 : FormulaValue.String(token);
         }
-        result = new WorksheetChartSource(formula is null ? null :
+        result = new WorksheetChartSource(pivot || formula is null ? null :
             "=" + WorkbookReferences.FutureFunctions(formula.TrimStart('='), toOpenXml: false),
             numbers ? WorksheetChartDataKind.Numbers : WorksheetChartDataKind.Labels)
         {
@@ -179,7 +187,7 @@ internal static partial class OpenXmlFormat
             new XElement(A + "graphic", new XElement(A + "graphicData", new XAttribute("uri", ChartXml.NamespaceName),
                 new XElement(ChartXml + "chart", new XAttribute(R + "id", relation)))));
 
-    private static XElement WriteWorksheetChart(WorksheetChartProjection projection)
+    private static XElement WriteWorksheetChart(WorksheetChartProjection projection, PivotChartOutput? pivot = null)
     {
         var chart = projection.Chart;
         var format = chart.Formatting;
@@ -203,6 +211,8 @@ internal static partial class OpenXmlFormat
             var item = chart.Series[index];
             var values = projection.Series[index];
             group.Add(new XElement(ChartXml + "ser", ChartValue("idx", index), ChartValue("order", index),
+                pivot is not null ? pivot.Source("tx", index, new WorksheetChartSource(null, WorksheetChartDataKind.Labels),
+                    new WorksheetChartVector([new(FormulaValue.String(values.Name), false)], "General")) :
                 item.NameSource is { } names && names.Formula is not null
                     ? WriteChartSource("tx", names, new WorksheetChartVector([new(FormulaValue.String(values.Name), false)], "General"))
                     : new XElement(ChartXml + "tx", new XElement(ChartXml + "v", values.Name)),
@@ -211,8 +221,10 @@ internal static partial class OpenXmlFormat
                     WriteWorksheetSeriesPaint(item.Formatting, WorksheetChartKind.Column)) : null,
                 WriteWorksheetTrend(item.Formatting), WriteWorksheetErrorBars(item.Formatting, chart.Kind),
                 item.Categories is { } categories && values.Categories is { } category
-                    ? WriteChartSource(scatter ? "xVal" : "cat", categories, category) : null,
-                WriteChartSource(scatter ? "yVal" : "val", item.Values, values.Values)));
+                    ? pivot is not null ? pivot.Source("cat", index, categories, category) :
+                        WriteChartSource(scatter ? "xVal" : "cat", categories, category) : null,
+                pivot is not null ? pivot.Source("val", index, item.Values, values.Values) :
+                    WriteChartSource(scatter ? "yVal" : "val", item.Values, values.Values)));
         }
         string sourceFormat = projection.Series.FirstOrDefault()?.Values.FormatCode ?? "General";
         group.Add(WriteChartLabels(format?.DataLabels, sourceFormat));
@@ -230,16 +242,16 @@ internal static partial class OpenXmlFormat
         }
         return new XElement(ChartXml + "chartSpace", new XAttribute(XNamespace.Xmlns + "a", A),
             ChartValue("date1904", projection.DateSystem == WorkbookDateSystem.Excel1904 ? 1 : 0),
-            new XElement(ChartXml + "chart",
+            pivot?.Source(), new XElement(ChartXml + "chart",
                 WriteChartTitle(chart.Title),
-                ChartValue("autoTitleDeleted", chart.Title.Length == 0 ? 1 : 0), plot,
+                ChartValue("autoTitleDeleted", chart.Title.Length == 0 ? 1 : 0), pivot?.Paints(), plot,
                 chart.ShowLegend ? new XElement(ChartXml + "legend", ChartValue("legendPos", format?.LegendPosition switch
                 {
                     WorksheetChartLegendPosition.Top => "t", WorksheetChartLegendPosition.Left => "l",
                     WorksheetChartLegendPosition.Right => "r", _ => "b"
                 })) : null,
                 ChartValue("plotVisOnly", chart.IncludeHiddenRows ? 0 : 1),
-                ChartValue("dispBlanksAs", chart.Blanks == WorksheetChartBlankMode.Zero ? "zero" : "gap")));
+                ChartValue("dispBlanksAs", chart.Blanks == WorksheetChartBlankMode.Zero ? "zero" : "gap")), pivot?.Extensions());
     }
 
     private static XElement ChartAxis(string kind, int id, int cross, string position, string? format, bool grid = false,

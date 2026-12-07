@@ -37,6 +37,8 @@ public sealed record CopyWorksheet(Guid SourceSheetId, Guid NewSheetId, string? 
             Charts = [.. source.Charts.Select(chart => chart with
             {
                 Id = Identity("chart", chart.Id),
+                Pivot = chart.Pivot is { } link && link.SheetId == SourceSheetId
+                    ? link with { SheetId = NewSheetId, PivotId = Identity("pivot", link.PivotId) } : chart.Pivot,
                 Series = [.. chart.Series.Select(series => series with { Id = Identity("series:" + chart.Id.ToString("N"), series.Id) })]
             })],
             Drawings = [.. source.Drawings.Select(item => item with { Id = Identity("drawing", item.Id) })],

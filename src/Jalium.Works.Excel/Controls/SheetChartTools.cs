@@ -10,6 +10,14 @@ namespace Jalium.Works.Excel;
 
 public partial class ExcelEditor
 {
+    private sealed class ChartPaneVisual(DockPanel host, WorksheetChartView view, WorksheetPivotChartFieldBar bar)
+    {
+        internal DockPanel Host { get; } = host;
+        internal WorksheetChartView View { get; } = view;
+        internal WorksheetPivotChartFieldBar Bar { get; } = bar;
+        internal WorkbookCalculation? Calculation { get; set; }
+    }
+
     private void RefreshChartOverlay()
     {
         foreach (var pane in _panes)
@@ -42,24 +50,31 @@ public partial class ExcelEditor
                 visible.Add(chart.Id);
                 if (!pane.Charts.TryGetValue(chart.Id, out var entry))
                 {
-                    entry = (new WorksheetChartView { IsHitTestVisible = false }, calculation);
-                    overlay.Children.Add(entry.View);
+                    var view = new WorksheetChartView { IsHitTestVisible = false };
+                    var bar = new WorksheetPivotChartFieldBar { Visibility = Visibility.Collapsed };
+                    var host = new DockPanel { LastChildFill = true, ClipToBounds = true };
+                    DockPanel.SetDock(bar, Dock.Top);
+                    host.Children.Add(bar);
+                    host.Children.Add(view);
+                    entry = new(host, view, bar);
+                    overlay.Children.Add(host);
                 }
                 if (entry.Calculation != calculation || entry.View.Projection?.Chart != chart)
                 {
                     entry.View.Projection = calculation.CalculateChart(sheet.Id, chart);
-                    entry = (entry.View, calculation);
+                    entry.Calculation = calculation;
+                    RefreshPivotChartBar(entry.Bar, chart);
                 }
                 pane.Charts[chart.Id] = entry;
                 AutomationProperties.SetName(entry.View, chart.Title.Length == 0 ? "工作表图表" : chart.Title);
                 AutomationProperties.SetHelpText(entry.View, chart.Formatting?.Description ?? "");
-                Canvas.SetLeft(entry.View, bounds.Left);
-                Canvas.SetTop(entry.View, bounds.Top);
-                entry.View.Width = bounds.Width;
-                entry.View.Height = bounds.Height;
+                Canvas.SetLeft(entry.Host, bounds.Left);
+                Canvas.SetTop(entry.Host, bounds.Top);
+                entry.Host.Width = bounds.Width;
+                entry.Host.Height = bounds.Height;
                 entry.View.LayoutScale = grid.Zoom;
                 entry.View.IsSelected = _tools.Charts.IsOpen && _tools.Charts.SelectedId == chart.Id;
-                Panel.SetZIndex(entry.View, chart.DrawingOrder);
+                Panel.SetZIndex(entry.Host, chart.DrawingOrder);
             }
             RefreshWorksheetDrawingViews(pane, overlay, layout, sheet, viewport);
         }
@@ -67,7 +82,7 @@ public partial class ExcelEditor
         RefreshSlicerCards(pane, overlay, ActiveSheet, grid.SheetLayout, viewport);
         foreach (var id in pane.Charts.Keys.Where(id => !visible.Contains(id)).ToArray())
         {
-            overlay.Children.Remove(pane.Charts[id].View);
+            overlay.Children.Remove(pane.Charts[id].Host);
             pane.Charts.Remove(id);
         }
     }
@@ -82,6 +97,7 @@ public partial class ExcelEditor
         private ImmutableArray<string> _seriesNames = [];
         private bool _open, _header = true, _categories = true, _legend, _hidden, _dates, _zeros, _print;
         private int _kind, _series, _anchorKind;
+        private WorksheetPivotChartButtons _pivotButtons;
         private string _title = "", _range = "", _anchor = "", _end = "", _x = "", _y = "",
             _label = "", _values = "", _labels = "", _status = "", _summary = "";
         private string _originalEnd = "", _originalX = "", _originalY = "";
@@ -90,6 +106,7 @@ public partial class ExcelEditor
         {
             _owner = owner;
             Toggle = new(TogglePanel, () => owner.ActiveSheet is not null || owner.ActiveTab is { Charts.IsEmpty: false });
+            CreatePivot = new(InsertPivotChart, () => CanWrite && owner._grid is { } grid && owner.ActiveSheet?.PivotAt(grid.Anchor) is not null);
             UseSelection = new(LoadRange, () => owner.ActiveSheet is not null && owner._grid is not null);
             Apply = new(ApplyChart, () => CanWrite);
             Delete = new(DeleteChart, () => CanWrite && _loaded is not null && owner.ActiveSheet is not null);
@@ -103,6 +120,7 @@ public partial class ExcelEditor
         }
 
         public WorksCommand Toggle { get; }
+        public WorksCommand CreatePivot { get; }
         public WorksCommand UseSelection { get; }
         public WorksCommand Apply { get; }
         public WorksCommand Delete { get; }
@@ -122,6 +140,33 @@ public partial class ExcelEditor
         public Visibility Visibility => UiState.Visible(IsOpen);
         public Visibility NewVisibility => UiState.Visible(_loaded is null);
         public Visibility EditVisibility => UiState.Visible(_loaded is not null);
+        public Visibility SeriesSourceVisibility => UiState.Visible(_loaded is not null && _loaded.Pivot is not { IsLinked: true });
+        public Visibility PivotOptionsVisibility => UiState.Visible(_loaded?.Pivot is { IsLinked: true });
+        public bool PivotReportButtons
+        {
+            get => _pivotButtons.HasFlag(WorksheetPivotChartButtons.ReportFilters);
+            set => SetPivotButtons(value, WorksheetPivotChartButtons.ReportFilters, nameof(PivotReportButtons));
+        }
+        public bool PivotCategoryButtons
+        {
+            get => _pivotButtons.HasFlag(WorksheetPivotChartButtons.Categories);
+            set => SetPivotButtons(value, WorksheetPivotChartButtons.Categories, nameof(PivotCategoryButtons));
+        }
+        public bool PivotSeriesButtons
+        {
+            get => _pivotButtons.HasFlag(WorksheetPivotChartButtons.Series);
+            set => SetPivotButtons(value, WorksheetPivotChartButtons.Series, nameof(PivotSeriesButtons));
+        }
+        public bool PivotValueButtons
+        {
+            get => _pivotButtons.HasFlag(WorksheetPivotChartButtons.Values);
+            set => SetPivotButtons(value, WorksheetPivotChartButtons.Values, nameof(PivotValueButtons));
+        }
+        private void SetPivotButtons(bool value, WorksheetPivotChartButtons flag, string property)
+        {
+            var buttons = value ? _pivotButtons | flag : _pivotButtons & ~flag;
+            Set(ref _pivotButtons, buttons, property);
+        }
         public bool CanWrite => _owner.CanEdit && !_owner.HasSheetGroup && _owner.ActiveTab is { Protection: null } sheet &&
             (sheet.IsChartSheet ? _loaded is not null && sheet.ChartSheetProtection is not ({ Content: true } or { Objects: true }) : true);
         public string Action => _loaded is null ? "插入图表" : "应用更改";
@@ -220,6 +265,7 @@ public partial class ExcelEditor
         internal void UpdateCommands()
         {
             Toggle.Requery();
+            CreatePivot.Requery();
             UseSelection.Requery();
             Apply.Requery();
             Delete.Requery();
@@ -227,6 +273,21 @@ public partial class ExcelEditor
             Copy.Requery();
             Notify(nameof(CanWrite));
             RefreshChartSheetCommands();
+        }
+
+        private void InsertPivotChart()
+        {
+            if (!_owner.TryCommitPendingInput() || _owner._grid is not { } grid || _owner._workbook is not { } workbook ||
+                _owner.ActiveSheet is not { } sheet || sheet.PivotAt(grid.Anchor) is not { } pivot) return;
+            try
+            {
+                var chart = WorkbookPivotCharts.FromPivot(workbook, sheet.Id, pivot.Definition.Id);
+                if (!_owner.Execute(new SetWorksheetChart(sheet.Id, chart.Id, chart))) return;
+                Select(chart.Id);
+                GoToChart();
+                _owner.SetStatus("已插入与当前透视表联动的图表。");
+            }
+            catch (WorksheetPivotException error) { _owner.SetStatus(error.Message); }
         }
 
         private void TogglePanel()
@@ -241,6 +302,7 @@ public partial class ExcelEditor
             tools.Tables.Close();
             tools.Print.Close();
             tools.Protection.Close();
+            tools.Pivots.Close(); tools.PivotCharts.Close();
             tools.Cleanup.Close();
             tools.CloseAnnotations();
             tools.Audit.Close();
@@ -272,6 +334,9 @@ public partial class ExcelEditor
             Notify(nameof(SeriesIndex));
             Notify(nameof(NewVisibility));
             Notify(nameof(EditVisibility));
+            _pivotButtons = chart?.Pivot?.Buttons ?? WorksheetPivotChartButtons.None;
+            Notify(nameof(PivotReportButtons)); Notify(nameof(PivotCategoryButtons)); Notify(nameof(PivotSeriesButtons)); Notify(nameof(PivotValueButtons));
+            Notify(nameof(SeriesSourceVisibility)); Notify(nameof(PivotOptionsVisibility));
             Notify(nameof(Action));
             Title = chart?.Title ?? "";
             Kind = (int)(chart?.Kind ?? WorksheetChartKind.Column);
@@ -346,6 +411,11 @@ public partial class ExcelEditor
         {
             if (_draft.IsEmpty) return;
             var series = _draft[_series];
+            if (_loaded?.Pivot is { IsLinked: true })
+            {
+                _draft = _draft.SetItem(_series, series with { Formatting = ReadSeriesFormatting() });
+                return;
+            }
             string title = SeriesName.Trim();
             var values = Source(series.Values, Values) ?? new WorksheetChartSource(null);
             _draft = _draft.SetItem(_series, series with
@@ -393,7 +463,7 @@ public partial class ExcelEditor
             else
             {
                 SaveSeries();
-                bool dateAxis = Dates && kind is not (WorksheetChartKind.Scatter or WorksheetChartKind.Pie or WorksheetChartKind.Doughnut);
+                bool dateAxis = prior.Pivot is not { IsLinked: true } && Dates && kind is not (WorksheetChartKind.Scatter or WorksheetChartKind.Pie or WorksheetChartKind.Doughnut);
                 var categoryKind = kind == WorksheetChartKind.Scatter || dateAxis ? WorksheetChartDataKind.Numbers : WorksheetChartDataKind.Labels;
                 var series = _draft.Select(item => item with
                 {
@@ -402,6 +472,7 @@ public partial class ExcelEditor
                 chart = prior with
                 {
                     Title = Title.Trim(), Kind = kind, Series = series, ShowLegend = Legend, IncludeHiddenRows = Hidden,
+                    Pivot = prior.Pivot is { } link ? link with { Buttons = _pivotButtons } : null,
                     DateAxis = dateAxis, Blanks = Zeros ? WorksheetChartBlankMode.Zero : WorksheetChartBlankMode.Gap,
                     Anchor = sheet.IsChartSheet ? prior.Anchor : AcceptedPlacement(sheet, prior.Anchor), PrintWithSheet = Print
                 };

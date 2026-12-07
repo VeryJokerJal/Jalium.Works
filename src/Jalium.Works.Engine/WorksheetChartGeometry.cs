@@ -366,6 +366,7 @@ public sealed partial class WorksheetChartGeometry
 
     private bool DrawPie(IWorksheetChartDrawing context, WorksheetChartProjection projection, ChartDatum?[][] rows, ChartBrush[] palette, ChartRect plot)
     {
+        if (rows.Length == 0) return false;
         var format = slideChart is null ? projection.Chart.Formatting : null;
         var values = rows[0].OfType<ChartDatum>().Where(item => item.Y is not null && item.Y != 0).ToArray();
         if (values.Length == 0) return false;
