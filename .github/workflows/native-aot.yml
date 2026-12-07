@@ -10,22 +10,24 @@ permissions:
   contents: read
 
 concurrency:
-  group: native-aot-${{ github.ref }}
+  group: native-aot-${{ github.ref }}-${{ github.event_name }}
   cancel-in-progress: true
 
 jobs:
   verify:
-    name: ${{ matrix.platform }}
+    name: ${{ matrix.platform }} ${{ matrix.target }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
+        runner: [windows-2025, ubuntu-24.04]
+        target: [Desktop, SDK]
         include:
-          - platform: Windows x64
-            runner: windows-2025
-          - platform: Linux x64
-            runner: ubuntu-24.04
+          - runner: windows-2025
+            platform: Windows x64
+          - runner: ubuntu-24.04
+            platform: Linux x64
     defaults:
       run:
         shell: pwsh
@@ -55,10 +57,13 @@ jobs:
           sudo apt-get install -y --no-install-recommends clang zlib1g-dev fontconfig fonts-noto-cjk \
             fonts-liberation fonts-lohit-deva libpoppler-glib8t64 libgl1-mesa-dri mesa-vulkan-drivers openbox xauth xdotool xvfb
       - name: Run managed regression tests
+        if: matrix.target == 'Desktop'
         id: regression
         run: |
           dotnet test tests/Jalium.Works.Tests/Jalium.Works.Tests.csproj -c Release --disable-build-servers `
             --artifacts-path (Join-Path $env:RUNNER_TEMP 'jalium-works-regression') -p:RestoreLockedMode=true
-      - name: Verify native applications and SDK consumers
-        if: ${{ !cancelled() && (steps.regression.outcome == 'success' || steps.regression.outcome == 'failure') }}
-        run: ./eng/Verify-NativeAot.ps1 -TemporaryRoot $env:RUNNER_TEMP
+      - name: Verify Native AOT
+        if: ${{ !cancelled() && (matrix.target == 'SDK' || steps.regression.outcome == 'success' || steps.regression.outcome == 'failure') }}
+        env:
+          WORKS_AOT_TARGET: ${{ matrix.target }}
+        run: ./eng/Verify-NativeAot.ps1 -Target $env:WORKS_AOT_TARGET -TemporaryRoot $env:RUNNER_TEMP

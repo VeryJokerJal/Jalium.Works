@@ -17,6 +17,7 @@
         "resolved": "0.38.0",
         "contentHash": "rPUw+BvblWgVxA9/6zTKbN7EP3Sjg6wr7+6s5541Cfq+jIWJc5mUh6d6+6tiuiP430AQxh4TANV/ia7jFCRKGg==",
         "dependencies": {
+          "MailKitLite": "[4.18.1]",
           "MimeKitLite": "[4.18.1]"
         }
       },
@@ -104,6 +105,14 @@
           "Jalium.Works.Engine": "0.38.0",
           "Jalium.Works.Output": "0.38.0",
           "PdfPig": "0.1.16"
+        }
+      },
+      "MailKitLite": {
+        "type": "Transitive",
+        "resolved": "4.18.1",
+        "contentHash": "0Uc8SzpjloV/SZAd79UsTP6MChVYw3WdUdQ61TRG5v7SUvwrinYXXhSm50El7i9xh46mAFe1DmomEFoob4i5MQ==",
+        "dependencies": {
+          "MimeKitLite": "4.18.1"
         }
       },
       "Microsoft.Extensions.DependencyInjection.Abstractions": {

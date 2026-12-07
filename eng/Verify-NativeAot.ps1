@@ -1,5 +1,8 @@
 [CmdletBinding()]
-param([string] $TemporaryRoot = [IO.Path]::GetTempPath())
+param(
+    [Parameter(Mandatory)][ValidateSet('Desktop', 'SDK')][string] $Target,
+    [string] $TemporaryRoot = [IO.Path]::GetTempPath()
+)
 
 $ErrorActionPreference = 'Stop'
 $root = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..')).ProviderPath
@@ -30,13 +33,13 @@ function Publish-NativeApplication([string] $Project, [string] $Name, [string[]]
         $reader = [Reflection.PortableExecutable.PEReader]::new([IO.File]::OpenRead($executable))
         try {
             if ($reader.PEHeaders.CorHeader -or $reader.PEHeaders.CoffHeader.Machine -ne 'Amd64') {
-                throw "$Name is not a native Windows x64 executable."
+                throw "Expected a native Windows x64 executable for $Name."
             }
         } finally { $reader.Dispose() }
     } else {
         $type = & file -b -- $executable
         if ($LASTEXITCODE -ne 0 -or $type -notmatch 'ELF 64-bit.*x86-64') {
-            throw "$Name is not a native Linux x64 executable."
+            throw "Expected a native Linux x64 executable for $Name."
         }
     }
     return $executable
@@ -66,14 +69,15 @@ try {
     }
     Add-Type -AssemblyName System.Reflection.Metadata
 
-    $desktopProperties = @()
-    if ($IsLinux) { $desktopProperties += '-p:WorksLinuxDesktop=true' }
-    $desktop = Publish-NativeApplication 'src/Jalium.Works.Desktop' 'Jalium.Works' $desktopProperties
-    if ($IsLinux) {
-        $profile = Join-Path $work 'desktop-profile'
-        [void][IO.Directory]::CreateDirectory($profile)
-        '{"initialized":true}' | Set-Content -LiteralPath (Join-Path $profile 'workspace.json') -Encoding utf8
-        $probe = '
+    if ($Target -eq 'Desktop') {
+        $desktopProperties = @()
+        if ($IsLinux) { $desktopProperties += '-p:WorksLinuxDesktop=true' }
+        $desktop = Publish-NativeApplication 'src/Jalium.Works.Desktop' 'Jalium.Works' $desktopProperties
+        if ($IsLinux) {
+            $profile = Join-Path $work 'desktop-profile'
+            [void][IO.Directory]::CreateDirectory($profile)
+            '{"initialized":true}' | Set-Content -LiteralPath (Join-Path $profile 'workspace.json') -Encoding utf8
+            $probe = '
 set -eu
 ulimit -c 0
 unset WAYLAND_DISPLAY WAYLAND_SOCKET DBUS_SESSION_BUS_ADDRESS
@@ -84,22 +88,34 @@ window_manager=$!
 application=$!
 close_desktop() {
     kill "$application" "$window_manager" 2>/dev/null || true
+    for attempt in $(seq 1 20); do
+        if ! kill -0 "$application" 2>/dev/null && ! kill -0 "$window_manager" 2>/dev/null; then
+            break
+        fi
+        sleep .2
+    done
+    kill -KILL "$application" "$window_manager" 2>/dev/null || true
     wait "$application" "$window_manager" 2>/dev/null || true
 }
 trap close_desktop EXIT
 for attempt in $(seq 1 100); do
     kill -0 "$application"
-    if xdotool search --onlyvisible --name "^workbook-budget.*Jalium Works$" >/dev/null 2>&1; then
+    window=$(xdotool search --onlyvisible --name "^workbook-budget.*Jalium Works$" 2>/dev/null | head -n 1)
+    if [ -n "$window" ]; then
         echo "Opened workbook-budget.xlsx in the native Linux desktop."
+        xdotool windowclose "$window"
         exit 0
     fi
     sleep .3
 done
 exit 1
 '
-        $fixture = Join-Path $root 'eng/compatibility/fixtures/workbook-budget.xlsx'
-        & xvfb-run --auto-servernum '--server-args=-screen 0 1440x900x24' bash -c $probe desktop-smoke $desktop $fixture $profile
-        if ($LASTEXITCODE -ne 0) { throw 'The native Linux desktop did not open the workbook.' }
+            $fixture = Join-Path $root 'eng/compatibility/fixtures/workbook-budget.xlsx'
+            & timeout --kill-after=5s 60s xvfb-run --auto-servernum '--server-args=-screen 0 1440x900x24' bash -c $probe desktop-smoke $desktop $fixture $profile
+            if ($LASTEXITCODE -ne 0) { throw 'The native Linux desktop workbook startup check failed.' }
+        }
+        Write-Host 'Native AOT desktop verification passed.'
+        return
     }
 
     $consumer = Join-Path $work 'consumer'
@@ -134,7 +150,7 @@ exit 1
     $worker = Publish-NativeApplication 'src/Jalium.Works.Cli' 'Jalium.Works.Cli'
     $server = Publish-NativeApplication 'src/Jalium.Works.Server' 'Jalium.Works.Server'
     & "$PSScriptRoot/Verify-Service.ps1" -ServerPath $server -WorkerPath $worker -SdkSamplePath $sample -OutputDirectory $work
-    Write-Host 'Native AOT application, SDK package, and service verification passed.'
+    Write-Host 'Native AOT SDK and service verification passed.'
 } finally {
     Pop-Location
     $env:NUGET_PACKAGES = $previousPackages
