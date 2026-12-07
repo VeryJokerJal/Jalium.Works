@@ -49,7 +49,8 @@ internal static partial class OpenXmlFormat
 
     private static XAttribute? Measure(string name, double? points) => points is { } value ? new(name, Emu(value)) : null;
 
-    private static SlideParagraphFormatting? ReadParagraphFormatting(XElement? properties, out bool limited)
+    private static SlideParagraphFormatting? ReadParagraphFormatting(XElement? properties, out bool limited,
+        Func<XElement?, SlidePaint?>? readPaint = null)
     {
         var bullet = properties?.Elements().FirstOrDefault(el => el.Name.LocalName is "buNone" or "buChar" or "buAutoNum" or "buBlip");
         string? character = Attr(bullet, "char");
@@ -71,6 +72,12 @@ internal static partial class OpenXmlFormat
             Child(Child(properties, "spcBef"), "spcPct") is not null || Child(Child(properties, "spcAft"), "spcPct") is not null ||
             properties?.Elements().Any(el => el.Name.LocalName is not ("lnSpc" or "spcBef" or "spcAft" or "buClrTx" or "buSzTx"
                 or "buFontTx" or "buNone" or "buChar" or "buAutoNum" or "defRPr")) == true;
+        if (readPaint is not null)
+        {
+            var characters = ReadCharacterFormatting(Child(properties, "defRPr"), readPaint, out bool limitedCharacters);
+            result = result with { Characters = characters };
+            limited |= limitedCharacters;
+        }
         return result == SlideParagraphFormatting.Empty ? null : result;
 
         double? Indent(string name, double minimum) =>
@@ -81,7 +88,8 @@ internal static partial class OpenXmlFormat
 
     private static int ParagraphLevel(XElement? properties) => (int)Math.Clamp(Number(Attr(properties, "lvl")), 0, 8);
 
-    private static ImmutableDictionary<int, SlideParagraphFormatting>? ReadParagraphStyles(XElement? styles, out bool limited)
+    private static ImmutableDictionary<int, SlideParagraphFormatting>? ReadParagraphStyles(XElement? styles,
+        Func<XElement?, SlidePaint?> readPaint, out bool limited)
     {
         limited = false;
         if (styles is null) return null;
@@ -89,7 +97,7 @@ internal static partial class OpenXmlFormat
         for (int level = SlideParagraphFormatting.DefaultLevel; level <= 8; level++)
         {
             var element = Child(styles, ParagraphStyleName(level));
-            if (ReadParagraphFormatting(element, out bool unsupported) is { } format) result.Add(level, format);
+            if (ReadParagraphFormatting(element, out bool unsupported, readPaint) is { } format) result.Add(level, format);
             limited |= unsupported;
         }
         return result.Count == 0 ? null : result.ToImmutable();
@@ -99,19 +107,18 @@ internal static partial class OpenXmlFormat
         level == SlideParagraphFormatting.DefaultLevel ? "defPPr" : $"lvl{level + 1}pPr";
 
     private static IEnumerable<XElement> WriteParagraphStyles(ImmutableDictionary<int, SlideParagraphFormatting>? styles,
-        int characterLevel = SlideParagraphFormatting.DefaultLevel, SlideParagraphFormatting? baseline = null, XElement? characters = null)
+        SlideParagraphFormatting? baseline = null)
     {
         for (int level = SlideParagraphFormatting.DefaultLevel; level <= 8; level++)
         {
             var format = styles?.GetValueOrDefault(level);
-            if (level == characterLevel) format = format?.Over(baseline) ?? baseline;
-            if (format is not null || level == characterLevel && characters is not null)
-                yield return WriteParagraphProperties(ParagraphStyleName(level), format, characters: level == characterLevel ? characters : null);
+            if (level == SlideParagraphFormatting.DefaultLevel) format = format?.Over(baseline) ?? baseline;
+            if (format is not null) yield return WriteParagraphProperties(ParagraphStyleName(level), format);
         }
     }
 
-    private static XElement WriteParagraphProperties(string name, SlideParagraphFormatting? format, int? level = null,
-        XElement? characters = null) => new(A + name, level is { } index ? new XAttribute("lvl", index) : null,
+    private static XElement WriteParagraphProperties(string name, SlideParagraphFormatting? format, int? level = null)
+        => new(A + name, level is { } index ? new XAttribute("lvl", index) : null,
         format?.Alignment is { } alignment ? new XAttribute("algn", SlideAlignment(alignment)) : null,
         Measure("marL", format?.LeftIndent), Measure("marR", format?.RightIndent), Measure("indent", format?.FirstLineIndent),
         format?.LineSpacing switch
@@ -129,5 +136,5 @@ internal static partial class OpenXmlFormat
                 bullet.StartAt is { } start ? new XAttribute("startAt", start) : null),
             { Kind: SlideBulletKind.None } => new XElement(A + "buNone"),
             _ => null
-        }, characters);
+        }, WriteCharacterFormatting("defRPr", format?.Characters));
 }

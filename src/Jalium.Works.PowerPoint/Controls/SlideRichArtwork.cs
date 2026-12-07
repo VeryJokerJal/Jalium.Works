@@ -94,10 +94,11 @@ public sealed partial class SlideArtwork
         {
             var spans = new List<SlideRichSpan>();
             double width = 0, ascent = 0, descent = 0;
-            if (runs.Count == 0)
+            if (runs.Count == 0 || runs.Count == 1 && runs[0].Text.Length == 0)
             {
-                var sample = FormatTextRun("Ag", Face(box.LatinFont ?? SlideTextBox.DefaultLatinFont, item.Bold, defaultItalic),
-                    item.PointSize * scale * zoom, DefaultInk);
+                var style = runs.FirstOrDefault()?.Style;
+                var sample = FormatTextRun("Ag", Face(style?.LatinFont ?? box.LatinFont ?? SlideTextBox.DefaultLatinFont,
+                    style?.Bold ?? item.Bold, style?.Italic ?? defaultItalic), (style?.PointSize ?? item.PointSize) * scale * zoom, DefaultInk);
                 return new(spans, 0, sample.Baseline / zoom, sample.Height / zoom);
             }
             foreach (var run in runs)

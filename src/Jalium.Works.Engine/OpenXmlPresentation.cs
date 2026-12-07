@@ -290,8 +290,7 @@ internal static partial class OpenXmlFormat
                         Attr(font, "b") is "1" or "true", outline, Number(Attr(transform, "rot")) / 60_000, align)
                         { TextBox = textBox, ClickAction = actionReader.Read(shape), Design = objectDesign };
                     if (text is not null && kind is SlideObjectKind.Text or SlideObjectKind.Rectangle or SlideObjectKind.Ellipse &&
-                        (richText || textBox is { Columns: > 1 } || trackParagraphLayout &&
-                            Items(text, "p").Any(item => Child(item, "pPr") is { } paragraphProperties && (paragraphProperties.HasAttributes || paragraphProperties.HasElements))))
+                        (richText || textBox is { Columns: > 1 } || trackParagraphLayout))
                     {
                         try
                         {
@@ -467,6 +466,8 @@ internal static partial class OpenXmlFormat
                 new XElement(P + "handoutMasterIdLst", new XElement(P + "handoutMasterId", new XAttribute(R + "id", "rIdHandout"))),
             slideList, SlideSize(document.Width, document.Height),
             new XElement(P + "notesSz", new XAttribute("cx", Emu(notesPaper.Width)), new XAttribute("cy", Emu(notesPaper.Height))),
+            document.Design?.DefaultParagraphs is { Count: > 0 } defaults
+                ? new XElement(P + "defaultTextStyle", WriteParagraphStyles(defaults)) : null,
             WritePresentationSections(document.Sections, slideNumbers)));
         package.Relationships(part, relations.ToArray());
 
@@ -588,7 +589,7 @@ internal static partial class OpenXmlFormat
         var paragraphs = item.Text.ReplaceLineEndings("\n").Split('\n').Select(line => new XElement(A + "p",
             new XElement(A + "pPr", Writes(item, SlideInheritedFormatting.Alignment) ? new XAttribute("algn", SlideAlignment(item.Alignment)) : null,
                 WriteSlideLineSpacing(textBox)),
-            new XElement(A + "r", WriteObjectRunProperties("rPr", item, textBox),
+            new XElement(A + "r", WriteObjectRunProperties("rPr", item),
                 Literal(A + "t", line))));
         var text = item.RichText is { } richText ? WriteRichSlideTextBody(item, textBox, richText, nativeEquations)
             : item.Text.Length == 0 && item.Kind != SlideObjectKind.Text && item.TextBox is null ? null : new XElement(P + "txBody",

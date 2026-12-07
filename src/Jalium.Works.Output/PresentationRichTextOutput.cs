@@ -177,7 +177,7 @@ public static partial class DocumentOutput
             {
                 string latin = box.LatinFont ?? SlideTextBox.DefaultLatinFont;
                 string eastAsian = box.EastAsianFont ?? SlideTextBox.DefaultEastAsianFont;
-                float points = (float)(item.PointSize * scale);
+                float points = (float)((runs.FirstOrDefault()?.Style?.PointSize ?? item.PointSize) * scale);
                 var pieces = runs.SelectMany(run =>
                 {
                     var style = run.Style;

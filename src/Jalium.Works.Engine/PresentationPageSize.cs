@@ -142,16 +142,41 @@ internal sealed class SlidePageTransform(double scale, double offsetX, double of
 
     internal PresentationDesign Resize(PresentationDesign design) => design with
     {
+        DefaultParagraphs = Resize(design.DefaultParagraphs),
         Masters = design.Masters.Select(master => master with
         {
             Placeholders = Resize(master.Placeholders), Artwork = master.Artwork.Select(Resize).ToImmutableArray(),
-            TitleStyle = Resize(master.TitleStyle), BodyStyle = Resize(master.BodyStyle), OtherStyle = Resize(master.OtherStyle)
+            TitleStyle = ResizeMasterStyle(master.TitleStyle, design.DefaultParagraphs, 36),
+            BodyStyle = ResizeMasterStyle(master.BodyStyle, design.DefaultParagraphs, 22),
+            OtherStyle = ResizeMasterStyle(master.OtherStyle, design.DefaultParagraphs, 22)
         }).ToImmutableArray(),
         Layouts = design.Layouts.Select(layout => layout with
         {
             Placeholders = Resize(layout.Placeholders), Artwork = layout.Artwork.Select(Resize).ToImmutableArray()
         }).ToImmutableArray()
     };
+
+    private SlidePlaceholderFormatting? ResizeMasterStyle(SlidePlaceholderFormatting? style,
+        ImmutableDictionary<int, SlideParagraphFormatting>? defaults, double fallbackSize)
+    {
+        var resized = Resize(style);
+        if (Scale == 1 || style?.PointSize is not null) return resized;
+        ImmutableDictionary<int, SlideParagraphFormatting>.Builder? levels = null;
+        for (int level = 0; level <= 8; level++)
+        {
+            if (SlideParagraphFormatting.AtLevel(style?.Paragraphs, level)?.Characters?.PointSize is not null ||
+                SlideParagraphFormatting.AtLevel(defaults, level)?.Characters?.PointSize is not null)
+                continue;
+            // Size implicit text with the rest of the page at the role level, where slides still inherit it.
+            levels ??= (resized?.Paragraphs ?? ImmutableDictionary<int, SlideParagraphFormatting>.Empty).ToBuilder();
+            var paragraph = levels.GetValueOrDefault(level) ?? SlideParagraphFormatting.Empty;
+            levels[level] = paragraph with
+            {
+                Characters = (paragraph.Characters ?? SlideCharacterFormatting.Empty) with { PointSize = Font(fallbackSize) }
+            };
+        }
+        return levels is null ? resized : (resized ?? SlidePlaceholderFormatting.Empty) with { Paragraphs = levels.ToImmutable() };
+    }
 
     private ImmutableArray<SlidePlaceholderDefinition> Resize(ImmutableArray<SlidePlaceholderDefinition> definitions) =>
         definitions.Select(item => item with { Formatting = Resize(item.Formatting)! }).ToImmutableArray();
@@ -171,9 +196,15 @@ internal sealed class SlidePageTransform(double scale, double offsetX, double of
         LeftIndent = paragraph.LeftIndent * Scale, RightIndent = paragraph.RightIndent * Scale,
         FirstLineIndent = paragraph.FirstLineIndent * Scale, SpaceBefore = paragraph.SpaceBefore * Scale,
         SpaceAfter = paragraph.SpaceAfter * Scale, LineSpacingPoints = paragraph.LineSpacingPoints * Scale,
-        Placeholder = paragraph.Placeholder is { } placeholder ? placeholder with { Local = placeholder.Local?.Scale(Scale) } : null,
-        Runs = paragraph.Runs.Select(run => run.Style is { PointSize: { } size } style
-            ? run with { Style = style with { PointSize = Font(size) } } : run).ToImmutableArray()
+        Placeholder = paragraph.Placeholder is { } placeholder ? placeholder with
+        {
+            Local = placeholder.Local?.Scale(Scale), EndCharacters = placeholder.EndCharacters?.Scale(Scale)
+        } : null,
+        Runs = paragraph.Runs.Select(run => run with
+        {
+            Style = run.Style is { PointSize: { } size } style ? style with { PointSize = Font(size) } : run.Style,
+            LocalFormatting = run.LocalFormatting?.Scale(Scale)
+        }).ToImmutableArray()
     }).ToImmutableArray());
 
     private SlideTable Resize(SlideTable table) => table with

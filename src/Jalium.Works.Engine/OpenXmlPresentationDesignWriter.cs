@@ -126,8 +126,8 @@ internal static partial class OpenXmlFormat
     }
 
     private static XElement MasterTextStyle(string name, SlidePlaceholderFormatting? style)
-        => new(P + name, style is null ? null : WriteParagraphStyles(style.Paragraphs, characterLevel: 0,
-            baseline: new(Alignment: style.Alignment), characters: DesignRunProperties("defRPr", style)));
+        => new(P + name, style is null ? null : WriteParagraphStyles(style.Paragraphs,
+            baseline: new(Alignment: style.Alignment) { Characters = SlideCharacterFormatting.FromPlaceholder(style) }));
 
     private static XElement DesignParagraph(string name, SlidePlaceholderFormatting style)
         => new(A + name, style.Alignment is { } alignment ? new XAttribute("algn", SlideAlignment(alignment)) : null,
@@ -138,16 +138,8 @@ internal static partial class OpenXmlFormat
         style.Bold is { } bold ? new XAttribute("b", bold ? 1 : 0) : null, DesignFill(style.TextColor),
         WriteSlideFont("latin", style.LatinFont), WriteSlideFont("ea", style.EastAsianFont));
 
-    private static XElement WriteObjectRunProperties(string name, SlideObject item, SlideTextBox box)
-    {
-        var data = item.Design;
-        return DesignRunProperties(name, new(
-            PointSize: Writes(item, SlideInheritedFormatting.PointSize) ? item.PointSize : null,
-            Bold: Writes(item, SlideInheritedFormatting.Bold) ? item.Bold : null,
-            TextColor: Writes(item, SlideInheritedFormatting.TextColor) ? data?.TextColor ?? new SlidePaint(item.Color) : null,
-            LatinFont: Writes(item, SlideInheritedFormatting.LatinFont) ? data?.LatinFont ?? box.LatinFont : null,
-            EastAsianFont: Writes(item, SlideInheritedFormatting.EastAsianFont) ? data?.EastAsianFont ?? box.EastAsianFont : null));
-    }
+    private static XElement? WriteObjectRunProperties(string name, SlideObject item)
+        => WriteCharacterFormatting(name, SlideCharacterFormatting.FromObject(item));
 
     private static bool Writes(SlideObject item, SlideInheritedFormatting attribute) =>
         item.Design is not { } design || (design.Inherited & attribute) == 0;

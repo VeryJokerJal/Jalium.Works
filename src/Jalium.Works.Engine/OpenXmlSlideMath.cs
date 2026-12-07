@@ -44,8 +44,9 @@ internal static partial class OpenXmlFormat
         if (style is not null && style.Attributes().All(item => item.IsNamespaceDeclaration ||
                 item.Name.Namespace == XNamespace.None && item.Name.LocalName is "sz" or "b" or "i" or "u") &&
             Attr(style, "u") is null or "none" or "sng" &&
-            style.Elements().All(item => item.Name == A + "solidFill" && item.Elements().FirstOrDefault()?.Name == A + "srgbClr" &&
-                item.Elements().All(color => !color.HasElements) || item.Name == A + "latin" || item.Name == A + "ea") &&
+            style.Elements().All(item => item.Name == A + "latin" || item.Name == A + "ea" || item.Name == A + "solidFill" &&
+                item.Elements().All(color => (color.Name == A + "srgbClr" || color.Name == A + "schemeClr") &&
+                    color.Elements().All(transform => transform.Name.LocalName is "tint" or "shade" or "lumMod" or "lumOff"))) &&
             properties.All(item => XNode.DeepEquals(style, item)) &&
             properties.Length == source.Descendants(Omml + "r").Count() && properties.All(item => item.Parent?.Name == Omml + "r"))
         {
@@ -59,10 +60,10 @@ internal static partial class OpenXmlFormat
     private static XElement WriteSlideEquation(SlideTextRun run)
     {
         var math = WriteWordEquation(new TextEquation(Guid.Empty, run.Equation!, run.DisplayEquation));
-        if (run.Style is { } style)
+        if (WriteRichRunProperties(run) is { } style)
             foreach (var node in math.Descendants(Omml + "r"))
                 if (node.Element(A + "rPr") is null && node.Element(W + "rPr") is null)
-                    node.Element(Omml + "t")?.AddBeforeSelf(WriteSlideRunProperties("rPr", style));
+                    node.Element(Omml + "t")?.AddBeforeSelf(new XElement(style));
         return new(Drawing2010 + "m", math);
     }
 }

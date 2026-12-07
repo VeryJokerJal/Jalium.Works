@@ -27,6 +27,10 @@ public sealed record SlideRunStyle(double? PointSize = null, string? Color = nul
 
 public sealed record SlideTextRun(string Text, SlideRunStyle? Style = null, MathExpression? Equation = null, bool DisplayEquation = false)
 {
+    /// <summary>Local character declarations in a placeholder. An empty declaration follows paragraph defaults.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public SlideCharacterFormatting? LocalFormatting { get; init; }
+
     public static SlideTextRun FromEquation(MathExpression expression, SlideRunStyle? style = null, bool display = false)
     {
         ArgumentNullException.ThrowIfNull(expression);
@@ -47,6 +51,9 @@ public sealed record SlideRichParagraph(ImmutableArray<SlideTextRun> Runs, Parag
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public SlidePlaceholderParagraph? Placeholder { get; init; }
 
+    [JsonIgnore]
+    internal SlideRunStyle? EmptyLineStyle { get; init; }
+
     public static SlideRichParagraph FromPlainText(string text) => new([new SlideTextRun(text)]);
 
     /// <summary>Inserts or replaces an equation in a paragraph using offsets in its UTF-16 text projection.</summary>
@@ -62,9 +69,10 @@ public sealed record SlideRichParagraph(ImmutableArray<SlideTextRun> Runs, Parag
             throw new ArgumentException("公式范围必须位于完整字符之间。", nameof(start));
         var first = Slice(0, start).ToArray();
         var existing = Slice(start, Math.Max(1, length)).FirstOrDefault();
-        var style = existing?.Style ?? first.LastOrDefault()?.Style;
+        var anchor = existing ?? first.LastOrDefault();
         bool display = length == 1 && existing?.DisplayEquation == true;
-        return this with { Runs = Join(first.Append(SlideTextRun.FromEquation(expression, style, display)).Concat(Slice(end, text.Length - end))) };
+        var equation = SlideTextRun.FromEquation(expression, anchor?.Style, display) with { LocalFormatting = anchor?.LocalFormatting };
+        return this with { Runs = Join(first.Append(equation).Concat(Slice(end, text.Length - end))) };
     }
 
     /// <summary>Changes character formatting within one paragraph and splits only the affected runs.</summary>
@@ -74,6 +82,26 @@ public sealed record SlideRichParagraph(ImmutableArray<SlideTextRun> Runs, Parag
     internal SlideRichParagraph Format(int start, int length, Func<SlideRunStyle, SlideRunStyle> change, SlideRunStyle? inherited)
     {
         ArgumentNullException.ThrowIfNull(change);
+        return FormatRuns(start, length, Change);
+
+        SlideTextRun Change(SlideTextRun run)
+        {
+            var basis = run.Style ?? inherited ?? SlideRunStyle.Default;
+            var next = change(basis);
+            var local = run.LocalFormatting ?? (Placeholder is not null && run.Style is null ? SlideCharacterFormatting.Empty : null);
+            return run with { Style = next, LocalFormatting = local?.Track(basis, next) };
+        }
+    }
+
+    /// <summary>Reinherits the character style for the selected range of a placeholder.</summary>
+    public SlideRichParagraph InheritCharacters(int start, int length)
+    {
+        if (Placeholder is null) throw new InvalidOperationException("所选段落未绑定到占位符。");
+        return FormatRuns(start, length, run => run with { Style = null, LocalFormatting = SlideCharacterFormatting.Empty });
+    }
+
+    private SlideRichParagraph FormatRuns(int start, int length, Func<SlideTextRun, SlideTextRun> change)
+    {
         var text = PlainText;
         if (start < 0 || length < 0 || start > text.Length || length > text.Length - start)
             throw new ArgumentOutOfRangeException(nameof(length));
@@ -81,8 +109,7 @@ public sealed record SlideRichParagraph(ImmutableArray<SlideTextRun> Runs, Parag
         var graphemes = StringInfo.ParseCombiningCharacters(text);
         int end = Boundary(start + length, roundUp: true);
         start = Boundary(start, roundUp: false);
-        return this with { Runs = Join(Slice(0, start).Concat(Slice(start, end - start).Select(run =>
-            run with { Style = change(run.Style ?? inherited ?? SlideRunStyle.Default) })).Concat(Slice(end, text.Length - end))) };
+        return this with { Runs = Join(Slice(0, start).Concat(Slice(start, end - start).Select(change)).Concat(Slice(end, text.Length - end))) };
 
         int Boundary(int value, bool roundUp)
         {
@@ -110,7 +137,10 @@ public sealed record SlideRichParagraph(ImmutableArray<SlideTextRun> Runs, Parag
         int newEnd = Offset(newStarts, text, newStarts.Length - tail);
         var first = Slice(0, headLength).ToArray();
         var rest = Slice(oldEnd, before.Length - oldEnd);
-        var style = headLength == 0 ? Runs.FirstOrDefault()?.Style : first.LastOrDefault()?.Style;
+        var anchorRun = headLength == 0 ? Runs.FirstOrDefault() : first.LastOrDefault();
+        var style = anchorRun?.Style;
+        var localFormatting = before.Length == 0 && Placeholder?.EndCharacters is { } end ? end :
+            anchorRun?.LocalFormatting ?? (anchorRun?.Style is null && Placeholder is not null ? SlideCharacterFormatting.Empty : null);
         string changed = text[headLength..newEnd];
         return this with { Runs = Join(first.Concat(EditedRuns()).Concat(rest)) };
 
@@ -127,17 +157,18 @@ public sealed record SlideRichParagraph(ImmutableArray<SlideTextRun> Runs, Parag
                     foreach (var saved in original)
                     {
                         int anchor = changed.IndexOf(TextEquation.Anchor, start);
-                        yield return new(changed[start..anchor], style);
-                        yield return saved.Equation is null ? new(TextEquation.Anchor.ToString(), saved.Style) : saved;
+                        yield return NewText(changed[start..anchor]);
+                        yield return saved.Equation is null ? saved with { Text = TextEquation.Anchor.ToString() } : saved;
                         start = anchor + 1;
                     }
-                    yield return new(changed[start..], style);
+                    yield return NewText(changed[start..]);
                     yield break;
                 }
             }
-            yield return new(changed, style);
+            yield return NewText(changed);
         }
 
+        SlideTextRun NewText(string value) => new(value, style) { LocalFormatting = localFormatting };
         bool Equal(int old, int current) => before.AsSpan(oldStarts[old], Offset(oldStarts, before, old + 1) - oldStarts[old])
             .SequenceEqual(text.AsSpan(newStarts[current], Offset(newStarts, text, current + 1) - newStarts[current]));
         static int Offset(int[] starts, string value, int index) => index == starts.Length ? value.Length : starts[index];
@@ -162,7 +193,8 @@ public sealed record SlideRichParagraph(ImmutableArray<SlideTextRun> Runs, Parag
         foreach (var run in runs)
         {
             if (run.Text.Length == 0) continue;
-            if (joined.Count > 0 && joined[^1].Style == run.Style && joined[^1].Equation is null && run.Equation is null)
+            if (joined.Count > 0 && joined[^1].Style == run.Style && joined[^1].LocalFormatting == run.LocalFormatting &&
+                joined[^1].Equation is null && run.Equation is null)
                 joined[^1] = joined[^1] with { Text = joined[^1].Text + run.Text };
             else joined.Add(run);
         }
@@ -201,6 +233,7 @@ public sealed record SlideRichText(ImmutableArray<SlideRichParagraph> Paragraphs
             {
                 if (placeholder.Level is < 0 or > 8) throw new InvalidDataException("占位符段落级别无效。");
                 placeholder.Local?.Validate();
+                placeholder.EndCharacters?.Validate();
             }
             foreach (var run in paragraph.Runs)
                 if (run?.Text is not { } value || value.Length > MaximumCharacters - characters ||
@@ -208,6 +241,9 @@ public sealed record SlideRichText(ImmutableArray<SlideRichParagraph> Paragraphs
                     throw new InvalidDataException("文字或字符样式无效。");
                 else
                 {
+                    if (run.LocalFormatting is not null && paragraph.Placeholder is null)
+                        throw new InvalidDataException("局部字符声明需要绑定到占位符段落。");
+                    run.LocalFormatting?.Validate();
                     characters += value.Length;
                     if (run.Equation is not { } equation)
                     {

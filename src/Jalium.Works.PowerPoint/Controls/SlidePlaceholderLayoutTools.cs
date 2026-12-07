@@ -12,10 +12,13 @@ public partial class PowerPointEditor
         internal sealed class PlaceholderLayoutTools : Bindable
         {
             private readonly DesignTools _design;
+            private PresentationDesign? _presentation;
             private SlideMasterDesign? _master;
             private SlideLayoutDesign? _layout;
             private int _target = -1, _level = 1, _anchor, _wrap, _fit, _alignment, _bullet, _spacingMode;
-            private bool _open, _useLayout;
+            private bool _open, _useLayout, _characterPage;
+            private int _bold, _italic, _underline;
+            private string _pointSize = "", _latinFont = "", _eastAsianFont = "", _fontColor = "";
             private string _leftInset = "", _topInset = "", _rightInset = "", _bottomInset = "", _columns = "", _gap = "";
             private string _leftIndent = "", _rightIndent = "", _firstIndent = "", _before = "", _after = "", _lineSpacing = "";
             private string _bulletCharacter = "", _startAt = "";
@@ -27,6 +30,8 @@ public partial class PowerPointEditor
                 Master = new(() => SelectScope(useLayout: false));
                 Layout = new(() => SelectScope(useLayout: true), () => _design.Layout is not null);
                 Apply = new(Commit, () => _open && CanEdit && Target >= 0);
+                ParagraphPage = new(() => SelectPage(characters: false));
+                CharacterPage = new(() => SelectPage(characters: true));
             }
 
             private ImmutableArray<SlidePlaceholderDefinition> Definitions =>
@@ -36,7 +41,9 @@ public partial class PowerPointEditor
             private int MasterStyle => _useLayout ? -1 : _target - Definitions.Length;
             private SlidePlaceholderFormatting? Formatting => Definition?.Formatting ?? (MasterStyle switch
             {
-                0 => _master?.TitleStyle, 1 => _master?.BodyStyle, 2 => _master?.OtherStyle, _ => null
+                0 => _master?.TitleStyle, 1 => _master?.BodyStyle, 2 => _master?.OtherStyle,
+                3 => new SlidePlaceholderFormatting { Paragraphs = _presentation?.DefaultParagraphs },
+                _ => null
             });
 
             public bool CanEdit => _design.CanEdit;
@@ -48,6 +55,10 @@ public partial class PowerPointEditor
             public Visibility TargetVisibility => UiState.Visible(Target >= 0);
             public Visibility EmptyVisibility => UiState.Visible(Target < 0);
             public Visibility BodyVisibility => UiState.Visible(Definition is not null);
+            public bool EditingCharacters => _characterPage;
+            public bool EditingParagraph => !_characterPage;
+            public Visibility ParagraphVisibility => UiState.Visible(!_characterPage);
+            public Visibility FontVisibility => UiState.Visible(_characterPage);
             public Visibility CharacterVisibility => UiState.Visible(Bullet == 2);
             public Visibility StartVisibility => UiState.Visible(Bullet == 3);
             public string[] Targets { get; private set; } = [];
@@ -59,10 +70,13 @@ public partial class PowerPointEditor
             public string[] Alignments { get; } = ["继承对齐", "左对齐", "居中", "右对齐", "两端对齐"];
             public string[] Bullets { get; } = ["继承项目符号", "无项目符号", "字符", "数字编号"];
             public string[] SpacingModes { get; } = ["继承行距", "固定磅值", "行高倍数"];
+            public string[] EmphasisModes { get; } = ["继承", "开启", "关闭"];
             public WorksCommand Toggle { get; }
             public WorksCommand Master { get; }
             public WorksCommand Layout { get; }
             public WorksCommand Apply { get; }
+            public WorksCommand ParagraphPage { get; }
+            public WorksCommand CharacterPage { get; }
 
             public int Target
             {
@@ -101,6 +115,13 @@ public partial class PowerPointEditor
             public string LineSpacing { get => _lineSpacing; set => Set(ref _lineSpacing, value ?? ""); }
             public string BulletCharacter { get => _bulletCharacter; set => Set(ref _bulletCharacter, value ?? ""); }
             public string StartAt { get => _startAt; set => Set(ref _startAt, value ?? ""); }
+            public string PointSize { get => _pointSize; set => Set(ref _pointSize, value ?? ""); }
+            public string LatinFont { get => _latinFont; set => Set(ref _latinFont, value ?? ""); }
+            public string EastAsianFont { get => _eastAsianFont; set => Set(ref _eastAsianFont, value ?? ""); }
+            public string FontColor { get => _fontColor; set => Set(ref _fontColor, value ?? ""); }
+            public int Bold { get => _bold; set => Set(ref _bold, value); }
+            public int Italic { get => _italic; set => Set(ref _italic, value); }
+            public int Underline { get => _underline; set => Set(ref _underline, value); }
 
             internal void Refresh()
             {
@@ -109,7 +130,7 @@ public partial class PowerPointEditor
                 Apply.Requery();
                 if (!_open) return;
                 if (_design.Master is null) { Close(); return; }
-                if (_master != _design.Master || _layout != _design.Layout) LoadScope(Target);
+                if (_presentation != _design._design || _master != _design.Master || _layout != _design.Layout) LoadScope(Target);
                 Notify(nameof(IsReadOnly));
             }
 
@@ -117,6 +138,7 @@ public partial class PowerPointEditor
             {
                 if (!_open) return;
                 _open = false;
+                _presentation = null;
                 _master = null;
                 _layout = null;
                 Notify(nameof(IsOpen));
@@ -133,6 +155,14 @@ public partial class PowerPointEditor
                 Notify(nameof(PanelVisibility));
             }
 
+            private void SelectPage(bool characters)
+            {
+                if (!Set(ref _characterPage, characters, nameof(EditingCharacters))) return;
+                Notify(nameof(EditingParagraph));
+                Notify(nameof(ParagraphVisibility));
+                Notify(nameof(FontVisibility));
+            }
+
             private void SelectScope(bool useLayout)
             {
                 if (_useLayout == useLayout) return;
@@ -144,10 +174,11 @@ public partial class PowerPointEditor
 
             private void LoadScope(int target)
             {
+                _presentation = _design._design;
                 _master = _design.Master;
                 _layout = _design.Layout;
                 Targets = [.. Definitions.Select(item => PlaceholderLabel(item.Type, item.Index)),
-                    .. (_useLayout ? [] : new[] { "标题默认样式", "正文默认样式", "其他默认样式" })];
+                    .. (_useLayout ? [] : new[] { "标题默认样式", "正文默认样式", "其他默认样式", "演示文稿默认样式" })];
                 _target = Targets.Length == 0 ? -1 : Math.Clamp(target, 0, Targets.Length - 1);
                 Notify(nameof(Targets));
                 Notify(nameof(Target));
@@ -187,6 +218,16 @@ public partial class PowerPointEditor
                 Bullet = format?.Bullet is { } bullet ? (int)bullet.Kind + 1 : 0;
                 BulletCharacter = format?.Bullet?.Character ?? "";
                 StartAt = Number(format?.Bullet?.StartAt);
+                var characters = format?.Characters;
+                PointSize = Number(characters?.PointSize);
+                LatinFont = characters?.LatinFont ?? "";
+                EastAsianFont = characters?.EastAsianFont ?? "";
+                FontColor = characters?.Color?.Value ?? "";
+                Bold = Mode(characters?.Bold);
+                Italic = Mode(characters?.Italic);
+                Underline = Mode(characters?.Underline);
+
+                static int Mode(bool? value) => value is { } set ? set ? 1 : 2 : 0;
             }
 
             private void Commit()
@@ -200,6 +241,8 @@ public partial class PowerPointEditor
                     if (_useLayout && _design.Layout is { } layout && Definition is { } placeholder)
                         design = design with { Layouts = design.Layouts.Replace(layout,
                             layout with { Placeholders = layout.Placeholders.Replace(placeholder, placeholder with { Formatting = updated }) }) };
+                    else if (MasterStyle == 3)
+                        design = design with { DefaultParagraphs = updated.Paragraphs };
                     else if (!_useLayout)
                     {
                         var edited = MasterStyle switch
@@ -263,10 +306,41 @@ public partial class PowerPointEditor
                         2 => new(SlideBulletKind.Character, string.IsNullOrEmpty(BulletCharacter) ? "•" : BulletCharacter),
                         3 => new(SlideBulletKind.ArabicPeriod, StartAt: Whole(StartAt, 32_767, "起始编号")),
                         _ => null
-                    });
+                    }) { Characters = ReadCharacters(former?.Characters) };
                 var paragraphs = previous.Paragraphs ?? ImmutableDictionary<int, SlideParagraphFormatting>.Empty;
                 paragraphs = paragraph == SlideParagraphFormatting.Empty ? paragraphs.Remove(level) : paragraphs.SetItem(level, paragraph);
                 return previous with { TextBody = body, Paragraphs = paragraphs.IsEmpty ? null : paragraphs };
+            }
+
+            private SlideCharacterFormatting? ReadCharacters(SlideCharacterFormatting? previous)
+            {
+                string code = FontColor.Trim();
+                SlidePaint? paint = previous?.Color;
+                if (code.Length == 0) paint = null;
+                else if (code != paint?.Value)
+                {
+                    paint = new(code.StartsWith('#') ? code.ToUpperInvariant() : code, FromTheme: !code.StartsWith('#'));
+                    if (!SlideDesignProjection.ValidPaint(paint))
+                        throw new InvalidDataException("文字颜色可填写 #RRGGBB 或主题色名称，例如 accent1。");
+                }
+                var characters = new SlideCharacterFormatting(
+                    Amount(PointSize, previous?.PointSize, 1, 400, "字号"), paint,
+                    Emphasis(Bold), Emphasis(Italic), Emphasis(Underline),
+                    Font(LatinFont, eastAsian: false), Font(EastAsianFont, eastAsian: true));
+                return characters == SlideCharacterFormatting.Empty ? null : characters;
+
+                static bool? Emphasis(int value) => value switch
+                {
+                    0 => null, 1 => true, 2 => false, _ => throw new InvalidDataException("请选择有效的字符样式。")
+                };
+                static string? Font(string input, bool eastAsian)
+                {
+                    string name = input.Trim();
+                    if (name.Length == 0) return null;
+                    if (!SlideCharacterFormatting.ValidFont(name, eastAsian))
+                        throw new InvalidDataException(eastAsian ? "请输入有效的东亚字体名称。" : "请输入有效的西文字体名称。");
+                    return name;
+                }
             }
 
             private static double? Amount(string input, double? previous, double min, double max, string name)

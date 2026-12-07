@@ -31,9 +31,12 @@ internal sealed class SlideDesignProjection
     private readonly Dictionary<Guid, SlideMasterDesign> _masters = [];
     private readonly Dictionary<Guid, SlideLayoutDesign> _layouts = [];
     private readonly Dictionary<Guid, ImmutableArray<SlideObject>> _artwork = [];
+    private readonly ImmutableDictionary<int, SlideParagraphFormatting>? _defaultParagraphs;
 
     internal SlideDesignProjection(PresentationDesign design)
     {
+        _defaultParagraphs = design.DefaultParagraphs;
+        SlideParagraphFormatting.ValidateLevels(_defaultParagraphs);
         if (design.Themes.IsDefaultOrEmpty || design.Themes.Length > 128 ||
             design.Masters.IsDefaultOrEmpty || design.Masters.Length > 128 ||
             design.Layouts.IsDefaultOrEmpty || design.Layouts.Length > 2048)
@@ -135,8 +138,10 @@ internal sealed class SlideDesignProjection
             if (shape.Design is { } style)
             {
                 var sources = GetFormattingSources(style, layout, master);
-                resolved = ResolveObject(shape, style, sources.Effective, theme, map, slideWidth, index, preserveFallbackGeometry);
-                resolved = ResolveParagraphs(resolved, style, sources);
+                bool hasCharacterSize = preserveFallbackGeometry && style.TextBody is not null &&
+                    sources.Paragraph(0, SlideParagraphFormatting.AtLevel(_defaultParagraphs, 0), null, style.Paragraphs)?.Characters?.PointSize is not null;
+                resolved = ResolveObject(shape, style, sources.Effective, theme, map, slideWidth, index, preserveFallbackGeometry, hasCharacterSize);
+                resolved = ResolveParagraphs(resolved, style, sources, theme, map);
             }
             if (resolved.RichText is { } rich && ResolveRichText(rich, theme, map) is { } text)
                 resolved = resolved with { RichText = text };
@@ -200,7 +205,7 @@ internal sealed class SlideDesignProjection
 
     private static SlideObject ResolveObject(SlideObject shape, SlideObjectDesign style, SlidePlaceholderFormatting inherited,
         SlideThemeDesign theme, ImmutableDictionary<string, string>? map, double width, int index,
-        bool preserveFallbackGeometry = false)
+        bool preserveFallbackGeometry = false, bool hasCharacterSize = false)
     {
         var bounds = Has(SlideInheritedFormatting.Bounds)
             ? inherited.Bounds ?? new(40, 25 + index * 60, Math.Max(1, width - 80), 55) : shape.Bounds;
@@ -211,7 +216,7 @@ internal sealed class SlideDesignProjection
             var fields = style.Inherited;
             if (inherited.Bounds is null && Has(SlideInheritedFormatting.Bounds) && shape.Bounds != bounds)
                 fields &= ~SlideInheritedFormatting.Bounds;
-            if (inherited.PointSize is null && Has(SlideInheritedFormatting.PointSize) && shape.PointSize != points)
+            if (inherited.PointSize is null && !hasCharacterSize && Has(SlideInheritedFormatting.PointSize) && shape.PointSize != points)
                 fields &= ~SlideInheritedFormatting.PointSize;
             if (fields != style.Inherited) style = style with { Inherited = fields };
         }
@@ -270,12 +275,23 @@ internal sealed class SlideDesignProjection
             }
         }
 
-        internal SlideParagraphFormatting? Paragraph(int level, ImmutableDictionary<int, SlideParagraphFormatting>? slide)
+        internal SlideParagraphFormatting? Paragraph(int level, SlideParagraphFormatting? below, SlideParagraphFormatting? slideDefaults,
+            ImmutableDictionary<int, SlideParagraphFormatting>? slide)
         {
-            var format = SlideParagraphFormatting.AtLevel(Default?.Paragraphs, level);
-            format = SlideParagraphFormatting.AtLevel(Master?.Paragraphs, level)?.Over(format) ?? format;
-            format = SlideParagraphFormatting.AtLevel(Layout?.Paragraphs, level)?.Over(format) ?? format;
-            return SlideParagraphFormatting.AtLevel(slide, level)?.Over(format) ?? format;
+            below = Layer(Default, below);
+            below = Layer(Master, below);
+            below = Layer(Layout, below);
+            below = slideDefaults?.Over(below) ?? below;
+            return SlideParagraphFormatting.AtLevel(slide, level)?.Over(below) ?? below;
+
+            SlideParagraphFormatting? Layer(SlidePlaceholderFormatting? source, SlideParagraphFormatting? parent)
+            {
+                if (source is null) return parent;
+                var characters = SlideCharacterFormatting.FromPlaceholder(source);
+                if (characters != SlideCharacterFormatting.Empty)
+                    parent = new SlideParagraphFormatting { Characters = characters }.Over(parent);
+                return SlideParagraphFormatting.AtLevel(source.Paragraphs, level)?.Over(parent) ?? parent;
+            }
         }
     }
 
@@ -292,14 +308,17 @@ internal sealed class SlideDesignProjection
         return new(defaults, masterPlaceholder?.Formatting, layoutPlaceholder?.Formatting);
     }
 
-    private static SlideObject ResolveParagraphs(SlideObject shape, SlideObjectDesign style, PlaceholderSources sources)
+    private SlideObject ResolveParagraphs(SlideObject shape, SlideObjectDesign style, PlaceholderSources sources,
+        SlideThemeDesign theme, ImmutableDictionary<string, string>? map)
     {
         if (style.PlaceholderIndex is null) return shape;
+        var ownCharacters = SlideCharacterFormatting.FromObject(shape);
+        var own = ownCharacters == SlideCharacterFormatting.Empty ? null : new SlideParagraphFormatting { Characters = ownCharacters };
         var content = shape.RichText;
         if (content is null)
         {
             if (style.TextBody is null || shape.Kind is not (SlideObjectKind.Text or SlideObjectKind.Rectangle or SlideObjectKind.Ellipse) ||
-                shape.Text.Length == 0 || sources.Paragraph(0, style.Paragraphs) is null ||
+                shape.Text.Length == 0 || Paragraph(0) is null ||
                 shape.Text.ReplaceLineEndings("\n").Count('\n') >= SlideRichText.MaximumParagraphs)
                 return shape;
 
@@ -317,15 +336,40 @@ internal sealed class SlideDesignProjection
             if ((uint)level >= resolved.Length) throw new InvalidDataException("占位符段落级别无效。");
             if (!resolved[level])
             {
-                effective[level] = sources.Paragraph(level, style.Paragraphs);
+                effective[level] = Paragraph(level);
                 resolved[level] = true;
             }
             var format = binding.Local?.Over(effective[level]) ?? effective[level] ?? SlideParagraphFormatting.Empty;
-            var next = format.Apply(paragraph);
+            var next = FormatCharacters(format.Apply(paragraph), format.Characters, binding.EndCharacters);
             if (next != paragraph) (changed ??= content.Paragraphs.ToBuilder())[index] = next;
         }
         if (changed is not null) content = new(changed.MoveToImmutable());
         return content == shape.RichText ? shape : shape with { RichText = content };
+
+        SlideParagraphFormatting? Paragraph(int level) => sources.Paragraph(level,
+            SlideParagraphFormatting.AtLevel(_defaultParagraphs, level), own, style.Paragraphs);
+
+        SlideRichParagraph FormatCharacters(SlideRichParagraph paragraph, SlideCharacterFormatting? inherited,
+            SlideCharacterFormatting? end)
+        {
+            var emptyStyle = Style(end?.Over(inherited) ?? inherited);
+            ImmutableArray<SlideTextRun>.Builder? runs = null;
+            for (int i = 0; i < paragraph.Runs.Length; i++)
+            {
+                var run = paragraph.Runs[i];
+                if (run.LocalFormatting is null && (run.Style is not null || inherited is null)) continue;
+                var local = run.LocalFormatting ?? SlideCharacterFormatting.Empty;
+                var appearance = Style(local.Over(inherited));
+                if (appearance != run.Style || run.LocalFormatting is null)
+                    (runs ??= paragraph.Runs.ToBuilder())[i] = run with { Style = appearance, LocalFormatting = local };
+            }
+            return runs is null && emptyStyle == paragraph.EmptyLineStyle ? paragraph
+                : paragraph with { Runs = runs?.MoveToImmutable() ?? paragraph.Runs, EmptyLineStyle = emptyStyle };
+        }
+
+        SlideRunStyle? Style(SlideCharacterFormatting? format) => format is null || format == SlideCharacterFormatting.Empty ? null
+            : new(format.PointSize, ResolveColor(format.Color, theme, map), format.Bold, format.Italic ?? false, format.Underline ?? false,
+                ResolveFont(format.LatinFont, theme), ResolveFont(format.EastAsianFont, theme));
     }
 
     internal static Slide AssignLayout(Slide slide, SlideDesignBinding binding, SlideLayoutDesign layout)
@@ -342,7 +386,11 @@ internal sealed class SlideDesignProjection
                     Design = new(TextColor: style.TextColor, Fill: style.Fill, Line: style.Line,
                         LatinFont: style.LatinFont, EastAsianFont: style.EastAsianFont),
                     RichText = shape.RichText is { } rich && rich.Paragraphs.Any(paragraph => paragraph.Placeholder is not null)
-                        ? new(rich.Paragraphs.Select(paragraph => paragraph with { Placeholder = null }).ToImmutableArray()) : shape.RichText
+                        ? new(rich.Paragraphs.Select(paragraph => paragraph.Placeholder is null ? paragraph : paragraph with
+                        {
+                            Placeholder = null,
+                            Runs = paragraph.Runs.Select(run => run.LocalFormatting is null ? run : run with { LocalFormatting = null }).ToImmutableArray()
+                        }).ToImmutableArray()) : shape.RichText
                 };
             matched.Add(target.Index);
             return shape with { Design = style with { PlaceholderIndex = target.Index, PlaceholderType = target.Type } };

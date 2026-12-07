@@ -1,4 +1,5 @@
 using System.Collections.Immutable;
+using System.Text.Json.Serialization;
 
 namespace Jalium.Works.Engine;
 
@@ -73,10 +74,17 @@ public sealed record SlideParagraphFormatting(
     public const int DefaultLevel = -1;
     internal static readonly SlideParagraphFormatting Empty = new();
 
+    /// <summary>Default character declarations for the paragraph. Unset fields inherit.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public SlideCharacterFormatting? Characters { get; init; }
+
     internal SlideParagraphFormatting Over(SlideParagraphFormatting? parent) => parent is null ? this : new(
         Alignment ?? parent.Alignment, LeftIndent ?? parent.LeftIndent, RightIndent ?? parent.RightIndent,
         FirstLineIndent ?? parent.FirstLineIndent, SpaceBefore ?? parent.SpaceBefore, SpaceAfter ?? parent.SpaceAfter,
-        LineSpacing ?? parent.LineSpacing, Bullet ?? parent.Bullet);
+        LineSpacing ?? parent.LineSpacing, Bullet ?? parent.Bullet)
+    {
+        Characters = Characters?.Over(parent.Characters) ?? parent.Characters
+    };
 
     internal SlideRichParagraph Apply(SlideRichParagraph paragraph) => paragraph with
     {
@@ -109,7 +117,8 @@ public sealed record SlideParagraphFormatting(
     {
         LeftIndent = LeftIndent * factor, RightIndent = RightIndent * factor, FirstLineIndent = FirstLineIndent * factor,
         SpaceBefore = SpaceBefore * factor, SpaceAfter = SpaceAfter * factor,
-        LineSpacing = LineSpacing is { InPoints: true } spacing ? spacing with { Value = spacing.Value * factor } : LineSpacing
+        LineSpacing = LineSpacing is { InPoints: true } spacing ? spacing with { Value = spacing.Value * factor } : LineSpacing,
+        Characters = Characters?.Scale(factor)
     };
 
     internal static SlideParagraphFormatting? AtLevel(ImmutableDictionary<int, SlideParagraphFormatting>? styles, int level)
@@ -129,9 +138,15 @@ public sealed record SlideParagraphFormatting(
     internal void Validate()
     {
         if (Bullet is { Character: null }) throw new InvalidDataException("项目符号缺少字符值。");
+        Characters?.Validate();
         SlideRichText.ValidateFormatting(Apply(new SlideRichParagraph([])));
     }
 }
 
 /// <summary>Native list level and local paragraph declarations for a slide placeholder.</summary>
-public sealed record SlidePlaceholderParagraph(int Level = 0, SlideParagraphFormatting? Local = null);
+public sealed record SlidePlaceholderParagraph(int Level = 0, SlideParagraphFormatting? Local = null)
+{
+    /// <summary>Character declarations stored at the paragraph terminator.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public SlideCharacterFormatting? EndCharacters { get; init; }
+}

@@ -173,10 +173,12 @@ internal static class SlideRichTextLayout
         private readonly int[] _graphemes;
         private readonly int[] _breaks;
         private readonly (int End, SlideTextRun Run)[] _runs;
+        private readonly SlideTextRun[] _empty;
 
         internal ParagraphText(SlideRichParagraph paragraph)
         {
             _text = paragraph.PlainText;
+            _empty = paragraph.EmptyLineStyle is { } style ? [new("", style)] : [];
             _graphemes = StringInfo.ParseCombiningCharacters(_text);
             _breaks = Enumerable.Range(0, _graphemes.Length).Where(IsBreak).ToArray();
             int offset = 0;
@@ -190,7 +192,7 @@ internal static class SlideRichTextLayout
         internal (int End, SlideTextMeasurement<T> Measure) WrappedLine<T>(int start, double width, bool wrap, double scale,
             Func<IReadOnlyList<SlideTextRun>, double, SlideTextMeasurement<T>> measure)
         {
-            if (start >= Count || IsBreak(start)) return (start, measure([], scale));
+            if (start >= Count || IsBreak(start)) return (start, measure(_empty, scale));
             int breakIndex = ~Array.BinarySearch(_breaks, start);
             int hardEnd = breakIndex == _breaks.Length ? Count : _breaks[breakIndex];
             if (!wrap) return (hardEnd, Measure(hardEnd));

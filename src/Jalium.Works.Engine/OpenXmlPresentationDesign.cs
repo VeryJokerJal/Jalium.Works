@@ -43,7 +43,9 @@ internal static partial class OpenXmlFormat
             {
                 var themes = _themeParts.Values.Where(theme => _masters.Any(master => master.ThemeId == theme.Id))
                     .DistinctBy(theme => theme.Id).ToImmutableArray();
-                Design = new(themes, [.. _masters], [.. _layouts]);
+                var defaults = ReadParagraphStyles(Child(main, "defaultTextStyle"), properties => Paint(properties), out bool limitedDefaults);
+                Limited |= limitedDefaults;
+                Design = new(themes, [.. _masters], [.. _layouts]) { DefaultParagraphs = defaults };
             }
             else if (!package.UsesWorksIdentities)
                 Limited = true;
@@ -114,8 +116,16 @@ internal static partial class OpenXmlFormat
                 if (eastAsian is null) formatting |= SlideInheritedFormatting.EastAsianFont;
                 var body = Child(shape, "txBody");
                 var textBody = body is null ? null : ReadTextBodyFormatting(Child(body, "bodyPr"), out _);
-                var styles = ReadParagraphStyles(Child(body, "lstStyle"), out bool limitedStyles);
+                var styles = ReadParagraphStyles(Child(body, "lstStyle"), properties => Paint(properties), out bool limitedStyles);
                 Limited |= limitedStyles;
+                if (body is not null)
+                {
+                    // Character sources belong to the paragraph hierarchy and individual runs.
+                    formatting |= SlideInheritedFormatting.PointSize | SlideInheritedFormatting.Bold | SlideInheritedFormatting.TextColor |
+                        SlideInheritedFormatting.LatinFont | SlideInheritedFormatting.EastAsianFont;
+                    color = null;
+                    latin = eastAsian = null;
+                }
                 return new(index, type, formatting, color, fill, line, latin, eastAsian) { TextBody = textBody, Paragraphs = styles };
             }
             bool linked = color is { FromTheme: true } || fill is { FromTheme: true } || line is { FromTheme: true } ||
@@ -243,20 +253,28 @@ internal static partial class OpenXmlFormat
                 var properties = Child(shape, "spPr");
                 var body = Child(shape, "txBody");
                 var prompt = Child(Items(body, "p").FirstOrDefault(), "pPr");
-                var paragraph = prompt ?? SlideTextDefaultParagraph(body) ?? Child(Child(body, "lstStyle"), "lvl1pPr");
-                var font = Child(paragraph, "defRPr");
+                var font = ParagraphLevel(prompt) == 0 ? Child(prompt, "defRPr") : null;
                 var transform = Child(properties, "xfrm");
                 LogicalBounds? bounds = ReadBounds(transform);
                 var bodyFormat = ReadTextBodyFormatting(Child(body, "bodyPr"), out bool limitedBody);
-                var paragraphStyles = ReadParagraphStyles(Child(body, "lstStyle"), out bool limitedStyles);
-                if (ReadParagraphFormatting(prompt, out bool limitedPrompt) is { } local)
+                var paragraphStyles = ReadParagraphStyles(Child(body, "lstStyle"), properties => Paint(properties), out bool limitedStyles);
+                if (ReadParagraphFormatting(prompt, out bool limitedPrompt, properties => Paint(properties)) is { } local)
                 {
                     int level = ParagraphLevel(prompt);
-                    paragraphStyles ??= ImmutableDictionary<int, SlideParagraphFormatting>.Empty;
-                    paragraphStyles = paragraphStyles.SetItem(level, local.Over(paragraphStyles.GetValueOrDefault(level)));
+                    // Keep the template prompt's common font fields writable through the existing SDK properties.
+                    if (level == 0 && local.Characters is { } characters)
+                    {
+                        var emphasis = new SlideCharacterFormatting(Italic: characters.Italic, Underline: characters.Underline);
+                        local = local with { Characters = emphasis == SlideCharacterFormatting.Empty ? null : emphasis };
+                    }
+                    if (local != SlideParagraphFormatting.Empty)
+                    {
+                        paragraphStyles ??= ImmutableDictionary<int, SlideParagraphFormatting>.Empty;
+                        paragraphStyles = paragraphStyles.SetItem(level, local.Over(paragraphStyles.GetValueOrDefault(level)));
+                    }
                 }
                 Limited |= limitedBody || limitedStyles || limitedPrompt;
-                result.Add(new(index, type, ReadTextFormatting(paragraph, font) with
+                result.Add(new(index, type, ReadTextFormatting(prompt, font) with
                 {
                     Bounds = bounds,
                     TextBody = bodyFormat == SlideTextBodyFormatting.Empty ? null : bodyFormat,
@@ -423,10 +441,11 @@ internal static partial class OpenXmlFormat
 
         private SlidePlaceholderFormatting? TextDefaults(XElement? style)
         {
-            var paragraph = Child(style, "lvl1pPr") ?? Child(style, "defPPr");
-            var defaults = ReadTextFormatting(paragraph, Child(paragraph, "defRPr"));
-            var formatting = defaults with { Paragraphs = ReadParagraphStyles(style, out bool limited) };
-            Limited |= limited || style?.Elements().Any(element => element != paragraph && Child(element, "defRPr") is not null) == true;
+            var formatting = new SlidePlaceholderFormatting
+            {
+                Paragraphs = ReadParagraphStyles(style, properties => Paint(properties), out bool limited)
+            };
+            Limited |= limited;
             return formatting == SlidePlaceholderFormatting.Empty ? null : formatting;
         }
 

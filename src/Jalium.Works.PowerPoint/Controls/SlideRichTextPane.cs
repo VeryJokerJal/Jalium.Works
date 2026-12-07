@@ -90,6 +90,7 @@ public partial class PowerPointEditor
             Apply = new(() => ApplyDraft(), () => CanEdit);
             PreviewFit = new(PreviewLayout, () => CanEdit && _cell is null);
             FollowLayout = new(RestoreInheritedLayout, () => CanEdit && HasPlaceholder);
+            FollowCharacters = new(RestoreInheritedCharacters, () => CanEdit && HasPlaceholder);
             Previous = new(() => Select(_index - 1), () => _index > 0);
             Next = new(() => Select(_index + 1), () => _index + 1 < _model?.Paragraphs.Length);
             Insert = new(() => ChangeParagraph(remove: false), () => CanEdit && _model?.Paragraphs.Length < SlideRichText.MaximumParagraphs);
@@ -109,6 +110,7 @@ public partial class PowerPointEditor
         public WorksCommand Apply { get; }
         public WorksCommand PreviewFit { get; }
         public WorksCommand FollowLayout { get; }
+        public WorksCommand FollowCharacters { get; }
         public WorksCommand Previous { get; }
         public WorksCommand Next { get; }
         public WorksCommand Insert { get; }
@@ -220,7 +222,7 @@ public partial class PowerPointEditor
             Dirty = _loading = false;
             Notify(nameof(CanEdit)); Notify(nameof(IsReadOnly)); Notify(nameof(ParagraphLabel));
             Notify(nameof(Title)); Notify(nameof(TextBoxOptions)); Notify(nameof(PlaceholderOptions));
-            foreach (var command in new[] { Apply, PreviewFit, FollowLayout, Previous, Next, Insert, Remove, Bold, Italic, Underline, Format, ToggleWrap, InsertEquation })
+            foreach (var command in new[] { Apply, PreviewFit, FollowLayout, FollowCharacters, Previous, Next, Insert, Remove, Bold, Italic, Underline, Format, ToggleWrap, InsertEquation })
                 command.Requery();
         }
 
@@ -287,13 +289,24 @@ public partial class PowerPointEditor
             _owner.OpenEquation(slide.Id, shape, _index, offset, length);
         }
 
+        private void RestoreInheritedCharacters()
+        {
+            if (_model is null || !HasPlaceholder || !Build(out var paragraph, out var box)) return;
+            string text = paragraph.PlainText;
+            var (start, length) = _owner._richTextPane?.Selection(text) ?? (0, text.Length);
+            if (length == 0) return;
+            if (paragraph.Placeholder is null) paragraph = paragraph with { Placeholder = new() };
+            if (Save(new(_model.Paragraphs.SetItem(_index, paragraph.InheritCharacters(start, length))), box))
+                Status = "所选文字已继承占位符字符样式。";
+        }
+
         private void RestoreInheritedLayout()
         {
             if (!ApplyDraft() || _owner.CurrentSlide is not { } slide ||
                 _owner.SelectedObject is not { Design: { PlaceholderIndex: not null } design } shape) return;
             var text = shape.EditableRichText();
             var paragraphs = text.Paragraphs.Select(paragraph =>
-                paragraph with { Placeholder = new(paragraph.Placeholder?.Level ?? 0) }).ToImmutableArray();
+                paragraph with { Placeholder = paragraph.Placeholder is { } binding ? binding with { Local = null } : new() }).ToImmutableArray();
             var restored = shape.WithRichText(new(paragraphs)) with
             {
                 Design = design with { TextBody = SlideTextBodyFormatting.Empty, Paragraphs = null },

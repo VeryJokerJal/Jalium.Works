@@ -50,6 +50,7 @@ internal static partial class OpenXmlFormat
             var directRun = Child(properties, "defRPr");
             var levelRun = tableCell is not null || directRun is null ? Child(inherited, "defRPr") : null;
             var defaultRun = Child(defaults, "defRPr");
+            var readCharacters = trackParagraphLayout ? readSourcePaint : null;
             var runs = ImmutableArray.CreateBuilder<SlideTextRun>();
             foreach (var run in paragraph.Elements())
             {
@@ -70,36 +71,50 @@ internal static partial class OpenXmlFormat
                         continue;
                     }
                     var (equation, drawing) = ReadSlideEquation(run, part, notices);
-                    var equationStyle = ReadStyle(drawing, directRun, levelRun, defaultRun);
-                    runs.Add(equation is null ? new("□", equationStyle) :
-                        SlideTextRun.FromEquation(equation.Expression, equationStyle, equation.Display));
+                    var equationRun = CreateRun(equation is null ? "□" : TextEquation.Anchor.ToString(), drawing);
+                    runs.Add(equation is null ? equationRun :
+                        equationRun with { Equation = equation.Expression, DisplayEquation = equation.Display });
                     continue;
                 }
                 string? text = run.Name.LocalName == "br" ? "\n" : Child(run, "t")?.Value.ReplaceLineEndings("\n");
                 if (text is null) continue;
-                var native = Child(run, "rPr");
-                var style = ReadStyle(native, directRun, levelRun, defaultRun);
-                if (runs.Count > 0 && runs[^1].Equation is null && runs[^1].Style == style && (run.Name.LocalName == "br" || runs[^1].Text.EndsWith('\n')))
+                var content = CreateRun(text, Child(run, "rPr"));
+                if (runs.Count > 0 && runs[^1].Equation is null && runs[^1].Style == content.Style &&
+                    runs[^1].LocalFormatting == content.LocalFormatting && (run.Name.LocalName == "br" || runs[^1].Text.EndsWith('\n')))
                     runs[^1] = runs[^1] with { Text = runs[^1].Text + text };
                 else
                 {
                     if (++runCount > SlideRichText.MaximumRuns) throw new InvalidDataException("文本框超出可编辑字符样式数量。");
-                    runs.Add(new(text, style));
+                    runs.Add(content);
                 }
                 unsupported |= run.Name.LocalName == "fld";
             }
             if (runs.Count == 0 && tableCell is not null)
                 runs.Add(new("", ReadStyle(Child(paragraph, "endParaRPr"), directRun, levelRun, defaultRun)));
-            var local = ReadParagraphFormatting(properties, out bool localLimited);
+            var local = ReadParagraphFormatting(properties, out bool localLimited, readCharacters);
             var atLevel = ReadParagraphFormatting(inherited, out bool levelLimited);
             var baseline = ReadParagraphFormatting(defaults, out bool defaultLimited);
             var baseFormat = atLevel?.Over(baseline) ?? baseline;
             var effective = local?.Over(baseFormat) ?? baseFormat ?? SlideParagraphFormatting.Empty;
             unsupported |= localLimited || levelLimited || defaultLimited;
+            SlideCharacterFormatting? end = null;
+            if (readCharacters is not null)
+            {
+                end = ReadCharacterFormatting(Child(paragraph, "endParaRPr"), readCharacters, out bool limitedEnd);
+                unsupported |= limitedEnd;
+            }
             paragraphs.Add(effective.Apply(new SlideRichParagraph(runs.ToImmutable())
             {
-                Placeholder = trackParagraphLayout ? new(level, local) : null
+                Placeholder = trackParagraphLayout ? new(level, local) { EndCharacters = end } : null
             }));
+
+            SlideTextRun CreateRun(string value, XElement? native)
+            {
+                if (readCharacters is null) return new(value, ReadStyle(native, directRun, levelRun, defaultRun));
+                var source = ReadCharacterFormatting(native, readCharacters, out bool limitedRun);
+                unsupported |= limitedRun;
+                return new(value) { LocalFormatting = source ?? SlideCharacterFormatting.Empty };
+            }
         }
         limited = unsupported;
         return new(paragraphs.Count == 0 ? [SlideRichParagraph.FromPlainText("")] : paragraphs.ToImmutable());
@@ -135,10 +150,12 @@ internal static partial class OpenXmlFormat
         var baseline = new SlideParagraphFormatting(
             Alignment: Writes(item, SlideInheritedFormatting.Alignment) ? item.Alignment : null,
             LineSpacing: box.LineSpacingPoints is { } points ? new(points, InPoints: true)
-                : box.LineSpacingRatio is { } ratio ? new(ratio) : null);
+                : box.LineSpacingRatio is { } ratio ? new(ratio) : null)
+        {
+            Characters = SlideCharacterFormatting.FromObject(item)
+        };
         return new(P + "txBody", WriteSlideTextBox(item, box),
-            new XElement(A + "lstStyle", WriteParagraphStyles(item.Design?.Paragraphs, baseline: baseline,
-                characters: WriteObjectRunProperties("defRPr", item, box))),
+            new XElement(A + "lstStyle", WriteParagraphStyles(item.Design?.Paragraphs, baseline: baseline)),
             text.Paragraphs.Select(paragraph => WriteRichParagraph(paragraph, nativeEquations,
                 freezeLayout: item.Design?.PlaceholderIndex is not null)));
     }
@@ -153,7 +170,9 @@ internal static partial class OpenXmlFormat
             freezeLayout || paragraph.Bullet != SlideBulletKind.None
                 ? new(paragraph.Bullet, paragraph.BulletCharacter, paragraph.StartAt) : null);
         return new(A + "p", WriteParagraphProperties("pPr", format, paragraph.Placeholder?.Level),
-            paragraph.Runs.SelectMany(run => WriteRichRun(run, nativeEquations, explicitItalic)));
+            paragraph.Runs.Where(run => run.Text.Length > 0 || paragraph.Placeholder is null)
+                .SelectMany(run => WriteRichRun(run, nativeEquations, explicitItalic)),
+            WriteCharacterFormatting("endParaRPr", paragraph.Placeholder?.EndCharacters));
 
         double? Value(double measure) => freezeLayout || measure != 0 ? measure : null;
     }
@@ -169,11 +188,14 @@ internal static partial class OpenXmlFormat
         string[] segments = text.Split('\n');
         for (int index = 0; index < segments.Length; index++)
         {
-            if (index > 0) yield return new XElement(A + "br", WriteSlideRunProperties("rPr", run.Style, explicitItalic));
+            if (index > 0) yield return new XElement(A + "br", WriteRichRunProperties(run, explicitItalic));
             if (segments[index].Length > 0 || segments.Length == 1)
-                yield return new XElement(A + "r", WriteSlideRunProperties("rPr", run.Style, explicitItalic), Literal(A + "t", segments[index]));
+                yield return new XElement(A + "r", WriteRichRunProperties(run, explicitItalic), Literal(A + "t", segments[index]));
         }
     }
+
+    private static XElement? WriteRichRunProperties(SlideTextRun run, bool explicitItalic = false) =>
+        run.LocalFormatting is { } local ? WriteCharacterFormatting("rPr", local) : WriteSlideRunProperties("rPr", run.Style, explicitItalic);
 
     private static XElement? WriteSlideRunProperties(string name, SlideRunStyle? style, bool explicitItalic = false) => style is null ? null : new(A + name,
         style.PointSize is { } size ? new XAttribute("sz", (int)Math.Round(size * 100)) : null,

@@ -65,6 +65,10 @@ public sealed record SlideLayoutDesign(Guid Id, string Name, Guid MasterId,
 public sealed record PresentationDesign(ImmutableArray<SlideThemeDesign> Themes,
     ImmutableArray<SlideMasterDesign> Masters, ImmutableArray<SlideLayoutDesign> Layouts)
 {
+    /// <summary>Fallback paragraph declarations for all layouts in a presentation.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public ImmutableDictionary<int, SlideParagraphFormatting>? DefaultParagraphs { get; init; }
+
     internal IEnumerable<SlideObject> ArtworkObjects() => Masters.SelectMany(master => SlideObjectTree.All(master.Artwork))
         .Concat(Layouts.SelectMany(layout => SlideObjectTree.All(layout.Artwork)));
 }
