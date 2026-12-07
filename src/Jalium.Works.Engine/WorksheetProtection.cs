@@ -114,7 +114,7 @@ public static class WorksheetProtectionPolicy
     internal static void CheckCommand(WorkbookDocument workbook, DocumentEdit command)
     {
         if (command is AddWorksheet or RenameWorksheet or DeleteWorksheet or MoveWorksheet or CopyWorksheet or
-            SetWorksheetVisibility or SetWorksheetTabColor or MoveWorksheetChart)
+            SetWorksheetVisibility or SetWorksheetTabColor or MoveWorksheetChart or SetWorkbookDataModel)
         {
             if (workbook.Protection is { LockStructure: true })
                 throw new SpreadsheetProtectionException("工作簿结构已保护。请先取消工作簿保护。");

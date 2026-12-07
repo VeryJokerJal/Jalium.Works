@@ -50,7 +50,7 @@ internal sealed record WorkbookPackageEdit(
         blocked = null;
         if (!source.CanPreserveIdentity) return null;
         if (previous.Sheets.Length != current.Sheets.Length ||
-            current with { Sheets = previous.Sheets, DefinedNames = previous.DefinedNames, DelimitedImports = previous.DelimitedImports } != previous ||
+            current with { Sheets = previous.Sheets, DefinedNames = previous.DefinedNames, DelimitedImports = previous.DelimitedImports, DataModel = previous.DataModel } != previous ||
             !WorkbookTablePackageEdit.TryCreate(previous, current, source, out var tables, out blocked))
             return null;
         var expectedNames = tables?.References.RewriteNames(previous.DefinedNames) ?? previous.DefinedNames;
@@ -201,7 +201,7 @@ internal sealed record WorkbookPackageEdit(
             changed.Add(sheet.Id, cellPatches);
         }
         if ((changed.Count == 0 && grids.Count == 0 && tables is null && printAreas.Count == 0 &&
-            printMedia.Count == 0 && printBreaks.Count == 0) || rebuildFormulas) return null;
+            printMedia.Count == 0 && printBreaks.Count == 0 && current.DataModel == previous.DataModel) || rebuildFormulas) return null;
         if (stylesChanged && !source.CanChangeStyles)
         {
             blocked = Loss("XLS-PACKAGE-STYLE-TABLE", source.StylesPart ?? "单元格格式", "源样式表无法安全扩展。格式编辑需要另存副本。");

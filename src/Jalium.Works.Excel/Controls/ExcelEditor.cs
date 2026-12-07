@@ -34,6 +34,8 @@ public partial class ExcelEditor : DocumentPane, ICellGridEditHost
 
     static ExcelEditor() => DefaultStyleKeyProperty.OverrideMetadata(typeof(ExcelEditor), new FrameworkPropertyMetadata(typeof(ExcelEditor)));
 
+    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(DataModelTools))]
+    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(ModelVisualRow))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(SheetTools))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(SortTools))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(SortTools.SortKeyRow))]
@@ -184,6 +186,7 @@ public partial class ExcelEditor : DocumentPane, ICellGridEditHost
         _tools.Drawings.Refresh();
         _tools.ExternalLinks.UpdateWorkbook();
         _tools.DataConnections.UpdateWorkbook(snapshot);
+        _tools.DataModel.Refresh(snapshot);
         _tools.Search.OnRevision(snapshot.Revision);
     }
 
@@ -217,6 +220,7 @@ public partial class ExcelEditor : DocumentPane, ICellGridEditHost
         _tools.Audit.Reset();
         _tools.ExternalLinks.Close();
         _tools.DataConnections.Close();
+        _tools.DataModel.Close();
         _tools.Validation.ResetValidationCircles();
         _tools.Filters.Close();
         _tools.Validation.DismissReview(restoreFocus: false);
@@ -876,6 +880,7 @@ public partial class ExcelEditor : DocumentPane, ICellGridEditHost
         _tools.Audit.Dispose();
         _tools.ExternalLinks.Dispose();
         _tools.DataConnections.Dispose();
+        _tools.DataModel.Close();
         _tools.GoalSeek.Dispose();
         _tools.Validation.Dispose();
         _tools.Filters.Dispose();
@@ -934,6 +939,7 @@ public partial class ExcelEditor : DocumentPane, ICellGridEditHost
             Audit = new FormulaAuditTools(owner);
             ExternalLinks = new ExternalLinkTools(owner);
             DataConnections = new DataConnectionTools(owner);
+            DataModel = new DataModelTools(owner);
             Outline = new OutlineTools(owner);
             GoalSeek = new GoalSeekTools(owner);
             ArrayFormulas = new ArrayFormulaTools(owner);
@@ -1003,6 +1009,7 @@ public partial class ExcelEditor : DocumentPane, ICellGridEditHost
         public FormulaAuditTools Audit { get; }
         public ExternalLinkTools ExternalLinks { get; }
         public DataConnectionTools DataConnections { get; }
+        public DataModelTools DataModel { get; }
         public OutlineTools Outline { get; }
         public GoalSeekTools GoalSeek { get; }
         public ArrayFormulaTools ArrayFormulas { get; }

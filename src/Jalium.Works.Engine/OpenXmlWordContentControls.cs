@@ -55,7 +55,7 @@ internal static partial class OpenXmlFormat
                     TextContentControls.ValidateItem(parsed);
                     ids.Add(id);
                     items.Add(parsed);
-                    package.RetainWordCustomXmlItem(name, path);
+                    package.RetainCustomXmlItem(name, path);
                 }
                 catch (Exception error) when (error is InvalidDataException or XmlException)
                 { notices.Add(Loss("DOC-SDT-XML", name, "不能读取标识无效或超出容量的自定义 XML 项。")); }

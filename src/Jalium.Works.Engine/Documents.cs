@@ -390,6 +390,9 @@ public sealed record WorkbookDocument(Guid Id, ImmutableArray<Worksheet> Sheets)
 
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public WorkbookProtection? Protection { get; init; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public WorkbookDataModel? DataModel { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public WorkbookDateSystem DateSystem { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]

@@ -324,6 +324,7 @@ internal static partial class OpenXmlFormat
         workbook = SeparateFilteredRows(workbook with
         {
             DataConnections = ReadWorkbookDataConnections(workbook, main, part, notices),
+            DataModel = ReadWorkbookDataModel(package, part, notices),
             DelimitedImports = ReadWorkbookDelimitedImports(main, part, notices)
         }, explicitManualRows, filterContext.DynamicBounds);
         if (workbook.Sheets.Any(sheet => sheet.IsVisible))
@@ -630,6 +631,7 @@ internal static partial class OpenXmlFormat
             package.Add("xl/metadata.xml", WriteDynamicArrayMetadata(), SheetMime + "sheetMetadata+xml");
         }
         if (project is not null) WriteWorkbookVba(package, project, relationship);
+        WriteWorkbookDataModel(package, document, relationship);
         package.Main(part, WorkbookPackageFormat.MainContentType(format), new XElement(S + "workbook", new XAttribute(XNamespace.Xmlns + "r", R),
             document.DateSystem == WorkbookDateSystem.Excel1904 || externalReferences is not null || project?.WorkbookCodeName is not null
                 ? new XElement(S + "workbookPr", document.DateSystem == WorkbookDateSystem.Excel1904 ? new XAttribute("date1904", 1) : null,

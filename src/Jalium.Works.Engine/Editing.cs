@@ -146,6 +146,7 @@ public sealed class EditConflictException(string message) : InvalidOperationExce
 [JsonDerivedType(typeof(SetWorkbookTable), "setWorkbookTable")]
 [JsonDerivedType(typeof(SetWorksheetPivot), "setWorksheetPivot")]
 [JsonDerivedType(typeof(SetWorkbookSlicer), "setWorkbookSlicer")]
+[JsonDerivedType(typeof(SetWorkbookDataModel), "setWorkbookDataModel")]
 [JsonDerivedType(typeof(RefreshWorkbookSlicer), "refreshWorkbookSlicer")]
 [JsonDerivedType(typeof(RefreshWorksheetPivot), "refreshWorksheetPivot")]
 [JsonDerivedType(typeof(SetWorksheetPivotDetails), "setWorksheetPivotDetails")]
@@ -835,6 +836,8 @@ internal static class DocumentValidation
                 WorkbookNames.Validate(workbook.DefinedNames, workbook.Sheets);
                 WorkbookExternalLinks.Validate(workbook.ExternalLinks);
                 WorkbookDataConnections.ValidateConnections(workbook, workbook.DataConnections);
+                if (workbook.DataModel is { } model)
+                    WorkbookModels.RequireValid(WorkbookModels.Validate(model));
                 WorkbookSlicers.Validate(workbook);
                 WorksheetCleanup.ValidateDelimitedHistory(workbook.DelimitedImports);
                 break;

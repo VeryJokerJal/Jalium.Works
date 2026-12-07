@@ -862,6 +862,24 @@ var state = ExcelSdk.GetSlicerState(session, slicer.Id);
 
 JWORK 保存完整的选择与连接。XLSX 使用原生表格切片器、同缓存透视表切片器和同缓存透视表时间线。跨多个普通表格、普通表格的时间线以及部分共享字段的组合，在 XLSX 中把筛选后的结果交给 Excel，并用工作簿扩展保存 Jalium Works 可编辑的连接。保存预览通过 `XLS-SLICER-CONNECTION` 标记这些连接。
 
+### Excel 数据模型
+
+`GetDataModel` 读取指定修订的不可变模型，`SetDataModel` 一次提交整个模型。`SetModelTable`、`SetModelRelationship`、`SetModelCalculatedColumn`、`SetModelMeasure` 和 `SetModelHierarchy` 提供单项编辑，支持期望修订与撤销。`WorkbookModelColumn.Create` 接受类型明确的数据序列。文本使用字典编码，空白使用位图，整数和定点货币保留精度。`WorkbookModels.ImportDelimited` 可直接读取分隔数据，`ExcelSdk.ReadModelRange` 把选区的当前值复制进模型。
+
+有向关系支持一对多、多对一、一对一，以及相反或双向筛选。`WorkbookModels.Validate` 返回可定位到对象与行号的结果。相同模型表之间只允许一条活动路径，也可保留非活动关系。重复键或类型错误会阻止提交。缺失外键保留在源表，并在按查找列分组时归入空白成员。 [Excel 模型关系](https://support.microsoft.com/en-us/excel/relationships-between-tables-in-a-data-model)
+
+```csharp
+var orders = WorkbookModels.ImportDelimited("Orders", "Channel,Amount\nStore,80\nWeb,120");
+var revenue = new WorkbookModelMeasure(Guid.NewGuid(), orders.Id, "Revenue", "SUM(Orders[Amount])");
+await using var workbook = ExcelSdk.Create();
+ExcelSdk.SetDataModel(workbook, new([orders], [], [revenue], []));
+var result = ExcelSdk.QueryDataModel(workbook, new(orders.Id, [orders.Field("Channel")], [revenue.Id]));
+```
+
+`WorkbookModelQuery` 指定粒度表、分组字段、度量和类型化筛选值。`ExpandHierarchy` 按定义顺序展开层级。模型使用独立的表达式运行时。可在计算列使用行字段与 `RELATED`，在度量中使用列聚合、`SUMX`、`DIVIDE` 和其他度量。分组与总计各自重新求值。DAX 的 `CALCULATE`、完整表表达式、时间智能和原生 Power Pivot 模型编辑仍待覆盖。 [DAX 行与筛选上下文](https://learn.microsoft.com/en-us/power-bi/transform-model/desktop-quickstart-learn-dax-basics)
+
+JWORK 将模型随文档序列化，XLSX 使用自定义 XML 部件保存相同的类型、关系与计算定义。Office 原生模型部件可随已支持的原包更新保留。 [Excel 原生模型部件](https://learn.microsoft.com/en-us/openspecs/office_standards/ms-xlsx/2e8ec4ac-000c-46e0-a1a7-8f7cb5b4e862)
+
 ### Excel 透视图
 
 `ExcelSdk.CreatePivotChart` 根据现有透视表生成分类图表。调用 `SetPivotChart` 可插入同表或跨表图表，`CalculateChart` 返回当前分类与数值。图表和报表共享同一份字段布局、筛选及缓存。刷新报表或与它相连的切片器时，相关图表会在当前修订中更新。

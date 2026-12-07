@@ -55,6 +55,8 @@ internal static partial class OpenXmlFormat
             if (structure is not null && layout is not null)
                 PatchStructureTableVisibility(package, original, document, structure, layout, parts);
         }
+        if (document.DataModel != original.DataModel)
+            PatchWorkbookDataModel(package, workbookPart, document, parts, deleted);
         return WritePatchedPackage(bytes, parts, deleted, token);
     }
 

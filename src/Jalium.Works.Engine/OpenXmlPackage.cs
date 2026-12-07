@@ -59,7 +59,7 @@ internal static partial class OpenXmlFormat
             _ => throw new NotSupportedException()
         };
         if (package.Parts.Any(part => part.StartsWith("customXml/", StringComparison.OrdinalIgnoreCase) &&
-            (!format.IsWordPackage() || !package.IsModeledWordCustomXmlPart(part)) ||
+            !package.IsModeledCustomXmlPart(part) ||
             part.Contains("/embeddings/", StringComparison.OrdinalIgnoreCase) && !package.WasRead(part) ||
             part.Contains("/customUI/", StringComparison.OrdinalIgnoreCase)))
             notices.Add(Loss("OOXML-EMBEDDED", "扩展部件", "部分自定义 XML 或嵌入内容仅随原文件保留。"));
@@ -156,7 +156,7 @@ internal static partial class OpenXmlFormat
         private readonly Dictionary<string, PackageRelationship[]> _relations = new(StringComparer.OrdinalIgnoreCase);
         private readonly Dictionary<string, Guid> _ids = new(StringComparer.Ordinal);
         private readonly HashSet<string> _readParts = new(StringComparer.OrdinalIgnoreCase);
-        private readonly HashSet<string> _modeledWordCustomXmlParts = new(StringComparer.OrdinalIgnoreCase);
+        private readonly HashSet<string> _modeledCustomXmlParts = new(StringComparer.OrdinalIgnoreCase);
         private readonly XElement _contentTypeTable;
         private readonly CancellationToken _token;
         private readonly string _scope;
@@ -221,16 +221,16 @@ internal static partial class OpenXmlFormat
 
         internal IEnumerable<string> Parts => _parts.Keys;
         internal bool WasRead(string part) => _readParts.Contains(part);
-        internal bool IsModeledWordCustomXmlPart(string part) => _modeledWordCustomXmlParts.Contains(part);
+        internal bool IsModeledCustomXmlPart(string part) => _modeledCustomXmlParts.Contains(part);
 
-        internal void RetainWordCustomXmlItem(string itemPart, string propertiesPart)
+        internal void RetainCustomXmlItem(string itemPart, string propertiesPart)
         {
-            _modeledWordCustomXmlParts.Add(itemPart);
-            _modeledWordCustomXmlParts.Add(propertiesPart);
+            _modeledCustomXmlParts.Add(itemPart);
+            _modeledCustomXmlParts.Add(propertiesPart);
             if (_relations.TryGetValue(itemPart, out var relationships) && relationships.Length == 1)
             {
                 int separator = itemPart.LastIndexOf('/');
-                _modeledWordCustomXmlParts.Add(itemPart[..(separator + 1)] + "_rels/" + itemPart[(separator + 1)..] + ".rels");
+                _modeledCustomXmlParts.Add(itemPart[..(separator + 1)] + "_rels/" + itemPart[(separator + 1)..] + ".rels");
             }
         }
         private readonly HashSet<(string Part, string Id)> _preservedExternal = [];
@@ -254,7 +254,7 @@ internal static partial class OpenXmlFormat
 
         internal IEnumerable<string> UnmodeledParts(DocumentFormat format) => _parts.Keys.Where(part =>
             (!_readParts.Contains(part) || format.IsWordPackage() && part.StartsWith("customXml/", StringComparison.OrdinalIgnoreCase) &&
-                !IsModeledWordCustomXmlPart(part)) &&
+                !IsModeledCustomXmlPart(part)) &&
             !(UsesWorksIdentities && (format.IsWordPackage() && part == "word/styles.xml"
                 || format.IsPresentationPackage() && part == "ppt/notesMasters/notesMaster1.xml")));
 

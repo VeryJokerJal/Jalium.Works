@@ -11,6 +11,176 @@
   <SolidColorBrush x:Key="Works.ThreadAccent" Color="#5D4B96" />
   <SolidColorBrush x:Key="Works.ThreadWash" Color="#F0ECF8" />
   <SolidColorBrush x:Key="Works.ThreadCard" Color="#FBFAFD" />
+  <DataTemplate x:Key="Works.ModelAttribute">
+    <Border Padding="9,7" BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,0,0,1">
+      <StackPanel>
+        <TextBlock Text="{Binding Title}" FontWeight="Medium" TextTrimming="CharacterEllipsis" />
+        <TextBlock Text="{Binding Detail}" Foreground="{DynamicResource Works.Muted}" FontSize="11"
+                   Margin="0,3,0,0" TextTrimming="CharacterEllipsis" ToolTip="{Binding Detail}" />
+      </StackPanel>
+    </Border>
+  </DataTemplate>
+  <DataTemplate x:Key="Works.ModelResult">
+    <Border Padding="10,7" BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,0,0,1">
+      <Grid>
+        <Grid.ColumnDefinitions><ColumnDefinition Width="3*" /><ColumnDefinition Width="2*" /></Grid.ColumnDefinitions>
+        <TextBlock Text="{Binding Title}" TextTrimming="CharacterEllipsis" ToolTip="{Binding Title}" />
+        <TextBlock Grid.Column="1" Text="{Binding Detail}" HorizontalAlignment="Right" FontWeight="Medium" />
+      </Grid>
+    </Border>
+  </DataTemplate>
+  <Style TargetType="works:WorkbookDataModelPane">
+    <Setter Property="Template">
+      <Setter.Value>
+        <ControlTemplate TargetType="works:WorkbookDataModelPane">
+          <Border Background="{DynamicResource Works.Surface}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="1,0,0,0">
+            <DockPanel Margin="17,13,17,11">
+              <StackPanel DockPanel.Dock="Top" Margin="0,0,0,13">
+                <DockPanel>
+                  <sdk:WorkButton DockPanel.Dock="Right" Style="{StaticResource Works.IconButton}" Width="29" Height="29"
+                                  Command="{Binding DataModel.Toggle}" Icon="&#xE711;" AccessibleName="关闭数据模型" />
+                  <TextBlock Style="{StaticResource Works.SectionTitle}" Text="工作簿数据模型" FontSize="17" VerticalAlignment="Center" />
+                </DockPanel>
+                <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding DataModel.Summary}" Margin="0,4,0,12" />
+                <UniformGrid Columns="4">
+                  <sdk:WorkButton Style="{StaticResource Works.Outline}" Height="31" Margin="0,0,4,0" Content="数据表"
+                                  Command="{Binding DataModel.ShowSection}" CommandParameter="tables" IsCurrent="{Binding DataModel.TablesCurrent}" />
+                  <sdk:WorkButton Style="{StaticResource Works.Outline}" Height="31" Margin="0,0,4,0" Content="关系"
+                                  Command="{Binding DataModel.ShowSection}" CommandParameter="relationships" IsCurrent="{Binding DataModel.RelationshipsCurrent}" />
+                  <sdk:WorkButton Style="{StaticResource Works.Outline}" Height="31" Margin="0,0,4,0" Content="计算"
+                                  Command="{Binding DataModel.ShowSection}" CommandParameter="calculations" IsCurrent="{Binding DataModel.CalculationsCurrent}" />
+                  <sdk:WorkButton Style="{StaticResource Works.Outline}" Height="31" Content="分析"
+                                  Command="{Binding DataModel.ShowSection}" CommandParameter="analysis" IsCurrent="{Binding DataModel.AnalysisCurrent}" />
+                </UniformGrid>
+              </StackPanel>
+              <Border DockPanel.Dock="Bottom" BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,1,0,0"
+                      Padding="0,9,0,0" Margin="0,10,0,0">
+                <DockPanel>
+                  <sdk:WorkButton DockPanel.Dock="Right" Height="29" Content="取消" Command="{Binding DataModel.Cancel}"
+                                  Visibility="{Binding DataModel.BusyVisibility}" Padding="12,0" Margin="6,0,0,0" />
+                  <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding DataModel.Status}" TextWrapping="Wrap"
+                             Visibility="{Binding DataModel.StatusVisibility}" VerticalAlignment="Center" />
+                </DockPanel>
+              </Border>
+              <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                <StackPanel>
+                  <StackPanel Visibility="{Binding DataModel.Tables}">
+                    <TextBlock FontWeight="Medium" Text="加载数据" Margin="0,0,0,7" />
+                    <TextBox Style="{StaticResource Works.Field}" Height="34" Margin="0,0,0,7"
+                             PlaceholderText="新建或替换的表名" Text="{Binding DataModel.SourceName, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                             automation:AutomationProperties.Name="模型表名称" />
+                    <UniformGrid Columns="2" Margin="0,0,0,15">
+                      <sdk:WorkButton Height="33" Style="{StaticResource Works.Outline}" Content="加载选区" Margin="0,0,5,0"
+                                      Command="{Binding DataModel.UseSelection}" ToolTip="选区的首行用作列名" />
+                      <sdk:WorkButton Height="33" Style="{StaticResource Works.Outline}" Content="打开 CSV / TSV"
+                                      Command="{Binding DataModel.ChooseFile}" />
+                    </UniformGrid>
+                    <TextBlock FontWeight="Medium" Text="模型表" Margin="0,0,0,7" />
+                    <ComboBox Style="{StaticResource Works.ValidationSelect}" Height="34" ItemsSource="{Binding DataModel.TableNames}" PlaceholderText="选择模型表"
+                              SelectedIndex="{Binding DataModel.TableIndex, Mode=TwoWay}" automation:AutomationProperties.Name="模型表" />
+                    <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding DataModel.TableSummary}" Margin="0,6,0,9" />
+                    <Border Background="{DynamicResource Works.Paper}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="1"
+                            CornerRadius="7" Margin="0,0,0,9">
+                      <ItemsControl ItemsSource="{Binding DataModel.ColumnRows}" ItemTemplate="{StaticResource Works.ModelAttribute}" />
+                    </Border>
+                    <DockPanel>
+                      <sdk:WorkButton DockPanel.Dock="Right" Height="32" Style="{StaticResource Works.Outline}" Content="切换列键"
+                                      Command="{Binding DataModel.ToggleKey}" Padding="9,0" Margin="6,0,0,0" />
+                      <ComboBox Style="{StaticResource Works.ValidationSelect}" Height="32" ItemsSource="{Binding DataModel.ColumnNames}" PlaceholderText="选择列"
+                                SelectedIndex="{Binding DataModel.FieldIndex, Mode=TwoWay}" automation:AutomationProperties.Name="列键字段" />
+                    </DockPanel>
+                  </StackPanel>
+                  <StackPanel Visibility="{Binding DataModel.Relationships}">
+                    <ComboBox Style="{StaticResource Works.ValidationSelect}" Height="34" ItemsSource="{Binding DataModel.RelationNames}" Margin="0,0,0,9"
+                              SelectedIndex="{Binding DataModel.RelationIndex, Mode=TwoWay}" automation:AutomationProperties.Name="模型关系" />
+                    <TextBox Style="{StaticResource Works.Field}" Height="34" PlaceholderText="关系名称" Margin="0,0,0,10"
+                             Text="{Binding DataModel.RelationName, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                             automation:AutomationProperties.Name="关系名称" />
+                    <TextBlock Style="{StaticResource Works.SecondaryText}" Text="起始列" Margin="0,0,0,4" />
+                    <ComboBox Style="{StaticResource Works.ValidationSelect}" Height="34" ItemsSource="{Binding DataModel.FieldNames}" PlaceholderText="选择键列" Margin="0,0,0,9"
+                              SelectedIndex="{Binding DataModel.FromIndex, Mode=TwoWay}" automation:AutomationProperties.Name="关系起始列" />
+                    <TextBlock Style="{StaticResource Works.SecondaryText}" Text="目标列" Margin="0,0,0,4" />
+                    <ComboBox Style="{StaticResource Works.ValidationSelect}" Height="34" ItemsSource="{Binding DataModel.FieldNames}" PlaceholderText="选择键列" Margin="0,0,0,10"
+                              SelectedIndex="{Binding DataModel.ToIndex, Mode=TwoWay}" automation:AutomationProperties.Name="关系目标列" />
+                    <UniformGrid Columns="2">
+                      <StackPanel Margin="0,0,5,0">
+                        <TextBlock Style="{StaticResource Works.SecondaryText}" Text="基数" Margin="0,0,0,4" />
+                        <ComboBox Style="{StaticResource Works.ValidationSelect}" Height="32" SelectedIndex="{Binding DataModel.Cardinality, Mode=TwoWay}"
+                                  automation:AutomationProperties.Name="关系基数">
+                          <ComboBoxItem Content="一对多 (1:*)" /><ComboBoxItem Content="多对一 (*:1)" /><ComboBoxItem Content="一对一 (1:1)" />
+                        </ComboBox>
+                      </StackPanel>
+                      <StackPanel>
+                        <TextBlock Style="{StaticResource Works.SecondaryText}" Text="筛选方向" Margin="0,0,0,4" />
+                        <ComboBox Style="{StaticResource Works.ValidationSelect}" Height="32" SelectedIndex="{Binding DataModel.Direction, Mode=TwoWay}"
+                                  automation:AutomationProperties.Name="关系筛选方向">
+                          <ComboBoxItem Content="起始 → 目标" /><ComboBoxItem Content="目标 → 起始" /><ComboBoxItem Content="双向" />
+                        </ComboBox>
+                      </StackPanel>
+                    </UniformGrid>
+                    <CheckBox Content="活动关系" IsChecked="{Binding DataModel.Active, Mode=TwoWay}" Margin="0,10,0,10" />
+                    <UniformGrid Columns="3">
+                      <sdk:WorkButton Height="34" Style="{StaticResource Works.Primary}" Content="保存关系" Command="{Binding DataModel.SaveRelation}" Margin="0,0,5,0" />
+                      <sdk:WorkButton Height="34" Style="{StaticResource Works.Outline}" Content="校验模型" Command="{Binding DataModel.Audit}" Margin="0,0,5,0" />
+                      <sdk:WorkButton Height="34" Style="{StaticResource Works.Outline}" Content="移除关系" Command="{Binding DataModel.RemoveRelation}" />
+                    </UniformGrid>
+                  </StackPanel>
+                  <StackPanel Visibility="{Binding DataModel.Calculations}">
+                    <TextBlock Style="{StaticResource Works.SecondaryText}" Text="所属表" Margin="0,0,0,4" />
+                    <ComboBox Style="{StaticResource Works.ValidationSelect}" Height="34" ItemsSource="{Binding DataModel.TableNames}" PlaceholderText="选择模型表" Margin="0,0,0,9"
+                              SelectedIndex="{Binding DataModel.TableIndex, Mode=TwoWay}" automation:AutomationProperties.Name="计算所属表" />
+                    <ComboBox Style="{StaticResource Works.ValidationSelect}" Height="34" SelectedIndex="{Binding DataModel.CalculationKind, Mode=TwoWay}"
+                              Margin="0,0,0,7" automation:AutomationProperties.Name="计算对象类型">
+                      <ComboBoxItem Content="计算列" /><ComboBoxItem Content="度量" /><ComboBoxItem Content="层次" />
+                    </ComboBox>
+                    <TextBox Style="{StaticResource Works.Field}" Height="34" PlaceholderText="名称" Margin="0,0,0,7"
+                             Text="{Binding DataModel.CalculationName, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                             automation:AutomationProperties.Name="计算名称" />
+                    <ComboBox Style="{StaticResource Works.ValidationSelect}" Height="34" SelectedIndex="{Binding DataModel.CalculationType, Mode=TwoWay}"
+                              Visibility="{Binding DataModel.ColumnTypeVisibility}" Margin="0,0,0,7" automation:AutomationProperties.Name="计算列结果类型">
+                      <ComboBoxItem Content="文本" /><ComboBoxItem Content="整数" /><ComboBoxItem Content="小数" />
+                      <ComboBoxItem Content="定点货币" /><ComboBoxItem Content="逻辑值" /><ComboBoxItem Content="日期时间" />
+                    </ComboBox>
+                    <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding DataModel.ExpressionLabel}" Margin="0,0,0,4" />
+                    <TextBox Style="{StaticResource Works.Field}" MinHeight="62" TextWrapping="Wrap" AcceptsReturn="True" Margin="0,0,0,8"
+                             Text="{Binding DataModel.Expression, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                             automation:AutomationProperties.Name="计算表达式或层级列" />
+                    <sdk:WorkButton Height="33" Style="{StaticResource Works.Primary}" Content="保存" Command="{Binding DataModel.SaveCalculation}" Margin="0,0,0,11" />
+                    <Border Background="{DynamicResource Works.Paper}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="1" CornerRadius="7">
+                      <ItemsControl ItemsSource="{Binding DataModel.CalculationRows}" ItemTemplate="{StaticResource Works.ModelAttribute}" />
+                    </Border>
+                  </StackPanel>
+                  <StackPanel Visibility="{Binding DataModel.Analysis}">
+                    <TextBlock Style="{StaticResource Works.SecondaryText}" Text="分析粒度表" Margin="0,0,0,4" />
+                    <ComboBox Style="{StaticResource Works.ValidationSelect}" Height="34" ItemsSource="{Binding DataModel.TableNames}" PlaceholderText="选择模型表"
+                              SelectedIndex="{Binding DataModel.TableIndex, Mode=TwoWay}" Margin="0,0,0,8" automation:AutomationProperties.Name="分析粒度表" />
+                    <TextBlock Style="{StaticResource Works.SecondaryText}" Text="分组" Margin="0,0,0,4" />
+                    <ComboBox Style="{StaticResource Works.ValidationSelect}" Height="34" ItemsSource="{Binding DataModel.GroupNames}"
+                              SelectedIndex="{Binding DataModel.GroupIndex, Mode=TwoWay}" Margin="0,0,0,8" automation:AutomationProperties.Name="分析分组" />
+                    <TextBlock Style="{StaticResource Works.SecondaryText}" Text="度量" Margin="0,0,0,4" />
+                    <ComboBox Style="{StaticResource Works.ValidationSelect}" Height="34" ItemsSource="{Binding DataModel.MeasureNames}" PlaceholderText="选择度量"
+                              SelectedIndex="{Binding DataModel.MeasureIndex, Mode=TwoWay}" Margin="0,0,0,8" automation:AutomationProperties.Name="分析度量" />
+                    <TextBlock Style="{StaticResource Works.SecondaryText}" Text="筛选" Margin="0,0,0,4" />
+                    <ComboBox Style="{StaticResource Works.ValidationSelect}" Height="34" ItemsSource="{Binding DataModel.FilterNames}"
+                              SelectedIndex="{Binding DataModel.FilterIndex, Mode=TwoWay}" Margin="0,0,0,6" automation:AutomationProperties.Name="分析筛选字段" />
+                    <TextBox Style="{StaticResource Works.Field}" Height="33" PlaceholderText="筛选值（留空查找空白）" Margin="0,0,0,8"
+                             Visibility="{Binding DataModel.FilterValueVisibility}"
+                             Text="{Binding DataModel.FilterValue, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                             automation:AutomationProperties.Name="分析筛选值" />
+                    <sdk:WorkButton Height="34" Style="{StaticResource Works.Primary}" Content="计算预览" Command="{Binding DataModel.RunQuery}" Margin="0,0,0,11" />
+                    <Border Background="{DynamicResource Works.Paper}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="1" CornerRadius="7"
+                            Visibility="{Binding DataModel.ResultVisibility}">
+                      <ItemsControl ItemsSource="{Binding DataModel.ResultRows}" ItemTemplate="{StaticResource Works.ModelResult}" />
+                    </Border>
+                  </StackPanel>
+                </StackPanel>
+              </ScrollViewer>
+            </DockPanel>
+          </Border>
+        </ControlTemplate>
+      </Setter.Value>
+    </Setter>
+  </Style>
   <DataTemplate x:Key="Works.PivotChartField">
     <sdk:WorkButton Style="{StaticResource Works.Outline}" Height="27" Padding="8,0" Margin="0,0,4,0"
                     Command="{Binding Command}" IsCurrent="{Binding Filtered}" AccessibleName="{Binding AccessibleName}"
@@ -1063,6 +1233,8 @@
                     <sdk:WorkButton Height="30" Padding="8,0" Content="验证" IsCurrent="{Binding Validation.IsOpen}" Command="{Binding Validation.Toggle}"
                                     AccessibleName="配置单元格数据验证" />
                     <sdk:WorkButton Height="30" Padding="8,0" Content="条件格式" IsCurrent="{Binding Conditions.IsOpen}" Command="{Binding Conditions.Toggle}" />
+                    <sdk:WorkButton Height="30" Padding="8,0" Content="数据模型" IsCurrent="{Binding DataModel.IsOpen}"
+                                    Command="{Binding DataModel.Toggle}" AccessibleName="工作簿数据模型" />
                     <sdk:WorkButton Height="30" Padding="8,0" Content="数据连接" IsCurrent="{Binding DataConnections.IsOpen}"
                                     Command="{Binding DataConnections.Toggle}" AccessibleName="管理本地数据连接" />
                   </StackPanel>
@@ -3472,6 +3644,8 @@
                 </DockPanel>
               </DockPanel>
             </Border>
+            <works:WorkbookDataModelPane DockPanel.Dock="Right" Width="408"
+                                         Visibility="{Binding DataModel.Visibility}" />
             <Border DockPanel.Dock="Right" Width="376" Visibility="{Binding DataConnections.Visibility}"
                     Background="{DynamicResource Works.Surface}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="1,0,0,0">
               <DockPanel Margin="17,13,17,12">

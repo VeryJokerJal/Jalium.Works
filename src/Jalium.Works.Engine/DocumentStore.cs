@@ -702,6 +702,8 @@ public static partial class DocumentStore
         if (document is WorkbookDocument { DelimitedImports.IsEmpty: false } && format is DocumentFormat.Csv or DocumentFormat.Tsv or DocumentFormat.Ods
             or DocumentFormat.Xls or DocumentFormat.Xlt)
             notices.Add(new("EXPORT-TEXT-IMPORTS", "文本导入记录", CompatibilityImpact.PotentialLoss, "此格式不保存导入记录。XLSX 和 JWORK 可保留来源校验值及列类型。"));
+        if (document is WorkbookDocument { DataModel: not null } && !format.IsWorkbookPackage() && format != DocumentFormat.Works)
+            notices.Add(new("EXPORT-DATA-MODEL", "工作簿数据模型", CompatibilityImpact.PotentialLoss, "数据模型可保存到 XLSX 或 JWORK。"));
         if (document is WorkbookDocument workbook && format is DocumentFormat.Csv or DocumentFormat.Tsv)
         {
             var firstVisible = DelimitedText.ExportSheet(workbook);
