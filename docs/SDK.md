@@ -1171,7 +1171,20 @@ if (PowerPointSdk.GetDesign(session, revision) is { } design)
 }
 ```
 
-PPTX 保留原生母版、版式、主题映射和占位符引用。JWORK 保留同一语义模型。桌面、放映和固定页面解析相同的主题颜色、西文和受支持的东亚字体、背景及基础母版图形。直接指定的颜色与本地几何继续使用本地值。高级主题效果、变体、复杂占位符属性及高级图片效果仍有保真限制。 [PowerPoint 母版的文件结构](https://learn.microsoft.com/en-us/office/open-xml/presentation/working-with-slide-masters)
+PPTX 保留原生母版、版式、主题映射和占位符引用。JWORK 保留同一语义模型。桌面、放映和固定页面解析相同的主题颜色、西文和受支持的东亚字体、背景及基础母版图形。直接指定的颜色与本地几何继续使用本地值。高级主题效果、复杂占位符属性及高级图片效果仍有保真限制。 [PowerPoint 母版的文件结构](https://learn.microsoft.com/en-us/office/open-xml/presentation/working-with-slide-masters)
+
+### 主题配色方案
+
+`SlideThemeDesign.Colors` 与 `CurrentColorSchemeName` 描述当前配色。`ColorSchemes` 提供备用方案，每个方案包含十二个主题色和可选的角色映射。用 `SetThemeColorSchemes` 写入目录，用 `ApplyThemeColorScheme` 按从零开始的索引应用方案。勾选桌面中的「应用母版角色映射」或传入 `applyColorMap: true` 时，使用此主题的母版采用方案附带的映射。具有本地映射的版式和幻灯片仍按自己的声明解析颜色。 [DrawingML 备用配色](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.drawing.extracolorscheme?view=openxml-3.0.1)
+
+```csharp
+var theme = PowerPointSdk.GetDesign(session)!.Themes[0];
+var harbor = new SlideThemeColorScheme("Harbor", theme.Colors.SetItem("accent1", "#1E6D8C"));
+PowerPointSdk.SetThemeColorSchemes(session, theme.Id, theme.ColorSchemes.Add(harbor));
+PowerPointSdk.ApplyThemeColorScheme(session, theme.Id, theme.ColorSchemes.Length);
+```
+
+PPTX 保存当前颜色及原生备用方案，JWORK 保留目录与映射。ODP 保存应用后的颜色。画布、放映、固定页面预览和导出共用解析结果。 [主题配色回归](../tests/Jalium.Works.Tests/PresentationColorSchemeTests.cs)
 
 ### 占位符排版
 

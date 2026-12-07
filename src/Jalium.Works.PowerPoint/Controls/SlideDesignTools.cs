@@ -23,6 +23,7 @@ public partial class PowerPointEditor
             _owner = owner;
             Decoration = new(this);
             PlaceholderLayout = new(this);
+            ColorVariants = new(this);
             Initialize = new(CreateDesign, () => CanEdit && _design is null);
             ApplyLayout = new(ChangeLayout, () => CanEdit && Layout is { } layout && _assignedLayout != layout.Id);
             UseInheritedBackground = new(ResetBackground, () => CanEdit && HasLocalBackground);
@@ -37,6 +38,7 @@ public partial class PowerPointEditor
         public WorksCommand ApplyMaster { get; }
         public ArtworkTools Decoration { get; }
         public PlaceholderLayoutTools PlaceholderLayout { get; }
+        public ColorSchemeTools ColorVariants { get; }
         public bool CanEdit => _owner.CanEdit;
         public bool IsReadOnly => !CanEdit;
         public Visibility Empty => UiState.Visible(_design is null);
@@ -121,6 +123,7 @@ public partial class PowerPointEditor
             Notify(nameof(IsReadOnly));
             Decoration.Refresh();
             PlaceholderLayout.Refresh();
+            ColorVariants.Refresh();
             Requery();
         }
 
@@ -129,6 +132,7 @@ public partial class PowerPointEditor
             Status = "";
             Decoration.Close();
             PlaceholderLayout.Close();
+            ColorVariants.Close();
         }
 
         private void LoadLayout()
@@ -146,6 +150,7 @@ public partial class PowerPointEditor
             Notify(nameof(Usage));
             Decoration.Refresh();
             PlaceholderLayout.Refresh();
+            ColorVariants.Refresh();
             Requery();
         }
 

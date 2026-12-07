@@ -18,7 +18,32 @@ public sealed record SlidePaint(string? Value, bool FromTheme = false)
 
 public sealed record SlideThemeDesign(Guid Id, string Name, ImmutableDictionary<string, string> Colors,
     string? MajorLatinFont = null, string? MinorLatinFont = null,
-    string? MajorEastAsianFont = null, string? MinorEastAsianFont = null);
+    string? MajorEastAsianFont = null, string? MinorEastAsianFont = null)
+{
+    /// <summary>The DrawingML name of the currently applied palette. An unset name follows the theme name.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? ColorSchemeName { get; init; }
+
+    /// <summary>Saved color schemes and their optional role mappings.</summary>
+    public ImmutableArray<SlideThemeColorScheme> ColorSchemes { get; init; } = [];
+
+    [JsonIgnore]
+    public string CurrentColorSchemeName => ColorSchemeName ?? Name;
+}
+
+/// <summary>A full DrawingML palette and its optional mapping from semantic color roles to slots.</summary>
+public sealed record SlideThemeColorScheme(string Name, ImmutableDictionary<string, string> Colors,
+    ImmutableDictionary<string, string>? ColorMap = null)
+{
+    internal const int MaximumCount = 128;
+
+    internal bool SameAs(SlideThemeColorScheme other) => Name == other.Name &&
+        SameValues(Colors, other.Colors) && SameValues(ColorMap, other.ColorMap);
+
+    internal static bool SameValues(ImmutableDictionary<string, string>? left, ImmutableDictionary<string, string>? right) =>
+        ReferenceEquals(left, right) || left is not null && right is not null && left.Count == right.Count &&
+        left.All(pair => right.TryGetValue(pair.Key, out var value) && pair.Value == value);
+}
 
 /// <summary>Unset fields inherit from the next level of the presentation design.</summary>
 public sealed record SlidePlaceholderFormatting(LogicalBounds? Bounds = null, double? Rotation = null,

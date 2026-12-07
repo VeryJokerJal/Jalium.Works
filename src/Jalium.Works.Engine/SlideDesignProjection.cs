@@ -44,11 +44,13 @@ internal sealed class SlideDesignProjection
         foreach (var theme in design.Themes)
         {
             if (theme is null || theme.Id == Guid.Empty || !_themes.TryAdd(theme.Id, theme) || !Name(theme.Name) ||
-                theme.Colors is null || theme.Colors.Count != ColorSlots.Length ||
-                theme.Colors.Any(pair => !ColorSlots.Contains(pair.Key) || !IsRgb(pair.Value)) ||
+                !ValidPalette(theme.Colors) || theme.ColorSchemeName is { } schemeName && !Name(schemeName) ||
                 !Font(theme.MajorLatinFont, false) || !Font(theme.MinorLatinFont, false) ||
                 !Font(theme.MajorEastAsianFont, false) || !Font(theme.MinorEastAsianFont, false))
                 throw new InvalidDataException("演示文稿主题的标识、颜色或字体无效。");
+            if (theme.ColorSchemes.IsDefault || theme.ColorSchemes.Length > SlideThemeColorScheme.MaximumCount ||
+                theme.ColorSchemes.Any(scheme => scheme is null || !Name(scheme.Name) || !ValidPalette(scheme.Colors) || !ValidMap(scheme.ColorMap)))
+                throw new InvalidDataException("主题配色方案的名称、颜色或角色映射无效。");
         }
         foreach (var master in design.Masters)
         {
@@ -512,6 +514,8 @@ internal sealed class SlideDesignProjection
         !name.Any(char.IsControl) && (name[0] != '+' || allowReference && name is "+mj-lt" or "+mn-lt" or "+mj-ea" or "+mn-ea");
     private static bool ValidMap(ImmutableDictionary<string, string>? map) => map is null ||
         map.Count == DefaultColorMap.Count && map.All(pair => DefaultColorMap.ContainsKey(pair.Key) && ColorSlots.Contains(pair.Value));
+    private static bool ValidPalette(ImmutableDictionary<string, string>? palette) => palette is not null &&
+        palette.Count == ColorSlots.Length && palette.All(pair => ColorSlots.Contains(pair.Key) && IsRgb(pair.Value));
 
     private static void ValidatePlaceholders(ImmutableArray<SlidePlaceholderDefinition> placeholders)
     {

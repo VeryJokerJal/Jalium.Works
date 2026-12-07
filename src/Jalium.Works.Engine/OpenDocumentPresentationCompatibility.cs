@@ -13,6 +13,8 @@ internal static partial class OpenDocumentPresentation
             (design.Masters.Any(master => !master.Placeholders.IsEmpty) || design.Layouts.Any(layout => !layout.Placeholders.IsEmpty) ||
                 design.Themes.Any(theme => theme.Colors.Any(color => SlideDesignProjection.DefaultColors.GetValueOrDefault(color.Key) != color.Value))))
             Loss("EXPORT-ODP-DESIGN", "母版与主题", "ODP 将保存解析后的图形和颜色。PowerPoint 的占位符和主题联动关系会简化。");
+        if (document.Design?.Themes.Any(theme => !theme.ColorSchemes.IsEmpty) == true)
+            Loss("EXPORT-ODP-COLOR-SCHEMES", "主题配色", "ODP 将保存当前应用的颜色。备用配色方案可随 PPTX 或 JWORK 保存。");
         if (document.Design is { } catalog && catalog.Layouts.Length + document.Slides.Where(slide => slide.Design is { ShowMasterArtwork: false })
             .Select(slide => slide.Design!.LayoutId).Distinct().Count() >= MaximumMasters)
             Loss("EXPORT-ODP-MASTER-LIMIT", "母版与主题", "超出 ODP 写入预算的母版图形会作为普通幻灯片对象保存。超出预算的未用母版会省略。");

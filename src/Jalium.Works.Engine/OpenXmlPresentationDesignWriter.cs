@@ -199,16 +199,21 @@ internal static partial class OpenXmlFormat
     {
         var root = DeckTheme();
         var elements = Child(root, "themeElements")!;
-        var colors = Child(elements, "clrScheme")!;
         var fonts = Child(elements, "fontScheme")!;
         root.SetAttributeValue("name", theme.Name);
-        colors.SetAttributeValue("name", theme.Name);
+        Child(elements, "clrScheme")!.ReplaceWith(Palette(theme.CurrentColorSchemeName, theme.Colors));
         fonts.SetAttributeValue("name", theme.Name);
-        foreach (string slot in SlideDesignProjection.ColorSlots)
-            Child(colors, slot)?.ReplaceNodes(new XElement(A + "srgbClr", new XAttribute("val", ColorValue(theme.Colors[slot]))));
         SetFonts(Child(fonts, "majorFont")!, theme.MajorLatinFont, theme.MajorEastAsianFont);
         SetFonts(Child(fonts, "minorFont")!, theme.MinorLatinFont, theme.MinorEastAsianFont);
+        if (!theme.ColorSchemes.IsEmpty)
+            root.Add(new XElement(A + "extraClrSchemeLst", theme.ColorSchemes.Select(scheme =>
+                new XElement(A + "extraClrScheme", Palette(scheme.Name, scheme.Colors),
+                    scheme.ColorMap is { } map ? new XElement(A + "clrMap", ColorMapAttributes(map)) : null))));
         return root;
+
+        static XElement Palette(string name, ImmutableDictionary<string, string> values) => new(A + "clrScheme",
+            new XAttribute("name", name), SlideDesignProjection.ColorSlots.Select(slot =>
+                new XElement(A + slot, new XElement(A + "srgbClr", new XAttribute("val", ColorValue(values[slot]))))));
 
         static void SetFonts(XElement family, string? latin, string? eastAsian)
         {

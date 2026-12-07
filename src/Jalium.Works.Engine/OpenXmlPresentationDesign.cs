@@ -209,11 +209,63 @@ internal static partial class OpenXmlFormat
             if (_themeParts.TryGetValue(path, out var existing)) return existing;
             if (_themeParts.Count == 128 || Part(path) is not { } root || root.Name.LocalName != "theme" ||
                 Child(Child(root, "themeElements"), "clrScheme") is not { } colors) return null;
+            var palette = ReadPalette(colors);
+            var fonts = Child(Child(root, "themeElements"), "fontScheme");
+            var major = Child(fonts, "majorFont");
+            var minor = Child(fonts, "minorFont");
+            string? EastAsian(XElement? parent) => Typeface(Child(parent, "ea")) ??
+                Typeface(Items(parent, "font").FirstOrDefault(item => Attr(item, "script") == "Hans"));
+            string themeName = Name(Attr(root, "name") ?? Attr(colors, "name"), $"主题 {_themeParts.Count + 1}");
+            string schemeName = Name(Attr(colors, "name"), themeName);
+            var theme = new SlideThemeDesign(_package.Identity(DesignKey("theme", path)), themeName, palette,
+                Typeface(Child(major, "latin")), Typeface(Child(minor, "latin")), EastAsian(major), EastAsian(minor))
+            {
+                ColorSchemeName = schemeName == themeName ? null : schemeName,
+                ColorSchemes = ReadExtraSchemes(Child(root, "extraClrSchemeLst"))
+            };
+            if (_themeParts.Values.FirstOrDefault(item => item.Id == theme.Id) is { } first)
+            {
+                bool same = first with { Colors = theme.Colors, ColorSchemes = theme.ColorSchemes } == theme &&
+                    SlideThemeColorScheme.SameValues(first.Colors, theme.Colors) &&
+                    first.ColorSchemes.Length == theme.ColorSchemes.Length &&
+                    first.ColorSchemes.Zip(theme.ColorSchemes).All(entry => entry.First.SameAs(entry.Second));
+                theme = same ? first : theme with { Id = _package.Identity(DesignKey("theme-variant", path)) };
+            }
+            _themeParts.Add(path, theme);
+            Limited |= root.Elements().Any(el => el.Name.LocalName is not ("themeElements" or "objectDefaults" or "extraClrSchemeLst"));
+            return theme;
+        }
+
+        private ImmutableArray<SlideThemeColorScheme> ReadExtraSchemes(XElement? list)
+        {
+            var schemes = ImmutableArray.CreateBuilder<SlideThemeColorScheme>();
+            foreach (var source in list?.Elements() ?? [])
+            {
+                if (schemes.Count == SlideThemeColorScheme.MaximumCount)
+                {
+                    Limited = true;
+                    break;
+                }
+                if (source.Name != A + "extraClrScheme" || source.Element(A + "clrScheme") is not { } colors)
+                {
+                    Limited = true;
+                    continue;
+                }
+                schemes.Add(new(Name(Attr(colors, "name"), $"配色方案 {schemes.Count + 1}"), ReadPalette(colors),
+                    ReadMap(source.Element(A + "clrMap"))));
+            }
+            return schemes.ToImmutable();
+        }
+
+        private ImmutableDictionary<string, string> ReadPalette(XElement colors)
+        {
             var palette = ImmutableDictionary.CreateBuilder<string, string>(StringComparer.Ordinal);
             foreach (string slot in SlideDesignProjection.ColorSlots)
             {
                 var color = Child(colors, slot);
-                string? rgb = HexColor(Attr(Child(color, "srgbClr"), "val") ?? Attr(Child(color, "sysClr"), "lastClr"));
+                var system = Child(color, "sysClr");
+                string? rgb = HexColor(Attr(Child(color, "srgbClr"), "val") ?? Attr(system, "lastClr")) ??
+                    (Attr(system, "val") switch { "window" => "#FFFFFF", "windowText" => "#000000", _ => null });
                 if (rgb is null)
                 {
                     Limited = true;
@@ -221,24 +273,7 @@ internal static partial class OpenXmlFormat
                 }
                 palette.Add(slot, rgb);
             }
-            var fonts = Child(Child(root, "themeElements"), "fontScheme");
-            var major = Child(fonts, "majorFont");
-            var minor = Child(fonts, "minorFont");
-            string? EastAsian(XElement? parent) => Typeface(Child(parent, "ea")) ??
-                Typeface(Items(parent, "font").FirstOrDefault(item => Attr(item, "script") == "Hans"));
-            var theme = new SlideThemeDesign(_package.Identity(DesignKey("theme", path)),
-                Name(Attr(root, "name") ?? Attr(colors, "name"), $"主题 {_themeParts.Count + 1}"),
-                palette.ToImmutable(), Typeface(Child(major, "latin")), Typeface(Child(minor, "latin")),
-                EastAsian(major), EastAsian(minor));
-            if (_themeParts.Values.FirstOrDefault(item => item.Id == theme.Id) is { } first)
-            {
-                bool same = first with { Colors = theme.Colors } == theme &&
-                    first.Colors.All(color => theme.Colors.GetValueOrDefault(color.Key) == color.Value);
-                theme = same ? first : theme with { Id = _package.Identity(DesignKey("theme-variant", path)) };
-            }
-            _themeParts.Add(path, theme);
-            Limited |= root.Elements().Any(el => el.Name.LocalName is not ("themeElements" or "objectDefaults"));
-            return theme;
+            return palette.ToImmutable();
         }
 
         private ImmutableArray<SlidePlaceholderDefinition> Placeholders(XElement? content, Func<XElement, SlidePictureBullet?> readBullet)

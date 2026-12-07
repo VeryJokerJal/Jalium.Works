@@ -1511,6 +1511,18 @@
     <Setter Property="Height" Value="32" />
     <Setter Property="Margin" Value="0,3,0,6" />
   </Style>
+  <Style x:Key="Works.SlidePaletteSwatches" TargetType="{x:Type sdk:WorkItemsControl}">
+    <Setter Property="Height" Value="14" />
+    <Setter Property="ItemsPanel">
+      <ItemsPanelTemplate><UniformGrid Rows="1" /></ItemsPanelTemplate>
+    </Setter>
+    <Setter Property="ItemTemplate">
+      <DataTemplate>
+        <Border Background="{Binding}" CornerRadius="3" Margin="0,0,3,0" BorderThickness="1"
+                BorderBrush="{DynamicResource Works.Line}" />
+      </DataTemplate>
+    </Setter>
+  </Style>
   <DataTemplate x:Key="Works.SlideListMarkerAppearance">
     <StackPanel>
       <Grid Margin="0,0,0,5">
@@ -1978,6 +1990,40 @@
                           </Grid>
                           <sdk:WorkButton Style="{StaticResource Works.Primary}" Content="保存主题" Command="{Binding ApplyTheme}"
                                           Height="31" HorizontalAlignment="Left" Margin="0,4,0,0" />
+                        </StackPanel>
+                      </Border>
+                      <Border Style="{StaticResource Works.SlideDesignCard}" DataContext="{Binding ColorVariants}">
+                        <StackPanel>
+                          <sdk:WorkButton Style="{StaticResource Works.Outline}" Content="配色方案" Command="{Binding Toggle}"
+                                          IsCurrent="{Binding Open}" AccessibleName="管理主题配色方案" Height="33" />
+                          <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding CurrentName}" Margin="2,7,0,3"
+                                     TextTrimming="CharacterEllipsis" />
+                          <sdk:WorkItemsControl Style="{StaticResource Works.SlidePaletteSwatches}" ItemsSource="{Binding CurrentSwatches}" />
+                          <StackPanel Visibility="{Binding PanelVisibility}">
+                            <StackPanel Visibility="{Binding SchemesVisibility}" Margin="0,10,0,9">
+                              <ComboBox ItemsSource="{Binding Names}" SelectedIndex="{Binding SelectedIndex, Mode=TwoWay}" Height="33"
+                                        automation:AutomationProperties.Name="备用配色方案" />
+                              <sdk:WorkItemsControl Style="{StaticResource Works.SlidePaletteSwatches}" ItemsSource="{Binding SelectedSwatches}"
+                                                    Margin="0,5,0,4" />
+                              <CheckBox Visibility="{Binding ColorMapVisibility}" IsChecked="{Binding ApplyColorMap, Mode=TwoWay}"
+                                        Content="应用母版角色映射" Margin="1,0,0,6" />
+                              <StackPanel Orientation="Horizontal">
+                                <sdk:WorkButton Style="{StaticResource Works.Primary}" Content="应用配色" Command="{Binding Apply}"
+                                                AccessibleName="应用所选主题配色" Height="31" Margin="0,0,6,0" />
+                                <sdk:WorkButton Style="{StaticResource Works.Outline}" Content="移除方案" Command="{Binding Remove}"
+                                                AccessibleName="移除所选备用配色" Height="31" />
+                              </StackPanel>
+                            </StackPanel>
+                            <Grid Margin="0,7,0,0">
+                              <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                              <TextBox Style="{StaticResource Works.SlideDesignField}" Height="32" Margin="0,0,6,0" MaxLength="256"
+                                       PlaceholderText="新方案名称" Text="{Binding SchemeName, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                       IsReadOnly="{Binding IsReadOnly}"
+                                       automation:AutomationProperties.Name="配色方案名称" />
+                              <sdk:WorkButton Grid.Column="1" Style="{StaticResource Works.Outline}" Content="保存当前配色"
+                                              Command="{Binding Save}" Height="32" />
+                            </Grid>
+                          </StackPanel>
                         </StackPanel>
                       </Border>
                       <Border Style="{StaticResource Works.SlideDesignCard}">

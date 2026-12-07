@@ -51,6 +51,7 @@ public partial class PowerPointEditor : DocumentPane
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(DesignTools))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(DesignTools.ArtworkTools))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(DesignTools.PlaceholderLayoutTools))]
+    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(DesignTools.ColorSchemeTools))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(PictureTools))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(PictureMaskChoice))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(PictureCompressionTools))]
