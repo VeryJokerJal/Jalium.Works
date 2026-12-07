@@ -55,6 +55,7 @@ internal static partial class OpenXmlFormat
                 {
                     ("rIdTheme", "theme", "../" + themeTarget)
                 };
+                var masterBullets = new PresentationBulletWriter(_package, _assets, masterRelationships);
                 foreach (var layout in _design.Layouts.Where(item => item.MasterId == master.Id))
                 {
                     int layoutNumber = _layoutNumbers[layout.Id];
@@ -69,29 +70,33 @@ internal static partial class OpenXmlFormat
                     {
                         ("rIdMaster", "slideMaster", "../" + masterTarget)
                     };
+                    var layoutBullets = new PresentationBulletWriter(_package, _assets, layoutRelationships);
                     _package.Add(layoutPart, new XElement(P + "sldLayout", DeckNamespaces(), new XAttribute("type", layout.Type),
                         new XAttribute("preserve", 1), layout.ShowMasterArtwork ? null : new XAttribute("showMasterSp", 0),
-                        DesignCommonSlide(TemplateShapes(layoutPart, layout.Placeholders, layout.Artwork, layoutRelationships), layout.Background, layout.Name),
+                        DesignCommonSlide(TemplateShapes(layoutPart, layout.Placeholders, layout.Artwork, layoutRelationships, layoutBullets),
+                            layout.Background, layout.Name),
                         DesignColorMapOverride(layout.ColorMap, useMaster: true)), DeckMime + "slideLayout+xml");
                     _package.Relationships(layoutPart, layoutRelationships.ToArray());
                 }
                 _package.Add(masterPart, new XElement(P + "sldMaster", DeckNamespaces(),
-                    DesignCommonSlide(TemplateShapes(masterPart, master.Placeholders, master.Artwork, masterRelationships), master.Background, master.Name),
+                    DesignCommonSlide(TemplateShapes(masterPart, master.Placeholders, master.Artwork, masterRelationships, masterBullets),
+                        master.Background, master.Name),
                     new XElement(P + "clrMap", ColorMapAttributes(master.ColorMap)), layoutList,
-                    new XElement(P + "txStyles", MasterTextStyle("titleStyle", master.TitleStyle), MasterTextStyle("bodyStyle", master.BodyStyle),
-                        MasterTextStyle("otherStyle", master.OtherStyle))), DeckMime + "slideMaster+xml");
+                    new XElement(P + "txStyles", MasterTextStyle("titleStyle", master.TitleStyle, masterBullets, _design.DefaultParagraphs),
+                        MasterTextStyle("bodyStyle", master.BodyStyle, masterBullets, _design.DefaultParagraphs),
+                        MasterTextStyle("otherStyle", master.OtherStyle, masterBullets, _design.DefaultParagraphs))), DeckMime + "slideMaster+xml");
                 _package.Relationships(masterPart, masterRelationships.ToArray());
             }
             return masterList;
         }
 
         private IEnumerable<XElement> TemplateShapes(string part, ImmutableArray<SlidePlaceholderDefinition> placeholders,
-            ImmutableArray<SlideObject> artwork, List<(string Id, string Type, string Target)> relationships)
+            ImmutableArray<SlideObject> artwork, List<(string Id, string Type, string Target)> relationships, PresentationBulletWriter pictures)
         {
             int nextId = 2;
             foreach (var item in WriteLayer(artwork, null)) yield return item;
             foreach (var placeholder in placeholders)
-                yield return WriteTemplatePlaceholder(placeholder, nextId++);
+                yield return WriteTemplatePlaceholder(placeholder, nextId++, pictures);
 
             IEnumerable<XElement> WriteLayer(ImmutableArray<SlideObject> items, string? parentKey)
             {
@@ -105,13 +110,13 @@ internal static partial class OpenXmlFormat
                         ? WriteShapeAccessibility(WriteGroup(item, group, id, null, WriteLayer(group.Children, key)), item)
                         : item.Visual is { } visual ? _visuals.Write(item, visual, id, null, relationships)
                         : item.AssetId is not null ? WriteRasterPicture(_package, item, _assets, id, null, relationships)
-                        : WriteShapeAccessibility(WriteSlideObject(item, id), item);
+                        : WriteShapeAccessibility(WriteSlideObject(item, id, pictures: pictures), item);
                 }
             }
         }
     }
 
-    private static XElement WriteTemplatePlaceholder(SlidePlaceholderDefinition definition, int id)
+    private static XElement WriteTemplatePlaceholder(SlidePlaceholderDefinition definition, int id, PresentationBulletWriter? pictures = null)
     {
         var style = definition.Formatting;
         return new(P + "sp", new XElement(P + "nvSpPr",
@@ -121,13 +126,28 @@ internal static partial class OpenXmlFormat
             new XElement(P + "spPr", DesignTransform(style.Bounds, style.Rotation),
                 DesignFill(style.Fill), style.Line is { } line ? new XElement(A + "ln", DesignFill(line)) : null),
             new XElement(P + "txBody", WriteTextBodyFormatting(style.TextBody),
-                new XElement(A + "lstStyle", WriteParagraphStyles(style.Paragraphs)),
+                new XElement(A + "lstStyle", WriteParagraphStyles(style.Paragraphs, pictures: pictures)),
                 new XElement(A + "p", DesignParagraph("pPr", style))));
     }
 
-    private static XElement MasterTextStyle(string name, SlidePlaceholderFormatting? style)
-        => new(P + name, style is null ? null : WriteParagraphStyles(style.Paragraphs,
-            baseline: new(Alignment: style.Alignment) { Characters = SlideCharacterFormatting.FromPlaceholder(style) }));
+    private static XElement MasterTextStyle(string name, SlidePlaceholderFormatting? style, PresentationBulletWriter pictures,
+        ImmutableDictionary<int, SlideParagraphFormatting>? defaults)
+    {
+        var styles = style?.Paragraphs;
+        for (int level = 0; defaults is not null && level <= 8; level++)
+        {
+            var inherited = SlideParagraphFormatting.AtLevel(defaults, level);
+            if (inherited?.Bullet is not { Kind: SlideBulletKind.Picture } image) continue;
+            var effective = SlideParagraphFormatting.AtLevel(style?.Paragraphs, level);
+            if (effective?.Bullet is not null) continue;
+            styles ??= ImmutableDictionary<int, SlideParagraphFormatting>.Empty;
+            var local = styles.GetValueOrDefault(level) ?? SlideParagraphFormatting.Empty;
+            var appearance = effective?.BulletAppearance?.Over(inherited.BulletAppearance) ?? inherited.BulletAppearance;
+            styles = styles.SetItem(level, local with { Bullet = image, BulletAppearance = appearance });
+        }
+        return new(P + name, WriteParagraphStyles(styles, baseline: style is null ? null :
+            new(Alignment: style.Alignment) { Characters = SlideCharacterFormatting.FromPlaceholder(style) }, pictures: pictures));
+    }
 
     private static XElement DesignParagraph(string name, SlidePlaceholderFormatting style)
         => new(A + name, style.Alignment is { } alignment ? new XAttribute("algn", SlideAlignment(alignment)) : null,

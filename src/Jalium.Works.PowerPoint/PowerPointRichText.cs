@@ -29,7 +29,12 @@ public static partial class PowerPointSdk
 
     /// <summary>Updates a text body, its box layout and any automatic frame expansion in one undoable revision.</summary>
     public static EditResult SetRichText(WorksSession session, Guid slideId, Guid objectId, SlideRichText content,
-        SlideTextBox? textBox = null, long? expectedRevision = null)
+        SlideTextBox? textBox = null, long? expectedRevision = null) =>
+        SetRichTextWithPictures(session, slideId, objectId, content, default, textBox, expectedRevision);
+
+    /// <summary>Applies rich text and any new embedded picture markers in one undoable revision.</summary>
+    public static EditResult SetRichTextWithPictures(WorksSession session, Guid slideId, Guid objectId, SlideRichText content,
+        ImmutableArray<RasterAsset> pictures, SlideTextBox? textBox = null, long? expectedRevision = null)
     {
         ArgumentNullException.ThrowIfNull(session);
         ArgumentNullException.ThrowIfNull(content);
@@ -40,7 +45,8 @@ public static partial class PowerPointSdk
         textBox?.Validate();
         var changed = DocumentOutput.FitSlideTextFrame(shape.WithRichText(content) with { TextBox = textBox ?? shape.TextBox });
         var slides = deck.Slides.Replace(slide, slide with { Objects = slide.Objects.Replace(shape, changed) });
-        return session.ApplyCommands(new(session.DocumentId, snapshot.Revision, Guid.NewGuid(), "powerpoint.rich-text", [new SetSlides(slides)]));
+        return session.ApplyCommands(new(session.DocumentId, snapshot.Revision, Guid.NewGuid(), "powerpoint.rich-text",
+            [new SetSlides(slides, pictures)]));
     }
 
     internal static SlideTextFitPreview InspectTextFit(SlideObject shape)

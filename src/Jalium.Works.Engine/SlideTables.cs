@@ -392,6 +392,9 @@ public sealed record SlideTable(ImmutableArray<double> ColumnWidths, ImmutableAr
 
 public sealed record SetSlideTable(Guid SlideId, Guid ObjectId, SlideTable Table, bool ResizeWithTable = true) : DocumentEdit
 {
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public ImmutableArray<RasterAsset> AddAssets { get; init; }
+
     public override ImmutableArray<Guid> Targets => [SlideId, ObjectId];
 
     internal override OfficeDocument Apply(OfficeDocument document)
@@ -415,6 +418,6 @@ public sealed record SetSlideTable(Guid SlideId, Guid ObjectId, SlideTable Table
             Height = item.Bounds.Height * Table.Height / before.Height
         } : item.Bounds;
         var updated = slide with { Objects = slide.Objects.SetItem(objectIndex, item with { Table = Table, Bounds = bounds }) };
-        return new SetSlides(deck.Slides.SetItem(slideIndex, updated)).Apply(deck);
+        return new SetSlides(deck.Slides.SetItem(slideIndex, updated), AddAssets).Apply(deck);
     }
 }

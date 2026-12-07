@@ -16,6 +16,11 @@ internal static partial class OpenXmlFormat
         private long _bytes;
         internal ImmutableDictionary<Guid, RasterAsset> Assets => _assets.ToImmutable();
 
+        internal Func<XElement, SlidePictureBullet?> BulletReader(string part) => blip =>
+            (string?)blip.Attribute(R + "embed") is { Length: > 0 } id &&
+            Read(package.Related(part, "image", id), part, required: false) is { } asset
+                ? SlidePictureBullet.FromAsset(asset) : null;
+
         internal RasterAsset? Read(string? imagePart, string ownerPart, bool required)
         {
             if (imagePart is null)
@@ -59,6 +64,24 @@ internal static partial class OpenXmlFormat
 
             notices.Add(Loss("PPT-PICTURE-ORIGINAL", ownerPart, "无法读取压缩图片保存的原图资源。"));
             return null;
+        }
+    }
+
+    private sealed class PresentationBulletWriter(PackageWriter package, ImmutableDictionary<Guid, RasterAsset> assets,
+        List<(string Id, string Type, string Target)> relationships)
+    {
+        private readonly Dictionary<Guid, string> _ids = [];
+
+        internal XElement Write(SlidePictureBullet picture)
+        {
+            if (!_ids.TryGetValue(picture.AssetId, out string? id))
+            {
+                id = $"rIdPictureBullet{_ids.Count + 1}";
+                string file = package.Raster("ppt/media", assets[picture.AssetId]);
+                relationships.Add((id, "image", "../media/" + file));
+                _ids.Add(picture.AssetId, id);
+            }
+            return new(A + "buBlip", new XElement(A + "blip", new XAttribute(R + "embed", id)));
         }
     }
 

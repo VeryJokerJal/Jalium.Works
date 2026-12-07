@@ -38,7 +38,7 @@ internal static class PresentationReconciliation
             ViewSettings = Pick(basis.ViewSettings, draft.ViewSettings, head.ViewSettings, "参考线和网格", Same),
             Sections = Pick(basis.Sections, draft.Sections, head.Sections, "分节", Same),
             CommentThreads = MergeComments(basis, draft, head, token),
-            Assets = MergeAssets(basis.Assets, draft.Assets, head.Assets, SlidePictureAssets.References(objects),
+            Assets = MergeAssets(basis.Assets, draft.Assets, head.Assets, SlidePictureAssets.References(objects, design),
                 (left, right) => (left with { Bytes = default }) == (right with { Bytes = default }) &&
                     left.Bytes.AsSpan().SequenceEqual(right.Bytes.AsSpan()), token),
             MediaAssets = MergeAssets(basis.MediaAssets, draft.MediaAssets, head.MediaAssets,

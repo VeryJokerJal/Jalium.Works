@@ -138,16 +138,16 @@ public sealed record SetPresentationDesign(PresentationDesign Design, Guid? Init
         }
         projector.ValidateSlides(slides);
         slides = projector.Resolve(slides, deck.Width);
-        var previousArtwork = deck.Design?.ArtworkObjects().Where(item => item.Kind == SlideObjectKind.Image).ToArray() ?? [];
-        if (previousArtwork.Length != 0 || !AddAssets.IsDefaultOrEmpty || !AddVisualAssets.IsDefaultOrEmpty)
+        var previousArtwork = deck.Design?.ArtworkObjects().ToArray() ?? [];
+        var leaveRaster = SlidePictureAssets.References(previousArtwork, deck.Design)
+            .Concat(AddAssets.IsDefaultOrEmpty ? [] : AddAssets.Select(asset => asset.Id)).ToArray();
+        var leaveVector = previousArtwork.Select(item => item.Visual?.AssetId).OfType<Guid>()
+            .Concat(AddVisualAssets.IsDefaultOrEmpty ? [] : AddVisualAssets.Select(asset => asset.Id)).ToArray();
+        if (leaveRaster.Length != 0 || leaveVector.Length != 0)
         {
-            var objects = deck.SourceObjects(slides, Design);
-            var rasterIds = SlidePictureAssets.References(objects).ToHashSet();
+            var objects = deck.SourceObjects(slides, Design).ToArray();
+            var rasterIds = SlidePictureAssets.References(objects, Design).ToHashSet();
             var vectorIds = objects.Select(item => item.Visual?.AssetId).OfType<Guid>().ToHashSet();
-            var leaveRaster = SlidePictureAssets.References(previousArtwork)
-                .Concat(AddAssets.IsDefaultOrEmpty ? [] : AddAssets.Select(asset => asset.Id));
-            var leaveVector = previousArtwork.Select(item => item.Visual?.AssetId).OfType<Guid>()
-                .Concat(AddVisualAssets.IsDefaultOrEmpty ? [] : AddVisualAssets.Select(asset => asset.Id));
             assets = assets.RemoveRange(leaveRaster.Where(id => !rasterIds.Contains(id)));
             visuals = visuals.RemoveRange(leaveVector.Where(id => !vectorIds.Contains(id)));
         }

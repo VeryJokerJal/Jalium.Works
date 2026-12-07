@@ -565,7 +565,11 @@ internal sealed class SlideDesignProjection
         (shape.PictureOpacity is null or >= 0 and <= 1) && SlidePictureGeometry.ValidMask(shape);
 
     internal static void ValidateArtworkResources(PresentationDesign design, ImmutableDictionary<Guid, RasterAsset> assets,
-        ImmutableDictionary<Guid, SlideVisualAsset> visuals) => ValidateArtworkResources(design.ArtworkObjects(), assets, visuals);
+        ImmutableDictionary<Guid, SlideVisualAsset> visuals)
+    {
+        ValidateArtworkResources(design.ArtworkObjects(), assets, visuals);
+        SlidePictureAssets.ValidateBullets(SlidePictureAssets.Bullets(design), assets);
+    }
 
     internal static void ValidateArtworkResources(IEnumerable<SlideObject> artwork, ImmutableDictionary<Guid, RasterAsset> assets,
         ImmutableDictionary<Guid, SlideVisualAsset> visuals)
@@ -576,6 +580,7 @@ internal sealed class SlideDesignProjection
                 throw new InvalidDataException("母版或版式图片缺少对应的资源。");
             if (!SlidePictureAssets.ValidOriginal(item, assets))
                 throw new InvalidDataException("母版或版式图片的原图资源无效。");
+            SlidePictureAssets.ValidateBullets(SlidePictureAssets.Bullets(item), assets);
             item.Visual?.Validate(visuals);
         }
     }

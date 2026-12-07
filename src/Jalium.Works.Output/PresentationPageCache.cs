@@ -74,7 +74,9 @@ public static partial class DocumentOutput
         private void Remember(PresentationDocument deck, Slide slide, (Guid, Guid, bool) key, long drawingBytes,
             RecordedPresentationPage? drawing, GraphicsSlideScene? graphics)
         {
-            var raster = slide.DrawingObjects.Where(item => item.AssetId.HasValue).Select(item => item.AssetId!.Value)
+            var objects = slide.DrawingObjects;
+            var raster = objects.Select(item => item.AssetId).OfType<Guid>()
+                .Concat(objects.SelectMany(SlidePictureAssets.EffectiveBullets).Select(picture => picture.AssetId))
                 .Distinct().Select(id => (Id: id, Asset: deck.Assets[id])).ToArray();
             var vector = slide.DrawingObjects.Where(item => item.Visual is not null).Select(item => item.Visual!.AssetId)
                 .Distinct().Select(id => (Id: id, Asset: deck.VisualAssets[id])).ToArray();

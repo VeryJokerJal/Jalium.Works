@@ -137,6 +137,7 @@ internal static partial class OpenXmlFormat
         string part = "ppt/" + local;
         presentationRelationships.Add((id, kind, local));
         var relationships = new List<(string Id, string Type, string Target)> { ("rIdTheme", "theme", "../theme/" + theme) };
+        var bulletWriter = new PresentationBulletWriter(package, document.Assets, relationships);
         var content = CommonSlide(Shapes(), master?.Background);
         package.Add(part, new XElement(P + kind, DeckNamespaces(), content, ColorMap(), master is null ? null : PrintMasterVisibility(master)),
             DeckMime + kind + "+xml");
@@ -156,7 +157,7 @@ internal static partial class OpenXmlFormat
                 int index = next++;
                 yield return item.Visual is { } visual ? visuals.Write(item, visual, index, null, relationships) :
                     item.AssetId is not null ? WriteRasterPicture(package, item, document.Assets, index, null, relationships) :
-                    WriteSlideObject(item, index);
+                    WriteSlideObject(item, index, pictures: bulletWriter);
             }
             if (master.Header is { } header) yield return Field(header, "hdr", next++);
             if (master.Footer is { } footer) yield return Field(footer, "ftr", next++);

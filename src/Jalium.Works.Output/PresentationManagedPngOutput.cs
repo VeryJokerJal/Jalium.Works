@@ -31,8 +31,10 @@ public static partial class DocumentOutput
             PrepareManagedSlidePng(PngPageReceipt receipt, PresentationDocument deck, uint background,
             GraphicsSlideScene scene)
         {
+            var bullets = scene.Items.Select(item => item.Text).OfType<SlideObject>()
+                .SelectMany(SlidePictureAssets.EffectiveBullets).Select(bullet => deck.Assets[bullet.AssetId]);
             if (!ManagedWordFonts.TryCreate(token, default, out _managedWordFonts) ||
-                GraphicsSlidePng.DecodeImages(scene, token) is not { } images)
+                GraphicsSlidePng.DecodeImages(scene, token, bullets) is not { } images)
                 return null;
             using var raster = new ManagedPageRaster(receipt, deck.Width, deck.Height, background, token);
             try
@@ -47,7 +49,7 @@ public static partial class DocumentOutput
                         raster.Image(images[image.Asset.Id], destination);
                     foreach (var path in item.Paths)
                         raster.Path(path.Segments, path.Transform, path.Fill, path.Stroke, path.EvenOdd);
-                    if (item.Text is { } text && !DrawManagedSlidePngText(raster, text)) return null;
+                    if (item.Text is { } text && !DrawManagedSlidePngText(raster, text, images)) return null;
                     raster.Restore();
                 }
                 raster.VerifyState();
@@ -59,7 +61,7 @@ public static partial class DocumentOutput
             }
         }
 
-        private bool DrawManagedSlidePngText(ManagedPageRaster raster, SlideObject item)
+        private bool DrawManagedSlidePngText(ManagedPageRaster raster, SlideObject item, Dictionary<Guid, DecodedRaster> images)
         {
             if (!ReserveManagedSlideText(item, raster.TryReserveText)) return false;
             var layout = LayoutSlideText(item);
@@ -73,9 +75,19 @@ public static partial class DocumentOutput
                     // Retain the shared layout's float edges when converting the clip to dimensions.
                     float clipWidth = clipLeft + (float)clip.Width - clipLeft;
                     float clipHeight = clipTop + (float)clip.Height - clipTop;
+                    var transform = layout.TransformFor(line);
+                    if (line.PictureAssetId is { } picture)
+                    {
+                        raster.Save();
+                        raster.Transform(transform);
+                        if (raster.Clip(clipLeft, clipTop, clipWidth, clipHeight))
+                            raster.Image(images[picture], line.PictureBounds);
+                        raster.Restore();
+                        continue;
+                    }
                     DrawManagedRasterLine(raster, line.Measure.Content with { EndsParagraph = line.EndsParagraph }, (float)line.Left,
                         (float)line.Top, (float)line.AvailableWidth, line.Alignment, clipLeft, clipTop, clipWidth, clipHeight,
-                        textTransform: layout.TransformFor(line));
+                        textTransform: transform);
                 }
             }
             if (layout.Overflow)

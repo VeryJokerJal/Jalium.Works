@@ -546,9 +546,29 @@ PNG 页码与 `Sides` 的纸面顺序一致。PDF 保留可搜索文字，将有
 
 ### 演示文稿项目符号与编号
 
-`SlideRichParagraph` 的 `Bullet` 选择无标记、字符或自动编号。已有 API 使用 `SlideBulletKind.ArabicPeriod` 表示自动编号，`Numbering` 选择对应的 DrawingML 方式。`ListLevel` 的 0–8 对应九个普通文本列表级别，占位符使用 `SlidePlaceholderParagraph.Level`。`StartAt` 可重新起号，插入子级后可继续上一级的编号。 [DrawingML 自动编号](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.drawing.autonumberedbullet?view=openxml-3.0.1)
+`SlideRichParagraph` 的 `Bullet` 选择无标记、字符、自动编号或图片。`SlideBulletKind.ArabicPeriod` 表示自动编号，`Numbering` 选择对应的 DrawingML 方式。`ListLevel` 的 0–8 对应九个普通文本列表级别，占位符使用 `SlidePlaceholderParagraph.Level`。`StartAt` 可重新起号，插入子级后可继续上一级的编号。 [DrawingML 自动编号](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.drawing.autonumberedbullet?view=openxml-3.0.1)
 
-`BulletAppearance` 可分别声明 `SlideBulletColor`、`SlideBulletSize` 和 `SlideBulletFont`。字号可用磅值或相对正文首个字符的比例。颜色、字号和字体可在各层分别继承，空的颜色、字号或字体记录显式跟随正文。通过 `SetRichText` 修改单页内容，通过 `SetDesign` 修改母版或版式的 `SlideParagraphFormatting`。PPTX 和 JWORK 保存本地声明与编号方式。ODP 保留适用的阿拉伯数字、字母、罗马数字和直接标记外观。图片标记和部分字体特有字形仍有限。 [编号类型](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.drawing.textautonumberschemevalues?view=openxml-3.0.1) · [编号回归](../tests/Jalium.Works.Tests/PresentationListMarkerTests.cs)
+`BulletAppearance` 可分别声明 `SlideBulletColor`、`SlideBulletSize` 和 `SlideBulletFont`。字号可用磅值或相对正文首个字符的比例。颜色、字号和字体可在各层分别继承，空的颜色、字号或字体记录显式跟随正文。通过 `SetRichText` 修改单页内容，通过 `SetDesign` 修改母版或版式的 `SlideParagraphFormatting`。PPTX 和 JWORK 保存本地声明与编号方式。ODP 保留适用的阿拉伯数字、字母、罗马数字和直接标记外观。部分字体特有字形仍有限。 [编号类型](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.drawing.textautonumberschemevalues?view=openxml-3.0.1) · [编号回归](../tests/Jalium.Works.Tests/PresentationListMarkerTests.cs)
+
+### 演示文稿图片项目符号
+
+桌面在「编辑富文本」或母版、版式的「占位符排版」选择「图片」。文件选择器支持 PNG、JPEG，所选图片可在提交前预览。用「标记字号或比例」控制图片尺寸。图片保留原始宽高比，随文字自适应一起缩放。
+
+```csharp
+var asset = await RasterAsset.OpenAsync("bullet.png");
+var text = PowerPointSdk.GetRichText(session, slideId, shapeId);
+var paragraph = text.Paragraphs[0] with
+{
+    Bullet = SlideBulletKind.Picture,
+    PictureBullet = SlidePictureBullet.FromAsset(asset),
+    StartAt = null,
+    BulletAppearance = new(Size: new(Ratio: 0.85))
+};
+PowerPointSdk.SetRichTextWithPictures(session, slideId, shapeId,
+    new SlideRichText(text.Paragraphs.SetItem(0, paragraph)), [asset]);
+```
+
+表格单元格可用 `SetTableCellRichTextWithPictures`。母版或版式将图片声明放入 `SlideParagraphFormatting.Bullet` 的 `PictureBullet`，通过 `SetDesignWithPictures` 和图片资源一起提交。使用同一图片的段落共用资源，移除最后一个引用后可回收。PPTX 在相应幻灯片、母版或版式写入原生图像关系。演示文稿级默认图片在 PPTX 写入各母版的默认样式，JWORK 保留演示文稿级声明。ODP 将有效标记按实际尺寸保存。含效果或外部链接的标记可能简化。 [DrawingML 图片项目符号](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.drawing.picturebullet?view=openxml-3.0.1) · [ODF 图片列表](https://docs.oasis-open.org/office/OpenDocument/v1.3/os/part3-schema/OpenDocument-v1.3-os-part3-schema.html#element-text_list-level-style-image)
 
 ### 演示文稿文本自适应
 

@@ -78,7 +78,8 @@ internal static partial class OpenXmlFormat
             var colorMap = Child(Child(slide, "clrMapOvr"), "overrideClrMapping")
                 ?? Child(Child(layout, "clrMapOvr"), "overrideClrMapping") ?? Child(master, "clrMap");
             var fontScheme = ChildrenDeep(theme, "fontScheme").FirstOrDefault();
-            var tableReader = new PresentationTableReader(tableStyles, scheme, fontScheme, tableDefaults, colorMap, notices);
+            var readBullet = images.BulletReader(slidePart);
+            var tableReader = new PresentationTableReader(tableStyles, scheme, fontScheme, tableDefaults, colorMap, notices, slidePart, readBullet);
             var layoutTree = Child(Child(layout, "cSld"), "spTree");
             var masterTree = Child(Child(master, "cSld"), "spTree");
 
@@ -279,7 +280,7 @@ internal static partial class OpenXmlFormat
                     var color = Solid(font, scheme) ?? "#172A24";
                     var fill = Solid(properties, scheme);
                     var outline = Solid(Child(properties, "ln"), scheme);
-                    var objectDesign = designBinding is null ? null : designs.BindShape(shape, placeholder, localTransform, paragraph, font);
+                    var objectDesign = designBinding is null ? null : designs.BindShape(shape, placeholder, localTransform, paragraph, font, readBullet);
                     bool trackParagraphLayout = objectDesign?.TextBody is not null;
                     var textBox = ReadSlideTextBox(text, trackParagraphLayout ? null : Child(fallback, "txBody"), font, fontScheme, kind,
                         placeholder, out bool limitedTextBox);
@@ -296,7 +297,7 @@ internal static partial class OpenXmlFormat
                         {
                             var rich = ReadSlideRichText(text, properties => Solid(properties, scheme), slidePart, notices, ref equations,
                                 out bool limitedRich, designBinding is not null ? properties => designs.Paint(properties) : null,
-                                trackParagraphLayout: trackParagraphLayout);
+                                trackParagraphLayout: trackParagraphLayout, readPicture: readBullet);
                             limitedTextBox |= limitedRich;
                             item = item.WithRichText(rich);
                         }
@@ -403,6 +404,7 @@ internal static partial class OpenXmlFormat
                 ("rId1", "slideLayout", design?.LayoutTarget(slide) ?? "../slideLayouts/slideLayout1.xml")
             };
             var external = new List<(string Id, string Type, string Target)>();
+            var bulletWriter = new PresentationBulletWriter(package, document.Assets, slideRelations);
             int objectIndex = 0;
             var objects = slide.Objects.Select(WriteObject);
             XElement WriteObject(SlideObject value)
@@ -419,10 +421,11 @@ internal static partial class OpenXmlFormat
                 if (value.Kind == SlideObjectKind.Image && value.AssetId is { } assetId)
                     return WriteRasterPicture(package, value, document.Assets, index + 2, action, slideRelations);
                 var shape = value.Chart is { } chart ? WriteSlideChart(package, value, chart, i + 1, index + 2, action, slideRelations)
-                    : value.Table is { } table ? WriteSlideTable(value, table, index + 2, action) : WriteSlideObject(value, index + 2, action: action);
+                    : value.Table is { } table ? WriteSlideTable(value, table, index + 2, action, bulletWriter)
+                    : WriteSlideObject(value, index + 2, action: action, pictures: bulletWriter);
                 var native = WriteShapeAccessibility(shape, value);
                 return value.RichText?.EquationCount > 0 ? WrapSlideMath(native,
-                    WriteShapeAccessibility(WriteSlideObject(value, index + 2, action: action, nativeEquations: false), value)) : native;
+                    WriteShapeAccessibility(WriteSlideObject(value, index + 2, action: action, nativeEquations: false, pictures: bulletWriter), value)) : native;
             }
             var orderExtension = WriteSlideReadingOrder(slide);
             var rehearsalExtension = WriteSlideRehearsal(slide.Rehearsal);
@@ -459,6 +462,11 @@ internal static partial class OpenXmlFormat
         WriteRehearsalShowSettings(package, document, relations);
         WritePresentationView(package, document.ViewSettings, relations);
         WritePresentationVba(package, document, format, relations);
+        var defaults = document.Design?.DefaultParagraphs;
+        // Presentation parts cannot own image relationships. Picture defaults are written on the masters.
+        if (defaults is not null)
+            defaults = defaults.ToImmutableDictionary(pair => pair.Key, pair =>
+                pair.Value.Bullet?.Kind == SlideBulletKind.Picture ? pair.Value with { Bullet = null } : pair.Value);
         package.Main(part, PresentationPackageFormat.MainContentType(format), new XElement(P + "presentation", DeckNamespaces(),
             masters,
             hasNotes ? new XElement(P + "notesMasterIdLst", new XElement(P + "notesMasterId", new XAttribute(R + "id", "rIdNotes"))) : null,
@@ -466,8 +474,7 @@ internal static partial class OpenXmlFormat
                 new XElement(P + "handoutMasterIdLst", new XElement(P + "handoutMasterId", new XAttribute(R + "id", "rIdHandout"))),
             slideList, SlideSize(document.Width, document.Height),
             new XElement(P + "notesSz", new XAttribute("cx", Emu(notesPaper.Width)), new XAttribute("cy", Emu(notesPaper.Height))),
-            document.Design?.DefaultParagraphs is { Count: > 0 } defaults
-                ? new XElement(P + "defaultTextStyle", WriteParagraphStyles(defaults)) : null,
+            defaults is { Count: > 0 } ? new XElement(P + "defaultTextStyle", WriteParagraphStyles(defaults)) : null,
             WritePresentationSections(document.Sections, slideNumbers)));
         package.Relationships(part, relations.ToArray());
 
@@ -573,7 +580,7 @@ internal static partial class OpenXmlFormat
     }
 
     private static XElement WriteSlideObject(SlideObject item, int id, string? placeholder = null, XElement? action = null,
-        bool nativeEquations = true)
+        bool nativeEquations = true, PresentationBulletWriter? pictures = null)
     {
         var design = item.Design;
         var drawing = new XElement(P + "spPr",
@@ -591,10 +598,10 @@ internal static partial class OpenXmlFormat
                 WriteSlideLineSpacing(textBox)),
             new XElement(A + "r", WriteObjectRunProperties("rPr", item),
                 Literal(A + "t", line))));
-        var text = item.RichText is { } richText ? WriteRichSlideTextBody(item, textBox, richText, nativeEquations)
+        var text = item.RichText is { } richText ? WriteRichSlideTextBody(item, textBox, richText, nativeEquations, pictures)
             : item.Text.Length == 0 && item.Kind != SlideObjectKind.Text && item.TextBox is null ? null : new XElement(P + "txBody",
             WriteSlideTextBox(item, textBox),
-            new XElement(A + "lstStyle", WriteParagraphStyles(design?.Paragraphs)), paragraphs);
+            new XElement(A + "lstStyle", WriteParagraphStyles(design?.Paragraphs, pictures: pictures)), paragraphs);
         return new XElement(P + "sp", new XElement(P + "nvSpPr",
             new XElement(P + "cNvPr", new XAttribute("id", id), new XAttribute("name", item.Kind == SlideObjectKind.Text ? $"Text {id - 1}" : $"{item.Kind} {id - 1}"), action),
             new XElement(P + "cNvSpPr", item.Kind == SlideObjectKind.Text && design?.PlaceholderIndex is null ? new XAttribute("txBox", 1) : null),

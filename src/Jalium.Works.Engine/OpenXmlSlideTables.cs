@@ -12,7 +12,7 @@ internal static partial class OpenXmlFormat
         ? Child(Child(Child(shape, "graphic"), "graphicData"), "tbl") : null;
 
     private sealed class PresentationTableReader(XElement? styles, XElement? scheme, XElement? fonts, XElement? defaults, XElement? colorMap,
-        ImmutableArray<CompatibilityNotice>.Builder notices)
+        ImmutableArray<CompatibilityNotice>.Builder notices, string part, Func<XElement, SlidePictureBullet?> readPicture)
     {
         private bool _limited;
 
@@ -236,8 +236,8 @@ internal static partial class OpenXmlFormat
             };
             if (body is null || hidden) return cell;
             int equations = 0;
-            var text = ReadSlideRichText(body, properties => ReadFill(properties, null), "", notices, ref equations, out bool limited,
-                resolveFont: ResolveFont, tableCell: cell);
+            var text = ReadSlideRichText(body, properties => ReadFill(properties, null), part, notices, ref equations, out bool limited,
+                resolveFont: ResolveFont, tableCell: cell, readPicture: readPicture);
             _limited |= limited;
             return cell.WithImportedText(text);
         }
@@ -320,7 +320,7 @@ internal static partial class OpenXmlFormat
         private static bool State(string? value, bool fallback) => value switch { "true" or "1" or "on" => true, "false" or "0" or "off" => false, _ => fallback };
     }
 
-    private static XElement WriteSlideTable(SlideObject item, SlideTable table, int id, XElement? action)
+    private static XElement WriteSlideTable(SlideObject item, SlideTable table, int id, XElement? action, PresentationBulletWriter pictures)
     {
         var bounds = item.Bounds;
         var groups = table.MergeMap();
@@ -371,12 +371,13 @@ internal static partial class OpenXmlFormat
             }).ToArray();
         }
 
-        static XElement WriteCellText(SlideTableCell cell)
+        XElement WriteCellText(SlideTableCell cell)
         {
             if (cell.RichText is { } rich)
                 return new XElement(A + "txBody", new XElement(A + "bodyPr"),
                     new XElement(A + "lstStyle", new XElement(A + "defPPr", new XAttribute("algn", SlideAlignment(cell.Alignment)), Font("defRPr"))),
-                    rich.Paragraphs.Select(paragraph => WriteRichParagraph(paragraph, nativeEquations: false, explicitItalic: cell.Italic)));
+                    rich.Paragraphs.Select(paragraph => WriteRichParagraph(paragraph, nativeEquations: false,
+                        explicitItalic: cell.Italic, pictures: pictures)));
             string alignment = SlideAlignment(cell.Alignment);
             return new XElement(A + "txBody", new XElement(A + "bodyPr"), new XElement(A + "lstStyle"),
                 cell.Text.ReplaceLineEndings("\n").Split('\n').Select(text => new XElement(A + "p",

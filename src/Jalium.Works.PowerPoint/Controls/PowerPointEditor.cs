@@ -423,7 +423,8 @@ public partial class PowerPointEditor : DocumentPane
         ChangeSlide(slide with { Objects = slide.Objects.Replace(old, DocumentOutput.FitSlideTextFrame(value)) });
     }
 
-    private bool ChangeSlide(Slide value) => _document is { } doc && Execute(new SetSlides(doc.Slides.SetItem(_index, value)));
+    private bool ChangeSlide(Slide value, ImmutableArray<RasterAsset> addAssets = default) =>
+        _document is { } doc && Execute(new SetSlides(doc.Slides.SetItem(_index, value), addAssets));
 
     private void LoadInspector()
     {

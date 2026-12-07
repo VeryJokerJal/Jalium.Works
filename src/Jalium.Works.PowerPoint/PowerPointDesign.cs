@@ -18,6 +18,11 @@ public static partial class PowerPointSdk
     public static EditResult SetDesign(WorksSession session, PresentationDesign design, Guid? initialLayoutId = null, long? expectedRevision = null)
         => ApplyDesignEdit(session, new SetPresentationDesign(design, initialLayoutId), expectedRevision);
 
+    /// <summary>Applies a design catalog and the embedded pictures used by its paragraph styles.</summary>
+    public static EditResult SetDesignWithPictures(WorksSession session, PresentationDesign design, ImmutableArray<RasterAsset> pictures,
+        Guid? initialLayoutId = null, long? expectedRevision = null)
+        => ApplyDesignEdit(session, new SetPresentationDesign(design, initialLayoutId) { AddAssets = pictures }, expectedRevision);
+
     /// <summary>Changes a slide's native layout, preserving local formatting on matching placeholders.</summary>
     public static EditResult SetSlideLayout(WorksSession session, Guid slideId, Guid layoutId, long? expectedRevision = null)
         => ApplyDesignEdit(session, new SetPresentationSlideLayout(slideId, layoutId), expectedRevision);

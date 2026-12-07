@@ -4,7 +4,30 @@ using System.Text.Json.Serialization;
 
 namespace Jalium.Works.Engine;
 
-public enum SlideBulletKind { None, Character, ArabicPeriod }
+public enum SlideBulletKind { None, Character, ArabicPeriod, Picture }
+
+/// <summary>A PNG or JPEG marker stored in the presentation's picture catalog.</summary>
+public sealed record SlidePictureBullet(Guid AssetId, double AspectRatio)
+{
+    internal const double CapHeightRatio = .6875;
+
+    public static SlidePictureBullet FromAsset(RasterAsset asset)
+    {
+        ArgumentNullException.ThrowIfNull(asset);
+        return new(asset.Id, (double)asset.PixelWidth / asset.PixelHeight);
+    }
+
+    internal bool IsValid => AssetId != Guid.Empty &&
+        AspectRatio is >= 1d / RasterAsset.MaximumPixelCount and <= RasterAsset.MaximumPixelCount;
+
+    internal static double Height(SlideRichParagraph paragraph, double defaultSize)
+    {
+        var run = paragraph.Runs.FirstOrDefault(run => run.Text.Length > 0);
+        double textSize = (run is null ? paragraph.EmptyLineStyle : run.Style)?.PointSize ?? defaultSize;
+        var size = paragraph.BulletAppearance?.Size;
+        return (size?.Points ?? textSize * (size?.Ratio ?? 1)) * CapHeightRatio;
+    }
+}
 
 public sealed record SlideRunTheme(SlidePaint? Color = null, string? LatinFont = null, string? EastAsianFont = null);
 
@@ -61,6 +84,9 @@ public sealed record SlideRichParagraph(ImmutableArray<SlideTextRun> Runs, Parag
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public SlideBulletAppearance? BulletAppearance { get; init; }
 
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public SlidePictureBullet? PictureBullet { get; init; }
+
     [JsonIgnore]
     internal string? ResolvedBulletColor { get; init; }
 
@@ -72,7 +98,10 @@ public sealed record SlideRichParagraph(ImmutableArray<SlideTextRun> Runs, Parag
 
     internal int EffectiveListLevel => Placeholder?.Level ?? ListLevel;
 
-    internal SlideParagraphBullet BulletDeclaration() => new(Bullet, BulletCharacter, StartAt) { Numbering = Numbering };
+    internal SlideParagraphBullet BulletDeclaration() => new(Bullet, BulletCharacter, StartAt)
+    {
+        Numbering = Numbering, PictureBullet = PictureBullet
+    };
 
     public static SlideRichParagraph FromPlainText(string text) => new([new SlideTextRun(text)]);
 
@@ -287,6 +316,7 @@ public sealed record SlideRichText(ImmutableArray<SlideRichParagraph> Paragraphs
             !Enum.IsDefined(paragraph.Bullet) || !Enum.IsDefined(paragraph.Numbering) || paragraph.ListLevel is < 0 or > 8 ||
             string.IsNullOrEmpty(paragraph.BulletCharacter) ||
             paragraph.BulletCharacter.Length > 16 || paragraph.BulletCharacter.Any(char.IsControl) ||
+            (paragraph.Bullet == SlideBulletKind.Picture ? paragraph.PictureBullet is not { IsValid: true } : paragraph.PictureBullet is not null) ||
             paragraph.StartAt is { } start && (start is < 1 or > 32_767 || paragraph.Bullet != SlideBulletKind.ArabicPeriod))
             throw new InvalidDataException("段落的格式、项目符号或缩进无效。");
         paragraph.BulletAppearance?.Validate();

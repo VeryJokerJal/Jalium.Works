@@ -8,7 +8,7 @@ internal static partial class OpenDocumentPresentation
 {
     private sealed partial class Writer
     {
-        private static IEnumerable<XElement> Paragraphs(SlideObject item, StyleWriter styles)
+        private IEnumerable<XElement> Paragraphs(SlideObject item, StyleWriter styles)
         {
             if (item.RichText is null && item.Text.Length == 0) yield break;
             var box = item.TextBox ?? SlideTextBox.DefaultFor(item.Kind);
@@ -18,7 +18,7 @@ internal static partial class OpenDocumentPresentation
                 yield return paragraph;
         }
 
-        private static IEnumerable<XElement> Paragraphs(ImmutableArray<SlideRichParagraph> paragraphs, SlideTextBox box,
+        private IEnumerable<XElement> Paragraphs(ImmutableArray<SlideRichParagraph> paragraphs, SlideTextBox box,
             SlideRunStyle fallback, ParagraphAlignment alignment, StyleWriter styles)
         {
             var list = new SlideListCounter();
@@ -38,7 +38,16 @@ internal static partial class OpenDocumentPresentation
                     paragraph.Runs.Select(run => WriteRun(run, fallback, styles)));
                 var (number, _) = list.Next(paragraph);
                 if (paragraph.Bullet == SlideBulletKind.None) { yield return element; continue; }
-                yield return new XElement(Text + "list", new XAttribute(Text + "style-name", styles.List(paragraph)),
+                XElement? picture = null;
+                if (paragraph.PictureBullet is { } bullet)
+                {
+                    double height = SlidePictureBullet.Height(paragraph, fallback.PointSize ?? 24) * box.FontScale;
+                    picture = new(Text + "list-level-style-image", Reference(RegisterPicture(document.Assets[bullet.AssetId])),
+                        new XElement(Style + "list-level-properties",
+                            new XAttribute(Fo + "width", Point(height * bullet.AspectRatio)),
+                            new XAttribute(Fo + "height", Point(height))));
+                }
+                yield return new XElement(Text + "list", new XAttribute(Text + "style-name", styles.List(paragraph, picture)),
                     new XElement(Text + "list-item", number == 0 ? null : new XAttribute(Text + "start-value", Math.Min(32_767, number)), element));
             }
         }
@@ -55,7 +64,7 @@ internal static partial class OpenDocumentPresentation
             return new XElement(Text + "span", new XAttribute(Text + "style-name", styles.Register("text", FontProperties(effective))), content);
         }
 
-        private static XElement WriteTable(SlideTable table, LogicalBounds frame, StyleWriter styles)
+        private XElement WriteTable(SlideTable table, LogicalBounds frame, StyleWriter styles)
         {
             var merges = new Dictionary<(int Row, int Column), SlideTableRange>();
             foreach (var range in table.Merges)

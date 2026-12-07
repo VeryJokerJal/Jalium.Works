@@ -12,7 +12,7 @@ public static partial class DocumentOutput
     {
         if (item.TextBox?.Fit != SlideTextFit.GrowShape ||
             item.Kind is not (SlideObjectKind.Text or SlideObjectKind.Rectangle or SlideObjectKind.Ellipse) ||
-            item.Text.Length == 0)
+            item.Text.Length == 0 && item.RichText is null)
             return item;
 
         return FittedSlideTextFrames.GetValue(item, static shape =>
@@ -36,7 +36,8 @@ public static partial class DocumentOutput
     {
         private const uint SlideOverflowInk = 0xffa6551d;
 
-        private void DrawSlideText(FixedPageCanvas canvas, SlideObject item, bool defaultItalic = false, bool showOverflow = true)
+        private void DrawSlideText(FixedPageCanvas canvas, SlideObject item, bool defaultItalic = false, bool showOverflow = true,
+            bool includeImages = true)
         {
             var layout = LayoutSlideText(item, defaultItalic);
             if (layout.Bounds is { Width: > 0, Height: > 0 } bounds)
@@ -51,8 +52,15 @@ public static partial class DocumentOutput
                         canvas.Save();
                         canvas.Transform(transform);
                     }
-                    DrawLine(canvas, line.Measure.Content with { EndsParagraph = line.EndsParagraph }, (float)line.Left,
-                        (float)line.Top, (float)line.AvailableWidth, line.Alignment);
+                    if (line.PictureAssetId is { } picture)
+                    {
+                        if (includeImages && snapshot.Document is PresentationDocument deck && deck.Assets.TryGetValue(picture, out var image))
+                            DrawRaster(canvas, FixedPageRect.Create((float)line.Left, (float)line.Top,
+                                (float)line.Measure.Width, (float)line.Measure.Height), image, crop: null);
+                    }
+                    else
+                        DrawLine(canvas, line.Measure.Content with { EndsParagraph = line.EndsParagraph }, (float)line.Left,
+                            (float)line.Top, (float)line.AvailableWidth, line.Alignment);
                     if (!transform.IsIdentity) canvas.Restore();
                 }
                 canvas.Restore();
@@ -123,7 +131,7 @@ public static partial class DocumentOutput
 
         internal (LogicalBounds Bounds, double FontScale, bool Overflow) InspectSlideTextFit(SlideObject item, SlideTextBox box)
         {
-            if (item.Text.Length == 0) return (item.Bounds, box.FontScale, false);
+            if (item.Text.Length == 0 && item.RichText is null) return (item.Bounds, box.FontScale, false);
             var layout = LayoutRichSlideText(item, box, item.RichText ?? SlideRichText.FromPlainText(item.Text));
             if (box.Fit != SlideTextFit.GrowShape) return (item.Bounds, layout.FontScale, layout.Overflow);
 

@@ -80,6 +80,9 @@ public sealed record SlideParagraphBullet(SlideBulletKind Kind, string Character
 {
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public SlideNumberingScheme Numbering { get; init; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public SlidePictureBullet? PictureBullet { get; init; }
 }
 
 /// <summary>Paragraph layout overrides at a DrawingML list level.</summary>
@@ -115,7 +118,8 @@ public sealed record SlideParagraphFormatting(
         LineSpacingPoints = LineSpacing is { InPoints: true } absolute ? absolute.Value : null,
         LineSpacingRatio = LineSpacing is { InPoints: false } relative ? relative.Value : null,
         Bullet = Bullet?.Kind ?? SlideBulletKind.None, BulletCharacter = Bullet?.Character ?? "•", StartAt = Bullet?.StartAt,
-        Numbering = Bullet?.Numbering ?? SlideNumberingScheme.ArabicPeriod, BulletAppearance = BulletAppearance
+        Numbering = Bullet?.Numbering ?? SlideNumberingScheme.ArabicPeriod, BulletAppearance = BulletAppearance,
+        PictureBullet = Bullet?.PictureBullet
     };
 
     internal SlideParagraphFormatting Track(SlideRichParagraph current, SlideRichParagraph previous) => this with

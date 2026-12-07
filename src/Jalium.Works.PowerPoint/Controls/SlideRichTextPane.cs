@@ -90,7 +90,8 @@ public partial class PowerPointEditor
         internal RichTextTools(PowerPointEditor owner)
         {
             _owner = owner;
-            ListMarker = new(() => { if (!_loading && CanEdit) Dirty = true; });
+            ListMarker = new(owner, () => CanEdit && IsPicture, message => Status = message,
+                () => { if (!_loading && CanEdit) Dirty = true; });
             Dismiss = new(owner.ToggleRichTextPane);
             Apply = new(() => ApplyDraft(), () => CanEdit);
             PreviewFit = new(PreviewLayout, () => CanEdit && _cell is null);
@@ -109,7 +110,7 @@ public partial class PowerPointEditor
         }
 
         public string[] Alignments { get; } = ["默认对齐", "左对齐", "居中", "右对齐", "两端对齐"];
-        public string[] Bullets { get; } = ["无项目符号", "字符", "编号"];
+        public string[] Bullets { get; } = ["无项目符号", "字符", "编号", "图片"];
         public string[] Fits { get; } = ["沿用默认排版", "固定尺寸", "缩小文字", "随文字扩大"];
         public string[] Directions => SlideTextDirections;
         public string[] ColumnOrders => SlideColumnOrders;
@@ -138,8 +139,11 @@ public partial class PowerPointEditor
         public Visibility PlaceholderOptions => UiState.Visible(HasPlaceholder);
         public ListMarkerFields ListMarker { get; }
         public Visibility MarkerVisibility => UiState.Visible(Bullet != 0);
+        public Visibility MarkerAppearanceVisibility => UiState.Visible(!IsPicture);
+        public Visibility PictureVisibility => UiState.Visible(IsPicture);
         public Visibility NumberingVisibility => UiState.Visible(Bullet == (int)SlideBulletKind.ArabicPeriod);
         public Visibility CharacterVisibility => UiState.Visible(Bullet == (int)SlideBulletKind.Character);
+        private bool IsPicture => Bullet == (int)SlideBulletKind.Picture;
         private bool HasPlaceholder => _cell is null && _source?.Design?.PlaceholderIndex is not null;
         public string ParagraphLabel => $"第 {_index + 1} 段 / {_model?.Paragraphs.Length ?? 1}";
         public string Content { get => _content; set => Edit(ref _content, value); }
@@ -167,6 +171,8 @@ public partial class PowerPointEditor
             {
                 Edit(ref _bullet, value);
                 Notify(nameof(MarkerVisibility)); Notify(nameof(NumberingVisibility)); Notify(nameof(CharacterVisibility));
+                Notify(nameof(MarkerAppearanceVisibility)); Notify(nameof(PictureVisibility));
+                ListMarker.ChoosePicture.Requery();
             }
         }
         public int Fit { get => _fit; set => Edit(ref _fit, value); }
@@ -190,6 +196,7 @@ public partial class PowerPointEditor
             _cell = null;
             _cellSource = null;
             _model = null;
+            ListMarker.Load(null, null, 0, readOnly: true);
             Notify(nameof(Visibility));
             _owner._tools.NotifyInspectorMode();
         }
@@ -352,7 +359,7 @@ public partial class PowerPointEditor
                 !Required(InsetLeft, -14_400, 14_400, out double insetLeft) || !Required(InsetTop, -14_400, 14_400, out double insetTop) ||
                 !Required(InsetRight, -14_400, 14_400, out double insetRight) || !Required(InsetBottom, -14_400, 14_400, out double insetBottom) ||
                 !int.TryParse(Columns, out int columns) || columns is < 1 or > 16 || !Required(Gap, 0, 4_032, out double gap) ||
-                Alignment is < 0 or > 4 || Bullet is < 0 or > 2 || Fit is < 0 or > 3 ||
+                Alignment is < 0 or > 4 || (uint)Bullet >= Bullets.Length || Fit is < 0 or > 3 ||
                 (uint)Direction >= Directions.Length || (uint)ColumnOrder >= ColumnOrders.Length)
             { Status = "检查段落尺寸和边距，文本列数可填写 1–16。"; return false; }
             var source = _model.Paragraphs[_index];
@@ -361,7 +368,7 @@ public partial class PowerPointEditor
             try
             {
                 marker = ListMarker.ReadBullet((SlideBulletKind)Bullet);
-                appearance = marker.Kind == SlideBulletKind.None ? source.BulletAppearance : ListMarker.ReadAppearance();
+                appearance = marker.Kind == SlideBulletKind.None ? source.BulletAppearance : ListMarker.ReadAppearance(IsPicture);
             }
             catch (InvalidDataException error) { Status = error.Message; return false; }
             var binding = source.Placeholder;
@@ -371,7 +378,7 @@ public partial class PowerPointEditor
             {
                 Alignment = Alignment == 0 ? null : (ParagraphAlignment)(Alignment - 1), Bullet = (SlideBulletKind)Bullet,
                 BulletCharacter = marker.Character, StartAt = markerEdited ? marker.StartAt : source.StartAt,
-                Numbering = marker.Numbering, BulletAppearance = appearance,
+                Numbering = marker.Numbering, BulletAppearance = appearance, PictureBullet = marker.PictureBullet,
                 ListLevel = binding is null ? ListMarker.Level : source.ListLevel,
                 LeftIndent = left, RightIndent = right, FirstLineIndent = indent, SpaceBefore = before, SpaceAfter = after,
                 LineSpacingPoints = spacing, LineSpacingRatio = spacing is null ? source.LineSpacingRatio : null
@@ -415,6 +422,7 @@ public partial class PowerPointEditor
         private bool Save(SlideRichText rich, SlideTextBox? box)
         {
             if (!CanEdit || _source is not { } source || _owner.CurrentSlide is not { } slide) return false;
+            ImmutableArray<RasterAsset> assets = IsPicture && ListMarker.DraftAsset is { } asset ? [asset] : [];
             bool saved;
             string status = "富文本已应用。";
             try
@@ -425,14 +433,17 @@ public partial class PowerPointEditor
                         selected.Id != source.Id || _cellSource is not { } previous || table.Rows[cell.Top].Cells[cell.Left] != previous)
                     { Status = "当前版本发生变化，请重新选择单元格。"; return false; }
                     var updated = table.WithCell(cell.Top, cell.Left, previous.WithRichText(rich));
-                    saved = updated == table || _owner.Execute(new SetSlideTable(slide.Id, source.Id, updated, ResizeWithTable: false));
+                    saved = updated == table || _owner.Execute(new SetSlideTable(slide.Id, source.Id, updated, ResizeWithTable: false)
+                    {
+                        AddAssets = assets
+                    });
                 }
                 else
                 {
                     var candidate = source.WithRichText(rich) with { TextBox = box };
                     var fit = PowerPointSdk.InspectTextFit(candidate);
                     var shape = candidate with { Bounds = fit.Bounds };
-                    saved = shape == source || _owner.ChangeSlide(slide with { Objects = slide.Objects.Replace(source, shape) });
+                    saved = shape == source || _owner.ChangeSlide(slide with { Objects = slide.Objects.Replace(source, shape) }, assets);
                     status = "已应用 · " + DescribeFit(fit);
                 }
             }

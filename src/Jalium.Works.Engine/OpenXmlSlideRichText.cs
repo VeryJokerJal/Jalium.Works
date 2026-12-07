@@ -36,7 +36,7 @@ internal static partial class OpenXmlFormat
     private static SlideRichText ReadSlideRichText(XElement body, Func<XElement?, string?> readColor,
         string part, ImmutableArray<CompatibilityNotice>.Builder notices, ref int equations, out bool limited,
         Func<XElement?, SlidePaint?>? readSourcePaint = null, Func<string?, string?>? resolveFont = null,
-        SlideTableCell? tableCell = null, bool trackParagraphLayout = false)
+        SlideTableCell? tableCell = null, bool trackParagraphLayout = false, Func<XElement, SlidePictureBullet?>? readPicture = null)
     {
         bool unsupported = false, defaultItalic = tableCell?.Italic == true;
         var paragraphs = ImmutableArray.CreateBuilder<SlideRichParagraph>();
@@ -94,9 +94,10 @@ internal static partial class OpenXmlFormat
             }
             if (runs.Count == 0 && tableCell is not null)
                 runs.Add(new("", ReadStyle(Child(paragraph, "endParaRPr"), directRun, levelRun, defaultRun)));
-            var local = ReadParagraphFormatting(properties, out bool localLimited, readSourcePaint, readCharacters: trackParagraphLayout);
-            var atLevel = ReadParagraphFormatting(inherited, out bool levelLimited, readSourcePaint, readCharacters: false);
-            var baseline = ReadParagraphFormatting(defaults, out bool defaultLimited, readSourcePaint, readCharacters: false);
+            var local = ReadParagraphFormatting(properties, out bool localLimited, readSourcePaint, readCharacters: trackParagraphLayout,
+                readPicture: readPicture);
+            var atLevel = ReadParagraphFormatting(inherited, out bool levelLimited, readSourcePaint, readCharacters: false, readPicture: readPicture);
+            var baseline = ReadParagraphFormatting(defaults, out bool defaultLimited, readSourcePaint, readCharacters: false, readPicture: readPicture);
             if (tableCell is null && baseline is not null)
                 baseline = new(Bullet: baseline.Bullet) { BulletAppearance = baseline.BulletAppearance };
             var baseFormat = atLevel?.Over(baseline) ?? baseline;
@@ -159,7 +160,8 @@ internal static partial class OpenXmlFormat
         }
     }
 
-    private static XElement WriteRichSlideTextBody(SlideObject item, SlideTextBox box, SlideRichText text, bool nativeEquations)
+    private static XElement WriteRichSlideTextBody(SlideObject item, SlideTextBox box, SlideRichText text, bool nativeEquations,
+        PresentationBulletWriter? pictures)
     {
         var baseline = new SlideParagraphFormatting(
             Alignment: Writes(item, SlideInheritedFormatting.Alignment) ? item.Alignment : null,
@@ -169,13 +171,13 @@ internal static partial class OpenXmlFormat
             Characters = SlideCharacterFormatting.FromObject(item)
         };
         return new(P + "txBody", WriteSlideTextBox(item, box),
-            new XElement(A + "lstStyle", WriteParagraphStyles(item.Design?.Paragraphs, baseline: baseline)),
+            new XElement(A + "lstStyle", WriteParagraphStyles(item.Design?.Paragraphs, baseline: baseline, pictures: pictures)),
             text.Paragraphs.Select(paragraph => WriteRichParagraph(paragraph, nativeEquations,
-                freezeLayout: item.Design?.PlaceholderIndex is not null)));
+                freezeLayout: item.Design?.PlaceholderIndex is not null, pictures: pictures)));
     }
 
     private static XElement WriteRichParagraph(SlideRichParagraph paragraph, bool nativeEquations, bool explicitItalic = false,
-        bool freezeLayout = false)
+        bool freezeLayout = false, PresentationBulletWriter? pictures = null)
     {
         var format = paragraph.Placeholder is { } binding ? binding.Local : new SlideParagraphFormatting(
             paragraph.Alignment,
@@ -186,7 +188,7 @@ internal static partial class OpenXmlFormat
             BulletAppearance = paragraph.BulletAppearance
         };
         int? level = paragraph.Placeholder?.Level ?? (paragraph.ListLevel == 0 ? null : paragraph.ListLevel);
-        return new(A + "p", WriteParagraphProperties("pPr", format, level),
+        return new(A + "p", WriteParagraphProperties("pPr", format, level, pictures),
             paragraph.Runs.Where(run => run.Text.Length > 0 || paragraph.Placeholder is null)
                 .SelectMany(run => WriteRichRun(run, nativeEquations, explicitItalic)),
             WriteCharacterFormatting("endParaRPr", paragraph.Placeholder?.EndCharacters));

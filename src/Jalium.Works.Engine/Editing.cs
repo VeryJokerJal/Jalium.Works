@@ -427,7 +427,7 @@ public sealed record SetSlides(ImmutableArray<Slide> Slides,
         else SlideDesignProjection.ValidateWithoutDesign(slides);
         DocumentValidation.Slides(slides, assets, mediaAssets, visualAssets);
         var objects = presentation.SourceObjects(slides, presentation.Design);
-        var references = SlidePictureAssets.References(objects).ToHashSet();
+        var references = SlidePictureAssets.References(objects, presentation.Design).ToHashSet();
         assets = assets.RemoveRange(assets.Keys.Where(id => !references.Contains(id)));
         var mediaReferences = objects.Select(shape => shape.Media?.EmbeddedAssetId).OfType<Guid>().ToHashSet();
         mediaAssets = mediaAssets.RemoveRange(mediaAssets.Keys.Where(id => !mediaReferences.Contains(id)));
@@ -1155,6 +1155,7 @@ internal static class DocumentValidation
                     if (tableCells > SlideTable.MaximumDocumentCells)
                         throw new InvalidDataException("演示文稿超出表格单元格预算。");
                 }
+                SlidePictureAssets.ValidateBullets(SlidePictureAssets.Bullets(item), assets);
             }
         }
     }

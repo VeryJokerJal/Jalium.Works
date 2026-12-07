@@ -212,28 +212,12 @@ internal static partial class OpenDocumentPresentation
                         }
                         vector ??= asset;
                     }
-                    else if (path is not null)
-                    {
-                        if (!_pictures.TryGetValue(path, out var asset))
-                        {
-                            var bytes = _package.Resource(path, RasterAsset.MaximumImageBytes);
-                            asset = bytes is null ? null : RasterAsset.Read(bytes);
-                            if (asset is not null) RetainPicture(asset);
-                            _pictures[path] = asset;
-                        }
-                        raster ??= asset;
-                    }
-                    else if (source is null && image.Element(Office + "binary-data") is { } inline)
-                    {
-                        string data = inline.Value;
-                        if (data.Length > (RasterAsset.MaximumImageBytes + 2) / 3 * 4 + 8192)
-                            throw new InvalidDataException("ODP 内嵌图片超出读取预算。");
-                        var asset = RasterAsset.Read(Convert.FromBase64String(data));
-                        RetainPicture(asset);
-                        raster ??= asset;
-                    }
                     else
-                        PictureLoss();
+                    {
+                        var asset = ReadRasterPicture(image);
+                        if (asset is null) PictureLoss();
+                        else raster ??= asset;
+                    }
                 }
                 catch (Exception error) when (error is NotSupportedException or FormatException or InvalidDataException)
                 {
@@ -244,6 +228,27 @@ internal static partial class OpenDocumentPresentation
             return (raster, vector);
 
             void PictureLoss() => Loss("ODP-IMAGE", location, "未能读取部分图片或图片版本。外部链接不会自动访问，兼容预览可用时会保留。");
+        }
+
+        private RasterAsset? ReadRasterPicture(XElement image)
+        {
+            string? source = Value(image, Link + "href");
+            if (OpenDocumentPackage.ResourcePath(source) is { } path)
+            {
+                if (_pictures.TryGetValue(path, out var asset)) return asset;
+                var bytes = _package.Resource(path, RasterAsset.MaximumImageBytes);
+                asset = bytes is null ? null : RasterAsset.Read(bytes);
+                if (asset is not null) RetainPicture(asset);
+                _pictures[path] = asset;
+                return asset;
+            }
+            if (source is not null || image.Element(Office + "binary-data") is not { } inline) return null;
+            string data = inline.Value;
+            if (data.Length > (RasterAsset.MaximumImageBytes + 2) / 3 * 4 + 8192)
+                throw new InvalidDataException("ODP 内嵌图片超出读取预算。");
+            var embedded = RasterAsset.Read(Convert.FromBase64String(data));
+            RetainPicture(embedded);
+            return embedded;
         }
 
         private void RetainPicture(RasterAsset asset)

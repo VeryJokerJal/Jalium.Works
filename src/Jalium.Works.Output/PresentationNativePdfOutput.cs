@@ -43,7 +43,7 @@ public static partial class DocumentOutput
                         includeText: slide.DrawingObjects.Any(item => item.Text.Length != 0 || item.RichText is not null));
                     if (scene is null) return null;
                     sink.BeginPage(index + 1, deck.Width, deck.Height, background);
-                    if (!painter.Draw(sink.Page, scene, item => DrawManagedSlideText(sink, item))) return null;
+                    if (!painter.Draw(sink.Page, scene, item => DrawManagedSlideText(sink, item, deck, painter))) return null;
                     recorded?.Add((slide, scene));
                 }
                 using var output = new MemoryStream();
@@ -59,7 +59,7 @@ public static partial class DocumentOutput
             }
         }
 
-        private bool DrawManagedSlideText(NativeTextPdfSink sink, SlideObject item)
+        private bool DrawManagedSlideText(NativeTextPdfSink sink, SlideObject item, PresentationDocument deck, GraphicsSlidePdf.Painter painter)
         {
             if (!ReserveManagedSlideText(item, sink.TryReserveText)) return false;
 
@@ -73,6 +73,16 @@ public static partial class DocumentOutput
                     float left = (float)bounds.X, top = (float)bounds.Y;
                     float width = (float)bounds.Width, bottom = top + (float)bounds.Height;
                     var transform = layout.TransformFor(line);
+                    if (line.PictureAssetId is { } picture)
+                    {
+                        sink.Page.Save();
+                        if (!transform.IsIdentity) sink.Page.Transform(transform);
+                        sink.Page.Clip(GraphicsSlidePdf.Rectangle(bounds));
+                        bool drawn = painter.RecordImage(sink.Page, deck.Assets[picture], line.PictureBounds);
+                        sink.Page.Restore();
+                        if (!drawn) return false;
+                        continue;
+                    }
                     if (!transform.IsIdentity)
                     {
                         sink.Page.Save();

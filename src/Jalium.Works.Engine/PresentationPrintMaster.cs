@@ -97,7 +97,7 @@ public sealed record SetPresentationHandoutMaster(PresentationPrintMaster? Maste
         return updated with
         {
             Assets = deck.Assets.RemoveRange(SlidePictureAssets.References(previous.Artwork)
-                .Except(SlidePictureAssets.References(remaining))),
+                .Except(SlidePictureAssets.References(remaining, updated.Design))),
             VisualAssets = deck.VisualAssets.RemoveRange(previous.Artwork.Select(shape => shape.Visual?.AssetId).OfType<Guid>()
                 .Except(remaining.Select(shape => shape.Visual?.AssetId).OfType<Guid>()))
         };

@@ -1872,7 +1872,7 @@ public static partial class DocumentOutput
                         PointSize = Math.Clamp(item.Bounds.Height * .2, 9, 21), Bold = true, Color = "#214738", TextBox = null });
                 }
                 else if (item.Table is { } table)
-                    DrawSlideTable(canvas, table, item.Bounds);
+                    DrawSlideTable(canvas, table, item.Bounds, includeImages);
                 else if (item.Chart is { } chart)
                 {
                     double width = Math.Max(180, item.Bounds.Width), height = Math.Max(180, item.Bounds.Height);
@@ -1897,7 +1897,7 @@ public static partial class DocumentOutput
                 }
                 if (item.Kind is not (SlideObjectKind.Image or SlideObjectKind.Table or SlideObjectKind.Chart or SlideObjectKind.Media) &&
                     (item.Text.Length != 0 || item.RichText is not null))
-                    DrawSlideText(canvas, item);
+                    DrawSlideText(canvas, item, includeImages: includeImages);
                 canvas.Restore();
 
                 void Shape(string color, float? width)
@@ -1940,7 +1940,7 @@ public static partial class DocumentOutput
                 TimeZoneInfo.CreateCustomTimeZone("Render time", instant.Offset, "Render time", "Render time");
         }
 
-        private void DrawSlideTable(FixedPageCanvas canvas, SlideTable table, LogicalBounds bounds)
+        private void DrawSlideTable(FixedPageCanvas canvas, SlideTable table, LogicalBounds bounds, bool includeImages)
         {
             var cells = table.Layout(bounds).ToArray();
             foreach (var cell in cells)
@@ -1967,7 +1967,7 @@ public static partial class DocumentOutput
                 if (cell.TextRotation != 0)
                     canvas.Rotate((float)cell.TextRotation, rect.MidX, rect.MidY);
                 if (cell.Cell.RichText is not null)
-                    DrawSlideText(canvas, cell.RichTextObject(), cell.Cell.Italic, showOverflow: false);
+                    DrawSlideText(canvas, cell.RichTextObject(), cell.Cell.Italic, showOverflow: false, includeImages: includeImages);
                 else
                     DrawPlainCellText(cell.Cell, content);
                 canvas.Restore();

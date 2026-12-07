@@ -1,11 +1,14 @@
+using System.Collections.Immutable;
 using System.Globalization;
+using Jalium.UI;
+using Jalium.UI.Media.Imaging;
 using Jalium.Works.Engine;
 
 namespace Jalium.Works.PowerPoint;
 
 public partial class PowerPointEditor
 {
-    private sealed class ListMarkerFields(Action? changed = null) : Bindable
+    private sealed class ListMarkerFields : Bindable
     {
         private const string TextValue = "随正文";
         private static readonly string[] SchemeLabels = Enum.GetValues<SlideNumberingScheme>().Select(scheme => scheme switch
@@ -23,9 +26,28 @@ public partial class PowerPointEditor
         private static readonly string[] LevelLabels = Enumerable.Range(1, 9).Select(level => $"第 {level} 级").ToArray();
 
         private SlideBulletAppearance? _loaded;
+        private readonly PowerPointEditor _owner;
+        private readonly Func<bool> _canChoose;
+        private readonly Action<string> _report;
+        private readonly Action? _changed;
+        private readonly RasterImageStore _preview = new();
+        private SlidePictureBullet? _picture;
+        private BitmapSource? _thumbnail;
+        private bool _choosing;
+        private int _loadVersion;
         private bool _loading, _readOnly;
         private int _scheme, _level;
+        private string _pictureLabel = "";
         private string _character = "•", _start = "", _color = "", _size = "", _font = "";
+
+        internal ListMarkerFields(PowerPointEditor owner, Func<bool> canChoose, Action<string> report, Action? changed = null)
+        {
+            _owner = owner;
+            _canChoose = canChoose;
+            _report = report;
+            _changed = changed;
+            ChoosePicture = new(() => _ = ChoosePictureAsync(), () => !_choosing && _canChoose());
+        }
 
         public string[] Schemes => SchemeLabels;
         public string[] Levels => LevelLabels;
@@ -37,10 +59,21 @@ public partial class PowerPointEditor
         public string Color { get => _color; set => Edit(ref _color, value ?? ""); }
         public string Size { get => _size; set => Edit(ref _size, value ?? ""); }
         public string Font { get => _font; set => Edit(ref _font, value ?? ""); }
+        public WorksCommand ChoosePicture { get; }
+        public BitmapSource? Thumbnail
+        {
+            get => _thumbnail;
+            private set { if (Set(ref _thumbnail, value)) Notify(nameof(PictureGlyphVisibility)); }
+        }
+        public Visibility PictureGlyphVisibility => UiState.Visible(Thumbnail is null);
+        public string PictureLabel { get => _pictureLabel; private set => Set(ref _pictureLabel, value); }
+        public string PictureAction => _picture is null ? "选择图片" : "更换图片";
+        internal RasterAsset? DraftAsset { get; private set; }
 
         internal void Load(SlideParagraphBullet? bullet, SlideBulletAppearance? appearance, int level, bool readOnly)
         {
             _loading = true;
+            _loadVersion++;
             _loaded = appearance;
             IsReadOnly = readOnly;
             Scheme = (int)(bullet?.Numbering ?? SlideNumberingScheme.ArabicPeriod);
@@ -50,7 +83,53 @@ public partial class PowerPointEditor
             Color = ColorText(appearance?.Color);
             Size = SizeText(appearance?.Size);
             Font = FontText(appearance?.Font);
+            DraftAsset = null;
+            _picture = bullet?.PictureBullet;
+            var image = _picture is { } marker ? _owner._document?.Assets.GetValueOrDefault(marker.AssetId) : null;
+            ShowPicture(image, image is null ? "PNG 或 JPEG" : $"{image.PixelWidth} × {image.PixelHeight} 像素");
             _loading = false;
+            ChoosePicture.Requery();
+        }
+
+        private async Task ChoosePictureAsync()
+        {
+            if (!_canChoose() || Window.GetWindow(_owner) is not { } window) return;
+            int version = _loadVersion;
+            _choosing = true;
+            ChoosePicture.Requery();
+            try
+            {
+                var picker = new Microsoft.Win32.OpenFileDialog
+                {
+                    Title = "选择项目符号图片", Filter = "图片（PNG、JPEG）|*.png;*.jpg;*.jpeg"
+                };
+                if (picker.ShowDialog(window) != true) return;
+                var asset = await RasterAsset.OpenAsync(picker.FileName);
+                if (_loadVersion != version || !_canChoose()) return;
+                DraftAsset = asset;
+                _picture = SlidePictureBullet.FromAsset(asset);
+                ShowPicture(asset, Path.GetFileName(picker.FileName));
+                _changed?.Invoke();
+            }
+            catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException or NotSupportedException)
+            {
+                _report(error.Message);
+            }
+            finally
+            {
+                _choosing = false;
+                ChoosePicture.Requery();
+            }
+        }
+
+        private void ShowPicture(RasterAsset? asset, string label)
+        {
+            Thumbnail = null;
+            var assets = ImmutableDictionary<Guid, RasterAsset>.Empty;
+            _preview.Update(asset is null ? assets : assets.Add(asset.Id, asset));
+            if (asset is not null) Thumbnail = _preview.Get(asset.Id);
+            PictureLabel = label;
+            Notify(nameof(PictureAction));
         }
 
         internal SlideParagraphBullet ReadBullet(SlideBulletKind kind)
@@ -58,6 +137,8 @@ public partial class PowerPointEditor
             if ((uint)Scheme >= SchemeLabels.Length || (uint)Level >= LevelLabels.Length)
                 throw new InvalidDataException("请选择有效的编号样式和列表级别。");
             if (kind == SlideBulletKind.None) return new(kind);
+            if (kind == SlideBulletKind.Picture)
+                return new(kind) { PictureBullet = _picture ?? throw new InvalidDataException("请选择项目符号图片。") };
             if (kind == SlideBulletKind.Character)
             {
                 string character = Character;
@@ -75,7 +156,7 @@ public partial class PowerPointEditor
             return new(kind, StartAt: start) { Numbering = (SlideNumberingScheme)Scheme };
         }
 
-        internal SlideBulletAppearance? ReadAppearance()
+        internal SlideBulletAppearance? ReadAppearance(bool picture = false)
         {
             string color = Color.Trim(), size = Size.Trim(), font = Font.Trim();
             var paint = color == ColorText(_loaded?.Color) ? _loaded?.Color : color.Length == 0 ? null :
@@ -84,7 +165,7 @@ public partial class PowerPointEditor
             var width = size == SizeText(_loaded?.Size) ? _loaded?.Size : ParseSize(size);
             var family = font == FontText(_loaded?.Font) ? _loaded?.Font : font.Length == 0 ? null :
                 new SlideBulletFont(font == TextValue ? null : font);
-            var result = new SlideBulletAppearance(paint, width, family);
+            var result = new SlideBulletAppearance(picture ? _loaded?.Color : paint, width, picture ? _loaded?.Font : family);
             result.Validate();
             return result == SlideBulletAppearance.Empty ? null : result;
         }
@@ -107,7 +188,7 @@ public partial class PowerPointEditor
 
         private void Edit<T>(ref T field, T value, [System.Runtime.CompilerServices.CallerMemberName] string? name = null)
         {
-            if (Set(ref field, value, name) && !_loading) changed?.Invoke();
+            if (Set(ref field, value, name) && !_loading) _changed?.Invoke();
         }
     }
 }

@@ -71,7 +71,8 @@ internal static class GraphicsSlidePdf
                         ? Path(GraphicsSlideReader.Ellipse((float)clip.X, (float)clip.Y, (float)(clip.X + clip.Width), (float)(clip.Y + clip.Height)))
                         : Rectangle(clip));
                 if (item.PictureOutline is { } outline) page.Clip(Path(outline));
-                if (item.Raster is { } raster && !RecordImage(page, raster, item.ImageBounds!, item.Opacity)) return false;
+                if (item.Raster is { } raster &&
+                    !RecordImage(page, raster.Asset, item.ImageBounds!, item.Opacity, raster.JpegColorTransform)) return false;
                 DrawPaths(page, item.Paths, item.Clip is { } frame ? new(frame.X, frame.Y, frame.Width, frame.Height) : null, item.Opacity);
                 if (item.Text is { } text && (drawText is null || !drawText(text))) return false;
                 page.Restore();
@@ -79,14 +80,14 @@ internal static class GraphicsSlidePdf
             return true;
         }
 
-        private bool RecordImage(NativePdfPage page, GraphicsSlideRaster raster, LogicalBounds destination, byte opacity)
+        internal bool RecordImage(NativePdfPage page, RasterAsset asset, LogicalBounds destination, byte opacity = 255,
+            int? jpegColorTransform = null)
         {
-            var asset = raster.Asset;
             if (!_images.TryGetValue(asset.Id, out var image))
             {
                 _pixels += (long)asset.PixelWidth * asset.PixelHeight;
                 if (_pixels > ImagePixelLimit) return false;
-                if (raster.JpegColorTransform is { } transform)
+                if (jpegColorTransform is { } transform)
                     image = new(asset.PixelWidth, asset.PixelHeight, asset.Bytes.AsSpan(), transform);
                 else
                 {
@@ -120,7 +121,7 @@ internal static class GraphicsSlidePdf
         if (opacity < 255 && frame is { } bounds) page.FinishOpacityGroup(start, bounds, opacity);
     }
 
-    private static NativePdfPath Rectangle(LogicalBounds rect) => new NativePdfPath().MoveTo(rect.X, rect.Y)
+    internal static NativePdfPath Rectangle(LogicalBounds rect) => new NativePdfPath().MoveTo(rect.X, rect.Y)
         .LineTo(rect.X + rect.Width, rect.Y).LineTo(rect.X + rect.Width, rect.Y + rect.Height)
         .LineTo(rect.X, rect.Y + rect.Height).Close();
 

@@ -625,6 +625,9 @@ public static partial class DocumentStore
         }
         if (document is PresentationDocument presentation && format.IsPresentationPackage())
         {
+            if (presentation.Design?.DefaultParagraphs?.Values.Any(style => style.Bullet?.PictureBullet is not null) == true)
+                notices.Add(new("EXPORT-PPT-DEFAULT-PICTURE-BULLET", "演示文稿默认样式", CompatibilityImpact.Information,
+                    "演示文稿级的图片项目符号将写入各母版的默认样式，JWORK 可保留演示文稿级声明。"));
             if (presentation.VbaProject is not null && !format.AllowsVba())
                 notices.Add(new("EXPORT-PPT-VBA", "VBA 项目", CompatibilityImpact.PotentialLoss,
                     $"{Extension(format).TrimStart('.').ToUpperInvariant()} 文件会省略 VBA 项目。"));

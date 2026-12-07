@@ -15,6 +15,8 @@ internal readonly record struct SlideTextPlacement<T>(SlideTextMeasurement<T> Me
     double AvailableWidth, ParagraphAlignment Alignment, bool EndsParagraph)
 {
     internal bool PhysicalCoordinates { get; init; }
+    internal Guid? PictureAssetId { get; init; }
+    internal LogicalBounds PictureBounds => new(Left, Top, Measure.Width, Measure.Height);
 }
 
 internal sealed record SlideTextLayoutResult<T>(LogicalBounds Bounds, List<SlideTextPlacement<T>> Lines, bool Overflow, double FontScale = 1)
@@ -107,7 +109,14 @@ internal static class SlideRichTextLayout
                 double firstIndent = Math.Max(0, leftIndent + paragraph.FirstLineIndent);
                 var bullet = list.Marker(paragraph);
                 SlideTextMeasurement<T>? marker = null;
-                if (bullet is not null)
+                var picture = paragraph.PictureBullet;
+                if (picture is not null)
+                {
+                    // DrawingML picture markers sit on the baseline at the height of a capital letter.
+                    double height = SlidePictureBullet.Height(paragraph, shape.PointSize) * scale;
+                    marker = new(default!, height * picture.AspectRatio, height, height);
+                }
+                else if (bullet is not null)
                 {
                     var label = new SlideRichParagraph([new(bullet, MarkerStyle(paragraph, shape.PointSize))]);
                     var markerText = new ParagraphText(label, box.Direction, shape.PointSize);
@@ -115,7 +124,8 @@ internal static class SlideRichTextLayout
                 }
                 if (marker is { } m)
                 {
-                    double spacing = Math.Max(1, (paragraph.Runs.FirstOrDefault()?.Style?.PointSize ?? shape.PointSize) * scale * .25);
+                    double spacing = picture is not null ? scale :
+                        Math.Max(1, (paragraph.Runs.FirstOrDefault()?.Style?.PointSize ?? shape.PointSize) * scale * .25);
                     leftIndent = Math.Max(leftIndent, firstIndent + m.Width + spacing);
                 }
                 double before = paragraph.SpaceBefore * scale, after = paragraph.SpaceAfter * scale;
@@ -151,7 +161,7 @@ internal static class SlideRichTextLayout
                     if (activeMarker is { } markerText)
                     {
                         placed.Add(new(markerText, columnLeft + firstIndent, y + ascent - markerText.Ascent,
-                            markerText.Width, ParagraphAlignment.Left, true));
+                            markerText.Width, ParagraphAlignment.Left, true) { PictureAssetId = picture?.AssetId });
                         index++;
                     }
                     placed.Add(new(body, columnLeft + lineInset, y + ascent - body.Ascent, available, alignment, finished));

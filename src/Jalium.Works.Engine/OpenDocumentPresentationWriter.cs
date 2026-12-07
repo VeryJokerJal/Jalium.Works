@@ -218,10 +218,15 @@ internal static partial class OpenDocumentPresentation
                 yield return new(Draw + "image", Reference(path));
             }
             if (item.AssetId is not { } rasterId || !document.Assets.TryGetValue(rasterId, out var raster)) yield break;
+            yield return new(Draw + "image", Reference(RegisterPicture(raster)));
+        }
+
+        private string RegisterPicture(RasterAsset raster)
+        {
             bool png = raster.Format == RasterFormat.Png;
-            string imagePath = "Pictures/" + rasterId.ToString("N") + (png ? ".png" : ".jpg");
+            string imagePath = "Pictures/" + raster.Id.ToString("N") + (png ? ".png" : ".jpg");
             _resources.TryAdd(imagePath, (png ? "image/png" : "image/jpeg", raster.Bytes));
-            yield return new(Draw + "image", Reference(imagePath));
+            return imagePath;
         }
 
         private XElement? MediaPart(SlideObject item)
@@ -279,17 +284,17 @@ internal static partial class OpenDocumentPresentation
             return name;
         }
 
-        internal string List(SlideRichParagraph paragraph)
+        internal string List(SlideRichParagraph paragraph, XElement? picture)
         {
             var numbering = SlideNumbering.OpenDocument(paragraph.Numbering) ?? ("1", "", ".");
-            var format = paragraph.Bullet == SlideBulletKind.ArabicPeriod
+            var format = picture ?? (paragraph.Bullet == SlideBulletKind.ArabicPeriod
                 ? new XElement(Text + "list-level-style-number", new XAttribute(Style + "num-format", numbering.Format),
                     numbering.Prefix.Length != 0 ? new XAttribute(Style + "num-prefix", numbering.Prefix) : null,
                     numbering.Suffix.Length != 0 ? new XAttribute(Style + "num-suffix", numbering.Suffix) : null,
                     numbering.Format is "a" or "A" ? new XAttribute(Style + "num-letter-sync", "true") : null)
-                : new XElement(Text + "list-level-style-bullet", new XAttribute(Text + "bullet-char", paragraph.BulletCharacter));
+                : new XElement(Text + "list-level-style-bullet", new XAttribute(Text + "bullet-char", paragraph.BulletCharacter)));
             format.SetAttributeValue(Text + "level", "1");
-            if (paragraph.BulletAppearance is { } marker)
+            if (picture is null && paragraph.BulletAppearance is { } marker)
             {
                 var color = marker.Color?.Paint is { FromTheme: false, Adjustments.IsDefaultOrEmpty: true } direct
                     ? direct.Value : paragraph.ResolvedBulletColor;

@@ -58,9 +58,12 @@ internal static partial class OpenXmlFormat
     private static XAttribute? Measure(string name, double? points) => points is { } value ? new(name, Emu(value)) : null;
 
     private static SlideParagraphFormatting? ReadParagraphFormatting(XElement? properties, out bool limited,
-        Func<XElement?, SlidePaint?>? readPaint = null, bool readCharacters = true)
+        Func<XElement?, SlidePaint?>? readPaint = null, bool readCharacters = true,
+        Func<XElement, SlidePictureBullet?>? readPicture = null)
     {
         var bullet = properties?.Elements().FirstOrDefault(el => el.Name.LocalName is "buNone" or "buChar" or "buAutoNum" or "buBlip");
+        var blip = bullet?.Element(A + "blip");
+        var picture = blip is null ? null : readPicture?.Invoke(blip);
         string? character = Attr(bullet, "char");
         var (points, ratio) = ReadSlideParagraphLineSpacing(Child(properties, "lnSpc"));
         var marker = bullet?.Name.LocalName switch
@@ -69,6 +72,7 @@ internal static partial class OpenXmlFormat
                 character is { Length: > 0 and <= 16 } && !character.Any(char.IsControl) ? character : "•"),
             "buAutoNum" => new SlideParagraphBullet(SlideBulletKind.ArabicPeriod, StartAt: Attr(bullet, "startAt") is { } start
                 ? (int)Math.Clamp(Number(start, 1), 1, 32_767) : null),
+            "buBlip" when picture is not null => new SlideParagraphBullet(SlideBulletKind.Picture) { PictureBullet = picture },
             "buNone" or "buBlip" => new SlideParagraphBullet(SlideBulletKind.None),
             _ => null
         };
@@ -81,11 +85,13 @@ internal static partial class OpenXmlFormat
         {
             BulletAppearance = appearance
         };
-        limited = limitedAppearance || bullet?.Name.LocalName == "buBlip" || marker?.Kind == SlideBulletKind.ArabicPeriod && !knownScheme ||
+        limited = limitedAppearance ||
+            bullet?.Name.LocalName == "buBlip" && (picture is null || blip!.HasElements || blip.Attribute(R + "link") is not null) ||
+            marker?.Kind == SlideBulletKind.ArabicPeriod && !knownScheme ||
             Attr(properties, "algn") is "dist" or "thaiDist" or "justLow" || Attr(properties, "rtl") is "1" or "true" ||
             Child(Child(properties, "spcBef"), "spcPct") is not null || Child(Child(properties, "spcAft"), "spcPct") is not null ||
             properties?.Elements().Any(el => el.Name.LocalName is not ("lnSpc" or "spcBef" or "spcAft" or "buClrTx" or "buClr"
-                or "buSzTx" or "buSzPct" or "buSzPts" or "buFontTx" or "buFont" or "buNone" or "buChar" or "buAutoNum" or "defRPr")) == true;
+                or "buSzTx" or "buSzPct" or "buSzPts" or "buFontTx" or "buFont" or "buNone" or "buChar" or "buAutoNum" or "buBlip" or "defRPr")) == true;
         if (readPaint is not null && readCharacters)
         {
             var characters = ReadCharacterFormatting(Child(properties, "defRPr"), readPaint, out bool limitedCharacters);
@@ -103,7 +109,7 @@ internal static partial class OpenXmlFormat
     private static int ParagraphLevel(XElement? properties) => (int)Math.Clamp(Number(Attr(properties, "lvl")), 0, 8);
 
     private static ImmutableDictionary<int, SlideParagraphFormatting>? ReadParagraphStyles(XElement? styles,
-        Func<XElement?, SlidePaint?> readPaint, out bool limited)
+        Func<XElement?, SlidePaint?> readPaint, out bool limited, Func<XElement, SlidePictureBullet?>? readPicture = null)
     {
         limited = false;
         if (styles is null) return null;
@@ -111,7 +117,8 @@ internal static partial class OpenXmlFormat
         for (int level = SlideParagraphFormatting.DefaultLevel; level <= 8; level++)
         {
             var element = Child(styles, ParagraphStyleName(level));
-            if (ReadParagraphFormatting(element, out bool unsupported, readPaint) is { } format) result.Add(level, format);
+            if (ReadParagraphFormatting(element, out bool unsupported, readPaint, readPicture: readPicture) is { } format)
+                result.Add(level, format);
             limited |= unsupported;
         }
         return result.Count == 0 ? null : result.ToImmutable();
@@ -121,17 +128,18 @@ internal static partial class OpenXmlFormat
         level == SlideParagraphFormatting.DefaultLevel ? "defPPr" : $"lvl{level + 1}pPr";
 
     private static IEnumerable<XElement> WriteParagraphStyles(ImmutableDictionary<int, SlideParagraphFormatting>? styles,
-        SlideParagraphFormatting? baseline = null)
+        SlideParagraphFormatting? baseline = null, PresentationBulletWriter? pictures = null)
     {
         for (int level = SlideParagraphFormatting.DefaultLevel; level <= 8; level++)
         {
             var format = styles?.GetValueOrDefault(level);
             if (level == SlideParagraphFormatting.DefaultLevel) format = format?.Over(baseline) ?? baseline;
-            if (format is not null) yield return WriteParagraphProperties(ParagraphStyleName(level), format);
+            if (format is not null) yield return WriteParagraphProperties(ParagraphStyleName(level), format, pictures: pictures);
         }
     }
 
-    private static XElement WriteParagraphProperties(string name, SlideParagraphFormatting? format, int? level = null)
+    private static XElement WriteParagraphProperties(string name, SlideParagraphFormatting? format, int? level = null,
+        PresentationBulletWriter? pictures = null)
         => new(A + name, level is { } index ? new XAttribute("lvl", index) : null,
         format?.Alignment is { } alignment ? new XAttribute("algn", SlideAlignment(alignment)) : null,
         Measure("marL", format?.LeftIndent), Measure("marR", format?.RightIndent), Measure("indent", format?.FirstLineIndent),
@@ -149,6 +157,8 @@ internal static partial class OpenXmlFormat
             { Kind: SlideBulletKind.Character } bullet => new XElement(A + "buChar", new XAttribute("char", bullet.Character)),
             { Kind: SlideBulletKind.ArabicPeriod } bullet => new XElement(A + "buAutoNum", new XAttribute("type", SlideNumbering.DrawingMl(bullet.Numbering)),
                 bullet.StartAt is { } start ? new XAttribute("startAt", start) : null),
+            { Kind: SlideBulletKind.Picture, PictureBullet: { } picture } => (pictures ??
+                throw new InvalidOperationException("图片项目符号需要所属的 PPTX 部件。")).Write(picture),
             { Kind: SlideBulletKind.None } => new XElement(A + "buNone"),
             _ => null
         }, WriteCharacterFormatting("defRPr", format?.Characters));

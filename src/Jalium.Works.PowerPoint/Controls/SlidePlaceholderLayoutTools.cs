@@ -25,6 +25,7 @@ public partial class PowerPointEditor
             internal PlaceholderLayoutTools(DesignTools design)
             {
                 _design = design;
+                ListMarker = new(_design._owner, () => _open && CanEdit && Target >= 0 && IsPicture, message => _design.Status = message);
                 Toggle = new(TogglePanel, () => _design.Master is not null);
                 Master = new(() => SelectScope(useLayout: false));
                 Layout = new(() => SelectScope(useLayout: true), () => _design.Layout is not null);
@@ -60,8 +61,10 @@ public partial class PowerPointEditor
             public Visibility FontVisibility => UiState.Visible(_characterPage);
             public Visibility CharacterVisibility => UiState.Visible(Bullet == 2);
             public Visibility StartVisibility => UiState.Visible(Bullet == 3);
-            public Visibility MarkerAppearanceVisibility => UiState.Visible(Bullet != 1);
-            public ListMarkerFields ListMarker { get; } = new();
+            public Visibility MarkerAppearanceVisibility => UiState.Visible(Bullet != 1 && !IsPicture);
+            public Visibility PictureVisibility => UiState.Visible(IsPicture);
+            public ListMarkerFields ListMarker { get; }
+            private bool IsPicture => Bullet == (int)SlideBulletKind.Picture + 1;
             public string[] Targets { get; private set; } = [];
             public string[] Levels { get; } = ["默认级别", "第 1 级", "第 2 级", "第 3 级", "第 4 级", "第 5 级",
                 "第 6 级", "第 7 级", "第 8 级", "第 9 级"];
@@ -71,7 +74,7 @@ public partial class PowerPointEditor
             public string[] Directions { get; } = ["继承文字方向", .. SlideTextDirections];
             public string[] ColumnOrders { get; } = ["继承分栏顺序", .. SlideColumnOrders];
             public string[] Alignments { get; } = ["继承对齐", "左对齐", "居中", "右对齐", "两端对齐"];
-            public string[] Bullets { get; } = ["继承项目符号", "无项目符号", "字符", "数字编号"];
+            public string[] Bullets { get; } = ["继承项目符号", "无项目符号", "字符", "数字编号", "图片"];
             public string[] SpacingModes { get; } = ["继承行距", "固定磅值", "行高倍数"];
             public string[] EmphasisModes { get; } = ["继承", "开启", "关闭"];
             public WorksCommand Toggle { get; }
@@ -108,6 +111,8 @@ public partial class PowerPointEditor
                     if (Set(ref _bullet, value))
                     {
                         Notify(nameof(CharacterVisibility)); Notify(nameof(StartVisibility)); Notify(nameof(MarkerAppearanceVisibility));
+                        Notify(nameof(PictureVisibility));
+                        ListMarker.ChoosePicture.Requery();
                     }
                 }
             }
@@ -150,6 +155,7 @@ public partial class PowerPointEditor
                 _presentation = null;
                 _master = null;
                 _layout = null;
+                ListMarker.Load(null, null, 0, readOnly: true);
                 Notify(nameof(IsOpen));
                 Notify(nameof(PanelVisibility));
                 Apply.Requery();
@@ -269,7 +275,10 @@ public partial class PowerPointEditor
                         design = design with { Masters = design.Masters.Replace(master, edited) };
                     }
                     else return;
-                    _design.Run(new SetPresentationDesign(design), "已应用占位符排版。");
+                    _design.Run(new SetPresentationDesign(design)
+                    {
+                        AddAssets = IsPicture && ListMarker.DraftAsset is { } asset ? [asset] : []
+                    }, "已应用占位符排版。");
                 }
                 catch (InvalidDataException error) { _design.Status = error.Message; }
             }
@@ -318,7 +327,7 @@ public partial class PowerPointEditor
                     spacing, Bullet == 0 ? null : ListMarker.ReadBullet((SlideBulletKind)(Bullet - 1)))
                 {
                     Characters = ReadCharacters(former?.Characters),
-                    BulletAppearance = Bullet == 1 ? former?.BulletAppearance : ListMarker.ReadAppearance()
+                    BulletAppearance = Bullet == 1 ? former?.BulletAppearance : ListMarker.ReadAppearance(IsPicture)
                 };
                 var paragraphs = previous.Paragraphs ?? ImmutableDictionary<int, SlideParagraphFormatting>.Empty;
                 paragraphs = paragraph == SlideParagraphFormatting.Empty ? paragraphs.Remove(level) : paragraphs.SetItem(level, paragraph);

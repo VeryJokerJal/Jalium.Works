@@ -43,7 +43,8 @@ internal static partial class OpenXmlFormat
             {
                 var themes = _themeParts.Values.Where(theme => _masters.Any(master => master.ThemeId == theme.Id))
                     .DistinctBy(theme => theme.Id).ToImmutableArray();
-                var defaults = ReadParagraphStyles(Child(main, "defaultTextStyle"), properties => Paint(properties), out bool limitedDefaults);
+                var defaults = ReadParagraphStyles(Child(main, "defaultTextStyle"), properties => Paint(properties), out bool limitedDefaults,
+                    _images.BulletReader(part));
                 Limited |= limitedDefaults;
                 Design = new(themes, [.. _masters], [.. _layouts]) { DefaultParagraphs = defaults };
             }
@@ -86,7 +87,8 @@ internal static partial class OpenXmlFormat
                 Child(mapping, "masterClrMapping") is not null, MasterArtworkVisible(slide));
         }
 
-        internal SlideObjectDesign? BindShape(XElement shape, XElement? placeholder, XElement? geometry, XElement? text, XElement? font)
+        internal SlideObjectDesign? BindShape(XElement shape, XElement? placeholder, XElement? geometry, XElement? text, XElement? font,
+            Func<XElement, SlidePictureBullet?>? readBullet = null)
         {
             var shapeProperties = Child(shape, "spPr");
             var style = Child(shape, "style");
@@ -116,7 +118,7 @@ internal static partial class OpenXmlFormat
                 if (eastAsian is null) formatting |= SlideInheritedFormatting.EastAsianFont;
                 var body = Child(shape, "txBody");
                 var textBody = body is null ? null : ReadTextBodyFormatting(Child(body, "bodyPr"), out _);
-                var styles = ReadParagraphStyles(Child(body, "lstStyle"), properties => Paint(properties), out bool limitedStyles);
+                var styles = ReadParagraphStyles(Child(body, "lstStyle"), properties => Paint(properties), out bool limitedStyles, readBullet);
                 Limited |= limitedStyles;
                 if (body is not null)
                 {
@@ -175,7 +177,7 @@ internal static partial class OpenXmlFormat
                 Guid id = _package.Identity(DesignKey("layout", layoutPath));
                 _layoutIds.Add(layoutPath, id);
                 _layouts.Add(new(id, Name(Attr(content, "name") ?? Attr(layout, "matchingName"), $"版式 {_layouts.Count + 1}"),
-                    masterId, Placeholders(content), Background(content),
+                    masterId, Placeholders(content, _images.BulletReader(layoutPath)), Background(content),
                     ReadMap(Child(Child(layout, "clrMapOvr"), "overrideClrMapping")), type)
                 {
                     Artwork = Artwork(content, layoutPath, allowGroups: true),
@@ -190,12 +192,13 @@ internal static partial class OpenXmlFormat
             }
             var masterContent = Child(master, "cSld");
             var styles = Child(master, "txStyles");
+            var readBullet = _images.BulletReader(path);
             _masters.Add(new(masterId, Name(Attr(masterContent, "name"), $"母版 {_masters.Count + 1}"), theme.Id,
-                Placeholders(masterContent), Background(masterContent), ReadMap(Child(master, "clrMap")))
+                Placeholders(masterContent, readBullet), Background(masterContent), ReadMap(Child(master, "clrMap")))
             {
-                TitleStyle = TextDefaults(Child(styles, "titleStyle")),
-                BodyStyle = TextDefaults(Child(styles, "bodyStyle")),
-                OtherStyle = TextDefaults(Child(styles, "otherStyle")),
+                TitleStyle = TextDefaults(Child(styles, "titleStyle"), readBullet),
+                BodyStyle = TextDefaults(Child(styles, "bodyStyle"), readBullet),
+                OtherStyle = TextDefaults(Child(styles, "otherStyle"), readBullet),
                 Artwork = Artwork(masterContent, path, allowGroups: true)
             });
             Limited |= master.Elements().Any(el => el.Name.LocalName is not ("cSld" or "clrMap" or "sldLayoutIdLst" or "txStyles"));
@@ -238,7 +241,7 @@ internal static partial class OpenXmlFormat
             return theme;
         }
 
-        private ImmutableArray<SlidePlaceholderDefinition> Placeholders(XElement? content)
+        private ImmutableArray<SlidePlaceholderDefinition> Placeholders(XElement? content, Func<XElement, SlidePictureBullet?> readBullet)
         {
             var result = ImmutableArray.CreateBuilder<SlidePlaceholderDefinition>();
             var used = new HashSet<uint>();
@@ -257,8 +260,9 @@ internal static partial class OpenXmlFormat
                 var transform = Child(properties, "xfrm");
                 LogicalBounds? bounds = ReadBounds(transform);
                 var bodyFormat = ReadTextBodyFormatting(Child(body, "bodyPr"), out bool limitedBody);
-                var paragraphStyles = ReadParagraphStyles(Child(body, "lstStyle"), properties => Paint(properties), out bool limitedStyles);
-                if (ReadParagraphFormatting(prompt, out bool limitedPrompt, properties => Paint(properties)) is { } local)
+                var paragraphStyles = ReadParagraphStyles(Child(body, "lstStyle"), properties => Paint(properties),
+                    out bool limitedStyles, readBullet);
+                if (ReadParagraphFormatting(prompt, out bool limitedPrompt, properties => Paint(properties), readPicture: readBullet) is { } local)
                 {
                     int level = ParagraphLevel(prompt);
                     // Keep the template prompt's common font fields writable through the existing SDK properties.
@@ -439,11 +443,11 @@ internal static partial class OpenXmlFormat
                     Math.Clamp(Number(Attr(size, "cy")) / EmuPerPoint, minimum, 14_400));
         }
 
-        private SlidePlaceholderFormatting? TextDefaults(XElement? style)
+        private SlidePlaceholderFormatting? TextDefaults(XElement? style, Func<XElement, SlidePictureBullet?> readBullet)
         {
             var formatting = new SlidePlaceholderFormatting
             {
-                Paragraphs = ReadParagraphStyles(style, properties => Paint(properties), out bool limited)
+                Paragraphs = ReadParagraphStyles(style, properties => Paint(properties), out bool limited, readBullet)
             };
             Limited |= limited;
             return formatting == SlidePlaceholderFormatting.Empty ? null : formatting;

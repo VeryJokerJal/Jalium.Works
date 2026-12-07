@@ -43,6 +43,14 @@ public sealed partial class SlideArtwork
                 bool rotate = rotation is not null && !line.PhysicalCoordinates;
                 if (rotate) context.PushTransform(rotation!);
                 var measured = line.Measure;
+                if (line.PictureAssetId is { } picture)
+                {
+                    if (Images?.Get(picture) is { } bitmap)
+                        context.DrawImage(bitmap, new Rect(TranslateX(line.Left), TranslateY(line.Top),
+                            measured.Width * zoom, measured.Height * zoom));
+                    if (rotate) context.Pop();
+                    continue;
+                }
                 double extra = Math.Max(0, (line.AvailableWidth - measured.Width) * zoom);
                 double x = TranslateX(line.Left) + (line.Alignment == ParagraphAlignment.Center ? extra / 2 : line.Alignment == ParagraphAlignment.Right ? extra : 0);
                 double baseline = TranslateY(line.Top + measured.Ascent);

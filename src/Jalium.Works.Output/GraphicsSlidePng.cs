@@ -29,13 +29,15 @@ internal sealed class GraphicsSlidePng(PngPageReceipt receipt, double width, dou
         return new(receipt, deck.Width, deck.Height, background, scene, images);
     }
 
-    internal static Dictionary<Guid, DecodedRaster>? DecodeImages(GraphicsSlideScene scene, CancellationToken token)
+    internal static Dictionary<Guid, DecodedRaster>? DecodeImages(GraphicsSlideScene scene, CancellationToken token,
+        IEnumerable<RasterAsset>? pictures = null)
     {
         var images = new Dictionary<Guid, DecodedRaster>();
         long pixels = 0;
-        foreach (var item in scene.Items)
+        var assets = scene.Items.Select(item => item.Raster?.Asset).OfType<RasterAsset>();
+        foreach (var asset in pictures is null ? assets : assets.Concat(pictures))
         {
-            if (item.Raster?.Asset is not { } asset || images.ContainsKey(asset.Id)) continue;
+            if (images.ContainsKey(asset.Id)) continue;
             token.ThrowIfCancellationRequested();
             pixels += (long)asset.PixelWidth * asset.PixelHeight;
             if (pixels > ImagePixelLimit) return null;

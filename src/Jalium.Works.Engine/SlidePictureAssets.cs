@@ -4,13 +4,71 @@ namespace Jalium.Works.Engine;
 
 internal static class SlidePictureAssets
 {
-    internal static IEnumerable<Guid> References(IEnumerable<SlideObject> objects)
+    internal static IEnumerable<Guid> References(IEnumerable<SlideObject> objects, PresentationDesign? design = null)
     {
         foreach (var item in objects)
         {
             if (item.AssetId is { } raster) yield return raster;
             if (item.OriginalPictureAssetId is { } original) yield return original;
+            foreach (var picture in Bullets(item)) yield return picture.AssetId;
         }
+        if (design is not null)
+            foreach (var picture in Bullets(design)) yield return picture.AssetId;
+    }
+
+    internal static IEnumerable<SlidePictureBullet> Bullets(SlideObject item)
+    {
+        foreach (var picture in Bullets(item.Design?.Paragraphs)) yield return picture;
+        foreach (var text in TextBodies(item))
+            foreach (var picture in Bullets(text)) yield return picture;
+    }
+
+    internal static IEnumerable<SlidePictureBullet> EffectiveBullets(SlideObject item) =>
+        TextBodies(item).SelectMany(text => text.Paragraphs).Select(paragraph => paragraph.PictureBullet).OfType<SlidePictureBullet>();
+
+    private static IEnumerable<SlideRichText> TextBodies(SlideObject item)
+    {
+        if (item.RichText is { } text) yield return text;
+        if (item.Table is { } table)
+            foreach (var cell in table.Rows.SelectMany(row => row.Cells))
+                if (cell.RichText is { } rich) yield return rich;
+    }
+
+    internal static IEnumerable<SlidePictureBullet> Bullets(PresentationDesign design)
+    {
+        foreach (var picture in Bullets(design.DefaultParagraphs)) yield return picture;
+        foreach (var master in design.Masters)
+        {
+            foreach (var picture in Bullets(master.TitleStyle?.Paragraphs)) yield return picture;
+            foreach (var picture in Bullets(master.BodyStyle?.Paragraphs)) yield return picture;
+            foreach (var picture in Bullets(master.OtherStyle?.Paragraphs)) yield return picture;
+            foreach (var placeholder in master.Placeholders)
+                foreach (var picture in Bullets(placeholder.Formatting.Paragraphs)) yield return picture;
+        }
+        foreach (var layout in design.Layouts)
+            foreach (var placeholder in layout.Placeholders)
+                foreach (var picture in Bullets(placeholder.Formatting.Paragraphs)) yield return picture;
+    }
+
+    private static IEnumerable<SlidePictureBullet> Bullets(ImmutableDictionary<int, SlideParagraphFormatting>? styles) =>
+        styles?.Values.Select(format => format.Bullet?.PictureBullet).OfType<SlidePictureBullet>() ?? [];
+
+    private static IEnumerable<SlidePictureBullet> Bullets(SlideRichText text)
+    {
+        foreach (var paragraph in text.Paragraphs)
+        {
+            if (paragraph.PictureBullet is { } picture) yield return picture;
+            if (paragraph.Placeholder?.Local?.Bullet?.PictureBullet is { } local && local != paragraph.PictureBullet)
+                yield return local;
+        }
+    }
+
+    internal static void ValidateBullets(IEnumerable<SlidePictureBullet> bullets, ImmutableDictionary<Guid, RasterAsset> assets)
+    {
+        foreach (var picture in bullets)
+            if (!picture.IsValid || !assets.TryGetValue(picture.AssetId, out var asset) || asset is null ||
+                picture.AspectRatio != (double)asset.PixelWidth / asset.PixelHeight)
+                throw new InvalidDataException("图片项目符号缺少对应的图片资源，或与原图比例不一致。");
     }
 
     internal static bool ValidOriginal(SlideObject item, ImmutableDictionary<Guid, RasterAsset> assets) =>
@@ -36,7 +94,7 @@ internal static class SlidePictureAssets
             HandoutMaster = WithoutMasterOriginals(deck.HandoutMaster),
             NotesMaster = WithoutMasterOriginals(deck.NotesMaster)
         };
-        var remaining = References(compact.SourceObjects(slides, design)).ToHashSet();
+        var remaining = References(compact.SourceObjects(slides, design), design).ToHashSet();
         return compact with { Assets = deck.Assets.RemoveRange(originals.Except(remaining)) };
 
         static PresentationPrintMaster? WithoutMasterOriginals(PresentationPrintMaster? master) =>
