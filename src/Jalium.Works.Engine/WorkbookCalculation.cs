@@ -76,6 +76,8 @@ public readonly record struct FormulaValue(FormulaValueKind Kind, double Number,
 public readonly record struct FormulaInspection(FormulaValue Value, FormulaValue? ImportedStaleValue)
 {
     public FormulaValue DisplayValue => ImportedStaleValue ?? Value;
+    public bool NeedsRecalculation { get; init; }
+    public WorkbookFormulaResultOrigin ResultOrigin { get; init; }
     public System.Collections.Immutable.ImmutableArray<WorkbookExternalLinkEvidence> ExternalSources { get; init; } = [];
 }
 
@@ -100,6 +102,8 @@ public sealed partial class WorkbookCalculation(WorkbookDocument document)
     private readonly TimeProvider _timeProvider = TimeProvider.System;
     private readonly DateTime _evaluationTime = TimeProvider.System.GetLocalNow().DateTime;
     private readonly CultureInfo _dateCulture = CultureInfo.CurrentCulture;
+    private readonly bool _forceRecalculation;
+    private readonly CancellationToken _calculationCancellation;
     private int _remaining;
 
     public WorkbookCalculation(WorkbookDocument document, TimeProvider timeProvider) : this(document)
@@ -108,6 +112,17 @@ public sealed partial class WorkbookCalculation(WorkbookDocument document)
         _timeProvider = timeProvider;
         _evaluationTime = timeProvider.GetLocalNow().DateTime;
     }
+
+    internal WorkbookCalculation(WorkbookDocument document, TimeProvider timeProvider, CancellationToken cancellationToken, DateTime sampledTime)
+        : this(document)
+    {
+        _timeProvider = timeProvider;
+        _evaluationTime = sampledTime;
+        _forceRecalculation = true;
+        _calculationCancellation = cancellationToken;
+    }
+
+    private bool UseManualResults => !_forceRecalculation && document.CalculationMode == WorkbookCalculationMode.Manual;
 
     public WorkbookDateSystem DateSystem => document.DateSystem;
     internal WorkbookDocument SourceWorkbook => document;
@@ -127,6 +142,7 @@ public sealed partial class WorkbookCalculation(WorkbookDocument document)
             if (!_sheets.TryGetValue(sheetId, out var sheet) || !address.IsValid)
                 return new(FormulaValue.Error("#REF!"), null);
             EnsureSpillPlan();
+            if (UseManualResults) return ReadManualResult(sheet, address);
             _remaining = EvaluationBudget;
             _externalLinksSeen = 0;
             var current = EvaluateCell(sheet, address);
@@ -142,6 +158,10 @@ public sealed partial class WorkbookCalculation(WorkbookDocument document)
                 ? projection.Anchor.Address : sheet.ArrayFormulaAt(address)?.Anchor ?? address;
             return new(current, imported)
             {
+                NeedsRecalculation = imported.HasValue,
+                ResultOrigin = imported.HasValue ? WorkbookFormulaResultOrigin.Imported :
+                    sheet.Cells.GetValueOrDefault(sourceAddress)?.IsFormula == true
+                        ? WorkbookFormulaResultOrigin.Calculated : WorkbookFormulaResultOrigin.None,
                 ExternalSources = includeCache && _externalLinksSeen != 0 && WorksheetProtectionPolicy.CanShowFormula(sheet, sourceAddress)
                     ? ExternalEvidence(_externalLinksSeen) : []
             };
@@ -166,6 +186,7 @@ public sealed partial class WorkbookCalculation(WorkbookDocument document)
 
     private FormulaValue EvaluateCell(Worksheet sheet, CellAddress address, bool track = true)
     {
+        _calculationCancellation.ThrowIfCancellationRequested();
         if (sheet.IsChartSheet) return FormulaValue.Error("#REF!");
         var key = (sheet.Id, address);
         if (_goalSeekObservation is { } observed)
@@ -181,6 +202,12 @@ public sealed partial class WorkbookCalculation(WorkbookDocument document)
         {
             if (caller is not null) caller.Reusable = false;
             return FormulaValue.Error("#LIMIT!");
+        }
+        if (UseManualResults)
+        {
+            var displayed = ReadManualResult(sheet, address).DisplayValue;
+            audit?.RecordError(sheet.Id, address, displayed);
+            return displayed;
         }
         if (!sheet.ArrayFormulas.IsEmpty && LegacySlots(sheet).TryGetValue(address, out var array))
             return EvaluateLegacyArray(sheet, array, address);
@@ -308,6 +335,14 @@ public sealed partial class WorkbookCalculation(WorkbookDocument document)
                 if (!book._planningSpills && book._goalSeekObservation is { } observed) observed.UsesClock = true;
                 return book._evaluationTime;
             }
+        }
+
+        internal Random CreateRandom(int functionOffset)
+        {
+            var location = address.GetValueOrDefault();
+            int seed = unchecked(((Time.Ticks.GetHashCode() * 397 ^ sheet.Id.GetHashCode()) * 397 ^ location.Row) *
+                397 ^ location.Column);
+            return new Random(unchecked(seed * 397 ^ functionOffset));
         }
 
         internal AreaResult ResolveTable(string? name, StructuredTableSelection selection)
@@ -614,8 +649,9 @@ public sealed partial class WorkbookCalculation(WorkbookDocument document)
                 "TRUE" when Arguments.Count == 0 => FormulaValue.Boolean(true),
                 "FALSE" when Arguments.Count == 0 => FormulaValue.Boolean(false),
                 "NA" when Arguments.Count == 0 => FormulaValue.Error("#N/A"),
+                "RAND" when Arguments.Count == 0 => FormulaValue.Numeric(context.CreateRandom(NameStart).NextDouble()),
                 "NOT" or "ABS" or "INT" or "SQRT" or "LEN" or "TRIM" or "LOWER" or "UPPER" or "VALUE"
-                    or "ROUND" or "MOD" or "POWER" or "TRUE" or "FALSE" or "NA" => FormulaValue.Error("#VALUE!"),
+                    or "ROUND" or "MOD" or "POWER" or "TRUE" or "FALSE" or "NA" or "RAND" => FormulaValue.Error("#VALUE!"),
                 _ => InvokeNamed(context).First
             };
         }

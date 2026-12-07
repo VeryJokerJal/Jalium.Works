@@ -198,12 +198,14 @@ public abstract record DocumentEdit
             return TextEditingProtectionPolicy.AfterEdit(previous, current, this);
         }
         if (document is not WorkbookDocument before || result is not WorkbookDocument after) return result;
+        if (this is ApplyWorkbookCalculation) return after;
         if (this is DeleteWorksheet or RenameWorksheet or SetWorkbookName or DeleteWorkbookName or InsertWorksheetAxis or
             DeleteWorksheetAxis or MoveWorksheetAxis or SetWorkbookTable or ConvertWorkbookTableToRange)
             after = WorkbookCharts.PreserveLostSources(before, after);
         after = WorkbookSlicers.AfterCommand(before, after, this);
         after = WorkbookPivotCharts.AfterCommand(before, after);
-        return WorkbookCoordinateHistory.AfterCommand(before, after, this);
+        after = WorkbookCoordinateHistory.AfterCommand(before, after, this);
+        return this is EditBatch ? after : WorkbookCalculationEdits.AfterEdit(before, after);
     }
 }
 
@@ -829,6 +831,8 @@ internal static class DocumentValidation
                     throw new InvalidDataException("工作簿配色无效。");
                 if (!Enum.IsDefined(workbook.DateSystem))
                     throw new InvalidDataException("工作簿的日期系统无效。");
+                if (!Enum.IsDefined(workbook.CalculationMode) || workbook.CalculationRevision < 0)
+                    throw new InvalidDataException("工作簿的计算设置无效。");
                 Sheets(workbook.Sheets);
                 WorksheetNamedStyles.Validate(workbook);
                 WorkbookWindowViews.Validate(workbook);
@@ -1048,8 +1052,15 @@ internal static class DocumentValidation
             WorksheetOutline.Validate(sheet.Outline, sheet.ManuallyHiddenColumns);
             WorksheetPrintSettings.Validate(sheet.PrintSettings);
             WorksheetGridLayout.Validate(sheet);
+            long importedProjections = 0, calculatedProjections = 0;
             foreach (var (address, cell) in sheet.Cells)
+            {
                 Cell(address, cell ?? throw new InvalidDataException("单元格为空。"));
+                importedProjections += cell.ImportedArrayCache?.Values.Length ?? 0;
+                calculatedProjections += cell.CalculatedCache?.Array?.Values.Length ?? 0;
+                if (importedProjections > MaximumCells || calculatedProjections > MaximumCells)
+                    throw new InvalidDataException("工作表的公式结果超出缓存预算。");
+            }
         }
         if (!sheets.Any(sheet => sheet.IsVisible))
             throw new InvalidDataException("工作簿必须保留一张可见工作表。");
@@ -1072,7 +1083,8 @@ internal static class DocumentValidation
             (!Enum.IsDefined(style.NumberFormat) || !style.IsTextLayoutValid() || !WorksheetNumberFormatting.IsValid(style) ||
                 style.PatternFill?.IsValid == false || style.Borders?.IsValid == false || style.FontDetails?.IsValid == false ||
                 style.NamedStyle is { } link && (!WorksheetNamedStyles.ValidName(link.Name) || !WorksheetNamedStyles.ValidParts(link.Inherited)))
-            || cell.ImportedCache is { Length: > 32_767 } || cell.ImportedCacheKind is { } cacheKind && !Enum.IsDefined(cacheKind))))
+            || cell.ImportedCache is { Length: > 32_767 } || cell.ImportedCacheKind is { } cacheKind && !Enum.IsDefined(cacheKind)
+            || cell.CalculatedCache is { IsValid: false } || cell.ImportedArrayCache is { IsValid: false })))
             throw new InvalidDataException("单元格地址、内容长度或类型无效。");
         if (cell?.RichText is { } rich)
         {

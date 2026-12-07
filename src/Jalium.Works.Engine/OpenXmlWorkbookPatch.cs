@@ -44,7 +44,7 @@ internal static partial class OpenXmlFormat
                 parts[workbookPart] = workbook;
             }
             if (edit.NeedsRecalculation && (edit.FormulaCount > 0 || edit.ChangeCalculationChain) &&
-                !layout.ManualCalculation && RequestWorkbookCalculation(workbook))
+                document.CalculationMode != WorkbookCalculationMode.Manual && RequestWorkbookCalculation(workbook))
                 parts[workbookPart] = workbook;
             if (structure is null) PreservePackageIdentityScope(package, parts, "jalium/workbook-identities");
         }
@@ -57,6 +57,15 @@ internal static partial class OpenXmlFormat
         }
         if (document.DataModel != original.DataModel)
             PatchWorkbookDataModel(package, workbookPart, document, parts, deleted);
+        bool modeChanged = document.CalculationMode != original.CalculationMode;
+        if (modeChanged || document.CalculationMode == WorkbookCalculationMode.Manual &&
+            (document.CalculationRevision != original.CalculationRevision ||
+             edit?.ManualCalculationStatusChanged == true ||
+             edit?.Cells.Values.Any(cells => cells.Any(cell => cell.Cache)) == true))
+        {
+            PatchWorkbookCalculationProperties(workbook, document, modeChanged);
+            parts[workbookPart] = workbook;
+        }
         return WritePatchedPackage(bytes, parts, deleted, token);
     }
 
@@ -161,6 +170,17 @@ internal static partial class OpenXmlFormat
                     stringCountsChanged |= Attr(cell, "t") is "s" or "inlineStr" or "str";
                     ReplaceCellContent(cell, model, workbook, model.IsFormula ? calculation?.Value(sheet.Id, address) : null);
                     stringCountsChanged |= Attr(cell, "t") == "inlineStr";
+                }
+                if (change.Cache && model is { IsFormula: true })
+                {
+                    if (Child(cell, "f") is null || !IsPatchablePackageCell(cell, address, shared))
+                        throw new InvalidDataException($"无法更新工作表「{sheet.Name}」的公式缓存 {address}。");
+                    stringCountsChanged |= Attr(cell, "t") == "s";
+                    Child(cell, "v")?.Remove();
+                    var cached = model.CalculatedCache is { } result && result.Formula == model.Input ? result.Value :
+                        model.ImportedCache is { } original ? FormulaValue.FromCell(new(original, model.ImportedCacheKind ?? CellValueKind.Auto)) :
+                        FormulaValue.Blank;
+                    WriteCellValue(cell, IsPortableCache(cached) ? cached : FormulaValue.Blank, formula: true);
                 }
                 if (change.Style && styles is not null)
                 {

@@ -2,14 +2,15 @@ using System.Collections.Immutable;
 
 namespace Jalium.Works.Engine;
 
-internal readonly record struct WorkbookCellPatch(CellAddress Address, bool Content, bool Style, bool RichText = false);
+internal readonly record struct WorkbookCellPatch(CellAddress Address, bool Content, bool Style, bool RichText = false, bool Cache = false);
 
 internal sealed record WorkbookPackageEdit(
     ImmutableDictionary<Guid, ImmutableArray<WorkbookCellPatch>> Cells, ImmutableDictionary<Guid, WorkbookGridPatch> Grids,
     int FormulaCount, bool NeedsRecalculation,
     bool StylesChanged, bool ChangeCalculationChain, bool UpdateFormulaCaches, ImmutableArray<CompatibilityNotice> Notices,
     WorkbookTablePackageEdit? TableSettings, ImmutableDictionary<Guid, WorkbookSharedFormulaPatch> SharedFormulas,
-    ImmutableHashSet<Guid> PrintAreas, ImmutableHashSet<Guid> PrintMedia, ImmutableHashSet<Guid> PrintBreaks)
+    ImmutableHashSet<Guid> PrintAreas, ImmutableHashSet<Guid> PrintMedia, ImmutableHashSet<Guid> PrintBreaks,
+    WorkbookCalculationMode CalculationMode, bool ManualCalculationStatusChanged)
 {
     private const int MaximumCalculatedFormulas = 20_000;
 
@@ -41,7 +42,8 @@ internal sealed record WorkbookPackageEdit(
                 LastColumn = grid.Columns.IsEmpty ? sheet.Structure.LastColumn : Math.Max(sheet.Structure.LastColumn, grid.Columns.Max(col => col.Index))
             } };
         }
-        return source with { FormulaCount = FormulaCount, Worksheets = sheets.ToImmutable() };
+        return source with { FormulaCount = FormulaCount, Worksheets = sheets.ToImmutable(),
+            ManualCalculation = CalculationMode == WorkbookCalculationMode.Manual };
     }
 
     internal static WorkbookPackageEdit? ForChanges(WorkbookDocument previous, WorkbookDocument current, WorkbookPackageLayout source,
@@ -50,7 +52,8 @@ internal sealed record WorkbookPackageEdit(
         blocked = null;
         if (!source.CanPreserveIdentity) return null;
         if (previous.Sheets.Length != current.Sheets.Length ||
-            current with { Sheets = previous.Sheets, DefinedNames = previous.DefinedNames, DelimitedImports = previous.DelimitedImports, DataModel = previous.DataModel } != previous ||
+            current with { Sheets = previous.Sheets, DefinedNames = previous.DefinedNames, DelimitedImports = previous.DelimitedImports,
+                DataModel = previous.DataModel, CalculationMode = previous.CalculationMode, CalculationRevision = previous.CalculationRevision } != previous ||
             !WorkbookTablePackageEdit.TryCreate(previous, current, source, out var tables, out blocked))
             return null;
         var expectedNames = tables?.References.RewriteNames(previous.DefinedNames) ?? previous.DefinedNames;
@@ -67,7 +70,11 @@ internal sealed record WorkbookPackageEdit(
         var recorded = tables is null ? WorkbookCellEdits.Between(previous, current)?.ToLookup(item => item.SheetId) : null;
         var callableNames = WorkbookCalculation.PotentialCallableNames(current.DefinedNames.Select(item => (item.Name, item.Formula)));
         int formulaCount = source.FormulaCount;
-        bool needsRecalculation = tables?.NeedsCalculation == true, stylesChanged = false;
+        bool policyChanged = current.CalculationMode != previous.CalculationMode || current.CalculationRevision != previous.CalculationRevision;
+        bool manual = current.CalculationMode == WorkbookCalculationMode.Manual;
+        bool manualCalculationStatusChanged = false;
+        bool needsRecalculation = tables?.NeedsCalculation == true || current.CalculationMode != previous.CalculationMode && !manual;
+        bool stylesChanged = false;
         bool formulasChanged = tables is not null && !tables.References.IsEmpty;
         bool rebuildFormulas = false;
         for (int index = 0; index < current.Sheets.Length; index++)
@@ -170,9 +177,22 @@ internal sealed record WorkbookPackageEdit(
                     oldCell?.ImportedCacheKind != newCell?.ImportedCacheKind;
                 bool content = valueChanged || oldCell?.RichText != newCell?.RichText;
                 bool style = oldCell?.Style != newCell?.Style && (newCell is not null || !content);
+                bool cache = newCell?.IsFormula == true && oldCell?.CalculatedCache != newCell.CalculatedCache;
+                manualCalculationStatusChanged |= manual && newCell?.IsFormula == true &&
+                    (oldCell?.FormulaResultUnverified == true) != newCell.FormulaResultUnverified;
+                if (cache && (native.ModeledDynamicFormulas.Contains(address) || newCell?.CalculatedCache?.Array is not null ||
+                    oldCell?.CalculatedCache?.Array is not null || oldCell?.ImportedArrayCache is not null))
+                    rebuildFormulas = true;
+                if (cache && !content && !rebuildFormulas &&
+                    (native.ProtectedCells.Contains(address) || native.ProtectedRanges.Any(range => range.Contains(address))))
+                {
+                    blocked = Loss("XLS-PACKAGE-FORMULA-CACHE", $"{sheet.Name}!{address}", "源公式包含扩展信息，重算结果需要另存为兼容副本。");
+                    return null;
+                }
                 stylesChanged |= style;
                 needsRecalculation |= valueChanged;
-                patches.Add(new(address, content, style, content && newCell?.RichText is not null));
+                if (content || style || cache)
+                    patches.Add(new(address, content, style, content && newCell?.RichText is not null, cache));
                 if (!content) continue;
                 string location = $"{sheet.Name}!{address}";
                 if (native.ModeledDynamicFormulas.Contains(address)) rebuildFormulas = true;
@@ -195,13 +215,15 @@ internal sealed record WorkbookPackageEdit(
             if (richChanges != 0)
                 notices.Add(Loss("XLS-PACKAGE-RICH-TEXT", $"{sheet.Name}!{firstRich}",
                     $"已编辑的 {richChanges} 个富文本单元格将保存为新内容，其中原有的字符级格式仅随原件保留。"));
-            var cellPatches = patches.MoveToImmutable();
+            if (patches.Count == 0) continue;
+            var cellPatches = patches.ToImmutable();
             if (WorkbookSharedFormulaPatch.ForChanges(native.SharedFormulas, cellPatches) is { } sharedPatch)
                 shared.Add(sheet.Id, sharedPatch);
             changed.Add(sheet.Id, cellPatches);
         }
         if ((changed.Count == 0 && grids.Count == 0 && tables is null && printAreas.Count == 0 &&
-            printMedia.Count == 0 && printBreaks.Count == 0 && current.DataModel == previous.DataModel) || rebuildFormulas) return null;
+            printMedia.Count == 0 && printBreaks.Count == 0 && current.DataModel == previous.DataModel &&
+            !policyChanged && !manualCalculationStatusChanged) || rebuildFormulas) return null;
         if (stylesChanged && !source.CanChangeStyles)
         {
             blocked = Loss("XLS-PACKAGE-STYLE-TABLE", source.StylesPart ?? "单元格格式", "源样式表无法安全扩展。格式编辑需要另存副本。");
@@ -214,12 +236,12 @@ internal sealed record WorkbookPackageEdit(
         }
 
         bool hasFormulas = needsRecalculation && formulaCount > 0;
-        bool updateCaches = hasFormulas && formulaCount <= MaximumCalculatedFormulas && !source.ManualCalculation &&
+        bool updateCaches = hasFormulas && formulaCount <= MaximumCalculatedFormulas && !manual &&
             !source.HostCalculation && current.ExternalLinks.IsEmpty && current.Sheets.All(sheet => sheet.ArrayFormulas.IsEmpty);
         if (hasFormulas)
         {
-            string message = source.ManualCalculation
-                ? "保留手动计算模式与已有公式缓存。请在 Excel 中重新计算修改后的工作簿。"
+            string message = manual
+                ? "手动计算模式保留上次公式结果，并记录待重算状态。"
                 : updateCaches ? "更新可计算的普通公式缓存，并清除无法确认有效性的普通公式缓存。Excel 打开时会重新计算。"
                 : "保留源公式及已有缓存。Excel 打开时会重新计算工作簿。";
             notices.Add(new("XLS-PACKAGE-RECALC", "公式缓存", updateCaches ? CompatibilityImpact.Information : CompatibilityImpact.Limited, message));
@@ -232,7 +254,7 @@ internal sealed record WorkbookPackageEdit(
             notices.Add(OpenXmlFormat.CustomWorksheetPaperNotice());
         return new(changed.ToImmutable(), grids.ToImmutable(), Math.Max(0, formulaCount), needsRecalculation, stylesChanged, formulasChanged,
             updateCaches, notices.ToImmutable(), tables, shared.ToImmutable(), printAreas.ToImmutable(), printMedia.ToImmutable(),
-            printBreaks.ToImmutable());
+            printBreaks.ToImmutable(), current.CalculationMode, manualCalculationStatusChanged);
     }
 
     internal static IEnumerable<CompatibilityNotice> RebuildNotices(WorkbookPackageLayout source, WorkbookDocument workbook)

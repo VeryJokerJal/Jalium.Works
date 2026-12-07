@@ -62,6 +62,13 @@ public sealed partial class WorkbookCalculation
     internal static bool IsSupportedSpillFormula(string formula, IReadOnlySet<string> names) =>
         ReadSpillExpression(formula, names) is not null;
 
+    internal static bool CanEvaluateWorksheetsInParallel(WorkbookDocument workbook) =>
+        workbook.DefinedNames.IsEmpty && workbook.ExternalLinks.IsEmpty &&
+        workbook.Sheets.All(sheet => sheet.ArrayFormulas.IsEmpty && sheet.Tables.IsEmpty &&
+            sheet.Cells.Values.All(cell => !cell.IsFormula ||
+                !cell.Input.Contains('!') && !cell.Input.Contains("INDIRECT", StringComparison.OrdinalIgnoreCase))) &&
+        Candidates(workbook).Length == 0;
+
     internal static HashSet<string> PotentialCallableNames(IEnumerable<(string Name, string Formula)> definitions)
     {
         var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -129,6 +136,7 @@ public sealed partial class WorkbookCalculation
     private SpillPlan EnsureSpillPlan()
     {
         if (_spillPlan is { } existing) return existing;
+        if (UseManualResults) return _spillPlan = ReadManualSpills();
         var candidates = _scenarioSpillCandidates ?? Candidates(SourceWorkbook);
         if (candidates.Length == 0) return _spillPlan = SpillPlan.Empty;
 
@@ -147,6 +155,7 @@ public sealed partial class WorkbookCalculation
                 var changed = new HashSet<CellKey>();
                 foreach (var item in candidates)
                 {
+                    _calculationCancellation.ThrowIfCancellationRequested();
                     _goalSeekObservation?.CheckCancellation();
                     var sheet = _sheets[item.WorksheetId];
                     var key = (item.WorksheetId, item.Address);

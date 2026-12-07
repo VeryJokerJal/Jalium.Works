@@ -133,6 +133,16 @@ public partial class ExcelEditor
     protected override void OnPreviewKeyDown(KeyEventArgs e)
     {
         base.OnPreviewKeyDown(e);
+        if (!e.Handled && e.Key == Key.F9 && e.KeyboardModifiers is ModifierKeys.None or ModifierKeys.Shift)
+        {
+            var command = e.KeyboardModifiers == ModifierKeys.Shift ? _tools.Calculation.RecalculateSheet : _tools.Calculation.RecalculateWorkbook;
+            if (command.CanExecute(null))
+            {
+                command.Execute(null);
+                e.Handled = true;
+                return;
+            }
+        }
         if (HandleNavigationShortcut(e) || HandlePaneShortcut(e)) return;
         if (e.Handled || e.Key is not (Key.Space or Key.Enter) || (e.KeyboardModifiers & GroupModifiers) == 0 ||
             SheetTabFromSource(e.OriginalSource) is not { } tab) return;

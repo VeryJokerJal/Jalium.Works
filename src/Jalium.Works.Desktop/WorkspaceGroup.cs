@@ -21,6 +21,7 @@ internal sealed class WorkspaceGroup
     internal WorkspaceModel? Primary => _workspaces.FirstOrDefault();
     internal IReadOnlyList<WorkspaceModel> Windows => _workspaces;
     internal IEnumerable<DocumentTab> Tabs => _workspaces.SelectMany(workspace => workspace.Tabs);
+    internal Task? WorkbookRecalculation { get; set; }
     internal bool Restoring { get; set; }
     internal bool Quitting { get; set; }
     internal bool IsChangingWindows => Restoring || Quitting;

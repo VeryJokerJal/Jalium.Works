@@ -64,6 +64,7 @@ public sealed partial class WorkbookCalculation
     {
         _timeProvider = clock;
         _evaluationTime = sampledTime;
+        _forceRecalculation = true;
     }
 
     private WorkbookCalculation CreateAuditReader(FormulaAuditRecorder recorder)

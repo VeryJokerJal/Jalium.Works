@@ -37,6 +37,8 @@ public sealed partial class DocumentSession
             var beforeDestination = (WorkbookDocument)destination._snapshot.Document;
             var plan = move.Prepare(beforeSource, beforeDestination);
             var (afterSource, afterDestination) = plan.Apply(source._path, destination._path);
+            afterSource = WorkbookCalculationEdits.AfterEdit(beforeSource, afterSource);
+            afterDestination = WorkbookCalculationEdits.AfterEdit(beforeDestination, afterDestination);
             bool changed = !ReferenceEquals(beforeSource, afterSource) || !ReferenceEquals(beforeDestination, afterDestination);
             if (changed)
             {

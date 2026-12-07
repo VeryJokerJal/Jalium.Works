@@ -39,6 +39,8 @@ public sealed record CalculatedCell(CellAddress Address, string? Input, FormulaV
     public WorksheetDataBar? DataBar { get; init; }
     public WorksheetCellIcon? Icon { get; init; }
     public FormulaValue? ImportedStaleValue { get; init; }
+    public bool NeedsRecalculation { get; init; }
+    public WorkbookFormulaResultOrigin ResultOrigin { get; init; }
 }
 public sealed record CalculationResult(long Revision, Guid WorksheetId, CellRange Range, ImmutableArray<CalculatedCell> Cells,
     ImmutableArray<WorksDiagnostic> Diagnostics);

@@ -10,6 +10,11 @@ internal static class WorkbookStructureEdits
 
     internal static bool HasEdits(WorkbookDocument document) => History.TryGetValue(document, out _);
 
+    internal static void CarryForward(WorkbookDocument current, WorkbookDocument updated)
+    {
+        if (History.TryGetValue(current, out var trail)) History.Add(updated, trail);
+    }
+
     internal static void Record(WorkbookDocument before, WorkbookDocument after, WorkbookStructureOperation operation)
     {
         if (ReferenceEquals(before, after)) return;

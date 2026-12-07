@@ -23,6 +23,7 @@ internal static partial class OpenXmlFormat
             notices.Add(Loss("XLS-METADATA", part, "外部数据、保护或其他高级工作簿属性仅随原文件保留。"));
         var dateSystem = Attr(Child(main, "workbookPr"), "date1904") is "1" or "true"
             ? WorkbookDateSystem.Excel1904 : WorkbookDateSystem.Excel1900;
+        var (calculationMode, calculationRevision) = ReadWorkbookCalculationProperties(main);
         var stylePart = package.Related(part, "styles");
         var styleDocument = stylePart is null ? null : package.TryXml(stylePart);
         inspector?.ReadStyles(stylePart, styleDocument);
@@ -126,6 +127,8 @@ internal static partial class OpenXmlFormat
             var sharedReaders = sharedFormulas.Groups.ToDictionary(item => item.Key, item =>
                 WorkbookReferences.PrepareSharedFormula("=" + WorkbookReferences.FutureFunctions(item.Value.NativeFormula, toOpenXml: false)));
             var cells = ImmutableDictionary.CreateBuilder<CellAddress, Cell>();
+            Dictionary<CellAddress, FormulaValue>? projectedValues = calculationMode == WorkbookCalculationMode.Manual &&
+                dynamicCaches.Anchors.Count > 0 ? [] : null;
             var unsupportedRichText = ImmutableHashSet.CreateBuilder<CellAddress>();
             var legacyRanges = new List<CellRange>();
             var hiddenRows = new SortedSet<int>();
@@ -169,11 +172,15 @@ internal static partial class OpenXmlFormat
                         data = new Cell(expanded, Style: style, ImportedCache: cachedValue) { ImportedCacheKind = cachedKind };
                     }
                     else if (formula is null && dynamicCaches.Destinations.Contains(address))
+                    {
+                        if (projectedValues is not null && ReadFormulaCache(value, type, strings) is ({ } projected, { } projectedKind))
+                            projectedValues[address] = FormulaValue.FromCell(new(projected, projectedKind));
                         data = style is null ? null : new Cell("", Style: style);
+                    }
                     else if (formula is not null && formula.Value.Length != 0)
                     {
                         if (TryLegacyArray(cell, formula, address, out var fixedArea)) legacyRanges.Add(fixedArea);
-                        else if (formula.HasAttributes && !dynamicCaches.Anchors.Contains(address))
+                        else if (formula.HasAttributes && !dynamicCaches.Anchors.ContainsKey(address))
                             notices.Add(Loss("XLS-FORMULA-KIND", sheetPart, "数组、共享或数据表公式的特殊范围标记无法保留。"));
                         var (cachedValue, cachedKind) = ReadFormulaCache(value, type, strings);
                         data = new Cell("=" + WorkbookReferences.FutureFunctions(formula.Value, toOpenXml: false), Style: style, ImportedCache: cachedValue)
@@ -214,6 +221,21 @@ internal static partial class OpenXmlFormat
                     }
                 }
             }
+            if (projectedValues is not null)
+                foreach (var (address, range) in dynamicCaches.Anchors)
+                {
+                    if (cells.GetValueOrDefault(address) is not { IsFormula: true } anchor) continue;
+                    var cached = ImmutableArray.CreateBuilder<FormulaValue>(checked((int)range.Count));
+                    cached.Add(anchor.ImportedCache is { } value
+                        ? FormulaValue.FromCell(new(value, anchor.ImportedCacheKind ?? CellValueKind.Auto)) : FormulaValue.Blank);
+                    for (int r = range.Top; r <= range.Bottom; r++)
+                    for (int column = r == range.Top ? range.Left + 1 : range.Left; column <= range.Right; column++)
+                        cached.Add(projectedValues.GetValueOrDefault(new(r, column)));
+                    cells[address] = anchor with
+                    {
+                        ImportedArrayCache = new(range.Bottom - range.Top + 1, range.Right - range.Left + 1, cached.MoveToImmutable())
+                    };
+                }
             var sheetId = package.Identity($"sheet:{sheets.Count}");
             if (unsupportedRichText.Count > 0)
                 notices.Add(Loss("XLS-RICH-TEXT-STYLE", sheetPart, "部分注音、罕用字符效果或扩展片段随源工作簿保留。"));
@@ -273,7 +295,7 @@ internal static partial class OpenXmlFormat
                     Tables = [.. nativeTables.Select(table => table with { FilterColumns = [] })] };
             }
             sheets.Add(modeledSheet);
-            inspector?.ReadSheet(sheetId, sheetPart, sheet, modeledSheet.Tables, richStrings, unsupportedRichText.ToImmutable(), dynamicCaches.Anchors,
+            inspector?.ReadSheet(sheetId, sheetPart, sheet, modeledSheet.Tables, richStrings, unsupportedRichText.ToImmutable(), dynamicCaches.Anchors.Keys.ToHashSet(),
                 notices.Skip(firstNotice).Any(notice => notice.Code == "XLS-AUTOFILTER"), sharedFormulas,
                 CanPatchWorksheetPrintAreas(main, printNames[scopes.Count], sheetName));
             if (bindsVba) vbaBindings.Add(sheetId, new(modeledSheet.Kind, Attr(Child(sheet, "sheetPr"), "codeName")));
@@ -306,6 +328,8 @@ internal static partial class OpenXmlFormat
         var workbook = new WorkbookDocument(package.Identity("document"), withPivots)
         {
             VbaProject = project,
+            CalculationMode = calculationMode,
+            CalculationRevision = calculationRevision,
             GridFont = gridFont,
             CellPalette = palette.Palette,
             FontTheme = fontTheme,
@@ -645,7 +669,7 @@ internal static partial class OpenXmlFormat
                 return view;
             })) : null, sheetList,
             externalReferences, WriteDefinedNames(package, document),
-            new XElement(S + "calcPr", new XAttribute("calcId", 0), new XAttribute("fullCalcOnLoad", 1)),
+            WriteWorkbookCalculationProperties(document, calculation),
             cacheLinks.Count == 0 ? null : new XElement(S + "pivotCaches", cacheLinks),
             slicerExport.WriteWorkbook(package, WriteWorkbookExtensions(document), relationship)));
         package.Relationships(part, relationship.ToArray());

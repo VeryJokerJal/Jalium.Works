@@ -324,6 +324,10 @@ public sealed record WorkbookDocument(Guid Id, ImmutableArray<Worksheet> Sheets)
     private readonly ImmutableDictionary<Guid, WorksheetCommentPerson> _commentPeople = ImmutableDictionary<Guid, WorksheetCommentPerson>.Empty;
     [JsonIgnore]
     public override DocumentKind Kind => DocumentKind.Workbook;
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public WorkbookCalculationMode CalculationMode { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public long CalculationRevision { get; init; }
     [JsonInclude, JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     internal WorkbookCoordinateHistory? Coordinates { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
@@ -533,6 +537,12 @@ public sealed record Cell(string Input, CellValueKind ValueKind = CellValueKind.
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public CellValueKind? ImportedCacheKind { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public WorkbookFormulaResult? CalculatedCache { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public WorkbookArrayResult? ImportedArrayCache { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool FormulaResultUnverified { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public WorksheetRichText? RichText { get; init; }
     [JsonIgnore]
     public bool IsFormula => ValueKind == CellValueKind.Auto && Input.StartsWith('=');
@@ -545,7 +555,7 @@ public sealed record Cell(string Input, CellValueKind ValueKind = CellValueKind.
         return this with
         {
             Input = text.PlainText, ValueKind = CellValueKind.Text, ImportedCache = null, ImportedCacheKind = null,
-            RichText = text.Runs.IsEmpty ? null : text
+            CalculatedCache = null, ImportedArrayCache = null, FormulaResultUnverified = false, RichText = text.Runs.IsEmpty ? null : text
         };
     }
 

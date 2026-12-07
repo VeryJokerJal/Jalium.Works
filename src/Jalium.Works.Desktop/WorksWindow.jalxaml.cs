@@ -132,6 +132,13 @@ public partial class WorksWindow : Window
             e.Handled = true;
             return;
         }
+        if (e.Key == Key.F9 && (modifiers == ModifierKeys.None || modifiers == (ModifierKeys.Control | ModifierKeys.Alt)) &&
+            _model.ActiveTab?.Editor is ExcelEditor excelEditor)
+        {
+            e.Handled = true;
+            _model.RecalculateOpenWorkbooks(excelEditor);
+            return;
+        }
         if ((modifiers & ModifierKeys.Control) == 0)
             return;
         bool shift = (modifiers & ModifierKeys.Shift) != 0;

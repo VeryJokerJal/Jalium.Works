@@ -48,10 +48,10 @@ internal static partial class OpenXmlFormat
         return (result, result.Count == 0 || types.Length != 1 || Child(metadata, "valueMetadata") is not null);
     }
 
-    private static (HashSet<CellAddress> Anchors, HashSet<CellAddress> Destinations) ReadDynamicArrayCaches(
+    private static (Dictionary<CellAddress, CellRange> Anchors, HashSet<CellAddress> Destinations) ReadDynamicArrayCaches(
         PackageReader package, XElement sheet, HashSet<int> metadataIndexes, IReadOnlySet<string>? callableNames)
     {
-        var anchors = new HashSet<CellAddress>();
+        var anchors = new Dictionary<CellAddress, CellRange>();
         var destinations = new HashSet<CellAddress>();
         if (metadataIndexes.Count == 0 || callableNames is null) return (anchors, destinations);
         foreach (var row in Items(Child(sheet, "sheetData"), "row"))
@@ -66,7 +66,7 @@ internal static partial class OpenXmlFormat
                     !ParseDynamicRange(Attr(formula, "ref"), anchor, out var range) ||
                     range.Count > DocumentValidation.MaximumCells - destinations.Count)
                     continue;
-                anchors.Add(anchor);
+                if (!anchors.TryAdd(anchor, range)) continue;
                 for (int r = range.Top; r <= range.Bottom; r++)
                     for (int c = range.Left; c <= range.Right; c++)
                     {

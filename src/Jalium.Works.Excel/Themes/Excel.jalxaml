@@ -1418,6 +1418,11 @@
                     <sdk:WorkButton Height="30" Padding="8,0" Content="外部链接" IsCurrent="{Binding ExternalLinks.IsOpen}"
                                     Command="{Binding ExternalLinks.Toggle}" AccessibleName="管理外部工作簿链接" />
                   </StackPanel>
+                  <StackPanel Style="{StaticResource Works.ToolbarGroup}">
+                    <sdk:WorkButton Height="30" Padding="9,0" Content="{Binding Calculation.ModeText}"
+                                    IsCurrent="{Binding Calculation.IsOpen}" Command="{Binding Calculation.Toggle}"
+                                    AccessibleName="计算模式与重算" />
+                  </StackPanel>
                 </WrapPanel>
                 <WrapPanel ItemHeight="34" Visibility="{Binding ReviewTools}">
                   <StackPanel Style="{StaticResource Works.ToolbarGroup}">
@@ -3670,6 +3675,40 @@
                       </StackPanel>
                     </Border>
                     <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding ArrayFormulas.Status}" TextWrapping="Wrap" Margin="0,11,0,0" />
+                  </StackPanel>
+                </ScrollViewer>
+              </DockPanel>
+            </Border>
+            <Border DockPanel.Dock="Right" Width="304" Visibility="{Binding Calculation.Visibility}"
+                    Background="{DynamicResource Works.Surface}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="1,0,0,0">
+              <DockPanel Margin="16" LastChildFill="True">
+                <DockPanel DockPanel.Dock="Top" Margin="0,0,0,16" LastChildFill="True">
+                  <sdk:WorkButton DockPanel.Dock="Right" Style="{StaticResource Works.IconButton}" Width="31" Icon="&#xE711;"
+                                  Command="{Binding Calculation.Toggle}" AccessibleName="关闭公式计算" />
+                  <TextBlock Style="{StaticResource Works.SectionTitle}" Text="公式计算" FontSize="17" VerticalAlignment="Center" />
+                </DockPanel>
+                <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                  <StackPanel>
+                    <TextBlock Style="{StaticResource Works.GroupLabel}" Text="工作簿计算模式" Margin="0,0,0,7" />
+                    <sdk:WorkButton Height="34" Margin="0,0,0,4" Content="自动" IsCurrent="{Binding Calculation.IsAutomatic}"
+                                    Command="{Binding Calculation.UseAutomatic}" AccessibleName="自动计算" />
+                    <sdk:WorkButton Height="34" Margin="0,0,0,4" Content="除模拟运算表外自动" IsCurrent="{Binding Calculation.IsAutomaticExceptTables}"
+                                    Command="{Binding Calculation.UseAutomaticExceptTables}" AccessibleName="除模拟运算表外自动计算" />
+                    <sdk:WorkButton Height="34" Content="手动" IsCurrent="{Binding Calculation.IsManual}"
+                                    Command="{Binding Calculation.UseManual}" AccessibleName="手动计算" />
+                    <Border Height="1" Background="{DynamicResource Works.Line}" Margin="0,16,0,16" />
+                    <sdk:WorkButton Style="{StaticResource Works.Primary}" Content="重算工作簿" Height="36" Margin="0,0,0,6"
+                                    Command="{Binding Calculation.RecalculateWorkbook}" AccessibleName="重算工作簿" />
+                    <sdk:WorkButton Height="34" Content="重算当前表" Command="{Binding Calculation.RecalculateSheet}"
+                                    AccessibleName="重算当前工作表" />
+                    <StackPanel Visibility="{Binding Calculation.RunningVisibility}" Margin="0,12,0,0">
+                      <ProgressBar Minimum="0" Maximum="100" Value="{Binding Calculation.Percent}" Height="4"
+                                   automation:AutomationProperties.Name="公式计算进度" />
+                      <sdk:WorkButton Height="30" Margin="0,7,0,0" Content="取消" Command="{Binding Calculation.Cancel}"
+                                      AccessibleName="取消重算" />
+                    </StackPanel>
+                    <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Calculation.Status}" TextWrapping="Wrap"
+                               Margin="0,10,0,0" />
                   </StackPanel>
                 </ScrollViewer>
               </DockPanel>

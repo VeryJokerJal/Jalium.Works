@@ -264,6 +264,20 @@ await session.ExportAsync(output, "Budget", snapshot.Revision, cancellationToken
 
 `SetWorkbookName` 可以创建或更新工作簿级和工作表级名称，`DeleteWorkbookName` 按标识移除名称。定义用 `WorkbookDefinedName` 表示，`WorksheetId` 为空时作用于整个工作簿。单元格公式优先查找同表名称，可用工作表前缀引用其他表的局部名称。工作簿级定义中的非限定名称保持工作簿作用域。[Excel 名称作用域](https://support.microsoft.com/en-us/excel/names-in-formulas)
 
+### Excel 计算模式与重算
+
+`ExcelSdk.SetCalculationModeAsync` 设置工作簿的自动计算、手动计算或除模拟运算表外自动计算模式。进入手动模式时会记录当前公式结果。编辑后，`WorksSession.CalculateAsync` 继续返回最近结果，并通过 `NeedsRecalculation` 和 `ResultOrigin` 提供待重算状态与结果来源。新增的公式在首次重算前显示空白。
+
+```csharp
+await ExcelSdk.SetCalculationModeAsync(session, WorkbookCalculationMode.Manual, cancellationToken);
+await ExcelSdk.RecalculateAsync(session, worksheetId, cancellationToken, progress);
+var results = await session.CalculateAsync(worksheetId, range, cancellationToken: cancellationToken);
+```
+
+省略 `worksheetId` 会重算整本工作簿。指定工作表时，计算可以读取跨表依赖，并更新指定工作表的缓存。进度回调报告处理的公式数。取消和编辑冲突会丢弃尚未提交的计算结果。可以为重算传入 `TimeProvider`，固定 `NOW`、`RAND` 和 `RANDARRAY` 的采样时间及随机结果。大型独立工作表可并行计算。
+
+JWORK 保存每个结果的公式、来源和计算修订。XLSX 保存计算模式、公式缓存与工作簿级待重算标志。手动模式中，另存生成的 XLSX 由用户显式重算。除模拟运算表外自动模式会保留相应的 XLSX 设置。现有的模拟运算表可随兼容原包保存，模拟运算表的专用计算仍由 Excel 处理。
+
 ### Excel 命名区域与公式
 
 相对和混合 A1 地址随公式所在单元格解析。SDK 的 `WorkbookDefinedName.Formula` 和原生 XLSX 以 A1 为基准保存定义。可使用 `WorkbookReferences.RebaseDefinedNameFormula` 在编辑锚点与 A1 之间转换。多区域名称可由 `SUM`、`COUNT`、`SUBTOTAL` 等函数聚合，也可用 `AREAS` 计数或让 `INDEX` 的第四个参数选区。区域的先后及重叠随引用保留。 [Excel 名称管理器](https://support.microsoft.com/en-us/excel/use-the-name-manager-in-excel)

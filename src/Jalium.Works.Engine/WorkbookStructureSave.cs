@@ -128,7 +128,7 @@ internal sealed record WorkbookStructureSave(ImmutableArray<WorkbookStructureOpe
             }
         }
 
-        bool updateCaches = formulaCount > 0 && formulaCount <= 20_000 && !source.ManualCalculation &&
+        bool updateCaches = formulaCount > 0 && formulaCount <= 20_000 && current.CalculationMode != WorkbookCalculationMode.Manual &&
             !source.HostCalculation && current.ExternalLinks.IsEmpty;
         return new(operations, baseline, layout, updateCaches, shared.ToImmutable());
     }

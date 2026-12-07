@@ -104,7 +104,7 @@ public sealed partial class WorkbookCalculation
             double span = lastOrStep - first + (whole != 0 ? 1 : 0);
             if (first > lastOrStep || !double.IsFinite(span))
                 return ArrayResult.Failure("#VALUE!");
-            var generator = new Random(HashCode.Combine(context.Time.Ticks, context.SheetId, context.Address));
+            var generator = context.CreateRandom(NameStart);
             return NewArray(context, rows, columns, (_, _) =>
             {
                 double offset = generator.NextDouble() * span;

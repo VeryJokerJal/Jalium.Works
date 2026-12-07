@@ -32,6 +32,24 @@ public static partial class ExcelSdk
 
     public static WorkbookDocument GetDocument(WorksSession session, long? revision = null) => ProductSession.Read<WorkbookDocument>(session, revision);
 
+    /// <summary>Sets a workbook's calculation policy, capturing results when entering manual mode.</summary>
+    public static Task<EditResult> SetCalculationModeAsync(WorksSession session, WorkbookCalculationMode mode,
+        CancellationToken cancellationToken = default, IProgress<WorkbookRecalculationProgress>? progress = null,
+        TimeProvider? timeProvider = null)
+    {
+        ArgumentNullException.ThrowIfNull(session);
+        return session.GetEditorSession().SetWorkbookCalculationModeAsync(mode, cancellationToken, progress, timeProvider);
+    }
+
+    /// <summary>Recalculates a workbook or the specified worksheet and commits the resulting revision.</summary>
+    public static Task<EditResult> RecalculateAsync(WorksSession session, Guid? worksheetId = null,
+        CancellationToken cancellationToken = default, IProgress<WorkbookRecalculationProgress>? progress = null,
+        TimeProvider? timeProvider = null)
+    {
+        ArgumentNullException.ThrowIfNull(session);
+        return session.GetEditorSession().RecalculateWorkbookAsync(worksheetId, cancellationToken, progress, timeProvider);
+    }
+
     /// <summary>Reads the page boundaries of a worksheet revision in the same order used for print output.</summary>
     public static ImmutableArray<WorksheetPrintRegion> GetPagination(WorksSession session, Guid sheetId,
         long? revision = null, DateTimeOffset? calculationTime = null, CancellationToken cancellationToken = default)

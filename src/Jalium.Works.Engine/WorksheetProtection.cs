@@ -113,6 +113,7 @@ public static class WorksheetProtectionPolicy
 
     internal static void CheckCommand(WorkbookDocument workbook, DocumentEdit command)
     {
+        if (command is ApplyWorkbookCalculation) return;
         if (command is AddWorksheet or RenameWorksheet or DeleteWorksheet or MoveWorksheet or CopyWorksheet or
             SetWorksheetVisibility or SetWorksheetTabColor or MoveWorksheetChart or SetWorkbookDataModel)
         {

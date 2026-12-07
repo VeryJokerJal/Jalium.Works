@@ -222,10 +222,16 @@ public sealed class WorksSession : IAsyncDisposable
                     var appearance = calculation.GetCellAppearance(sheet.Id, address);
                     var style = appearance.Style;
                     cells.Add(new CalculatedCell(address, cell?.Input, value, value.Display(style, CultureInfo.InvariantCulture, workbook.DateSystem))
-                        { ImportedStaleValue = reading.ImportedStaleValue, DisplayStyle = style, DataBar = appearance.DataBar, Icon = appearance.Icon });
+                    {
+                        ImportedStaleValue = reading.ImportedStaleValue, NeedsRecalculation = reading.NeedsRecalculation,
+                        ResultOrigin = reading.ResultOrigin, DisplayStyle = style, DataBar = appearance.DataBar, Icon = appearance.Icon
+                    });
                     if (reading.ImportedStaleValue.HasValue && errors.Count < 100)
                         errors.Add(WorksSdk.Diagnostic("FORMULA_STALE_CACHE", $"{sheet.Name}!{address}", "公式缺少当前引擎的可验证结果。",
                             "ImportedStaleValue 保存源文件的旧值。请用支持此公式的计算引擎重算。", severity: WorksSeverity.Warning));
+                    else if (reading.NeedsRecalculation && errors.Count < 100)
+                        errors.Add(WorksSdk.Diagnostic("FORMULA_PENDING_CALCULATION", $"{sheet.Name}!{address}", "手动计算模式下的公式结果待重算。",
+                            "调用 ExcelSdk.RecalculateAsync 刷新结果。", severity: WorksSeverity.Warning));
                     else if (value.Kind == FormulaValueKind.Error && errors.Count < 100)
                         errors.Add(WorksSdk.Diagnostic("CALCULATION_FAILED", $"{sheet.Name}!{address}", value.Text ?? "公式计算失败。",
                             "检查公式、引用及当前函数覆盖范围。"));

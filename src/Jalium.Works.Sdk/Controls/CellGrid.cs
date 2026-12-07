@@ -532,7 +532,7 @@ public partial class CellGrid : Control
         if (VisibleFormula(address) is { } formula) return formula;
         var reading = calculation.Inspect(sheet.Id, address);
         return reading.DisplayValue.Display(cell?.Style, culture: null, calculation.DateSystem) +
-            (reading.ImportedStaleValue.HasValue ? "（原缓存，需重算）" : "");
+            (reading.ImportedStaleValue.HasValue ? "（原缓存，需重算）" : reading.NeedsRecalculation ? "（待重算）" : "");
     }
 
     internal string? VisibleFormula(CellAddress address)
@@ -1198,11 +1198,11 @@ public sealed partial class CellSurface : FrameworkElement
             var presented = value.Present(style, culture: null, calc.DateSystem);
             string? color = presented.Color is { } sectionColor
                 ? calc.GetCellAppearance(sheet.Id, address).ConditionalColor ?? sectionColor : style?.Color;
-            var foreground = reading.ImportedStaleValue.HasValue ? DocumentSecondary : value.Kind == FormulaValueKind.Error
+            var foreground = reading.NeedsRecalculation ? DocumentSecondary : value.Kind == FormulaValueKind.Error
                 ? ColorBrush("#984A50") : color is not null ? ColorBrush(color) : Ink;
+            if (reading.NeedsRecalculation)
+                context.DrawRectangle(StaleCacheIndicator, null, new Rect(rect.Left + 3 * zoom, rect.Top + 3 * zoom, 3 * zoom, 3 * zoom));
             if (presented.Text.Length == 0) return;
-            if (reading.ImportedStaleValue.HasValue)
-                context.DrawRectangle(StaleCacheIndicator, null, new Rect(rect.Left + 3, rect.Top + 3, 3, 3));
             style = DocumentOutput.ResolveWorksheetFont(style, calc.GridFont);
             double point = WorksheetGridLayout.PointsPerPixel / zoom;
             var rich = DocumentOutput.WorksheetRichInput(sheet, calc, address);

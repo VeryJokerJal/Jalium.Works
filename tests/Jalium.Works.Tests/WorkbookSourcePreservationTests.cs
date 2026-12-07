@@ -296,9 +296,34 @@ public sealed class WorkbookSourcePreservationTests
         var before = Entries(original);
         var after = Entries(await Save(work));
         Assert.Equal(before[Chain], after[Chain]);
-        Assert.Equal(before["xl/workbook.xml"], after["xl/workbook.xml"]);
+        using var originalWorkbook = new MemoryStream(before["xl/workbook.xml"]);
+        using var savedWorkbook = new MemoryStream(after["xl/workbook.xml"]);
+        var originalSettings = XElement.Load(originalWorkbook).Element(Sheet + "calcPr")!;
+        var savedSettings = XElement.Load(savedWorkbook).Element(Sheet + "calcPr")!;
+        Assert.Equal("0", Attr(savedSettings, "calcCompleted"));
+        savedSettings.Attribute("calcCompleted")!.Remove();
+        Assert.True(XNode.DeepEquals(originalSettings, savedSettings));
         Assert.Equal(before[Totals], after[Totals]);
         Assert.Equal("12", StoredCell(after, Inputs, "B1").Element(Sheet + "v")!.Value);
+
+        await using var pending = await Open(await Save(work));
+        var pendingBook = ExcelSdk.GetDocument(pending);
+        var pendingResult = new WorkbookCalculation(pendingBook).Inspect(sheet.Id, At("B1"));
+        Assert.Equal(12, pendingResult.Value.Number);
+        Assert.True(pendingResult.NeedsRecalculation);
+        Assert.Equal(WorkbookFormulaResultOrigin.Imported, pendingResult.ResultOrigin);
+
+        Assert.True((await ExcelSdk.RecalculateAsync(pending)).Changed);
+        var recalculated = await Save(pending);
+        var entries = Entries(recalculated);
+        Assert.Equal(before[Chain], entries[Chain]);
+        Assert.Equal(before[ExtensionPart], entries[ExtensionPart]);
+        Assert.True(XNode.DeepEquals(StoredCell(before, Inputs, "B1").Element(Sheet + "f"), StoredCell(entries, Inputs, "B1").Element(Sheet + "f")));
+        Assert.Equal("42", StoredCell(entries, Inputs, "B1").Element(Sheet + "v")!.Value);
+        Assert.Equal("43", StoredCell(entries, Totals, "A1").Element(Sheet + "v")!.Value);
+        await using var restored = await Open(recalculated);
+        var cleanBook = ExcelSdk.GetDocument(restored);
+        Assert.False(new WorkbookCalculation(cleanBook).Inspect(sheet.Id, At("B1")).NeedsRecalculation);
     }
 
     [Fact]

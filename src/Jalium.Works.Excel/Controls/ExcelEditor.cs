@@ -95,6 +95,7 @@ public partial class ExcelEditor : DocumentPane, ICellGridEditHost
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(FormulaAuditRow))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(OutlineTools))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(GoalSeekTools))]
+    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(WorkbookCalculationTools))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(ArrayFormulaTools))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(SparklineTools))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(DrawingTools))]
@@ -185,6 +186,7 @@ public partial class ExcelEditor : DocumentPane, ICellGridEditHost
         _tools.PageBreaks.Refresh();
         _tools.Cleanup.Refresh(snapshot);
         _tools.GoalSeek.Refresh(snapshot);
+        _tools.Calculation.Refresh();
         _tools.ArrayFormulas.Refresh();
         _tools.Sparklines.Refresh();
         _tools.Charts.Refresh();
@@ -215,6 +217,7 @@ public partial class ExcelEditor : DocumentPane, ICellGridEditHost
         _tools.Protection.Close();
         _tools.Cleanup.Close();
         _tools.GoalSeek.Close();
+        _tools.Calculation.Close();
         _tools.ArrayFormulas.Close();
         _tools.Sparklines.Close();
         _tools.Slicers.Close();
@@ -534,7 +537,8 @@ public partial class ExcelEditor : DocumentPane, ICellGridEditHost
         _tools.RichCells.Refresh();
         _tools.RefreshRowHeight(sheet, grid.Anchor.Row);
         _tools.RefreshColumnWidth(sheet, grid.Anchor.Column);
-        var reading = active?.ImportedCache is not null || fixedArray is not null || _workbook?.ExternalLinks.IsEmpty == false
+        var reading = active?.ImportedCache is not null || fixedArray is not null || _workbook?.ExternalLinks.IsEmpty == false ||
+            _workbook?.CalculationMode == WorkbookCalculationMode.Manual && (active?.IsFormula == true || spillDestination)
             ? _calculation?.Inspect(sheet.Id, grid.Anchor) : null;
         bool stale = reading?.ImportedStaleValue is not null;
         bool externalStale = reading is { ExternalSources.IsEmpty: false } observation &&
@@ -555,6 +559,7 @@ public partial class ExcelEditor : DocumentPane, ICellGridEditHost
         SetStatus($"{sheet.Name}  ·  {location}" + (selection.CellCount > 1 ? $"  ·  {selection.CellCount:N0} 个单元格" : "")
             + (formulaHidden ? "  ·  公式已隐藏" : !cellUnlocked ? "  ·  单元格已锁定" : "")
             + (stale ? "  ·  原工作簿缓存，需重算" : "")
+            + (!stale && reading?.NeedsRecalculation == true ? "  ·  公式结果待重算" : "")
             + (externalStale ? "  ·  外部链接缓存未验证" : "")
             + SpillStatus(spill, spillDestination)
             + (fixedArray is not null ? $"  ·  固定数组 {fixedArray.Range} · 整体编辑" : "")
@@ -887,6 +892,7 @@ public partial class ExcelEditor : DocumentPane, ICellGridEditHost
         _tools.DataConnections.Dispose();
         _tools.DataModel.Close();
         _tools.GoalSeek.Dispose();
+        _tools.Calculation.Dispose();
         _tools.Validation.Dispose();
         _tools.Filters.Dispose();
         UnbindPaneParts();
@@ -947,6 +953,7 @@ public partial class ExcelEditor : DocumentPane, ICellGridEditHost
             DataModel = new DataModelTools(owner);
             Outline = new OutlineTools(owner);
             GoalSeek = new GoalSeekTools(owner);
+            Calculation = new WorkbookCalculationTools(owner);
             ArrayFormulas = new ArrayFormulaTools(owner);
             Sparklines = new SparklineTools(owner);
             Drawings = new DrawingTools(owner);
@@ -1017,6 +1024,7 @@ public partial class ExcelEditor : DocumentPane, ICellGridEditHost
         public DataModelTools DataModel { get; }
         public OutlineTools Outline { get; }
         public GoalSeekTools GoalSeek { get; }
+        public WorkbookCalculationTools Calculation { get; }
         public ArrayFormulaTools ArrayFormulas { get; }
         public SparklineTools Sparklines { get; }
         public DrawingTools Drawings { get; }
@@ -1125,6 +1133,7 @@ public partial class ExcelEditor : DocumentPane, ICellGridEditHost
             Tables.RefreshCommands();
             Pivots.Requery();
             GoalSeek.Requery();
+            Calculation.Refresh();
             ArrayFormulas.Refresh();
             Sparklines.Refresh();
             Slicers.Toggle.Requery();

@@ -1,5 +1,6 @@
 using System.Collections.Immutable;
 using Jalium.Works.Engine;
+using Jalium.Works.Excel;
 
 namespace Jalium.Works.Desktop;
 
@@ -9,6 +10,15 @@ internal sealed partial class WorkspaceModel
 
     internal void RefreshWindowTitle() =>
         _window.Title = ActiveTab is not null || InProductWorkspace ? $"{CurrentWindowTitle} · Jalium Works" : "Jalium Works";
+
+    internal void RecalculateOpenWorkbooks(ExcelEditor editor)
+    {
+        if (_group.WorkbookRecalculation is { IsCompleted: false }) return;
+        var open = _group.Tabs.Where(tab => tab.Kind == DocumentKind.Workbook && !tab.Session.IsReadOnly)
+            .Select(tab => tab.Document).Distinct().ToArray();
+        if (open.Any(book => !book.TryCommitInput())) return;
+        _group.WorkbookRecalculation = editor.RecalculateOpenWorkbooksAsync(open.Select(book => book.Session).ToArray());
+    }
 
     internal async Task NewWorkbookWindowAsync(DocumentTab tab)
     {

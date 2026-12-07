@@ -26,6 +26,11 @@ internal static class WorkbookCellEdits
     internal static WorkbookDocument? StructuralBase(WorkbookDocument current)
         => History.TryGetValue(current, out var edit) ? edit.StructuralBase : null;
 
+    internal static void CarryForward(WorkbookDocument current, WorkbookDocument updated)
+    {
+        if (History.TryGetValue(current, out var edit)) History.Add(updated, edit);
+    }
+
     internal static void KeepStructuralBase(WorkbookDocument previous, WorkbookDocument current)
     {
         var baseline = WorkbookStructureEdits.HasEdits(previous) ? previous : StructuralBase(previous);
