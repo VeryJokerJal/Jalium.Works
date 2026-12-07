@@ -112,7 +112,11 @@ internal static partial class OpenXmlFormat
                 if (line is null) formatting |= SlideInheritedFormatting.Line;
                 if (latin is null) formatting |= SlideInheritedFormatting.LatinFont;
                 if (eastAsian is null) formatting |= SlideInheritedFormatting.EastAsianFont;
-                return new(index, type, formatting, color, fill, line, latin, eastAsian);
+                var body = Child(shape, "txBody");
+                var textBody = body is null ? null : ReadTextBodyFormatting(Child(body, "bodyPr"), out _);
+                var styles = ReadParagraphStyles(Child(body, "lstStyle"), out bool limitedStyles);
+                Limited |= limitedStyles;
+                return new(index, type, formatting, color, fill, line, latin, eastAsian) { TextBody = textBody, Paragraphs = styles };
             }
             bool linked = color is { FromTheme: true } || fill is { FromTheme: true } || line is { FromTheme: true } ||
                 HasAdjustments(color) || HasAdjustments(fill) || HasAdjustments(line) ||
@@ -238,14 +242,25 @@ internal static partial class OpenXmlFormat
                 }
                 var properties = Child(shape, "spPr");
                 var body = Child(shape, "txBody");
-                var paragraph = Child(Items(body, "p").FirstOrDefault(), "pPr")
-                    ?? SlideTextDefaultParagraph(body) ?? Child(Child(body, "lstStyle"), "lvl1pPr");
+                var prompt = Child(Items(body, "p").FirstOrDefault(), "pPr");
+                var paragraph = prompt ?? SlideTextDefaultParagraph(body) ?? Child(Child(body, "lstStyle"), "lvl1pPr");
                 var font = Child(paragraph, "defRPr");
                 var transform = Child(properties, "xfrm");
                 LogicalBounds? bounds = ReadBounds(transform);
+                var bodyFormat = ReadTextBodyFormatting(Child(body, "bodyPr"), out bool limitedBody);
+                var paragraphStyles = ReadParagraphStyles(Child(body, "lstStyle"), out bool limitedStyles);
+                if (ReadParagraphFormatting(prompt, out bool limitedPrompt) is { } local)
+                {
+                    int level = ParagraphLevel(prompt);
+                    paragraphStyles ??= ImmutableDictionary<int, SlideParagraphFormatting>.Empty;
+                    paragraphStyles = paragraphStyles.SetItem(level, local.Over(paragraphStyles.GetValueOrDefault(level)));
+                }
+                Limited |= limitedBody || limitedStyles || limitedPrompt;
                 result.Add(new(index, type, ReadTextFormatting(paragraph, font) with
                 {
                     Bounds = bounds,
+                    TextBody = bodyFormat == SlideTextBodyFormatting.Empty ? null : bodyFormat,
+                    Paragraphs = paragraphStyles,
                     Rotation = Attr(transform, "rot") is { } rotation ? Number(rotation) / 60_000 : bounds is not null ? 0 : null,
                     Fill = Paint(properties),
                     Line = Paint(Child(properties, "ln"))
@@ -409,15 +424,15 @@ internal static partial class OpenXmlFormat
         private SlidePlaceholderFormatting? TextDefaults(XElement? style)
         {
             var paragraph = Child(style, "lvl1pPr") ?? Child(style, "defPPr");
-            var formatting = ReadTextFormatting(paragraph, Child(paragraph, "defRPr"));
-            if (style?.Elements().Any(element => element != paragraph) == true) Limited = true;
+            var defaults = ReadTextFormatting(paragraph, Child(paragraph, "defRPr"));
+            var formatting = defaults with { Paragraphs = ReadParagraphStyles(style, out bool limited) };
+            Limited |= limited || style?.Elements().Any(element => element != paragraph && Child(element, "defRPr") is not null) == true;
             return formatting == SlidePlaceholderFormatting.Empty ? null : formatting;
         }
 
         private SlidePlaceholderFormatting ReadTextFormatting(XElement? paragraph, XElement? font)
         {
-            Limited |= paragraph?.Elements().Any(el => el.Name.LocalName != "defRPr") == true ||
-                font?.Elements().Any(el => el.Name.LocalName is not ("solidFill" or "noFill" or "latin" or "ea" or "cs" or "sym")) == true;
+            Limited |= font?.Elements().Any(el => el.Name.LocalName is not ("solidFill" or "noFill" or "latin" or "ea" or "cs" or "sym")) == true;
             return new(PointSize: Attr(font, "sz") is { } size ? Math.Clamp(Number(size, 2400) / 100, 1, 400) : null,
                 Bold: Attr(font, "b") is { } bold ? bold is "1" or "true" : null, Alignment: ReadSlideTextAlignment(Attr(paragraph, "algn")),
                 TextColor: Paint(font), LatinFont: Typeface(Child(font, "latin")), EastAsianFont: Typeface(Child(font, "ea")));

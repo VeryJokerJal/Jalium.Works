@@ -54,9 +54,9 @@ internal sealed class SlideDesignProjection
                 !ValidPaint(master.Background) || !ValidMap(master.ColorMap))
                 throw new InvalidDataException("幻灯片母版的标识、关系或背景无效。");
             ValidatePlaceholders(master.Placeholders);
-            ValidateFormatting(master.TitleStyle);
-            ValidateFormatting(master.BodyStyle);
-            ValidateFormatting(master.OtherStyle);
+            ValidateMasterTextStyle(master.TitleStyle);
+            ValidateMasterTextStyle(master.BodyStyle);
+            ValidateMasterTextStyle(master.OtherStyle);
             ValidateArtwork(master.Artwork, allowGroups: true);
         }
         foreach (var layout in design.Layouts)
@@ -89,10 +89,13 @@ internal sealed class SlideDesignProjection
                 if (slide.Design is null || (style.Inherited & ~SlideInheritedFormatting.All) != 0 ||
                     (style.PlaceholderIndex is null) != (style.PlaceholderType is null) ||
                     style.PlaceholderType is { } type && !PlaceholderTypes.Contains(type) ||
-                    style.PlaceholderIndex is null && style.Inherited != SlideInheritedFormatting.None ||
+                    style.PlaceholderIndex is null && (style.Inherited != SlideInheritedFormatting.None ||
+                        style.TextBody is not null || style.Paragraphs is not null) ||
                     !ValidPaint(style.TextColor) || !ValidPaint(style.Fill) || !ValidPaint(style.Line) ||
                     !Font(style.LatinFont, true) || !Font(style.EastAsianFont, true))
                     throw new InvalidDataException("幻灯片对象的母版继承设置无效。");
+                style.TextBody?.Validate();
+                SlideParagraphFormatting.ValidateLevels(style.Paragraphs);
             }
         }
     }
@@ -128,10 +131,14 @@ internal sealed class SlideDesignProjection
         var objects = SlideObjectTree.Map(slide.Objects, shape =>
         {
             index++;
-            var resolved = shape.Design is { } style
-                ? ResolveObject(shape, style, GetFormatting(style, layout, master), theme, map, slideWidth, index, preserveFallbackGeometry)
-                : shape;
-            if (shape.RichText is { } rich && ResolveRichText(rich, theme, map) is { } text)
+            var resolved = shape;
+            if (shape.Design is { } style)
+            {
+                var sources = GetFormattingSources(style, layout, master);
+                resolved = ResolveObject(shape, style, sources.Effective, theme, map, slideWidth, index, preserveFallbackGeometry);
+                resolved = ResolveParagraphs(resolved, style, sources);
+            }
+            if (resolved.RichText is { } rich && ResolveRichText(rich, theme, map) is { } text)
                 resolved = resolved with { RichText = text };
             return resolved == shape ? shape : resolved;
         });
@@ -209,6 +216,16 @@ internal sealed class SlideDesignProjection
             if (fields != style.Inherited) style = style with { Inherited = fields };
         }
         var box = shape.TextBox ?? SlideTextBox.DefaultFor(shape.Kind);
+        if (style.TextBody is { } localBody)
+        {
+            var effective = localBody.Over(inherited.TextBody).Apply(SlideTextBox.DrawingMlDefault with
+            {
+                LatinFont = box.LatinFont, EastAsianFont = box.EastAsianFont,
+                LineSpacingPoints = box.LineSpacingPoints, LineSpacingRatio = box.LineSpacingRatio
+            });
+            if (preserveFallbackGeometry) style = style with { TextBody = localBody.Track(box, effective) };
+            box = preserveFallbackGeometry ? box : effective;
+        }
         if (style.LatinFont is not null || style.EastAsianFont is not null ||
             Has(SlideInheritedFormatting.LatinFont) || Has(SlideInheritedFormatting.EastAsianFont))
         {
@@ -241,9 +258,30 @@ internal sealed class SlideDesignProjection
                 : local is null ? current : ResolveFont(local, theme);
     }
 
-    internal static SlidePlaceholderFormatting GetFormatting(SlideObjectDesign style, SlideLayoutDesign layout, SlideMasterDesign master)
+    private readonly record struct PlaceholderSources(SlidePlaceholderFormatting? Default, SlidePlaceholderFormatting? Master,
+        SlidePlaceholderFormatting? Layout)
     {
-        if (style.PlaceholderIndex is not { } index) return SlidePlaceholderFormatting.Empty;
+        internal SlidePlaceholderFormatting Effective
+        {
+            get
+            {
+                var inherited = Master?.Over(Default ?? SlidePlaceholderFormatting.Empty) ?? Default ?? SlidePlaceholderFormatting.Empty;
+                return Layout?.Over(inherited) ?? inherited;
+            }
+        }
+
+        internal SlideParagraphFormatting? Paragraph(int level, ImmutableDictionary<int, SlideParagraphFormatting>? slide)
+        {
+            var format = SlideParagraphFormatting.AtLevel(Default?.Paragraphs, level);
+            format = SlideParagraphFormatting.AtLevel(Master?.Paragraphs, level)?.Over(format) ?? format;
+            format = SlideParagraphFormatting.AtLevel(Layout?.Paragraphs, level)?.Over(format) ?? format;
+            return SlideParagraphFormatting.AtLevel(slide, level)?.Over(format) ?? format;
+        }
+    }
+
+    private static PlaceholderSources GetFormattingSources(SlideObjectDesign style, SlideLayoutDesign layout, SlideMasterDesign master)
+    {
+        if (style.PlaceholderIndex is not { } index) return default;
         var layoutPlaceholder = layout.Placeholders.FirstOrDefault(item => item.Index == index);
         string? type = layoutPlaceholder?.Type ?? style.PlaceholderType;
         string? parentType = IsTitle(type) ? "title" : type is "obj" or "subTitle" ? "body" : type;
@@ -251,9 +289,43 @@ internal sealed class SlideDesignProjection
             ?? master.Placeholders.FirstOrDefault(item => item.Type == parentType);
         var defaults = IsTitle(type) ? master.TitleStyle :
             type is "obj" or "body" or "subTitle" ? master.BodyStyle : master.OtherStyle;
-        var parent = (masterPlaceholder?.Formatting ?? SlidePlaceholderFormatting.Empty)
-            .Over(defaults ?? SlidePlaceholderFormatting.Empty);
-        return layoutPlaceholder?.Formatting.Over(parent) ?? parent;
+        return new(defaults, masterPlaceholder?.Formatting, layoutPlaceholder?.Formatting);
+    }
+
+    private static SlideObject ResolveParagraphs(SlideObject shape, SlideObjectDesign style, PlaceholderSources sources)
+    {
+        if (style.PlaceholderIndex is null) return shape;
+        var content = shape.RichText;
+        if (content is null)
+        {
+            if (style.TextBody is null || shape.Kind is not (SlideObjectKind.Text or SlideObjectKind.Rectangle or SlideObjectKind.Ellipse) ||
+                shape.Text.Length == 0 || sources.Paragraph(0, style.Paragraphs) is null ||
+                shape.Text.ReplaceLineEndings("\n").Count('\n') >= SlideRichText.MaximumParagraphs)
+                return shape;
+
+            content = shape.EditableRichText();
+        }
+
+        var effective = new SlideParagraphFormatting?[9];
+        var resolved = new bool[9];
+        ImmutableArray<SlideRichParagraph>.Builder? changed = null;
+        for (int index = 0; index < content.Paragraphs.Length; index++)
+        {
+            var paragraph = content.Paragraphs[index];
+            if (paragraph?.Placeholder is not { } binding) continue;
+            int level = binding.Level;
+            if ((uint)level >= resolved.Length) throw new InvalidDataException("占位符段落级别无效。");
+            if (!resolved[level])
+            {
+                effective[level] = sources.Paragraph(level, style.Paragraphs);
+                resolved[level] = true;
+            }
+            var format = binding.Local?.Over(effective[level]) ?? effective[level] ?? SlideParagraphFormatting.Empty;
+            var next = format.Apply(paragraph);
+            if (next != paragraph) (changed ??= content.Paragraphs.ToBuilder())[index] = next;
+        }
+        if (changed is not null) content = new(changed.MoveToImmutable());
+        return content == shape.RichText ? shape : shape with { RichText = content };
     }
 
     internal static Slide AssignLayout(Slide slide, SlideDesignBinding binding, SlideLayoutDesign layout)
@@ -265,8 +337,13 @@ internal sealed class SlideDesignProjection
             var target = layout.Placeholders.FirstOrDefault(item => item.Index == index && SameRole(item.Type, type) && !matched.Contains(item.Index))
                 ?? layout.Placeholders.FirstOrDefault(item => SameRole(item.Type, type) && !matched.Contains(item.Index));
             if (target is null)
-                return shape with { Design = new(TextColor: style.TextColor, Fill: style.Fill, Line: style.Line,
-                    LatinFont: style.LatinFont, EastAsianFont: style.EastAsianFont) };
+                return shape with
+                {
+                    Design = new(TextColor: style.TextColor, Fill: style.Fill, Line: style.Line,
+                        LatinFont: style.LatinFont, EastAsianFont: style.EastAsianFont),
+                    RichText = shape.RichText is { } rich && rich.Paragraphs.Any(paragraph => paragraph.Placeholder is not null)
+                        ? new(rich.Paragraphs.Select(paragraph => paragraph with { Placeholder = null }).ToImmutableArray()) : shape.RichText
+                };
             matched.Add(target.Index);
             return shape with { Design = style with { PlaceholderIndex = target.Index, PlaceholderType = target.Type } };
         }).ToImmutableArray();
@@ -288,7 +365,7 @@ internal sealed class SlideDesignProjection
             while (existingIds?.Add(id) == false) id = StableIds.From(scope, $"{key}:{++suffix}");
             yield return new SlideObject(id, SlideObjectKind.Text, new(0, 0, 1, 1))
             {
-                Design = new(item.Index, item.Type, SlideInheritedFormatting.All)
+                Design = new(item.Index, item.Type, SlideInheritedFormatting.All) { TextBody = SlideTextBodyFormatting.Empty }
             };
         }
     }
@@ -319,13 +396,20 @@ internal sealed class SlideDesignProjection
             var local = style with
             {
                 Inherited = fields,
+                TextBody = style.TextBody is { } body && shape.TextBox != original.TextBox
+                    ? body.Track(shape.TextBox ?? SlideTextBox.DefaultFor(shape.Kind),
+                        original.TextBox ?? SlideTextBox.DefaultFor(original.Kind)) : style.TextBody,
                 TextColor = shape.Color == original.Color ? style.TextColor : new SlidePaint(shape.Color),
                 Fill = shape.Fill == original.Fill ? style.Fill : new SlidePaint(shape.Fill),
                 Line = shape.Stroke == original.Stroke ? style.Line : new SlidePaint(shape.Stroke),
                 LatinFont = shape.TextBox?.LatinFont == original.TextBox?.LatinFont ? style.LatinFont : shape.TextBox?.LatinFont,
                 EastAsianFont = shape.TextBox?.EastAsianFont == original.TextBox?.EastAsianFont ? style.EastAsianFont : shape.TextBox?.EastAsianFont
             };
-            return local == style ? shape : shape with { Design = local };
+            var previousRich = original.RichText;
+            if (previousRich is null && shape.RichText is not null && style.TextBody is not null)
+                previousRich = original.EditableRichText();
+            var rich = TrackParagraphEdits(shape.RichText, previousRich);
+            return local == style && rich == shape.RichText ? shape : shape with { Design = local, RichText = rich };
 
             void Clear(bool editedField, SlideInheritedFormatting field)
             {
@@ -333,6 +417,27 @@ internal sealed class SlideDesignProjection
             }
         });
         return objects == edited.Objects ? edited : edited with { Objects = objects };
+    }
+
+    private static SlideRichText? TrackParagraphEdits(SlideRichText? current, SlideRichText? previous)
+    {
+        if (current is null || previous is null || current == previous) return current;
+        var declarations = new Dictionary<SlidePlaceholderParagraph, SlideRichParagraph>();
+        foreach (var paragraph in previous.Paragraphs)
+            if (paragraph.Placeholder is { } binding) declarations.TryAdd(binding, paragraph);
+        if (declarations.Count == 0) return current;
+
+        ImmutableArray<SlideRichParagraph>.Builder? changed = null;
+        for (int index = 0; index < current.Paragraphs.Length; index++)
+        {
+            var paragraph = current.Paragraphs[index];
+            if (paragraph?.Placeholder is not { } binding || !declarations.TryGetValue(binding, out var original)) continue;
+            var local = binding.Local ?? SlideParagraphFormatting.Empty;
+            var updated = local.Track(paragraph, original);
+            if (updated != local)
+                (changed ??= current.Paragraphs.ToBuilder())[index] = paragraph with { Placeholder = binding with { Local = updated } };
+        }
+        return changed is null ? current : new(changed.MoveToImmutable());
     }
 
     internal static bool IsTitle(string? type) => type is "title" or "ctrTitle";
@@ -417,6 +522,13 @@ internal sealed class SlideDesignProjection
         }
     }
 
+    private static void ValidateMasterTextStyle(SlidePlaceholderFormatting? format)
+    {
+        if (format?.TextBody is not null)
+            throw new InvalidDataException("文本框属性需要设置在母版或版式的具体占位符上。");
+        ValidateFormatting(format);
+    }
+
     private static void ValidateFormatting(SlidePlaceholderFormatting? format)
     {
         if (format is null) return;
@@ -429,6 +541,8 @@ internal sealed class SlideDesignProjection
             !ValidPaint(format.TextColor) || !ValidPaint(format.Fill) || !ValidPaint(format.Line) ||
             !Font(format.LatinFont, true) || !Font(format.EastAsianFont, true))
             throw new InvalidDataException("母版占位符的几何或格式无效。");
+        format.TextBody?.Validate();
+        SlideParagraphFormatting.ValidateLevels(format.Paragraphs);
     }
 
     internal static string? ResolveFont(string? name, SlideThemeDesign theme) => name switch

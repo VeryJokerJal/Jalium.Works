@@ -132,6 +132,10 @@ internal sealed class SlidePageTransform(double scale, double offsetX, double of
         return shape with
         {
             PointSize = Font(shape.PointSize), TextBox = box,
+            Design = shape.Design is { } design ? design with
+            {
+                TextBody = design.TextBody?.Scale(Scale), Paragraphs = Resize(design.Paragraphs)
+            } : null,
             RichText = shape.RichText is null ? null : Resize(shape.RichText)
         };
     }
@@ -155,14 +159,19 @@ internal sealed class SlidePageTransform(double scale, double offsetX, double of
     private SlidePlaceholderFormatting? Resize(SlidePlaceholderFormatting? format) => format is null ? null : format with
     {
         Bounds = format.Bounds is { } bounds ? Resize(bounds) : null,
-        PointSize = format.PointSize is { } font ? Font(font) : null
+        PointSize = format.PointSize is { } font ? Font(font) : null,
+        TextBody = format.TextBody?.Scale(Scale), Paragraphs = Resize(format.Paragraphs)
     };
+
+    private ImmutableDictionary<int, SlideParagraphFormatting>? Resize(ImmutableDictionary<int, SlideParagraphFormatting>? styles) =>
+        styles?.ToImmutableDictionary(pair => pair.Key, pair => pair.Value.Scale(Scale));
 
     private SlideRichText Resize(SlideRichText rich) => new(rich.Paragraphs.Select(paragraph => paragraph with
     {
         LeftIndent = paragraph.LeftIndent * Scale, RightIndent = paragraph.RightIndent * Scale,
         FirstLineIndent = paragraph.FirstLineIndent * Scale, SpaceBefore = paragraph.SpaceBefore * Scale,
         SpaceAfter = paragraph.SpaceAfter * Scale, LineSpacingPoints = paragraph.LineSpacingPoints * Scale,
+        Placeholder = paragraph.Placeholder is { } placeholder ? placeholder with { Local = placeholder.Local?.Scale(Scale) } : null,
         Runs = paragraph.Runs.Select(run => run.Style is { PointSize: { } size } style
             ? run with { Style = style with { PointSize = Font(size) } } : run).ToImmutableArray()
     }).ToImmutableArray());

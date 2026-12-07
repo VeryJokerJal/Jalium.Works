@@ -56,7 +56,9 @@ internal static class SlideRichTextLayout
             var columnTop = new double[box.Columns];
             var columnFrom = new int[box.Columns];
             var columnTo = new int[box.Columns];
-            int column = 0, index = 0, ordinal = 0;
+            int column = 0, index = 0;
+            Span<int> ordinals = stackalloc int[9];
+            ordinals.Clear();
             double top = 0, right = frame.X + frame.Width, requiredColumnWidth = width;
             foreach (var paragraph in text.Paragraphs)
             {
@@ -64,7 +66,7 @@ internal static class SlideRichTextLayout
                 var alignment = paragraph.Alignment ?? shape.Alignment;
                 double leftIndent = paragraph.LeftIndent;
                 double firstIndent = Math.Max(0, leftIndent + paragraph.FirstLineIndent);
-                var bullet = Marker(paragraph, ref ordinal);
+                var bullet = Marker(paragraph, ordinals);
                 SlideTextMeasurement<T>? marker = bullet is null ? null : measure([new(bullet, paragraph.Runs.FirstOrDefault()?.Style)], scale);
                 if (marker is { } m)
                 {
@@ -151,14 +153,17 @@ internal static class SlideRichTextLayout
         return Math.Max(current, outer - insets);
     }
 
-    private static string? Marker(SlideRichParagraph paragraph, ref int ordinal)
+    private static string? Marker(SlideRichParagraph paragraph, Span<int> ordinals)
     {
+        int level = paragraph.Placeholder?.Level ?? 0;
+        ordinals[(level + 1)..].Clear();
         if (paragraph.Bullet == SlideBulletKind.ArabicPeriod)
         {
-            ordinal = paragraph.StartAt ?? ordinal + 1;
-            return ordinal.ToString(CultureInfo.InvariantCulture) + ".";
+            var start = paragraph.Placeholder is { } binding ? binding.Local?.Bullet?.StartAt : paragraph.StartAt;
+            ordinals[level] = start ?? (ordinals[level] == 0 ? paragraph.StartAt ?? 1 : ordinals[level] + 1);
+            return ordinals[level].ToString(CultureInfo.InvariantCulture) + ".";
         }
-        ordinal = 0;
+        ordinals[level] = 0;
         return paragraph.Bullet == SlideBulletKind.Character ? paragraph.BulletCharacter : null;
     }
 

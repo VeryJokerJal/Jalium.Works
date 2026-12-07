@@ -120,12 +120,14 @@ internal static partial class OpenXmlFormat
                 new XElement(P + "nvPr", WritePlaceholder(definition.Index, definition.Type))),
             new XElement(P + "spPr", DesignTransform(style.Bounds, style.Rotation),
                 DesignFill(style.Fill), style.Line is { } line ? new XElement(A + "ln", DesignFill(line)) : null),
-            new XElement(P + "txBody", new XElement(A + "bodyPr"), new XElement(A + "lstStyle"),
+            new XElement(P + "txBody", WriteTextBodyFormatting(style.TextBody),
+                new XElement(A + "lstStyle", WriteParagraphStyles(style.Paragraphs)),
                 new XElement(A + "p", DesignParagraph("pPr", style))));
     }
 
     private static XElement MasterTextStyle(string name, SlidePlaceholderFormatting? style)
-        => new(P + name, style is null ? null : DesignParagraph("lvl1pPr", style));
+        => new(P + name, style is null ? null : WriteParagraphStyles(style.Paragraphs, characterLevel: 0,
+            baseline: new(Alignment: style.Alignment), characters: DesignRunProperties("defRPr", style)));
 
     private static XElement DesignParagraph(string name, SlidePlaceholderFormatting style)
         => new(A + name, style.Alignment is { } alignment ? new XAttribute("algn", SlideAlignment(alignment)) : null,

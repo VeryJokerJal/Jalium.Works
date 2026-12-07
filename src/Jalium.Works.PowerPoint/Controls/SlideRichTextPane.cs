@@ -1,4 +1,5 @@
 using System.Diagnostics.CodeAnalysis;
+using System.Collections.Immutable;
 using System.Globalization;
 using Jalium.UI;
 using Jalium.UI.Controls;
@@ -88,6 +89,7 @@ public partial class PowerPointEditor
             Dismiss = new(owner.ToggleRichTextPane);
             Apply = new(() => ApplyDraft(), () => CanEdit);
             PreviewFit = new(PreviewLayout, () => CanEdit && _cell is null);
+            FollowLayout = new(RestoreInheritedLayout, () => CanEdit && HasPlaceholder);
             Previous = new(() => Select(_index - 1), () => _index > 0);
             Next = new(() => Select(_index + 1), () => _index + 1 < _model?.Paragraphs.Length);
             Insert = new(() => ChangeParagraph(remove: false), () => CanEdit && _model?.Paragraphs.Length < SlideRichText.MaximumParagraphs);
@@ -106,6 +108,7 @@ public partial class PowerPointEditor
         public WorksCommand Dismiss { get; }
         public WorksCommand Apply { get; }
         public WorksCommand PreviewFit { get; }
+        public WorksCommand FollowLayout { get; }
         public WorksCommand Previous { get; }
         public WorksCommand Next { get; }
         public WorksCommand Insert { get; }
@@ -123,6 +126,8 @@ public partial class PowerPointEditor
         public bool IsReadOnly => !CanEdit;
         public string Title => _cell is { } cell ? $"{new CellAddress(cell.Top, cell.Left)} 单元格富文本" : "富文本";
         public Visibility TextBoxOptions => UiState.Visible(_cell is null);
+        public Visibility PlaceholderOptions => UiState.Visible(HasPlaceholder);
+        private bool HasPlaceholder => _cell is null && _source?.Design?.PlaceholderIndex is not null;
         public string ParagraphLabel => $"第 {_index + 1} 段 / {_model?.Paragraphs.Length ?? 1}";
         public string Content { get => _content; set => Edit(ref _content, value); }
         public string LeftIndent { get => _left; set => Edit(ref _left, value); }
@@ -185,14 +190,15 @@ public partial class PowerPointEditor
             {
                 _cell = null;
                 _cellSource = null;
-                if (_source?.Id == selected.Id && _source.RichText == selected.RichText && _source.Text == selected.Text && _source.TextBox == selected.TextBox)
+                if (_source?.Id == selected.Id && _source.RichText == selected.RichText && _source.Text == selected.Text &&
+                    _source.TextBox == selected.TextBox && _source.Design == selected.Design)
                 {
                     _source = selected;
                     return;
                 }
             }
             _source = selected;
-            _model = selected.RichText ?? SlideRichText.FromPlainText(selected.Text);
+            _model = selected.EditableRichText();
             _index = Math.Clamp(_index, 0, _model.Paragraphs.Length - 1);
             Load();
         }
@@ -213,8 +219,9 @@ public partial class PowerPointEditor
             Size = Color = Font = Status = "";
             Dirty = _loading = false;
             Notify(nameof(CanEdit)); Notify(nameof(IsReadOnly)); Notify(nameof(ParagraphLabel));
-            Notify(nameof(Title)); Notify(nameof(TextBoxOptions));
-            foreach (var command in new[] { Apply, PreviewFit, Previous, Next, Insert, Remove, Bold, Italic, Underline, Format, ToggleWrap, InsertEquation }) command.Requery();
+            Notify(nameof(Title)); Notify(nameof(TextBoxOptions)); Notify(nameof(PlaceholderOptions));
+            foreach (var command in new[] { Apply, PreviewFit, FollowLayout, Previous, Next, Insert, Remove, Bold, Italic, Underline, Format, ToggleWrap, InsertEquation })
+                command.Requery();
         }
 
         private void Select(int index)
@@ -227,7 +234,10 @@ public partial class PowerPointEditor
         private void ChangeParagraph(bool remove)
         {
             if (!ApplyDraft() || _model is not { } content || _source is not { } shape) return;
-            var paragraphs = remove ? content.Paragraphs.RemoveAt(_index) : content.Paragraphs.Insert(_index + 1, SlideRichParagraph.FromPlainText(""));
+            var inserted = SlideRichParagraph.FromPlainText("");
+            if (shape.Design?.TextBody is not null)
+                inserted = inserted with { Placeholder = new(content.Paragraphs[_index].Placeholder?.Level ?? 0) };
+            var paragraphs = remove ? content.Paragraphs.RemoveAt(_index) : content.Paragraphs.Insert(_index + 1, inserted);
             _index = remove ? Math.Min(_index, paragraphs.Length - 1) : _index + 1;
             Save(new(paragraphs), shape.TextBox);
         }
@@ -275,6 +285,22 @@ public partial class PowerPointEditor
             var (offset, length) = _owner._richTextPane?.Selection(text, atCaret: true) ?? (text.Length, 0);
             if (!ApplyDraft() || _owner.CurrentSlide is not { } slide || _owner.SelectedObject is not { } shape) return;
             _owner.OpenEquation(slide.Id, shape, _index, offset, length);
+        }
+
+        private void RestoreInheritedLayout()
+        {
+            if (!ApplyDraft() || _owner.CurrentSlide is not { } slide ||
+                _owner.SelectedObject is not { Design: { PlaceholderIndex: not null } design } shape) return;
+            var text = shape.EditableRichText();
+            var paragraphs = text.Paragraphs.Select(paragraph =>
+                paragraph with { Placeholder = new(paragraph.Placeholder?.Level ?? 0) }).ToImmutableArray();
+            var restored = shape.WithRichText(new(paragraphs)) with
+            {
+                Design = design with { TextBody = SlideTextBodyFormatting.Empty, Paragraphs = null },
+                TextBox = shape.TextBox is { } box ? box with { LineSpacingPoints = null, LineSpacingRatio = null } : null
+            };
+            if (_owner.ChangeSlide(slide with { Objects = slide.Objects.Replace(shape, restored) }))
+                Status = "已恢复占位符排版继承。";
         }
 
         private bool Build(out SlideRichParagraph paragraph, out SlideTextBox? box)

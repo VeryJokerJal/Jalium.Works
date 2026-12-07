@@ -44,6 +44,9 @@ public sealed record SlideRichParagraph(ImmutableArray<SlideTextRun> Runs, Parag
     [JsonIgnore]
     public string PlainText => string.Concat(Runs.Select(run => run.Text));
 
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public SlidePlaceholderParagraph? Placeholder { get; init; }
+
     public static SlideRichParagraph FromPlainText(string text) => new([new SlideTextRun(text)]);
 
     /// <summary>Inserts or replaces an equation in a paragraph using offsets in its UTF-16 text projection.</summary>
@@ -191,16 +194,14 @@ public sealed record SlideRichText(ImmutableArray<SlideRichParagraph> Paragraphs
         int runs = 0, characters = Paragraphs.Length - 1;
         foreach (var paragraph in Paragraphs)
         {
-            if (paragraph is null || paragraph.Runs.IsDefault || (runs += paragraph.Runs.Length) > MaximumRuns ||
-                (paragraph.Alignment is { } alignment && !Enum.IsDefined(alignment)) ||
-                !In(paragraph.LeftIndent, 0, 4_032) || !In(paragraph.RightIndent, 0, 4_032) ||
-                !In(paragraph.FirstLineIndent, -4_032, 4_032) || !In(paragraph.SpaceBefore, 0, 1_584) || !In(paragraph.SpaceAfter, 0, 1_584) ||
-                (paragraph.LineSpacingPoints is { } points && !In(points, 0, 1_584)) ||
-                (paragraph.LineSpacingRatio is { } ratio && (!In(ratio, 0, 132) || paragraph.LineSpacingPoints is not null)) ||
-                !Enum.IsDefined(paragraph.Bullet) || string.IsNullOrEmpty(paragraph.BulletCharacter) ||
-                paragraph.BulletCharacter.Length > 16 || paragraph.BulletCharacter.Any(char.IsControl) ||
-                paragraph.StartAt is { } start && (start is < 1 or > 32_767 || paragraph.Bullet != SlideBulletKind.ArabicPeriod))
-                throw new InvalidDataException("段落的格式、项目符号或缩进无效。");
+            if (paragraph is null || paragraph.Runs.IsDefault || (runs += paragraph.Runs.Length) > MaximumRuns)
+                throw new InvalidDataException("段落结构或文字格式数量无效。");
+            ValidateFormatting(paragraph);
+            if (paragraph.Placeholder is { } placeholder)
+            {
+                if (placeholder.Level is < 0 or > 8) throw new InvalidDataException("占位符段落级别无效。");
+                placeholder.Local?.Validate();
+            }
             foreach (var run in paragraph.Runs)
                 if (run?.Text is not { } value || value.Length > MaximumCharacters - characters ||
                     value.Any(character => character is < ' ' and not ('\t' or '\n')) || run.Style is { IsValid: false })
@@ -218,6 +219,19 @@ public sealed record SlideRichText(ImmutableArray<SlideRichParagraph> Paragraphs
                     TextEquations.Validate(equation);
                 }
         }
+    }
+
+    internal static void ValidateFormatting(SlideRichParagraph paragraph)
+    {
+        if ((paragraph.Alignment is { } alignment && !Enum.IsDefined(alignment)) ||
+            !In(paragraph.LeftIndent, 0, 4_032) || !In(paragraph.RightIndent, 0, 4_032) ||
+            !In(paragraph.FirstLineIndent, -4_032, 4_032) || !In(paragraph.SpaceBefore, 0, 1_584) || !In(paragraph.SpaceAfter, 0, 1_584) ||
+            (paragraph.LineSpacingPoints is { } points && !In(points, 0, 1_584)) ||
+            (paragraph.LineSpacingRatio is { } ratio && (!In(ratio, 0, 132) || paragraph.LineSpacingPoints is not null)) ||
+            !Enum.IsDefined(paragraph.Bullet) || string.IsNullOrEmpty(paragraph.BulletCharacter) ||
+            paragraph.BulletCharacter.Length > 16 || paragraph.BulletCharacter.Any(char.IsControl) ||
+            paragraph.StartAt is { } start && (start is < 1 or > 32_767 || paragraph.Bullet != SlideBulletKind.ArabicPeriod))
+            throw new InvalidDataException("段落的格式、项目符号或缩进无效。");
     }
 
     private static bool In(double value, double min, double max) => double.IsFinite(value) && value >= min && value <= max;

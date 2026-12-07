@@ -279,20 +279,25 @@ internal static partial class OpenXmlFormat
                     var color = Solid(font, scheme) ?? "#172A24";
                     var fill = Solid(properties, scheme);
                     var outline = Solid(Child(properties, "ln"), scheme);
-                    var textBox = ReadSlideTextBox(text, Child(fallback, "txBody"), font, fontScheme, kind, placeholder,
-                        out bool limitedTextBox);
+                    var objectDesign = designBinding is null ? null : designs.BindShape(shape, placeholder, localTransform, paragraph, font);
+                    bool trackParagraphLayout = objectDesign?.TextBody is not null;
+                    var textBox = ReadSlideTextBox(text, trackParagraphLayout ? null : Child(fallback, "txBody"), font, fontScheme, kind,
+                        placeholder, out bool limitedTextBox);
+                    if (trackParagraphLayout && textBox is not null)
+                        textBox = textBox with { LineSpacingPoints = null, LineSpacingRatio = null };
                     var item = new SlideObject(package.Identity(shapeIdentity), kind, bounds, contentText,
                         Math.Clamp(Number(Attr(font, "sz"), defaultTextSize * 100) / 100, 1, 400), color, fill,
                         Attr(font, "b") is "1" or "true", outline, Number(Attr(transform, "rot")) / 60_000, align)
-                        { TextBox = textBox, ClickAction = actionReader.Read(shape),
-                            Design = designBinding is null ? null : designs.BindShape(shape, placeholder, localTransform, paragraph, font) };
+                        { TextBox = textBox, ClickAction = actionReader.Read(shape), Design = objectDesign };
                     if (text is not null && kind is SlideObjectKind.Text or SlideObjectKind.Rectangle or SlideObjectKind.Ellipse &&
-                        (richText || textBox is { Columns: > 1 }))
+                        (richText || textBox is { Columns: > 1 } || trackParagraphLayout &&
+                            Items(text, "p").Any(item => Child(item, "pPr") is { } paragraphProperties && (paragraphProperties.HasAttributes || paragraphProperties.HasElements))))
                     {
                         try
                         {
                             var rich = ReadSlideRichText(text, properties => Solid(properties, scheme), slidePart, notices, ref equations,
-                                out bool limitedRich, designBinding is not null ? properties => designs.Paint(properties) : null);
+                                out bool limitedRich, designBinding is not null ? properties => designs.Paint(properties) : null,
+                                trackParagraphLayout: trackParagraphLayout);
                             limitedTextBox |= limitedRich;
                             item = item.WithRichText(rich);
                         }
@@ -587,8 +592,8 @@ internal static partial class OpenXmlFormat
                 Literal(A + "t", line))));
         var text = item.RichText is { } richText ? WriteRichSlideTextBody(item, textBox, richText, nativeEquations)
             : item.Text.Length == 0 && item.Kind != SlideObjectKind.Text && item.TextBox is null ? null : new XElement(P + "txBody",
-            WriteSlideTextBox(textBox),
-            new XElement(A + "lstStyle"), paragraphs);
+            WriteSlideTextBox(item, textBox),
+            new XElement(A + "lstStyle", WriteParagraphStyles(design?.Paragraphs)), paragraphs);
         return new XElement(P + "sp", new XElement(P + "nvSpPr",
             new XElement(P + "cNvPr", new XAttribute("id", id), new XAttribute("name", item.Kind == SlideObjectKind.Text ? $"Text {id - 1}" : $"{item.Kind} {id - 1}"), action),
             new XElement(P + "cNvSpPr", item.Kind == SlideObjectKind.Text && design?.PlaceholderIndex is null ? new XAttribute("txBox", 1) : null),

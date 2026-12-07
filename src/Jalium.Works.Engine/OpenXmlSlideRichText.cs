@@ -34,7 +34,7 @@ internal static partial class OpenXmlFormat
     private static SlideRichText ReadSlideRichText(XElement body, Func<XElement?, string?> readColor,
         string part, ImmutableArray<CompatibilityNotice>.Builder notices, ref int equations, out bool limited,
         Func<XElement?, SlidePaint?>? readSourcePaint = null, Func<string?, string?>? resolveFont = null,
-        SlideTableCell? tableCell = null)
+        SlideTableCell? tableCell = null, bool trackParagraphLayout = false)
     {
         bool unsupported = false, defaultItalic = tableCell?.Italic == true;
         var paragraphs = ImmutableArray.CreateBuilder<SlideRichParagraph>();
@@ -43,7 +43,7 @@ internal static partial class OpenXmlFormat
         {
             if (paragraphs.Count >= SlideRichText.MaximumParagraphs) throw new InvalidDataException("文本框超出可编辑段落数量。");
             var properties = Child(paragraph, "pPr");
-            int level = (int)Math.Clamp(Number(Attr(properties, "lvl")), 0, 8);
+            int level = ParagraphLevel(properties);
             var list = Child(body, "lstStyle");
             var inherited = Child(list, $"lvl{level + 1}pPr");
             var defaults = tableCell is not null ? Child(list, "defPPr") : null;
@@ -88,37 +88,18 @@ internal static partial class OpenXmlFormat
                 }
                 unsupported |= run.Name.LocalName == "fld";
             }
-            XElement? marker = Marker(properties) ?? Marker(inherited) ?? Marker(defaults);
             if (runs.Count == 0 && tableCell is not null)
                 runs.Add(new("", ReadStyle(Child(paragraph, "endParaRPr"), directRun, levelRun, defaultRun)));
-            var bullet = marker?.Name.LocalName switch
+            var local = ReadParagraphFormatting(properties, out bool localLimited);
+            var atLevel = ReadParagraphFormatting(inherited, out bool levelLimited);
+            var baseline = ReadParagraphFormatting(defaults, out bool defaultLimited);
+            var baseFormat = atLevel?.Over(baseline) ?? baseline;
+            var effective = local?.Over(baseFormat) ?? baseFormat ?? SlideParagraphFormatting.Empty;
+            unsupported |= localLimited || levelLimited || defaultLimited;
+            paragraphs.Add(effective.Apply(new SlideRichParagraph(runs.ToImmutable())
             {
-                "buChar" => SlideBulletKind.Character,
-                "buAutoNum" => SlideBulletKind.ArabicPeriod,
-                _ => SlideBulletKind.None
-            };
-            var (points, ratio) = ReadSlideParagraphLineSpacing(ParagraphProperty("lnSpc"));
-            string? character = Attr(marker, "char");
-            string? alignment = Setting("algn");
-            unsupported |= marker?.Name.LocalName == "buBlip" || bullet == SlideBulletKind.ArabicPeriod && Attr(marker, "type") != "arabicPeriod" ||
-                alignment is "dist" or "thaiDist" or "justLow" || Setting("rtl") is "1" or "true" ||
-                properties?.Elements().Any(item => item.Name.LocalName is "tabLst" or "buSzPct" or "buSzPts" or "buClr" or "buFont") == true;
-            paragraphs.Add(new(runs.ToImmutable(), ReadSlideTextAlignment(alignment), Measure("marL", 0), Measure("marR", 0), Measure("indent", -4_032),
-                Space("spcBef"), Space("spcAft"), points, ratio, bullet,
-                character is { Length: > 0 and <= 16 } && !character.Any(char.IsControl) ? character : "•",
-                Attr(marker, "startAt") is { } start && bullet == SlideBulletKind.ArabicPeriod ? (int)Math.Clamp(Number(start, 1), 1, 32_767) : null));
-
-            string? Setting(string name) => Attr(properties, name) ?? Attr(inherited, name) ?? Attr(defaults, name);
-            XElement? ParagraphProperty(string name) => Child(properties, name) ?? Child(inherited, name) ?? Child(defaults, name);
-            static XElement? Marker(XElement? style) => style?.Elements()
-                .FirstOrDefault(item => item.Name.LocalName is "buNone" or "buChar" or "buAutoNum" or "buBlip");
-            double Measure(string name, double minimum) => Math.Clamp(Number(Setting(name)) / EmuPerPoint, minimum, 4_032);
-            double Space(string name)
-            {
-                var spacing = ParagraphProperty(name);
-                unsupported |= Child(spacing, "spcPct") is not null;
-                return Math.Clamp(Number(Attr(Child(spacing, "spcPts"), "val")) / 100, 0, 1_584);
-            }
+                Placeholder = trackParagraphLayout ? new(level, local) : null
+            }));
         }
         limited = unsupported;
         return new(paragraphs.Count == 0 ? [SlideRichParagraph.FromPlainText("")] : paragraphs.ToImmutable());
@@ -149,29 +130,33 @@ internal static partial class OpenXmlFormat
         }
     }
 
-    private static XElement WriteRichSlideTextBody(SlideObject item, SlideTextBox box, SlideRichText text, bool nativeEquations) => new(P + "txBody",
-        WriteSlideTextBox(box), new XElement(A + "lstStyle", new XElement(A + "defPPr",
-            Writes(item, SlideInheritedFormatting.Alignment) ? new XAttribute("algn", SlideAlignment(item.Alignment)) : null, WriteSlideLineSpacing(box),
-            WriteObjectRunProperties("defRPr", item, box))),
-        text.Paragraphs.Select(paragraph => WriteRichParagraph(paragraph, nativeEquations)));
+    private static XElement WriteRichSlideTextBody(SlideObject item, SlideTextBox box, SlideRichText text, bool nativeEquations)
+    {
+        var baseline = new SlideParagraphFormatting(
+            Alignment: Writes(item, SlideInheritedFormatting.Alignment) ? item.Alignment : null,
+            LineSpacing: box.LineSpacingPoints is { } points ? new(points, InPoints: true)
+                : box.LineSpacingRatio is { } ratio ? new(ratio) : null);
+        return new(P + "txBody", WriteSlideTextBox(item, box),
+            new XElement(A + "lstStyle", WriteParagraphStyles(item.Design?.Paragraphs, baseline: baseline,
+                characters: WriteObjectRunProperties("defRPr", item, box))),
+            text.Paragraphs.Select(paragraph => WriteRichParagraph(paragraph, nativeEquations,
+                freezeLayout: item.Design?.PlaceholderIndex is not null)));
+    }
 
-    private static XElement WriteRichParagraph(SlideRichParagraph paragraph, bool nativeEquations, bool explicitItalic = false) => new(A + "p",
-        new XElement(A + "pPr", paragraph.Alignment is { } alignment ? new XAttribute("algn", SlideAlignment(alignment)) : null,
-            paragraph.LeftIndent != 0 ? new XAttribute("marL", Emu(paragraph.LeftIndent)) : null,
-            paragraph.RightIndent != 0 ? new XAttribute("marR", Emu(paragraph.RightIndent)) : null,
-            paragraph.FirstLineIndent != 0 ? new XAttribute("indent", Emu(paragraph.FirstLineIndent)) : null,
-            paragraph.LineSpacingPoints is { } points ? Spacing("lnSpc", points) : paragraph.LineSpacingRatio is { } ratio ?
-                new XElement(A + "lnSpc", new XElement(A + "spcPct", new XAttribute("val", (int)Math.Round(ratio * 100_000)))) : null,
-            paragraph.SpaceBefore != 0 ? Spacing("spcBef", paragraph.SpaceBefore) : null,
-            paragraph.SpaceAfter != 0 ? Spacing("spcAft", paragraph.SpaceAfter) : null,
-            paragraph.Bullet switch
-            {
-                SlideBulletKind.Character => new XElement(A + "buChar", new XAttribute("char", paragraph.BulletCharacter)),
-                SlideBulletKind.ArabicPeriod => new XElement(A + "buAutoNum", new XAttribute("type", "arabicPeriod"),
-                    paragraph.StartAt is { } start ? new XAttribute("startAt", start) : null),
-                _ => null
-            }),
-        paragraph.Runs.SelectMany(run => WriteRichRun(run, nativeEquations, explicitItalic)));
+    private static XElement WriteRichParagraph(SlideRichParagraph paragraph, bool nativeEquations, bool explicitItalic = false,
+        bool freezeLayout = false)
+    {
+        var format = paragraph.Placeholder is { } binding ? binding.Local : new SlideParagraphFormatting(
+            paragraph.Alignment,
+            Value(paragraph.LeftIndent), Value(paragraph.RightIndent), Value(paragraph.FirstLineIndent),
+            Value(paragraph.SpaceBefore), Value(paragraph.SpaceAfter), SlideParagraphFormatting.ReadSpacing(paragraph),
+            freezeLayout || paragraph.Bullet != SlideBulletKind.None
+                ? new(paragraph.Bullet, paragraph.BulletCharacter, paragraph.StartAt) : null);
+        return new(A + "p", WriteParagraphProperties("pPr", format, paragraph.Placeholder?.Level),
+            paragraph.Runs.SelectMany(run => WriteRichRun(run, nativeEquations, explicitItalic)));
+
+        double? Value(double measure) => freezeLayout || measure != 0 ? measure : null;
+    }
 
     private static IEnumerable<XElement> WriteRichRun(SlideTextRun run, bool nativeEquations, bool explicitItalic)
     {

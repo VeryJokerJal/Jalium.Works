@@ -751,6 +751,14 @@ public sealed record SlideObject(
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public Guid? OriginalPictureAssetId { get; init; }
 
+    internal SlideRichText EditableRichText()
+    {
+        if (RichText is { } rich) return rich;
+        var plain = SlideRichText.FromPlainText(Text);
+        return Design?.TextBody is null ? plain : new(plain.Paragraphs.Select(paragraph =>
+            paragraph with { Placeholder = new() }).ToImmutableArray());
+    }
+
     /// <summary>Updates the formatted text and its plain text projection for search and accessibility.</summary>
     public SlideObject WithRichText(SlideRichText value)
     {

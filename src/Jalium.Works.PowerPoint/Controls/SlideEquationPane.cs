@@ -234,7 +234,7 @@ public partial class PowerPointEditor
                 }
                 if (_owner.SelectedObject is not { } current || current.Id != _target.Id ||
                     current.Text != _target.Text || current.RichText != _target.RichText) return;
-                var rich = current.RichText ?? SlideRichText.FromPlainText(current.Text);
+                var rich = current.EditableRichText();
                 var paragraph = rich.Paragraphs[_paragraph].WithEquation(_offset, _length, expression);
                 var changed = current.WithRichText(new(rich.Paragraphs.SetItem(_paragraph, paragraph)));
                 if (_owner.ChangeSlide(slide with { Objects = slide.Objects.Replace(current, changed) })) Close();

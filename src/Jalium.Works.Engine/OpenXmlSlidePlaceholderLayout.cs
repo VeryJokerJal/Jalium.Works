@@ -1,0 +1,133 @@
+using System.Collections.Immutable;
+using System.Xml.Linq;
+
+namespace Jalium.Works.Engine;
+
+internal static partial class OpenXmlFormat
+{
+    private static SlideTextBodyFormatting ReadTextBodyFormatting(XElement? attributes, out bool limited)
+    {
+        limited = Attr(attributes, "vert") is not (null or "horz") || Attr(attributes, "rtlCol") is "1" or "true" ||
+            Attr(attributes, "anchor") is not (null or "t" or "ctr" or "b") || Attr(attributes, "rot") is not (null or "0") ||
+            Attr(attributes, "anchorCtr") is "1" or "true" ||
+            attributes?.Elements().Any(el => el.Name.LocalName is not ("noAutofit" or "normAutofit" or "spAutoFit")) == true;
+        var autofit = attributes?.Elements().FirstOrDefault(el => el.Name.LocalName is "noAutofit" or "normAutofit" or "spAutoFit");
+        return new(Inset("lIns"), Inset("tIns"), Inset("rIns"), Inset("bIns"),
+            Attr(attributes, "anchor") switch { "t" => SlideTextAnchor.Top, "ctr" => SlideTextAnchor.Center, "b" => SlideTextAnchor.Bottom, _ => null },
+            Attr(attributes, "wrap") is { } wrap ? wrap != "none" : null,
+            autofit?.Name.LocalName switch
+            {
+                "noAutofit" => new(SlideTextFit.None),
+                "normAutofit" => new(SlideTextFit.ShrinkText, Math.Clamp(Ratio(Attr(autofit, "fontScale"), 1), .01, 1),
+                    Math.Clamp(Ratio(Attr(autofit, "lnSpcReduction"), 0), 0, 132)),
+                "spAutoFit" => new(SlideTextFit.GrowShape),
+                _ => null
+            },
+            Attr(attributes, "numCol") is { } columns ? (int)Math.Clamp(Number(columns, 1), 1, 16) : null,
+            Attr(attributes, "spcCol") is { } gap ? Math.Clamp(Number(gap) / EmuPerPoint, 0, 4_032) : null);
+
+        double? Inset(string name) => Attr(attributes, name) is { } value
+            ? Math.Clamp(Number(value), int.MinValue, int.MaxValue) / EmuPerPoint : null;
+    }
+
+    private static XElement WriteTextBodyFormatting(SlideTextBodyFormatting? body) => body is null ? new(A + "bodyPr") :
+        new(A + "bodyPr",
+            Measure("lIns", body.LeftInset), Measure("tIns", body.TopInset), Measure("rIns", body.RightInset), Measure("bIns", body.BottomInset),
+            body.Anchor is { } anchor ? new XAttribute("anchor", anchor switch { SlideTextAnchor.Center => "ctr", SlideTextAnchor.Bottom => "b", _ => "t" }) : null,
+            body.Wrap is { } wrap ? new XAttribute("wrap", wrap ? "square" : "none") : null,
+            body.Columns is { } columns ? new XAttribute("numCol", columns) : null,
+            Measure("spcCol", body.ColumnGap),
+            body.AutoFit switch
+            {
+                { Mode: SlideTextFit.None } => new XElement(A + "noAutofit"),
+                { Mode: SlideTextFit.ShrinkText } fit => new XElement(A + "normAutofit",
+                    new XAttribute("fontScale", (int)Math.Round(fit.FontScale * 100_000)),
+                    new XAttribute("lnSpcReduction", (int)Math.Round(fit.LineSpaceReduction * 100_000))),
+                { Mode: SlideTextFit.GrowShape } => new XElement(A + "spAutoFit"),
+                _ => null
+            });
+
+    private static XAttribute? Measure(string name, double? points) => points is { } value ? new(name, Emu(value)) : null;
+
+    private static SlideParagraphFormatting? ReadParagraphFormatting(XElement? properties, out bool limited)
+    {
+        var bullet = properties?.Elements().FirstOrDefault(el => el.Name.LocalName is "buNone" or "buChar" or "buAutoNum" or "buBlip");
+        string? character = Attr(bullet, "char");
+        var (points, ratio) = ReadSlideParagraphLineSpacing(Child(properties, "lnSpc"));
+        var result = new SlideParagraphFormatting(ReadSlideTextAlignment(Attr(properties, "algn")), Indent("marL", 0), Indent("marR", 0),
+            Indent("indent", -4_032), SpacingPoints("spcBef"), SpacingPoints("spcAft"),
+            points is { } fixedSpacing ? new(fixedSpacing, InPoints: true) : ratio is { } multiplier ? new(multiplier) : null,
+            bullet?.Name.LocalName switch
+            {
+                "buChar" => new(SlideBulletKind.Character,
+                    character is { Length: > 0 and <= 16 } && !character.Any(char.IsControl) ? character : "•"),
+                "buAutoNum" => new(SlideBulletKind.ArabicPeriod, StartAt: Attr(bullet, "startAt") is { } start
+                    ? (int)Math.Clamp(Number(start, 1), 1, 32_767) : null),
+                "buNone" or "buBlip" => new(SlideBulletKind.None),
+                _ => null
+            });
+        limited = bullet?.Name.LocalName == "buBlip" || bullet?.Name.LocalName == "buAutoNum" && Attr(bullet, "type") != "arabicPeriod" ||
+            Attr(properties, "algn") is "dist" or "thaiDist" or "justLow" || Attr(properties, "rtl") is "1" or "true" ||
+            Child(Child(properties, "spcBef"), "spcPct") is not null || Child(Child(properties, "spcAft"), "spcPct") is not null ||
+            properties?.Elements().Any(el => el.Name.LocalName is not ("lnSpc" or "spcBef" or "spcAft" or "buClrTx" or "buSzTx"
+                or "buFontTx" or "buNone" or "buChar" or "buAutoNum" or "defRPr")) == true;
+        return result == SlideParagraphFormatting.Empty ? null : result;
+
+        double? Indent(string name, double minimum) =>
+            Attr(properties, name) is { } value ? Math.Clamp(Number(value) / EmuPerPoint, minimum, 4_032) : null;
+        double? SpacingPoints(string name) =>
+            Attr(Child(Child(properties, name), "spcPts"), "val") is { } value ? Math.Clamp(Number(value) / 100, 0, 1_584) : null;
+    }
+
+    private static int ParagraphLevel(XElement? properties) => (int)Math.Clamp(Number(Attr(properties, "lvl")), 0, 8);
+
+    private static ImmutableDictionary<int, SlideParagraphFormatting>? ReadParagraphStyles(XElement? styles, out bool limited)
+    {
+        limited = false;
+        if (styles is null) return null;
+        var result = ImmutableDictionary.CreateBuilder<int, SlideParagraphFormatting>();
+        for (int level = SlideParagraphFormatting.DefaultLevel; level <= 8; level++)
+        {
+            var element = Child(styles, ParagraphStyleName(level));
+            if (ReadParagraphFormatting(element, out bool unsupported) is { } format) result.Add(level, format);
+            limited |= unsupported;
+        }
+        return result.Count == 0 ? null : result.ToImmutable();
+    }
+
+    private static string ParagraphStyleName(int level) =>
+        level == SlideParagraphFormatting.DefaultLevel ? "defPPr" : $"lvl{level + 1}pPr";
+
+    private static IEnumerable<XElement> WriteParagraphStyles(ImmutableDictionary<int, SlideParagraphFormatting>? styles,
+        int characterLevel = SlideParagraphFormatting.DefaultLevel, SlideParagraphFormatting? baseline = null, XElement? characters = null)
+    {
+        for (int level = SlideParagraphFormatting.DefaultLevel; level <= 8; level++)
+        {
+            var format = styles?.GetValueOrDefault(level);
+            if (level == characterLevel) format = format?.Over(baseline) ?? baseline;
+            if (format is not null || level == characterLevel && characters is not null)
+                yield return WriteParagraphProperties(ParagraphStyleName(level), format, characters: level == characterLevel ? characters : null);
+        }
+    }
+
+    private static XElement WriteParagraphProperties(string name, SlideParagraphFormatting? format, int? level = null,
+        XElement? characters = null) => new(A + name, level is { } index ? new XAttribute("lvl", index) : null,
+        format?.Alignment is { } alignment ? new XAttribute("algn", SlideAlignment(alignment)) : null,
+        Measure("marL", format?.LeftIndent), Measure("marR", format?.RightIndent), Measure("indent", format?.FirstLineIndent),
+        format?.LineSpacing switch
+        {
+            { InPoints: true } points => Spacing("lnSpc", points.Value),
+            { } ratio => new XElement(A + "lnSpc", new XElement(A + "spcPct", new XAttribute("val", (int)Math.Round(ratio.Value * 100_000)))),
+            _ => null
+        },
+        format?.SpaceBefore is { } before ? Spacing("spcBef", before) : null,
+        format?.SpaceAfter is { } after ? Spacing("spcAft", after) : null,
+        format?.Bullet switch
+        {
+            { Kind: SlideBulletKind.Character } bullet => new XElement(A + "buChar", new XAttribute("char", bullet.Character)),
+            { Kind: SlideBulletKind.ArabicPeriod } bullet => new XElement(A + "buAutoNum", new XAttribute("type", "arabicPeriod"),
+                bullet.StartAt is { } start ? new XAttribute("startAt", start) : null),
+            { Kind: SlideBulletKind.None } => new XElement(A + "buNone"),
+            _ => null
+        }, characters);
+}

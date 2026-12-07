@@ -58,6 +58,16 @@ internal static partial class OpenXmlFormat
         }
     }
 
+    private static XElement WriteSlideTextBox(SlideObject item, SlideTextBox box)
+    {
+        if (item.Design?.TextBody is { } body) return WriteTextBodyFormatting(body);
+        if (item.Design?.PlaceholderIndex is not null)
+            return WriteTextBodyFormatting(new(box.LeftInset, box.TopInset, box.RightInset, box.BottomInset,
+                box.Anchor, box.Wrap, new(box.Fit == SlideTextFit.Default ? SlideTextFit.None : box.Fit,
+                    box.FontScale, box.LineSpaceReduction), box.Columns, box.ColumnGap));
+        return WriteSlideTextBox(box);
+    }
+
     private static XElement WriteSlideTextBox(SlideTextBox box) => new(A + "bodyPr",
         new XAttribute("lIns", Emu(box.LeftInset)), new XAttribute("rIns", Emu(box.RightInset)),
         new XAttribute("tIns", Emu(box.TopInset)), new XAttribute("bIns", Emu(box.BottomInset)),

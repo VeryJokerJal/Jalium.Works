@@ -13,6 +13,7 @@ public sealed record SlideTextBox(
     public const string DefaultLatinFont = "Aptos";
     public const string DefaultEastAsianFont = "Microsoft YaHei";
 
+    internal static readonly SlideTextBox DrawingMlDefault = new(7.2, 3.6, 7.2, 3.6);
     private static readonly SlideTextBox TextDefaults = new();
     private static readonly SlideTextBox ShapeDefaults = new(6, 6, 6, 6);
 

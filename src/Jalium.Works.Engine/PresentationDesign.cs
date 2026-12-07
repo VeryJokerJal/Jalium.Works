@@ -26,12 +26,20 @@ public sealed record SlidePlaceholderFormatting(LogicalBounds? Bounds = null, do
     SlidePaint? TextColor = null, SlidePaint? Fill = null, SlidePaint? Line = null,
     string? LatinFont = null, string? EastAsianFont = null)
 {
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public SlideTextBodyFormatting? TextBody { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public ImmutableDictionary<int, SlideParagraphFormatting>? Paragraphs { get; init; }
+
     internal static SlidePlaceholderFormatting Empty { get; } = new();
 
     internal SlidePlaceholderFormatting Over(SlidePlaceholderFormatting inherited) => new(
         Bounds ?? inherited.Bounds, Rotation ?? inherited.Rotation, PointSize ?? inherited.PointSize, Bold ?? inherited.Bold,
         Alignment ?? inherited.Alignment, TextColor ?? inherited.TextColor, Fill ?? inherited.Fill, Line ?? inherited.Line,
-        LatinFont ?? inherited.LatinFont, EastAsianFont ?? inherited.EastAsianFont);
+        LatinFont ?? inherited.LatinFont, EastAsianFont ?? inherited.EastAsianFont)
+    {
+        TextBody = TextBody?.Over(inherited.TextBody) ?? inherited.TextBody
+    };
 }
 
 public sealed record SlidePlaceholderDefinition(uint Index, string Type, SlidePlaceholderFormatting Formatting);
@@ -85,7 +93,14 @@ public enum SlideInheritedFormatting
 public sealed record SlideObjectDesign(uint? PlaceholderIndex = null, string? PlaceholderType = null,
     SlideInheritedFormatting Inherited = SlideInheritedFormatting.None,
     SlidePaint? TextColor = null, SlidePaint? Fill = null, SlidePaint? Line = null,
-    string? LatinFont = null, string? EastAsianFont = null);
+    string? LatinFont = null, string? EastAsianFont = null)
+{
+    /// <summary>A declaration with null fields follows the assigned layout. Null retains legacy fixed body formatting.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public SlideTextBodyFormatting? TextBody { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public ImmutableDictionary<int, SlideParagraphFormatting>? Paragraphs { get; init; }
+}
 
 /// <summary>Updates the design catalog and the slides that use it in one undoable edit.</summary>
 public sealed record SetPresentationDesign(PresentationDesign Design, Guid? InitialLayoutId = null) : DocumentEdit

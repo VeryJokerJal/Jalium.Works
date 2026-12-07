@@ -1139,6 +1139,12 @@ if (PowerPointSdk.GetDesign(session, revision) is { } design)
 
 PPTX 保留原生母版、版式、主题映射和占位符引用。JWORK 保留同一语义模型。桌面、放映和固定页面解析相同的主题颜色、西文和受支持的东亚字体、背景及基础母版图形。直接指定的颜色与本地几何继续使用本地值。高级主题效果、变体、复杂占位符属性及高级图片效果仍有保真限制。 [PowerPoint 母版的文件结构](https://learn.microsoft.com/en-us/office/open-xml/presentation/working-with-slide-masters)
 
+### 占位符排版
+
+`SlidePlaceholderFormatting.TextBody` 保存母版或版式上声明的文本框属性。通过 `PowerPointSdk.GetDesign` 读取目录，再用 `SetDesign` 提交修改。`SlideObject.Design.TextBody` 记录单页声明，声明中为 `null` 的字段继承上层。空的声明启用全部字段的继承。旧 JWORK 占位符可保留已保存的排版值，编辑器中的「恢复排版继承」会为所选对象启用继承。
+
+`SlidePlaceholderFormatting.Paragraphs` 和 `SlideObjectDesign.Paragraphs` 保存默认样式及九级段落样式。使用 `SlideParagraphFormatting.DefaultLevel` 声明默认样式，级别键使用 0–8。`SlideRichParagraph.Placeholder` 记录段落的原生级别和显式覆盖。`SlideParagraphBullet(SlideBulletKind.None)` 取消继承的项目符号。文本框和段落的显示值用于绘制、查找和固定页面导出。PPTX 和 JWORK 保存源声明供后续修改。逐级字符样式、竖排和复杂项目符号仍有保真限制。 [DrawingML 段落级别](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.drawing.level1paragraphproperties?view=openxml-3.0.1)
+
 ### 母版和版式图片
 
 `SlideMasterDesign.Artwork` 与 `SlideLayoutDesign.Artwork` 保存各层的装饰顺序，可包含引用 `RasterAsset` 的 PNG、JPEG 及引用 `SlideVisualAsset` 的 SVG。`SetMasterArtwork` 或 `SetLayoutArtwork` 将装饰与新资源放进同一次可撤销编辑，可用 `expectedRevision` 防止覆盖并行修改。恢复或保存时，共用资源仍供所有引用者使用，页面中独立放置的副本保留自己的原始资料。
