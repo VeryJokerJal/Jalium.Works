@@ -111,19 +111,26 @@ public static partial class WorkbookDataConnections
         var previous = book.DataConnections.FirstOrDefault(item => item.Definition.Id == definition.Id);
         var drift = previous is null ? [] : SchemaChanges(previous.SourceSchema, incoming);
         var steps = ImmutableArray.CreateBuilder<WorkbookDataStepPreview>();
+        var references = new QueryReferences(book, definition.Id);
         foreach (var step in definition.Steps)
         {
             cancellationToken.ThrowIfCancellationRequested();
             var before = data.Schema(cancellationToken);
-            var errors = RunStep(step, ref data, cancellationToken);
-            steps.Add(new(steps.Count + 1, before, data.Schema(cancellationToken), errors));
+            var errors = step.Kind is WorkbookDataStepKind.SelectColumns or WorkbookDataStepKind.ConvertColumn
+                ? RunStep(step, ref data, cancellationToken)
+                : RunTransform(step, references, ref data, cancellationToken);
+            steps.Add(new(steps.Count + 1, before, data.Schema(cancellationToken), errors)
+            { RowCount = data.Rows.Length, Sample = data.Rows.Take(8).ToImmutableArray() });
         }
         var output = data.Schema(cancellationToken);
+        var outputDrift = previous is null ? [] : SchemaChanges(previous.OutputSchema, output);
+        var versions = references.Versions;
         var sample = data.Rows.Take(8).ToImmutableArray();
         ApplyWorkbookDataConnection? command = null;
         if (issues.Count == 0 && steps.All(step => step.Issues.IsEmpty))
         {
-            var planned = new ApplyWorkbookDataConnection(definition, hash, observedAt, incoming, output, data.Rows, AcceptSchemaChange: true);
+            var planned = new ApplyWorkbookDataConnection(definition, hash, observedAt, incoming, output, data.Rows, AcceptSchemaChange: true)
+            { References = versions };
             try
             {
                 _ = Load(book, planned, cancellationToken);
@@ -136,7 +143,8 @@ public static partial class WorkbookDataConnections
         }
         cancellationToken.ThrowIfCancellationRequested();
         return new(book.Id, revision, definition, incoming, output, sample, data.Rows.Length, drift,
-            steps.ToImmutable(), issues.ToImmutable(), hash, observedAt, command);
+            steps.ToImmutable(), issues.ToImmutable(), hash, observedAt, command)
+        { OutputSchemaChanges = outputDrift, References = versions.IsDefault ? [] : versions };
     }
 
     private static void ValidateTable(WorkbookDataTable table, CancellationToken token)
@@ -155,18 +163,20 @@ public static partial class WorkbookDataConnections
             if (row.IsDefault || row.Length != table.Columns.Length) throw new InvalidDataException("来源记录列数不一致。");
             foreach (var value in row)
             {
-                size += value.Kind switch
-                {
-                    FormulaValueKind.Blank => 1,
-                    FormulaValueKind.Number when double.IsFinite(value.Number) => 9,
-                    FormulaValueKind.Boolean when value.Number is 0 or 1 => 2,
-                    FormulaValueKind.Text when ValidText(value.Text, 32_767) => 1 + Encoding.UTF8.GetByteCount(value.Text!),
-                    _ => throw new InvalidDataException("来源包含无法放入单元格的字段值。")
-                };
+                size += DataValueSize(value);
                 if (size > MaximumBytes) throw new InvalidDataException("连接结果超出 4 MiB 预算。");
             }
         }
     }
+
+    private static int DataValueSize(FormulaValue value) => value.Kind switch
+    {
+        FormulaValueKind.Blank => 1,
+        FormulaValueKind.Number when double.IsFinite(value.Number) => 9,
+        FormulaValueKind.Boolean when value.Number is 0 or 1 => 2,
+        FormulaValueKind.Text when ValidText(value.Text, 32_767) => 1 + Encoding.UTF8.GetByteCount(value.Text!),
+        _ => throw new InvalidDataException("查询包含无法放入单元格的值。")
+    };
 
     private static string HashTable(WorkbookDataTable table, CancellationToken token)
     {

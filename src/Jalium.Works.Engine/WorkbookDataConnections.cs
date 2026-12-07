@@ -9,7 +9,7 @@ namespace Jalium.Works.Engine;
 
 public enum WorkbookDataConnector { Csv, Tsv, Text, Json, Xml, Workbook, Folder, Http, OData, Sqlite, Database, Odbc, OleDb }
 public enum WorkbookDataType { Blank, Text, Number, Boolean, Mixed }
-public enum WorkbookDataStepKind { SelectColumns, ConvertColumn }
+public enum WorkbookDataStepKind { SelectColumns, ConvertColumn, Append, Merge, Group, Pivot, Unpivot, AddColumn }
 public enum WorkbookDataInputKind { File, Folder, Web, DatabaseFile, DatabaseConnection, DriverConnection }
 
 public sealed record WorkbookDataConnectorInfo(WorkbookDataConnector Connector, string Extension, bool HasHeaderOption)
@@ -24,7 +24,21 @@ public sealed record WorkbookDataSource(WorkbookDataConnector Connector, string 
     public WorkbookDataConnector? Representation { get; init; }
 }
 public sealed record WorkbookDataColumn(string Name, WorkbookDataType Type);
-public sealed record WorkbookDataStep(WorkbookDataStepKind Kind, ImmutableArray<string> Columns, WorkbookDataType Type = WorkbookDataType.Blank);
+public sealed record WorkbookDataStep(WorkbookDataStepKind Kind, ImmutableArray<string> Columns, WorkbookDataType Type = WorkbookDataType.Blank)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Guid? AppendConnectionId { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public WorkbookDataMergeOptions? Merge { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public ImmutableArray<WorkbookDataAggregate> Aggregates { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public WorkbookDataPivotOptions? Pivot { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public WorkbookDataUnpivotOptions? Unpivot { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Expression { get; init; }
+}
 
 /// <summary>A materialized source page or table containing only column names, scalar values and optional type hints.</summary>
 public sealed record WorkbookDataTable(ImmutableArray<string> Columns, ImmutableArray<ImmutableArray<FormulaValue>> Rows,
@@ -40,6 +54,9 @@ public sealed record WorkbookDataConnection(WorkbookDataConnectionDefinition Def
     DateTimeOffset ObservedAt, ImmutableArray<WorkbookDataColumn> SourceSchema, ImmutableArray<WorkbookDataColumn> OutputSchema,
     int OutputRows, string OutputSha256)
 {
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public ImmutableArray<WorkbookDataReferenceVersion> References { get; init; }
+
     [JsonIgnore]
     public CellRange OutputRange => new(Definition.Anchor,
         new(Definition.Anchor.Row + OutputRows - 1, Definition.Anchor.Column + OutputSchema.Length - 1));
@@ -47,7 +64,11 @@ public sealed record WorkbookDataConnection(WorkbookDataConnectionDefinition Def
 
 public sealed record WorkbookDataDiagnostic(int Row, string Column, string Message);
 public sealed record WorkbookDataStepPreview(int Step, ImmutableArray<WorkbookDataColumn> InputSchema,
-    ImmutableArray<WorkbookDataColumn> OutputSchema, ImmutableArray<WorkbookDataDiagnostic> Issues);
+    ImmutableArray<WorkbookDataColumn> OutputSchema, ImmutableArray<WorkbookDataDiagnostic> Issues)
+{
+    public int RowCount { get; init; }
+    public ImmutableArray<ImmutableArray<FormulaValue>> Sample { get; init; } = [];
+}
 public sealed record WorkbookDataSchemaChange(string Column, WorkbookDataType? Previous, WorkbookDataType? Current);
 
 public sealed class WorkbookDataPreview
@@ -71,6 +92,9 @@ public sealed class WorkbookDataPreview
     public ImmutableArray<ImmutableArray<FormulaValue>> Sample { get; }
     public int RowCount { get; }
     public ImmutableArray<WorkbookDataSchemaChange> SchemaChanges { get; }
+    public ImmutableArray<WorkbookDataSchemaChange> OutputSchemaChanges { get; internal init; } = [];
+    public ImmutableArray<WorkbookDataReferenceVersion> References { get; internal init; } = [];
+    public bool RequiresSchemaConsent => !SchemaChanges.IsEmpty || !OutputSchemaChanges.IsEmpty;
     public ImmutableArray<WorkbookDataStepPreview> Steps { get; }
     public ImmutableArray<WorkbookDataDiagnostic> Issues { get; }
     public string SourceSha256 { get; }
@@ -83,6 +107,9 @@ public sealed record ApplyWorkbookDataConnection(WorkbookDataConnectionDefinitio
     DateTimeOffset ObservedAt, ImmutableArray<WorkbookDataColumn> SourceSchema, ImmutableArray<WorkbookDataColumn> OutputSchema,
     ImmutableArray<ImmutableArray<FormulaValue>> Rows, bool AcceptSchemaChange = false) : DocumentEdit
 {
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public ImmutableArray<WorkbookDataReferenceVersion> References { get; init; }
+
     public override ImmutableArray<Guid> Targets => [Definition.WorksheetId, Definition.Id];
 
     internal override OfficeDocument Apply(OfficeDocument document) => WorkbookDataConnections.Load(document, this);
@@ -107,7 +134,7 @@ public static partial class WorkbookDataConnections
     internal const int MaximumConnections = 32;
     public const int MaximumColumns = 128;
     public const int MaximumCells = 20_000;
-    private const int MaximumSteps = 12;
+    internal const int MaximumSteps = 12;
     private const int MaximumIssues = 24;
 
     public static ImmutableArray<WorkbookDataConnectorInfo> Registered { get; } =
@@ -130,7 +157,7 @@ public static partial class WorkbookDataConnections
     {
         ArgumentNullException.ThrowIfNull(preview);
         if (preview.Command is not { } command) throw new InvalidOperationException("预览中仍有阻止加载的错误。");
-        if (!acceptSchemaChange && !preview.SchemaChanges.IsEmpty) throw new InvalidOperationException("请先确认来源模式变化。");
+        if (!acceptSchemaChange && preview.RequiresSchemaConsent) throw new InvalidOperationException("请先确认数据模式变化。");
         return new(Guid.NewGuid(), preview.DocumentId, preview.Revision, "local", command with { AcceptSchemaChange = acceptSchemaChange }, origin);
     }
 
@@ -147,6 +174,10 @@ public static partial class WorkbookDataConnections
         var book = WritableWorkbook(document);
         var definition = command.Definition;
         ValidateDefinition(definition, book);
+        ValidateReferenceVersions(definition, command.References);
+        if (!command.References.IsDefaultOrEmpty)
+            foreach (var version in command.References)
+                ValidateLoadedReference(book, definition.Id, version.ConnectionId, token, version);
         ValidateSchema(command.SourceSchema); ValidateSchema(command.OutputSchema);
         if (!ValidHash(command.SourceSha256) || command.Rows.IsDefault ||
             (long)(command.Rows.Length + 1) * command.OutputSchema.Length > MaximumCells ||
@@ -159,8 +190,10 @@ public static partial class WorkbookDataConnections
             throw new InvalidOperationException("已有连接的加载位置固定。保留原结果并移除连接后可以选择新的位置。");
         if (previous is null && book.DataConnections.Length >= MaximumConnections)
             throw new InvalidDataException("工作簿连接数量超出预算。");
-        if (previous is not null && !command.AcceptSchemaChange && !SchemaChanges(previous.SourceSchema, command.SourceSchema).IsEmpty)
-            throw new InvalidOperationException("请先确认来源模式变化。");
+        if (previous is not null && !command.AcceptSchemaChange &&
+            (!SchemaChanges(previous.SourceSchema, command.SourceSchema).IsEmpty ||
+             !SchemaChanges(previous.OutputSchema, command.OutputSchema).IsEmpty))
+            throw new InvalidOperationException("请先确认数据模式变化。");
         if (sheet.Protection is not null)
             throw new SpreadsheetProtectionException("请先取消目标工作表保护。", sheet.Id);
 
@@ -201,7 +234,8 @@ public static partial class WorkbookDataConnections
             }
         var resized = edits.Count == 0 ? book : (WorkbookDocument)new SetCells(sheet.Id, edits.ToImmutable()).ApplyChecked(book);
         var saved = new WorkbookDataConnection(definition, command.SourceSha256, command.ObservedAt, command.SourceSchema,
-            command.OutputSchema, command.Rows.Length + 1, Fingerprint(resized.Sheets[sheetIndex], range, token));
+            command.OutputSchema, command.Rows.Length + 1, Fingerprint(resized.Sheets[sheetIndex], range, token))
+        { References = command.References };
         var connections = previous is null ? book.DataConnections.Add(saved) : book.DataConnections.Replace(previous, saved);
         ValidateConnections(resized, connections);
         return resized with { DataConnections = connections };
@@ -253,11 +287,16 @@ public static partial class WorkbookDataConnections
             var item = items[index] ?? throw new InvalidDataException("连接记录无效。");
             ValidateDefinition(item.Definition, workbook);
             ValidateSchema(item.SourceSchema); ValidateSchema(item.OutputSchema);
+            ValidateReferenceVersions(item.Definition, item.References);
             if (!ids.Add(item.Definition.Id) || !names.Add(item.Definition.Name) || !ValidHash(item.SourceSha256) || !ValidHash(item.OutputSha256) ||
                 item.OutputRows < 1 || (long)item.OutputRows * item.OutputSchema.Length > MaximumCells || !item.OutputRange.End.IsValid ||
                 items.Take(index).Any(other => other.Definition.WorksheetId == item.Definition.WorksheetId && other.OutputRange.Intersects(item.OutputRange)))
                 throw new InvalidDataException("连接记录重复、加载区域重叠或超出预算。");
         }
+        foreach (var item in items)
+            foreach (Guid target in ReferencedConnections(item.Definition))
+                if (ReachesConnection(items, target, item.Definition.Id))
+                    throw new InvalidDataException("数据连接引用形成了循环。");
     }
 
     internal static void ValidateDefinition(WorkbookDataConnectionDefinition definition, WorkbookDocument workbook)
@@ -271,13 +310,7 @@ public static partial class WorkbookDataConnections
             (source.Connector == WorkbookDataConnector.Text || source.Representation == WorkbookDataConnector.Text) &&
             source.TextDelimiter is not (',' or ';' or '\t' or '|') || definition.Steps.IsDefault || definition.Steps.Length > MaximumSteps)
             throw new InvalidDataException("数据连接名称、目标或来源选项无效。来源标签应使用简短名称。");
-        foreach (var step in definition.Steps)
-            if (step is null || step.Columns.IsDefaultOrEmpty || step.Columns.Length > MaximumColumns ||
-                step.Columns.Any(name => !ValidName(name)) || step.Columns.Distinct(StringComparer.OrdinalIgnoreCase).Count() != step.Columns.Length ||
-                (step.Kind == WorkbookDataStepKind.ConvertColumn
-                    ? step.Columns.Length != 1 || step.Type is not (WorkbookDataType.Number or WorkbookDataType.Boolean or WorkbookDataType.Text)
-                    : step.Kind != WorkbookDataStepKind.SelectColumns || step.Type != WorkbookDataType.Blank))
-                throw new InvalidDataException("查询步骤无效。");
+        foreach (var step in definition.Steps) ValidateStep(step);
     }
 
     private static void ValidateSchema(ImmutableArray<WorkbookDataColumn> schema)

@@ -12,7 +12,7 @@ namespace Jalium.Works.Excel;
 
 public partial class ExcelEditor
 {
-    private sealed class DataConnectionTools : Bindable, IDisposable
+    private sealed partial class DataConnectionTools : Bindable, IDisposable
     {
         private static readonly ImmutableArray<(WorkbookDataConnector Kind, string Label)> SourceKinds =
         [
@@ -44,10 +44,10 @@ public partial class ExcelEditor
         private CancellationTokenSource? _reading;
         private PasswordBox? _credentialBox;
         private bool _open, _header = true, _accept, _updatingChoices;
-        private int _selection, _connector, _format, _auth, _encoding, _delimiter, _conversion;
+        private int _selection, _connector, _format, _auth, _encoding, _delimiter, _previewView;
         private Guid _destinationSheet;
         private string _location = "", _sheet = "", _range = "", _query = "", _account = "";
-        private string _name = "", _address = "A1", _projection = "", _convertColumn = "", _status = "";
+        private string _name = "", _address = "A1", _status = "";
 
         internal DataConnectionTools(ExcelEditor owner)
         {
@@ -58,11 +58,9 @@ public partial class ExcelEditor
             Preview = new(() => _ = PreviewAsync(), () => CanWrite && _reading is null && Name.Trim().Length != 0 && SourceReady);
             Cancel = new(() => _reading?.Cancel(), () => _reading is not null);
             Apply = new(ApplyPreview, () => CanWrite && _preview is { CanApply: true } preview &&
-                (preview.SchemaChanges.IsEmpty || AcceptDrift));
+                (!preview.RequiresSchemaConsent || AcceptDrift));
             Forget = new(Remove, () => CanWrite && Selected is not null && _reading is null);
-            AddProjection = new(ProjectColumns, () => CanWrite && !string.IsNullOrWhiteSpace(Projection) && _steps.Length < 12);
-            AddConversion = new(ConvertColumn, () => CanWrite && !string.IsNullOrWhiteSpace(ConvertField) && _steps.Length < 12);
-            RemoveStep = new(() => SetSteps(_steps.RemoveAt(_steps.Length - 1)), () => CanWrite && !_steps.IsEmpty);
+            Steps = new(this);
         }
 
         public WorksCommand Toggle { get; }
@@ -72,14 +70,13 @@ public partial class ExcelEditor
         public WorksCommand Cancel { get; }
         public WorksCommand Apply { get; }
         public WorksCommand Forget { get; }
-        public WorksCommand AddProjection { get; }
-        public WorksCommand AddConversion { get; }
-        public WorksCommand RemoveStep { get; }
         public bool IsOpen => _open;
         public Visibility Visibility => UiState.Visible(_open);
         public Visibility PreviewVisibility => UiState.Visible(_preview is not null);
-        public Visibility DriftVisibility => UiState.Visible(_preview is { SchemaChanges.IsEmpty: false });
-        public Visibility IssuesVisibility => UiState.Visible(_preview is { } plan && (!plan.Issues.IsEmpty || plan.Steps.Any(step => !step.Issues.IsEmpty)));
+        public Visibility DriftVisibility => UiState.Visible(_preview is { RequiresSchemaConsent: true });
+        public Visibility IssuesVisibility => UiState.Visible(ErrorSummary.Length != 0);
+        public Visibility StepDetailVisibility => UiState.Visible(CurrentPreviewStep is not null);
+        public Visibility ReferencePreviewVisibility => UiState.Visible(_preview is { References.IsEmpty: false });
         public Visibility ProgressVisibility => UiState.Visible(_reading is not null);
         public Visibility EncodingVisibility => UiState.Visible(WorkbookDataConnections.IsTextualConnector(Representation) || Connector == WorkbookDataConnector.OData);
         public Visibility HeaderVisibility => UiState.Visible(Representation is WorkbookDataConnector.Csv or WorkbookDataConnector.Tsv or WorkbookDataConnector.Text or WorkbookDataConnector.Workbook);
@@ -93,7 +90,6 @@ public partial class ExcelEditor
         public Visibility QueryVisibility => UiState.Visible(TakesDriver || Connector == WorkbookDataConnector.Sqlite);
         public Visibility HostVisibility => UiState.Visible(Connector == WorkbookDataConnector.Database);
         public Visibility SavedVisibility => UiState.Visible(Selected is not null);
-        public Visibility StepsVisibility => UiState.Visible(!_steps.IsEmpty);
         public bool AnchorReadOnly => Selected is not null || !CanWrite;
         public ImmutableArray<string> Options => _options;
         public ImmutableArray<string> ConnectorChoices => SourceNames;
@@ -120,9 +116,6 @@ public partial class ExcelEditor
         public string SourceRange { get => _range; set { if (Set(ref _range, value ?? "")) Invalidate(); } }
         public string Query { get => _query; set { if (Set(ref _query, value ?? "")) Invalidate(); } }
         public string Account { get => _account; set { if (Set(ref _account, value ?? "")) Invalidate(); } }
-        public string Projection { get => _projection; set { if (Set(ref _projection, value ?? "")) AddProjection.Requery(); } }
-        public string ConvertField { get => _convertColumn; set { if (Set(ref _convertColumn, value ?? "")) AddConversion.Requery(); } }
-        public int Conversion { get => _conversion; set { if (value is >= 0 and <= 2) Set(ref _conversion, value); } }
         public bool Header { get => _header; set { if (Set(ref _header, value)) Invalidate(); } }
         public bool AcceptDrift { get => _accept; set { if (Set(ref _accept, value)) Apply.Requery(); } }
         public string Status { get => _status; private set => Set(ref _status, value); }
@@ -186,20 +179,37 @@ public partial class ExcelEditor
             set { if (value is >= 0 and <= 3 && Set(ref _delimiter, value)) Invalidate(); }
         }
 
-        public string StepSummary => string.Join("\n", _steps.Select((step, index) => step.Kind == WorkbookDataStepKind.SelectColumns
-            ? $"{index + 1}. 保留列 · {string.Join("、", step.Columns)}"
-            : $"{index + 1}. 转换 {step.Columns[0]} 为{TypeName(step.Type)}"));
-        public string OutputSummary => _preview is { } plan ? $"{plan.RowCount:N0} 条记录 · {plan.OutputSchema.Length} 列" : "";
-        public string DriftSummary => _preview is { } plan ? string.Join("\n", plan.SchemaChanges.Select(item =>
-            $"{item.Column} · {TypeName(item.Previous)} → {TypeName(item.Current)}")) : "";
-        public ImmutableArray<string> PreviewColumns => _preview is { } plan
-            ? [.. plan.OutputSchema.Select(column => $"{column.Name} · {TypeName(column.Type)}")] : [];
+        public ImmutableArray<string> PreviewChoices => _preview is { } plan
+            ? ["加载结果", .. plan.Definition.Steps.Select((step, index) => $"{index + 1}. {QueryStepEditor.StepName(step)}")]
+            : ["加载结果"];
+        public int PreviewView
+        {
+            get => _previewView;
+            set { if (value >= 0 && value <= (_preview?.Steps.Length ?? 0) && Set(ref _previewView, value)) NotifyPreviewView(); }
+        }
+        public string OutputSummary => _preview is { } plan
+            ? $"{(CurrentPreviewStep?.RowCount ?? plan.RowCount):N0} 条记录 · {DisplayedSchema.Length} 列" : "";
+        public string DriftSummary => _preview is { } plan ? string.Join("\n",
+            plan.SchemaChanges.Select(item => DescribeChange("来源", item))
+                .Concat(plan.OutputSchemaChanges.Select(item => DescribeChange("结果", item)))) : "";
+        public ImmutableArray<string> PreviewColumns => [.. DisplayedSchema.Select(column => $"{column.Name} · {TypeName(column.Type)}")];
         public ImmutableArray<ImmutableArray<string>> PreviewRows => _preview is { } plan
-            ? [.. plan.Sample.Select(row => row.Select(value => value.Display(culture: CultureInfo.InvariantCulture)).ToImmutableArray())] : [];
-        public string PreviewSteps => _preview is { Steps.IsEmpty: false } plan ? string.Join("\n", plan.Steps.Select(step =>
-            $"{step.Step}. {DescribeSchema(step.InputSchema)} → {DescribeSchema(step.OutputSchema)}")) : "";
-        public string ErrorSummary => _preview is { } plan ? string.Join("\n", plan.Issues.Select(DescribeIssue)
-            .Concat(plan.Steps.SelectMany(step => step.Issues.Select(issue => $"步骤 {step.Step} · {DescribeIssue(issue)}"))).Take(12)) : "";
+            ? [.. (CurrentPreviewStep?.Sample ?? plan.Sample)
+                .Select(row => row.Select(value => value.Display(culture: CultureInfo.InvariantCulture)).ToImmutableArray())] : [];
+        public string PreviewSteps => CurrentPreviewStep is { } step
+            ? $"输入 · {DescribeSchema(step.InputSchema)}\n输出 · {DescribeSchema(step.OutputSchema)}" : "";
+        public string ReferenceSummary => _preview is { } plan ? string.Join("\n", plan.References.Select(reference =>
+            $"{_connections.FirstOrDefault(item => item.Definition.Id == reference.ConnectionId)?.Definition.Name} · {reference.ObservedAt.ToLocalTime():yyyy-MM-dd HH:mm}")) : "";
+        public string ErrorSummary => _preview is { } plan ? string.Join("\n", CurrentPreviewStep is { } active
+            ? active.Issues.Select(DescribeIssue).Take(12)
+            : plan.Issues.Select(DescribeIssue)
+                .Concat(plan.Steps.SelectMany(step => step.Issues.Select(issue => $"步骤 {step.Step} · {DescribeIssue(issue)}"))).Take(12)) : "";
+
+        private WorkbookDataStepPreview? CurrentPreviewStep => _preview is { } plan && _previewView > 0 &&
+            _previewView <= plan.Steps.Length ? plan.Steps[_previewView - 1] : null;
+        private ImmutableArray<WorkbookDataColumn> DisplayedSchema => CurrentPreviewStep?.OutputSchema ?? _preview?.OutputSchema ?? [];
+        private static string DescribeChange(string scope, WorkbookDataSchemaChange change) =>
+            $"{scope} · {change.Column} · {TypeName(change.Previous)} → {TypeName(change.Current)}";
 
         private WorkbookDataConnection? Selected => _selection > 0 && _selection <= _connections.Length ? _connections[_selection - 1] : null;
         private WorkbookDataConnector Connector => SourceKinds[_connector].Kind;
@@ -271,6 +281,7 @@ public partial class ExcelEditor
             _selection = index + 1;
             Notify(nameof(Selection));
             _updatingChoices = false;
+            Steps.RefreshReferences();
             NotifyConnectionOptions();
         }
 
@@ -442,6 +453,7 @@ public partial class ExcelEditor
             var request = new CancellationTokenSource();
             _reading = request;
             _preview = null;
+            _previewView = 0;
             _previewBinding = null;
             AcceptDrift = false;
             Status = "正在读取和预览…";
@@ -510,27 +522,11 @@ public partial class ExcelEditor
             catch (Exception error) when (error is InvalidOperationException or ArgumentException) { Status = error.Message; }
         }
 
-        private void ProjectColumns()
-        {
-            var fields = Projection.Split([',', '，'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-            if (fields.Length == 0 || fields.Distinct(StringComparer.OrdinalIgnoreCase).Count() != fields.Length)
-            { Status = "请用逗号分隔列名，并确保名称互不重复。"; return; }
-            SetSteps(_steps.Add(new(WorkbookDataStepKind.SelectColumns, [.. fields])));
-            Projection = "";
-        }
-
-        private void ConvertColumn()
-        {
-            var type = Conversion switch { 1 => WorkbookDataType.Boolean, 2 => WorkbookDataType.Text, _ => WorkbookDataType.Number };
-            SetSteps(_steps.Add(new(WorkbookDataStepKind.ConvertColumn, [ConvertField.Trim()], type)));
-            ConvertField = "";
-        }
-
-        private void SetSteps(ImmutableArray<WorkbookDataStep> steps)
+        private void SetSteps(ImmutableArray<WorkbookDataStep> steps, int selected = 0)
         {
             _steps = steps;
-            Notify(nameof(StepSummary));
-            Notify(nameof(StepsVisibility));
+            Steps.RefreshReferences();
+            Steps.Load(selected);
             Invalidate();
         }
 
@@ -538,6 +534,7 @@ public partial class ExcelEditor
         {
             _reading?.Cancel();
             _preview = null;
+            _previewView = 0;
             _previewBinding = null;
             AcceptDrift = false;
             NotifyPreview();
@@ -546,9 +543,17 @@ public partial class ExcelEditor
 
         private void NotifyPreview()
         {
-            Notify(nameof(PreviewVisibility)); Notify(nameof(DriftVisibility)); Notify(nameof(IssuesVisibility)); Notify(nameof(ProgressVisibility));
-            Notify(nameof(OutputSummary)); Notify(nameof(DriftSummary)); Notify(nameof(PreviewColumns)); Notify(nameof(PreviewRows));
-            Notify(nameof(ErrorSummary)); Notify(nameof(PreviewSteps));
+            Notify(nameof(PreviewVisibility)); Notify(nameof(DriftVisibility)); Notify(nameof(ProgressVisibility));
+            Notify(nameof(DriftSummary)); Notify(nameof(PreviewChoices)); Notify(nameof(PreviewView));
+            Notify(nameof(ReferencePreviewVisibility)); Notify(nameof(ReferenceSummary));
+            Steps.RefreshSchema();
+            NotifyPreviewView();
+        }
+
+        private void NotifyPreviewView()
+        {
+            Notify(nameof(OutputSummary)); Notify(nameof(PreviewColumns)); Notify(nameof(PreviewRows));
+            Notify(nameof(StepDetailVisibility)); Notify(nameof(PreviewSteps)); Notify(nameof(ErrorSummary)); Notify(nameof(IssuesVisibility));
         }
 
         private void NotifySourceOptions()
@@ -577,7 +582,7 @@ public partial class ExcelEditor
         private void Requery()
         {
             Toggle.Requery(); ChooseFile.Requery(); UseSelection.Requery(); Preview.Requery(); Apply.Requery(); Cancel.Requery(); Forget.Requery();
-            AddProjection.Requery(); AddConversion.Requery(); RemoveStep.Requery();
+            Steps.Requery();
         }
 
         internal void Close()

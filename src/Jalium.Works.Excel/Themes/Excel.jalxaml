@@ -1117,6 +1117,106 @@
       </ControlTemplate>
     </Setter>
   </Style>
+  <Style TargetType="works:WorkbookQueryStepsPane">
+    <Setter Property="Template">
+      <Setter.Value>
+        <ControlTemplate TargetType="works:WorkbookQueryStepsPane">
+          <Border Background="{DynamicResource Works.Paper}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="1" CornerRadius="10" Padding="11">
+            <StackPanel>
+              <TextBlock Style="{StaticResource Works.BodyText}" FontWeight="SemiBold" Text="查询步骤" Margin="0,0,0,7" />
+              <DockPanel Margin="0,0,0,8">
+                <StackPanel DockPanel.Dock="Right" Margin="5,0,0,0" Orientation="Horizontal" Visibility="{Binding DataConnections.Steps.ExistingVisibility}">
+                  <sdk:WorkButton Style="{StaticResource Works.IconButton}" Width="28" Height="30" Icon="&#xE74A;"
+                                  ToolTip="上移步骤" AccessibleName="上移步骤" Command="{Binding DataConnections.Steps.Up}" />
+                  <sdk:WorkButton Style="{StaticResource Works.IconButton}" Width="28" Height="30" Icon="&#xE74B;"
+                                  ToolTip="下移步骤" AccessibleName="下移步骤" Command="{Binding DataConnections.Steps.Down}" />
+                  <sdk:WorkButton Style="{StaticResource Works.IconButton}" Width="28" Height="30" Icon="&#xE74D;"
+                                  ToolTip="删除步骤" AccessibleName="删除步骤" Command="{Binding DataConnections.Steps.Remove}" />
+                </StackPanel>
+                <ComboBox Style="{StaticResource Works.ValidationSelect}" Height="33" ItemsSource="{Binding DataConnections.Steps.StepOptions}"
+                          SelectedIndex="{Binding DataConnections.Steps.StepIndex, Mode=TwoWay}" automation:AutomationProperties.Name="已配置的查询步骤" />
+              </DockPanel>
+              <ComboBox Style="{StaticResource Works.ValidationSelect}" Height="33" ItemsSource="{Binding DataConnections.Steps.KindOptions}"
+                        SelectedIndex="{Binding DataConnections.Steps.KindIndex, Mode=TwoWay}" automation:AutomationProperties.Name="查询步骤类型" />
+              <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding DataConnections.Steps.AvailableColumns}"
+                         Visibility="{Binding DataConnections.Steps.AvailableColumnsVisibility}" TextWrapping="Wrap" Margin="0,6,0,0" />
+              <TextBox Style="{StaticResource Works.Field}" Height="32" Margin="0,7,0,0" MaxLength="4096"
+                       Visibility="{Binding DataConnections.Steps.ColumnsVisibility}" PlaceholderText="{Binding DataConnections.Steps.ColumnLabel}"
+                       Text="{Binding DataConnections.Steps.Columns, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" automation:AutomationProperties.Name="{Binding DataConnections.Steps.ColumnLabel}" />
+              <ComboBox Style="{StaticResource Works.ValidationSelect}" Height="32" Margin="0,7,0,0"
+                        Visibility="{Binding DataConnections.Steps.ConvertVisibility}" ItemsSource="{Binding DataConnections.Steps.TypeOptions}"
+                        SelectedIndex="{Binding DataConnections.Steps.TypeIndex, Mode=TwoWay}" automation:AutomationProperties.Name="转换目标类型" />
+              <ComboBox Style="{StaticResource Works.ValidationSelect}" Height="32" Margin="0,7,0,0"
+                        Visibility="{Binding DataConnections.Steps.ReferenceVisibility}" ItemsSource="{Binding DataConnections.Steps.ReferenceOptions}"
+                        SelectedIndex="{Binding DataConnections.Steps.ReferenceIndex, Mode=TwoWay}" automation:AutomationProperties.Name="引用的连接" />
+              <StackPanel Visibility="{Binding DataConnections.Steps.MergeVisibility}">
+                <TextBox Style="{StaticResource Works.Field}" Height="32" Margin="0,7,0,0" PlaceholderText="右侧键，顺序与左侧一致" MaxLength="4096"
+                         Text="{Binding DataConnections.Steps.RightKeys, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" automation:AutomationProperties.Name="右侧键列" />
+                <ComboBox Style="{StaticResource Works.ValidationSelect}" Height="32" Margin="0,7,0,0"
+                          ItemsSource="{Binding DataConnections.Steps.JoinOptions}" SelectedIndex="{Binding DataConnections.Steps.JoinIndex, Mode=TwoWay}"
+                          automation:AutomationProperties.Name="连接方式" />
+                <StackPanel Visibility="{Binding DataConnections.Steps.ExpandVisibility}">
+                  <TextBox Style="{StaticResource Works.Field}" Height="32" Margin="0,7,0,0" PlaceholderText="展开列，留空使用非键列" MaxLength="4096"
+                           Text="{Binding DataConnections.Steps.Expand, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" automation:AutomationProperties.Name="右侧展开列" />
+                  <TextBox Style="{StaticResource Works.Field}" Height="32" Margin="0,7,0,0" PlaceholderText="右侧列名前缀（可选）" MaxLength="255"
+                           Text="{Binding DataConnections.Steps.Prefix, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" automation:AutomationProperties.Name="右侧列名前缀" />
+                </StackPanel>
+              </StackPanel>
+              <StackPanel Visibility="{Binding DataConnections.Steps.GroupVisibility}" Margin="0,7,0,0">
+                <sdk:WorkItemsControl ItemsSource="{Binding DataConnections.Steps.Aggregates}">
+                  <ItemsControl.ItemTemplate>
+                    <DataTemplate>
+                      <Border Background="{DynamicResource Works.Surface}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="1"
+                              CornerRadius="7" Padding="6" Margin="0,0,0,6">
+                        <StackPanel>
+                          <DockPanel>
+                            <sdk:WorkButton DockPanel.Dock="Right" Width="26" Height="29" Style="{StaticResource Works.IconButton}"
+                                            Icon="&#xE711;" Command="{Binding Remove}" AccessibleName="删除汇总项" />
+                            <ComboBox DockPanel.Dock="Right" Style="{StaticResource Works.ValidationSelect}" Width="105" Height="30"
+                                      ItemsSource="{Binding Options}" SelectedIndex="{Binding Kind, Mode=TwoWay}" Margin="6,0,3,0"
+                                      automation:AutomationProperties.Name="汇总方式" />
+                            <TextBox Style="{StaticResource Works.Field}" Height="30" PlaceholderText="结果列名" MaxLength="255"
+                                     Text="{Binding Name, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" automation:AutomationProperties.Name="汇总结果列名" />
+                          </DockPanel>
+                          <TextBox Style="{StaticResource Works.Field}" Height="30" Margin="0,5,0,0" PlaceholderText="要汇总的列" MaxLength="255"
+                                   Visibility="{Binding ColumnVisibility}" Text="{Binding Column, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                   automation:AutomationProperties.Name="要汇总的列" />
+                        </StackPanel>
+                      </Border>
+                    </DataTemplate>
+                  </ItemsControl.ItemTemplate>
+                </sdk:WorkItemsControl>
+                <sdk:WorkButton Style="{StaticResource Works.Outline}" Height="30" Content="添加汇总项" Icon="&#xE710;" Command="{Binding DataConnections.Steps.AddAggregate}" />
+              </StackPanel>
+              <StackPanel Visibility="{Binding DataConnections.Steps.PivotVisibility}">
+                <TextBox Style="{StaticResource Works.Field}" Height="32" Margin="0,7,0,0" PlaceholderText="要填入的值列" MaxLength="255"
+                         Text="{Binding DataConnections.Steps.ValueColumn, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" automation:AutomationProperties.Name="透视值列" />
+                <ComboBox Style="{StaticResource Works.ValidationSelect}" Height="32" Margin="0,7,0,0" ItemsSource="{Binding DataConnections.Steps.PivotOptions}"
+                          SelectedIndex="{Binding DataConnections.Steps.PivotAggregate, Mode=TwoWay}" automation:AutomationProperties.Name="透视汇总方式" />
+                <TextBox Style="{StaticResource Works.Field}" Height="32" Margin="0,7,0,0" PlaceholderText="固定列值，逗号分隔（可选）" MaxLength="4096"
+                         Text="{Binding DataConnections.Steps.FixedValues, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" automation:AutomationProperties.Name="固定透视列值" />
+              </StackPanel>
+              <StackPanel Visibility="{Binding DataConnections.Steps.UnpivotVisibility}">
+                <UniformGrid Columns="2" Margin="0,7,0,0">
+                  <TextBox Style="{StaticResource Works.Field}" Height="32" Margin="0,0,3,0" PlaceholderText="属性列名" MaxLength="255"
+                           Text="{Binding DataConnections.Steps.Attribute, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" automation:AutomationProperties.Name="属性列名" />
+                  <TextBox Style="{StaticResource Works.Field}" Height="32" Margin="3,0,0,0" PlaceholderText="值列名" MaxLength="255"
+                           Text="{Binding DataConnections.Steps.Value, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" automation:AutomationProperties.Name="值列名" />
+                </UniformGrid>
+                <CheckBox Content="逆透视其余列" IsChecked="{Binding DataConnections.Steps.OtherColumns, Mode=TwoWay}" Margin="0,7,0,0" />
+              </StackPanel>
+              <TextBox Style="{StaticResource Works.Field}" Height="68" Padding="9,6" Margin="0,7,0,0"
+                       Visibility="{Binding DataConnections.Steps.ExpressionVisibility}" AcceptsReturn="True" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto"
+                       PlaceholderText="例如 [数量] * [单价]" MaxLength="4096"
+                       Text="{Binding DataConnections.Steps.Expression, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" automation:AutomationProperties.Name="自定义列表达式" />
+              <sdk:WorkButton Style="{StaticResource Works.Outline}" Height="32" Margin="0,8,0,0" Content="{Binding DataConnections.Steps.SaveText}"
+                              Command="{Binding DataConnections.Steps.Save}" AccessibleName="{Binding DataConnections.Steps.SaveText}" HorizontalContentAlignment="Center" />
+            </StackPanel>
+          </Border>
+        </ControlTemplate>
+      </Setter.Value>
+    </Setter>
+  </Style>
   <Style TargetType="{x:Type works:ExcelEditor}">
     <Setter Property="Template">
       <ControlTemplate TargetType="{x:Type works:ExcelEditor}">
@@ -3765,34 +3865,15 @@
                                Text="{Binding DataConnections.Address, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
                                IsReadOnly="{Binding DataConnections.AnchorReadOnly}" automation:AutomationProperties.Name="连接加载地址" />
                     </DockPanel>
-                    <TextBlock Style="{StaticResource Works.BodyText}" FontWeight="SemiBold" Text="查询步骤" Margin="0,3,0,6" />
-                    <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding DataConnections.StepSummary}"
-                               Visibility="{Binding DataConnections.StepsVisibility}" TextWrapping="Wrap" Margin="0,0,0,6" />
-                    <DockPanel Margin="0,0,0,6">
-                      <sdk:WorkButton DockPanel.Dock="Right" Height="31" Content="保留所填列" Command="{Binding DataConnections.AddProjection}" />
-                      <TextBox Style="{StaticResource Works.Field}" Height="31" Margin="0,0,5,0" PlaceholderText="列名，用逗号分隔" MaxLength="1024"
-                               Text="{Binding DataConnections.Projection, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
-                               automation:AutomationProperties.Name="保留列名" />
-                    </DockPanel>
-                    <DockPanel Margin="0,0,0,6">
-                      <sdk:WorkButton DockPanel.Dock="Right" Height="31" Content="转换列" Command="{Binding DataConnections.AddConversion}" />
-                      <ComboBox DockPanel.Dock="Right" Style="{StaticResource Works.ValidationSelect}" Height="31" Width="76" Margin="0,0,5,0"
-                                SelectedIndex="{Binding DataConnections.Conversion, Mode=TwoWay}" automation:AutomationProperties.Name="转换目标类型">
-                        <ComboBoxItem Content="数值" Style="{StaticResource Works.ValidationOption}" />
-                        <ComboBoxItem Content="布尔值" Style="{StaticResource Works.ValidationOption}" />
-                        <ComboBoxItem Content="文本" Style="{StaticResource Works.ValidationOption}" />
-                      </ComboBox>
-                      <TextBox Style="{StaticResource Works.Field}" Height="31" Margin="0,0,5,0" PlaceholderText="指定列名" MaxLength="255"
-                               Text="{Binding DataConnections.ConvertField, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
-                               automation:AutomationProperties.Name="转换列名" />
-                    </DockPanel>
-                    <sdk:WorkButton Height="29" Content="移除最后一步" Command="{Binding DataConnections.RemoveStep}" HorizontalContentAlignment="Center"
-                                    Visibility="{Binding DataConnections.StepsVisibility}" Margin="0,0,0,7" />
+                    <works:WorkbookQueryStepsPane />
                     <StackPanel Visibility="{Binding DataConnections.PreviewVisibility}" Margin="0,7,0,8">
                       <DockPanel Margin="0,0,0,7">
                         <TextBlock DockPanel.Dock="Right" Style="{StaticResource Works.SecondaryText}" Text="{Binding DataConnections.OutputSummary}" />
                         <TextBlock Style="{StaticResource Works.BodyText}" FontWeight="SemiBold" Text="预览" />
                       </DockPanel>
+                      <ComboBox Style="{StaticResource Works.ValidationSelect}" Height="31" Margin="0,0,0,6"
+                                ItemsSource="{Binding DataConnections.PreviewChoices}" SelectedIndex="{Binding DataConnections.PreviewView, Mode=TwoWay}"
+                                automation:AutomationProperties.Name="查询预览步骤" />
                       <Border BorderBrush="{DynamicResource Works.Line}" BorderThickness="1" CornerRadius="7" ClipToBounds="True">
                         <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled">
                           <StackPanel>
@@ -3828,11 +3909,15 @@
                         </ScrollViewer>
                       </Border>
                       <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding DataConnections.PreviewSteps}"
-                                 Visibility="{Binding DataConnections.StepsVisibility}" TextWrapping="Wrap" Margin="0,6,0,0" />
+                                 Visibility="{Binding DataConnections.StepDetailVisibility}" TextWrapping="Wrap" Margin="0,6,0,0" />
+                      <StackPanel Visibility="{Binding DataConnections.ReferencePreviewVisibility}" Margin="0,7,0,0">
+                        <TextBlock Style="{StaticResource Works.BodyText}" FontWeight="SemiBold" Text="引用的加载结果" />
+                        <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding DataConnections.ReferenceSummary}" TextWrapping="Wrap" Margin="0,3,0,0" />
+                      </StackPanel>
                       <Border Visibility="{Binding DataConnections.DriftVisibility}" Background="{DynamicResource Works.WarnTint}" CornerRadius="8" Padding="10,8"
                               Margin="0,7,0,0">
                         <StackPanel>
-                          <TextBlock Style="{StaticResource Works.BodyText}" FontWeight="SemiBold" Text="来源模式已变化" />
+                          <TextBlock Style="{StaticResource Works.BodyText}" FontWeight="SemiBold" Text="数据模式已变化" />
                           <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding DataConnections.DriftSummary}" TextWrapping="Wrap" Margin="0,3,0,4" />
                           <CheckBox Content="接受模式变化" IsChecked="{Binding DataConnections.AcceptDrift, Mode=TwoWay}" />
                         </StackPanel>

@@ -864,7 +864,7 @@ JWORK 保存完整的选择与连接。XLSX 使用原生表格切片器、同缓
 
 ### Excel 数据连接
 
-`ExcelSdk.DataConnectors` 列出来源类型。`PreviewDataConnectionAsync` 读取由宿主提供的文本字节，`PreviewBoundDataConnectionAsync` 使用宿主显式绑定的运行时来源。预览返回列模式、样本和步骤诊断，`ApplyDataConnection` 在同一工作簿修订加载结果。已有连接通过原 ID 刷新，模式变化需要显式传入 `acceptSchemaChange: true`。`RemoveDataConnection` 移除连接记录并保留已加载单元格。
+`ExcelSdk.DataConnectors` 列出来源类型。`PreviewDataConnectionAsync` 读取由宿主提供的文本字节，`PreviewBoundDataConnectionAsync` 使用宿主显式绑定的运行时来源。预览返回列模式、样本和步骤诊断，`ApplyDataConnection` 在生成预览的工作簿修订加载结果。已有连接通过原 ID 刷新。`SchemaChanges` 与 `OutputSchemaChanges` 分别列出来源和结果变化，`RequiresSchemaConsent` 为真时需要显式传入 `acceptSchemaChange: true`。`RemoveDataConnection` 移除连接记录并保留已加载单元格。
 
 | 连接器 | 运行时绑定 | 可配置内容 |
 | --- | --- | --- |
@@ -886,11 +886,49 @@ var definition = new WorkbookDataConnectionDefinition(
 var preview = await ExcelSdk.PreviewBoundDataConnectionAsync(
     workbook, definition, new WorkbookFolderDataInput(ordersDirectory),
     cancellationToken: cancellationToken);
-if (preview.CanApply && preview.SchemaChanges.IsEmpty)
+if (preview.CanApply && !preview.RequiresSchemaConsent)
     ExcelSdk.ApplyDataConnection(workbook, preview);
 ```
 
-XLSX 与 JWORK 保存来源标签、步骤、加载区域、模式、摘要及上次加载时间。路径、地址、数据库语句和认证信息保留在运行时绑定。桌面当前工作簿会话可复用绑定，重开后可重新配置。OData 通过同源的服务器续页链接读取后续数据，按原样传递续页查询参数。带身份验证的远端地址使用 HTTPS，环回地址可用于本地验收。 [OData 续页协议](https://docs.oasis-open.org/odata/odata/v4.01/odata-v4.01-part1-protocol.html)
+#### 查询步骤
+
+按执行顺序填入 `WorkbookDataConnectionDefinition.Steps`。预览中的 `Steps` 包含每步的输入列、输出列、记录总数、前八条样本和错误行。修改定义后可重新预览并检查下游列是否仍然可用。只有 `CanApply` 为真的预览可以加载。
+
+| 步骤 | 用法 |
+| --- | --- |
+| `SelectColumns`、`ConvertColumn` | 指定要保留的有序列名，或将单列转换为数值、布尔或文本 |
+| `Append` | 用 `AppendConnectionId` 指定已加载连接，按列名追加并用空值填充缺列 |
+| `Merge` | 在 `Columns` 和 `Merge.RightKeys` 中依次指定多列键。支持内连接、三种外连接、左右反连接及左右半连接。可指定右侧展开列和列名前缀 |
+| `Group` | 指定分组列和一个或多个 `Aggregates`。支持行数、非空计数、求和、平均、最小值和最大值。空分组列对全表汇总 |
+| `Pivot` | 选一列生成列名，并指定值列。可预先列出固定列值，有重复交叉项时可选汇总方法 |
+| `Unpivot` | 将选中列或保留列之外的列转成属性和值两列，跳过空值 |
+| `AddColumn` | 指定新列名称和标量表达式。可引用列，使用常量、算术、比较、`if … then … else`、`??`、文本拼接和支持的 `Text.*`、`Number.*`、`Logical.From` 函数 |
+
+下面的步骤合并一个已经加载的倍率表，再按区域汇总校正金额。用 `GetDataConnections` 获取 `ratesConnectionId`，并使用新的定义生成预览。
+
+```csharp
+var adjustedOrders = definition with
+{
+    Steps =
+    [
+        new(WorkbookDataStepKind.Merge, ["区域"])
+        {
+            Merge = new(ratesConnectionId, ["区域"], WorkbookDataJoinKind.LeftOuter)
+            { ExpandColumns = ["倍率"], Prefix = "定价." }
+        },
+        new(WorkbookDataStepKind.AddColumn, ["校正金额"])
+        { Expression = "[数量] * [单价] * ([定价.倍率] ?? 1)" },
+        new(WorkbookDataStepKind.Group, ["区域"])
+        { Aggregates = [new("合计", WorkbookDataAggregateKind.Sum, "校正金额")] }
+    ]
+};
+```
+
+合并和追加读取预览修订中已加载的单元格结果，并在 `References` 中记录连接 ID、结果哈希和加载时间。引用缺失、形成循环或加载区域已被手工改动会返回步骤诊断。先刷新上游连接，再用新的预览加载下游。自定义列使用受限标量表达式。完整 M 执行与自动依赖刷新见 [功能验收矩阵](requirements.csv) 的 XLS-070 和 XLS-072。
+
+#### 保存与刷新
+
+XLSX 与 JWORK 保存来源标签、查询步骤、加载区域、模式、摘要及引用版本。XLSX 用 Jalium Works 的工作簿扩展保存可编辑步骤。路径、地址、数据库语句和认证信息保留在运行时绑定。桌面当前工作簿会话可复用绑定，重开后可重新配置。OData 通过同源的服务器续页链接读取后续数据，按原样传递续页查询参数。带身份验证的远端地址使用 HTTPS，环回地址可用于本地验收。 [OData 续页协议](https://docs.oasis-open.org/odata/odata/v4.01/odata-v4.01-part1-protocol.html)
 
 支持 UTF-8、UTF-16 LE/BE、GB18030 和 Windows-1252。单次查询按 4 MiB、128 列和 20,000 个含表头的单元格控制输入或结果，OData 最多 64 页。数据库连接使用一条返回标量记录的 SELECT，可带 WITH。通过取消令牌中断预览，提供程序的响应时间取决于驱动。 [可运行的文件连接与刷新示例](../samples/Jalium.Works.Sdk.Headless/ExcelDataConnectionExample.cs)
 
