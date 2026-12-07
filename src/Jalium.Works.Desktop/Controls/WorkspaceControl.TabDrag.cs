@@ -33,6 +33,7 @@ public partial class WorkspaceControl
     private Popup? _tabDetachPopup;
     private FrameworkElement? _emptyTabDropArea;
     private DocumentTabPanel? _incomingTabPanel;
+    private DocumentTab? _incomingLeadingTab;
     private TabDrag? _tabDrag;
 
     public WorkspaceControl()
@@ -88,6 +89,12 @@ public partial class WorkspaceControl
                 CancelTabDrag();
                 return;
             }
+            // Native capture can synchronously cancel a pending drag.
+            if (!ReferenceEquals(_tabDrag, drag))
+            {
+                ReleaseMouseCapture();
+                return;
+            }
             var container = TabContainer(drag.Tab);
             drag.Start(PanelOf(container), container?.DesiredSize.Width ?? drag.Header.ActualWidth);
             drag.Model.Tabs.CollectionChanged += CancelDragOnTabsChanged;
@@ -101,14 +108,15 @@ public partial class WorkspaceControl
     {
         base.OnPreviewMouseLeftButtonUp(e);
         if (_tabDrag is not { } drag) return;
-        var position = e.GetPosition(this);
-        if (!drag.Started && !drag.HasMoved(position))
+        if (!drag.Started)
         {
+            // Let the tab button finish an ordinary click.
             _tabDrag = null;
             return;
         }
+        var position = e.GetPosition(this);
 
-        // The release can arrive at a new position before a corresponding move event.
+        // Resolve a started drag at the actual release point.
         HideFloatingTabPreview();
         var target = FindTabDropTarget(drag, position);
         int index = -1;
@@ -118,6 +126,7 @@ public partial class WorkspaceControl
             receiver.Workspace._tabItems!.UpdateLayout();
             index = receiver.Workspace.FindTabSlot(receiver, drag).Index;
         }
+        if (!ReferenceEquals(_tabDrag, drag)) return;
         CancelTabDrag();
         e.Handled = true;
         if (target is not { } drop)
@@ -297,10 +306,11 @@ public partial class WorkspaceControl
         bool detach = drag.Target is null;
         bool canInsert = slot.Index >= 0;
         bool emptyRail = drag.Target?.Model.Tabs.Count == 0;
-        var incomingPanel = canInsert && drag.Target is { } target && !ReferenceEquals(target.Model, drag.Model) && !emptyRail
-            ? PanelOf(TabContainer(target.Model.Tabs[0]))
+        var firstTargetTab = canInsert && drag.Target is { } target && !ReferenceEquals(target.Model, drag.Model)
+            ? target.Model.Tabs.FirstOrDefault()
             : null;
-        SetIncomingTabGap(incomingPanel, slot.Index, drag.SlotWidth);
+        var incomingPanel = firstTargetTab is not null ? PanelOf(TabContainer(firstTargetTab)) : null;
+        SetIncomingTabGap(incomingPanel, slot.Index, drag.SlotWidth, firstTargetTab);
 
         bool floating = detach && ShowFloatingTabPreview(drag, position);
         if (!floating) HideFloatingTabPreview();
@@ -386,8 +396,17 @@ public partial class WorkspaceControl
         Canvas.SetTop(preview, top);
     }
 
-    private void SetIncomingTabGap(DocumentTabPanel? panel, int index, double width)
+    private void SetIncomingTabGap(DocumentTabPanel? panel, int index, double width, DocumentTab? firstTab = null)
     {
+        var leadingTab = panel is not null && index == 0 ? firstTab : null;
+        if (!ReferenceEquals(_incomingLeadingTab, leadingTab))
+        {
+            if (_incomingLeadingTab is { } previous)
+                previous.IsLeading = ReferenceEquals(previous.Workspace.Tabs.FirstOrDefault(), previous);
+            _incomingLeadingTab = leadingTab;
+        }
+        if (leadingTab is not null) leadingTab.IsLeading = false;
+
         if (!ReferenceEquals(_incomingTabPanel, panel))
         {
             _incomingTabPanel?.PreviewOrder(-1, -1);
@@ -496,7 +515,7 @@ public partial class WorkspaceControl
         internal void ResetProjection()
         {
             Panel?.PreviewOrder(-1, -1);
-            SetLeadingTab(0, SourceIndex == 0);
+            SetLeadingTab(0, ReferenceEquals(Model.Tabs.FirstOrDefault(), Tab));
         }
 
         private void SetLeadingTab(int leading, bool previewIsLeading)
