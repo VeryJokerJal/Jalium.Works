@@ -66,7 +66,8 @@ internal static class ExcelChartExample
         Apply(renamed, new SetCells(sheet.Id, ImmutableDictionary<CellAddress, Cell?>.Empty.Add(firstValue, new Cell("83"))));
         var copySave = renamed.PreviewSave(DocumentFormat.Xlsx);
         if (copySave.RequiresConfirmation || !copySave.Notices.Any(notice => notice.Code == "XLS-PACKAGE-WORKSHEET-COPY"))
-            throw new InvalidDataException("The duplicate worksheet did not use the native package copy.");
+            throw new InvalidDataException("The duplicate worksheet did not use the native package copy." +
+                Environment.NewLine + string.Join(Environment.NewLine, copySave.Notices));
         using var copiedBytes = new MemoryStream();
         await renamed.SaveCopyAsync(copiedBytes, DocumentFormat.Xlsx, cancellationToken: token);
         copiedBytes.Position = 0;

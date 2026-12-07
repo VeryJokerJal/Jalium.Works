@@ -70,8 +70,8 @@ public sealed record CopyWorksheet(Guid SourceSheetId, Guid NewSheetId, string? 
         var result = workbook with
         {
             Sheets = workbook.Sheets.Insert(plan.Preview.Position, copy),
-            DefinedNames = workbook.DefinedNames.AddRange(plan.DefinedNames),
-            DataConnections = workbook.DataConnections.AddRange(plan.Connections)
+            DefinedNames = plan.DefinedNames.IsEmpty ? workbook.DefinedNames : workbook.DefinedNames.AddRange(plan.DefinedNames),
+            DataConnections = plan.Connections.IsEmpty ? workbook.DataConnections : workbook.DataConnections.AddRange(plan.Connections)
         };
         DocumentValidation.Validate(result);
         WorkbookCellEdits.KeepStructuralBase(workbook, result);
