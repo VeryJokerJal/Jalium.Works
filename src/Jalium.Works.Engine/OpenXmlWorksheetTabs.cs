@@ -33,10 +33,11 @@ internal static partial class OpenXmlFormat
         }).ToArray();
         nativeWindows.Take(oldWindows.Length).Remove();
         bookViews.AddFirst(mappedWindows);
-        parts.Add(workbookPath, workbook);
+        parts[workbookPath] = workbook;
 
         var usedParts = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        for (int index = 0; index < sourceSheets.Length; index++)
+        // Appended worksheets already have their views written from the export state.
+        for (int index = 0; index < original.Sheets.Length; index++)
         {
             package.CheckCancellation();
             var model = document.Sheets[index];

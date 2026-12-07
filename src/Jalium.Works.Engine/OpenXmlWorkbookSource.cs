@@ -7,7 +7,8 @@ namespace Jalium.Works.Engine;
 internal sealed record WorkbookPackageLayout(
     ImmutableDictionary<Guid, WorksheetPackageLayout> Worksheets,
     int FormulaCount, bool ManualCalculation, bool HostCalculation, bool CanChangeFormulas, bool CanPreserveIdentity,
-    string? StylesPart, bool CanChangeStyles, bool UnmodeledStyles, CompatibilityNotice? StructureReferenceBlock);
+    string? StylesPart, bool CanChangeStyles, bool UnmodeledStyles, CompatibilityNotice? StructureReferenceBlock,
+    string WorkbookPart, ImmutableHashSet<string> ReservedWorksheetParts, bool CanAppendWorksheets);
 
 internal sealed record WorksheetPackageLayout(string Part, bool OrderedCoordinates,
     ImmutableHashSet<CellAddress> ProtectedCells, ImmutableHashSet<CellAddress> RichTextCells, ImmutableHashSet<CellAddress> UnsupportedRichTextCells,
@@ -58,11 +59,18 @@ internal static partial class OpenXmlFormat
                 .Concat(sheet.Structure.Tables.Values));
             if (ownedParts.GroupBy(part => part, StringComparer.OrdinalIgnoreCase).Any(parts => parts.Count() > 1))
                 _structureReferenceBlock ??= WorkbookStructureSave.BlockReference(workbookPart, "多个工作表共享同一绘图、图表或表格部件。");
+            var sheetIds = new HashSet<uint>();
+            bool canAppend = Items(Child(workbook, "sheets"), "sheet").All(sheet =>
+                uint.TryParse(Attr(sheet, "sheetId"), NumberStyles.None, CultureInfo.InvariantCulture, out uint id) &&
+                id > 0 && sheetIds.Add(id));
             return new(sheets, _formulaCount, manual,
                 _nativeFormulaGroups || Attr(calc, "iterate") is "1" or "true" || Attr(calc, "fullPrecision") is "0" or "false",
                 canChangeFormulas, package.IdentityPart is null || package.IdentityIsReadable,
                 _stylesPart, _canChangeStyles, _unmodeledStyles,
-                _structureReferenceBlock ?? WorkbookStructureReferenceBlock(workbook, workbookPart));
+                _structureReferenceBlock ?? WorkbookStructureReferenceBlock(workbook, workbookPart),
+                workbookPart, package.PartNames.Where(path => path.StartsWith(
+                    WorkbookWorksheetAppend.PartDirectory(workbookPart) + WorkbookWorksheetAppend.PartPrefix,
+                    StringComparison.OrdinalIgnoreCase)).ToImmutableHashSet(StringComparer.OrdinalIgnoreCase), canAppend);
         }
 
         internal void ReadSheet(Guid id, string part, XElement sheet, ImmutableArray<WorkbookTable> tables, IReadOnlySet<int> richStrings,

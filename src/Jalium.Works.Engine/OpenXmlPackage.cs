@@ -248,6 +248,7 @@ internal static partial class OpenXmlFormat
         internal bool IdentityIsReadable { get; }
         internal string IdentityScope => _scope;
         internal bool ContainsPart(string path) => _parts.ContainsKey(path);
+        internal IEnumerable<string> PartNames => _parts.Keys;
         internal const long MaximumPatchedPartBytes = PartBudget;
         internal void CheckCancellation() => _token.ThrowIfCancellationRequested();
         internal CancellationToken Cancellation => _token;

@@ -315,7 +315,7 @@ ExcelSdk.InsertScenarioSummary(session, preview);
 
 `PreviewScenarioSummaryAsync` 对同一修订的当前值与选定方案分别试算。结果格可以引用同一工作簿的其他工作表。取消试算会丢弃比较数据，工作簿的编辑记录与计算缓存只在实际提交编辑时更新。`InsertScenarioSummary` 把比较表作为静态工作表加入原会话，原工作簿修订发生变化后需重新试算。`ExcelSdk.ApplyScenario` 可显式写入保存的输入，整组输入支持一次撤销。
 
-XLSX 保存 Excel 原生方案、输入、备注及上次应用的方案。JWORK 保留类型化输入值。Excel 的原生方案会将数字或布尔字样的文本转型，遇到这种文本时，兼容性预览会提示使用 JWORK。向带有特殊原生样式的工作簿添加摘要后，桌面端可能提示另存兼容副本。 [Excel 方案与摘要](https://support.microsoft.com/en-us/excel/switch-between-various-sets-of-values-by-using-scenarios)
+XLSX 保存 Excel 原生方案、输入、备注及上次应用的方案。JWORK 保留类型化输入值。Excel 的原生方案会将数字或布尔字样的文本转型，遇到这种文本时，兼容性预览会提示使用 JWORK。在可更新的原生 XLSX 中，新建摘要可以直接保存到源工作簿。保存沿用原有样式扩展与未改动部件。 [Excel 方案与摘要](https://support.microsoft.com/en-us/excel/switch-between-various-sets-of-values-by-using-scenarios)
 
 ### Excel 命名区域与公式
 
@@ -2019,6 +2019,8 @@ else
 `PreviewSave` 提供转换诊断。高级表格规则、原生扩展、复杂图表与无法映射的公式会列明位置，列宽按参考字宽换算。旧软件读取 ODS 与 XLSX 的能力也可能不同。使用 `SaveCopyAsync` 获取 `WriteReceipt.Revision`、输出摘要、目标格式和预览。 [Microsoft Excel 格式差异](https://support.microsoft.com/en-us/excel/differences-between-the-opendocument-spreadsheet-ods-format-and-the-excel-for-windows-xlsx-format)
 
 ### Excel 原包保存
+
+追加常规数据工作表后，可在原包保存空白表、输入值和公式，以及支持的合并区域、显示状态、视图、列宽与样式。新增方案摘要使用同一保存路径。原工作表的部件路径和工作表编号继续有效，源样式表只追加需要的样式。签名或源结构无法安全更新时，兼容性预览会列出差异。
 
 对从 XLSX、XLSM、XLTX 或 XLTM 打开的会话，`PreviewSave` 返回 `XLS-PACKAGE-PRESERVED` 时，`SaveAsync` 或同格式 `SaveCopyAsync` 会保留源包中未涉及编辑的部件字节。普通常量、标量公式、清空与单元格格式可跨多个工作表提交，也可同时保存窗格及视图。支持 Strict 和 Transitional 工作簿。直接保存检查源文件摘要，重开后可继续使用原有文档、工作表和图表标识。
 

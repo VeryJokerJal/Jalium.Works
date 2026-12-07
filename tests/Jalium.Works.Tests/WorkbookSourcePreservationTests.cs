@@ -22,6 +22,199 @@ public sealed class WorkbookSourcePreservationTests
     private static readonly byte[] OpaqueBytes = [0, 7, 255, 116, 31, 22];
 
     [Fact]
+    public async Task AppendingAScenarioSummaryKeepsOpaqueStylesAndCanBeSavedAgainInPlace()
+    {
+        using var decorated = new MemoryStream();
+        decorated.Write(await Source());
+        using (var archive = new ZipArchive(decorated, ZipArchiveMode.Update, leaveOpen: true))
+            Mutate(archive, "xl/styles.xml", styles => styles.Add(new XElement(Sheet + "extLst",
+                new XElement(Sheet + "ext", new XAttribute("uri", Extension.NamespaceName),
+                    new XElement(Extension + "styleData", "original style extension")))));
+        var original = Entries(decorated.ToArray());
+        string path = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N") + ".xlsx");
+        try
+        {
+            await File.WriteAllBytesAsync(path, decorated.ToArray());
+            await using var work = await ExcelSdk.OpenAsync(path);
+            var model = ExcelSdk.GetDocument(work);
+            Guid inputs = model.Sheets[0].Id, totals = model.Sheets[1].Id;
+            var scenario = new WorksheetScenario(Guid.NewGuid(), "Growth", [new(At("A1"), FormulaValue.Numeric(6))]);
+            ExcelSdk.SetScenario(work, inputs, scenario);
+            var preview = await ExcelSdk.PreviewScenarioSummaryAsync(work, inputs, [scenario.Id], [new(totals, At("A1"))]);
+            ExcelSdk.InsertScenarioSummary(work, preview);
+            var report = ExcelSdk.GetDocument(work).Sheets[^1];
+            ExcelSdk.SelectWorksheetTabs(work, report.Id, [report.Id]);
+            var save = work.PreviewSave(WorksFormat.Xlsx);
+            Assert.False(save.RequiresConfirmation);
+            Assert.Contains(save.Notices, notice => notice.Code == "XLS-PACKAGE-WORKSHEET-APPEND");
+            await work.SaveAsync(path);
+
+            var added = Entries(await File.ReadAllBytesAsync(path));
+            Assert.Equal(OpaqueBytes, added[ExtensionPart]);
+            Assert.Equal(original[Chain], added[Chain]);
+            Assert.Equal(original[Totals], added[Totals]);
+            Assert.True(XNode.DeepEquals(Xml(original[Inputs]).Element(Sheet + "sheetData"), Xml(added[Inputs]).Element(Sheet + "sheetData")));
+            Assert.True(XNode.DeepEquals(Xml(original["xl/styles.xml"]).Element(Sheet + "extLst"),
+                Xml(added["xl/styles.xml"]).Element(Sheet + "extLst")));
+            Assert.Single(Xml(added[Inputs]).Descendants(Sheet + "scenario"));
+            Assert.Equal("2", Attr(Xml(added["xl/workbook.xml"]).Descendants(Sheet + "workbookView").First(), "activeTab"));
+
+            string nativeReport = added.Keys.Single(name => name.StartsWith("xl/works-sheet-", StringComparison.Ordinal) && name.EndsWith(".xml"));
+            Assert.Equal("19", StoredCell(added, nativeReport, "C8").Element(Sheet + "v")!.Value);
+            Set(work, new SetCells(report.Id, ImmutableDictionary<CellAddress, Cell?>.Empty
+                .Add(At("B10"), new("=Inputs!B1+1", Style: new(Bold: true, NumberFormat: CellNumberFormat.Currency)))));
+            Assert.False(work.PreviewSave(WorksFormat.Xlsx).RequiresConfirmation);
+            await work.SaveAsync(path);
+
+            var updated = Entries(await File.ReadAllBytesAsync(path));
+            Assert.Equal(added[Inputs], updated[Inputs]);
+            Assert.Equal(added[Totals], updated[Totals]);
+            Assert.Equal("13", StoredCell(updated, nativeReport, "B10").Element(Sheet + "v")!.Value);
+            await using var reopened = await ExcelSdk.OpenAsync(path);
+            var result = ExcelSdk.GetDocument(reopened);
+            Assert.Equal(report.Id, result.Sheets[^1].Id);
+            Assert.Equal(FormulaValue.Numeric(19), new WorkbookCalculation(result).Value(report.Id, At("C8")));
+            Assert.Equal(report.Id, ExcelSdk.GetWorksheetTabSelection(reopened).ActiveSheetId);
+            Assert.Equal(CellNumberFormat.Currency, result.Sheets[^1].Cells[At("B10")].Style?.NumberFormat);
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public async Task EmptyAndPopulatedAppendedSheetsUseDistinctPartsAndKeepMetadata()
+    {
+        var empty = Worksheet.Create("New Sheet");
+        var populated = Worksheet.Create("Hidden Analysis") with
+        {
+            Visibility = WorksheetVisibility.VeryHidden,
+            TabColor = "#6652A8",
+            RightToLeft = true,
+            DefaultRowHeight = 20,
+            ColumnWidths = ImmutableDictionary<int, double>.Empty.Add(0, 31),
+            Merges = [new(Guid.NewGuid(), new(At("A1"), At("B1")))],
+            Cells = ImmutableDictionary<CellAddress, Cell>.Empty
+                .Add(At("A1"), new("Analysis", CellValueKind.Text, new(Bold: true)))
+                .Add(At("A2"), new("=Inputs!B1+5"))
+        };
+        string collision = $"xl/works-sheet-{empty.Id:N}.xml";
+        using var source = new MemoryStream();
+        source.Write(await Source());
+        using (var archive = new ZipArchive(source, ZipArchiveMode.Update, leaveOpen: true))
+            Add(archive, collision, new XElement(Extension + "reserved", "opaque source entry"));
+        var original = Entries(source.ToArray());
+        await using var work = await Open(source.ToArray());
+        ExcelSdk.AddWorksheet(work, empty);
+        var blank = Entries(await Save(work));
+        Assert.Equal(original[collision], blank[collision]);
+        Assert.Contains($"xl/works-sheet-{empty.Id:N}-1.xml", blank.Keys);
+        ExcelSdk.AddWorksheet(work, populated);
+        var saved = await Save(work);
+        var edited = Entries(saved);
+        Assert.Equal(original[collision], edited[collision]);
+        Assert.Equal(original[Inputs], edited[Inputs]);
+        var book = Xml(edited["xl/workbook.xml"]);
+        var defs = book.Descendants(Sheet + "sheet").ToArray();
+        Assert.Equal(new[] { "Inputs", "Totals", "New Sheet", "Hidden Analysis" }, defs.Select(item => Attr(item, "name")));
+        Assert.Equal(defs.Length, defs.Select(item => Attr(item, "sheetId")).Distinct().Count());
+        Assert.Equal("veryHidden", Attr(defs[^1], "state"));
+
+        await using var reopened = await Open(saved);
+        var actual = ExcelSdk.GetDocument(reopened);
+        Assert.Equal(populated.Id, actual.Sheets[^1].Id);
+        Assert.Equal(empty.Id, actual.Sheets[^2].Id);
+        var imported = actual.Sheets[^1];
+        Assert.Equal(WorksheetVisibility.VeryHidden, imported.Visibility);
+        Assert.True(imported.RightToLeft);
+        Assert.Equal(populated.TabColor, imported.TabColor, StringComparer.OrdinalIgnoreCase);
+        Assert.Equal(20d, imported.DefaultRowHeight);
+        Assert.Equal(31d, imported.ColumnWidths[0]);
+        Assert.Equal(populated.Merges[0].Id, Assert.Single(imported.Merges).Id);
+        Assert.Equal(FormulaValue.Numeric(17), new WorkbookCalculation(actual).Value(populated.Id, At("A2")));
+    }
+
+    [Fact]
+    public async Task AppendedWorksheetsUseTheOriginalStrictDialect()
+    {
+        const string transitionalRelationships = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+        const string strictRelationships = "http://purl.oclc.org/ooxml/officeDocument/relationships";
+        XNamespace strict = "http://purl.oclc.org/ooxml/spreadsheetml/main";
+        using var source = new MemoryStream();
+        source.Write(await Source());
+        using (var archive = new ZipArchive(source, ZipArchiveMode.Update, leaveOpen: true))
+        {
+            foreach (var entry in archive.Entries.Where(entry => entry.Name.EndsWith(".xml", StringComparison.Ordinal) ||
+                entry.Name.EndsWith(".rels", StringComparison.Ordinal)))
+            {
+                using var part = entry.Open();
+                using var reader = new StreamReader(part, leaveOpen: true);
+                string xml = reader.ReadToEnd().Replace(Sheet.NamespaceName, strict.NamespaceName, StringComparison.Ordinal)
+                    .Replace(transitionalRelationships, strictRelationships, StringComparison.Ordinal);
+                part.SetLength(0);
+                part.Position = 0;
+                part.Write(System.Text.Encoding.UTF8.GetBytes(xml));
+            }
+        }
+        var original = Entries(source.ToArray());
+        await using var work = await Open(source.ToArray());
+        var report = Worksheet.Create("Strict Report") with
+        {
+            Cells = ImmutableDictionary<CellAddress, Cell>.Empty
+                .Add(At("A1"), new("=Inputs!B1+1", Style: new(Bold: true))),
+            Merges = [new(Guid.NewGuid(), new(At("A1"), At("B1")))]
+        };
+        ExcelSdk.AddWorksheet(work, report);
+        var exported = await Save(work);
+        var edited = Entries(exported);
+        Assert.Equal(original[Inputs], edited[Inputs]);
+        var definition = Xml(edited["xl/workbook.xml"]).Descendants(strict + "sheet").Last();
+        string relation = (string)definition.Attribute(XName.Get("id", strictRelationships))!;
+        var target = Xml(edited[WorkbookRelationships]).Elements(Relationships + "Relationship")
+            .Single(item => Attr(item, "Id") == relation);
+        Assert.Equal(strictRelationships + "/worksheet", Attr(target, "Type"));
+        var sheet = Xml(edited["xl/" + Attr(target, "Target")]);
+        Assert.All(sheet.DescendantsAndSelf(), item => Assert.Equal(strict, item.Name.Namespace));
+        await using var reopened = await Open(exported);
+        var model = ExcelSdk.GetDocument(reopened);
+        Assert.Equal(report.Merges[0].Id, Assert.Single(model.Sheets[^1].Merges).Id);
+        Assert.Equal(FormulaValue.Numeric(13), new WorkbookCalculation(model).Value(report.Id, At("A1")));
+    }
+
+    [Fact]
+    public async Task AWorksheetCanBeAppendedAfterNativeAxisEditsInTheSameSave()
+    {
+        var removed = new WorksheetScenario(Guid.NewGuid(), "Old", [new(At("A1"), FormulaValue.Numeric(3))]);
+        var remaining = new WorksheetScenario(Guid.NewGuid(), "Revised", [new(At("A2"), FormulaValue.Numeric(10))]);
+        var first = Worksheet.Create("Inputs") with
+        {
+            Cells = ImmutableDictionary<CellAddress, Cell>.Empty.Add(At("A2"), new("8")).Add(At("B2"), new("=A2*2")),
+            ScenarioSet = new([removed, remaining], remaining.Id)
+        };
+        await using var seed = ExcelSdk.FromDocument(new WorkbookDocument(Guid.NewGuid(), [first]));
+        await using var work = await Open(await Save(seed));
+        Set(work, new DeleteWorksheetAxis(first.Id, WorksheetAxis.Row, 0, 1));
+        var reports = Worksheet.Create("Report") with
+        {
+            Cells = ImmutableDictionary<CellAddress, Cell>.Empty.Add(At("C2"), new("=Inputs!B1+1"))
+        };
+        ExcelSdk.AddWorksheet(work, reports);
+        var preview = work.PreviewSave(WorksFormat.Xlsx);
+        Assert.False(preview.RequiresConfirmation);
+        Assert.Contains(preview.Notices, notice => notice.Code == "XLS-PACKAGE-STRUCTURE-PRESERVED");
+        Assert.Contains(preview.Notices, notice => notice.Code == "XLS-PACKAGE-WORKSHEET-APPEND");
+        await using var reopened = await Open(await Save(work));
+        var actual = ExcelSdk.GetDocument(reopened);
+        Assert.Equal("=A1*2", actual.Sheets[0].Cells[At("B1")].Input);
+        var scenario = Assert.Single(actual.Sheets[0].ScenarioSet!.Items);
+        Assert.Equal(remaining.Id, scenario.Id);
+        Assert.Equal(At("A1"), Assert.Single(scenario.Inputs).Address);
+        Assert.Equal(reports.Id, actual.Sheets[1].Id);
+        Assert.Equal(FormulaValue.Numeric(17), new WorkbookCalculation(actual).Value(reports.Id, At("C2")));
+    }
+
+    [Fact]
     public async Task TableRenamesAndAutoGrowthCanFollowAnAxisEditInOneNativeSave()
     {
         var source = Worksheet.Create("Inputs");

@@ -8,7 +8,8 @@ namespace Jalium.Works.Engine;
 internal static partial class OpenXmlFormat
 {
     internal static byte[] PatchWorkbook(byte[] bytes, WorkbookDocument document, WorkbookDocument original, bool writeViews,
-        WorkbookPackageEdit? edit, WorkbookStructureSave? structure, WorkbookPackageLayout? layout, CancellationToken token)
+        WorkbookPackageEdit? edit, WorkbookStructureSave? structure, WorkbookPackageLayout? layout,
+        WorkbookWorksheetAppend? append, CancellationToken token)
     {
         using var package = new PackageReader(bytes, token);
         if (package.HasPackageSignatures)
@@ -18,17 +19,22 @@ internal static partial class OpenXmlFormat
         var parts = new Dictionary<string, XElement>(StringComparer.OrdinalIgnoreCase);
         var deleted = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         string? identities = null;
+        if (append is not null)
+        {
+            identities = PreservePackageIdentityScope(package, parts, "jalium/workbook-identities");
+            AppendWorkbookWorksheets(package, workbookPart, workbook, document, append, identities, parts);
+        }
         if (writeViews) PatchWorkbookViews(package, workbookPart, workbook, document, original, parts);
         if (structure is not null && layout is not null)
         {
             PatchWorkbookStructure(package, workbookPart, workbook, original, structure, layout, parts);
-            identities = PreservePackageIdentityScope(package, parts, "jalium/workbook-identities");
+            identities ??= PreservePackageIdentityScope(package, parts, "jalium/workbook-identities");
             PatchStructureTables(package, original, structure.Baseline, layout, parts, identities);
         }
         if (edit is not null && layout is not null)
         {
-            var native = structure?.Layout ?? layout;
-            var baseline = structure?.Baseline ?? original;
+            var native = append?.Layout ?? structure?.Layout ?? layout;
+            var baseline = append?.Baseline ?? structure?.Baseline ?? original;
             PatchWorkbookSheets(package, workbookPart, workbook.Name.Namespace, document, baseline,
                 edit, native, parts);
             if (!edit.PrintAreas.IsEmpty)
@@ -47,16 +53,13 @@ internal static partial class OpenXmlFormat
             if (edit.NeedsRecalculation && (edit.FormulaCount > 0 || edit.ChangeCalculationChain) &&
                 document.CalculationMode != WorkbookCalculationMode.Manual && RequestWorkbookCalculation(workbook))
                 parts[workbookPart] = workbook;
-            if (structure is null)
+            identities ??= PreservePackageIdentityScope(package, parts, "jalium/workbook-identities");
+            if (!edit.DataTables.IsEmpty)
             {
-                identities = PreservePackageIdentityScope(package, parts, "jalium/workbook-identities");
-                if (!edit.DataTables.IsEmpty)
-                {
-                    var map = PackageXml(package, parts, identities);
-                    for (int index = 0; index < document.Sheets.Length; index++)
-                        if (edit.DataTables.TryGetValue(document.Sheets[index].Id, out var dataTables))
-                            PatchDataTableIdentities(map, index, dataTables);
-                }
+                var map = PackageXml(package, parts, identities);
+                for (int index = 0; index < document.Sheets.Length; index++)
+                    if (edit.DataTables.TryGetValue(document.Sheets[index].Id, out var dataTables))
+                        PatchDataTableIdentities(map, index, dataTables);
             }
         }
         if (structure is not null || edit is not null)
@@ -66,7 +69,7 @@ internal static partial class OpenXmlFormat
                 identities ??= PreservePackageIdentityScope(package, parts, "jalium/workbook-identities");
                 var map = PackageXml(package, parts, identities);
                 for (int index = 0; index < document.Sheets.Length; index++)
-                    if (original.Sheets[index].ScenarioSet != document.Sheets[index].ScenarioSet)
+                    if ((index < original.Sheets.Length ? original.Sheets[index].ScenarioSet : null) != document.Sheets[index].ScenarioSet)
                         PatchScenarioIdentities(map, index, document.Sheets[index].ScenarioSet);
             }
             if (structure is not null || edit?.ChangeCalculationChain == true)

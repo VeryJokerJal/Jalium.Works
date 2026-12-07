@@ -398,6 +398,7 @@ public sealed record AddWorksheet(Worksheet Sheet) : DocumentEdit
             throw new InvalidOperationException("当前文档不是工作簿。");
         var updated = workbook with { Sheets = workbook.Sheets.Add(Sheet) };
         DocumentValidation.Sheets(updated.Sheets);
+        WorkbookCellEdits.KeepStructuralBase(workbook, updated);
         return updated;
     }
 }

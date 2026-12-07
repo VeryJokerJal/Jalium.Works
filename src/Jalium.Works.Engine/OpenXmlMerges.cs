@@ -35,13 +35,14 @@ internal static partial class OpenXmlFormat
 
     private static XElement? WriteMerges(PackageWriter package, ImmutableArray<WorksheetMerge> merges, int sheet)
     {
-        if (merges.IsEmpty) return null;
-        return new XElement(S + "mergeCells", new XAttribute("count", merges.Length), merges.Select((merge, index) =>
-        {
-            package.Identity(MergeKey(sheet, index), merge.Id);
-            return new XElement(S + "mergeCell", new XAttribute("ref", merge.Range.ToString()));
-        }));
+        for (int index = 0; index < merges.Length; index++)
+            package.Identity(MergeKey(sheet, index), merges[index].Id);
+        return WorksheetMergeElements(merges);
     }
+
+    private static XElement? WorksheetMergeElements(ImmutableArray<WorksheetMerge> merges) =>
+        merges.IsEmpty ? null : new XElement(S + "mergeCells", new XAttribute("count", merges.Length),
+            merges.Select(merge => new XElement(S + "mergeCell", new XAttribute("ref", merge.Range.ToString()))));
 
     private static string MergeKey(int sheet, int index) => $"sheet:{sheet}:merge:{index}";
 }
