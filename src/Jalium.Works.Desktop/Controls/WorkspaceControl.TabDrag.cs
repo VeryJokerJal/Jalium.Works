@@ -336,14 +336,14 @@ public partial class WorkspaceControl
     private bool ShowFloatingTabPreview(TabDrag drag, Point position)
     {
         // A no-activate popup can draw outside the source while the workspace owns capture.
-        if (!OperatingSystem.IsWindows() ||
+        if (!drag.HitTest.SupportsFloatingPreview ||
             _tabDetachPopup is not { Child: ContentPresenter content } popup) return false;
 
         if (!ReferenceEquals(content.Content, drag.Tab)) content.Content = drag.Tab;
         var window = drag.Model.Window;
         var pointer = TranslatePoint(position, window);
         content.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
-        var origin = window.DetachedTabPreviewOrigin(pointer, drag.Grab.X, content.DesiredSize.Height);
+        var origin = window.DetachedTabPreviewOrigin(pointer, drag.Grab.X, content.DesiredSize);
         popup.PlacementRectangle = new Rect(origin.X, origin.Y, 0, 0);
         popup.IsOpen = true;
         return true;

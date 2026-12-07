@@ -12,6 +12,9 @@ public partial class WorksWindow
         private nint _display;
         private nuint _root;
         private bool _checkedX11;
+        private bool _hasX11Compositor;
+
+        internal bool SupportsFloatingPreview => OperatingSystem.IsWindows() || _hasX11Compositor;
 
         internal WorksWindow? FindWindow(WorksWindow source, Point position, out Point local)
         {
@@ -45,7 +48,12 @@ public partial class WorksWindow
             {
                 _checkedX11 = true;
                 if (GetPlatform() == LinuxX11 && (_display = XOpenDisplay(0)) != 0)
+                {
                     _root = XDefaultRootWindow(_display);
+                    // An ARGB popup needs a compositor to blend with other X11 windows.
+                    var selection = XInternAtom(_display, $"_NET_WM_CM_S{XDefaultScreen(_display)}", onlyIfExists: 1);
+                    _hasX11Compositor = selection != 0 && XGetSelectionOwner(_display, selection) != 0;
+                }
             }
             // Wayland has no global window hit test. Keep using the source's local bounds there.
             if (_root == 0 || !((IWindowHost)source).TryGetClientOriginOnScreen(out var origin)) return source;
@@ -102,6 +110,15 @@ public partial class WorksWindow
 
     [LibraryImport(X11Library)]
     private static partial nuint XDefaultRootWindow(nint display);
+
+    [LibraryImport(X11Library)]
+    private static partial int XDefaultScreen(nint display);
+
+    [LibraryImport(X11Library, StringMarshalling = StringMarshalling.Utf8)]
+    private static partial nuint XInternAtom(nint display, string name, int onlyIfExists);
+
+    [LibraryImport(X11Library)]
+    private static partial nuint XGetSelectionOwner(nint display, nuint selection);
 
     [LibraryImport(X11Library)]
     private static partial int XTranslateCoordinates(nint display, nuint source, nuint target, int x, int y,

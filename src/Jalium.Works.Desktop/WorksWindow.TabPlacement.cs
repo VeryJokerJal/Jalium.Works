@@ -7,15 +7,35 @@ namespace Jalium.Works.Desktop;
 
 public partial class WorksWindow
 {
-    internal Point DetachedTabPreviewOrigin(Point pointer, double grabX, double previewHeight)
+    internal Point DetachedTabPreviewOrigin(Point pointer, double grabX, Size preview)
     {
         const double gap = 12;
-        var screen = PointToScreen(pointer);
-        var workArea = GetWindowsWorkArea(screen, DpiScale);
-        double top = screen.Y + (gap + previewHeight) * DpiScale <= workArea.Bottom
-            ? pointer.Y + gap
-            : pointer.Y - gap - previewHeight;
-        return new Point(pointer.X - grabX, top);
+        double scale = DpiScale;
+        var position = new Point(pointer.X - grabX, pointer.Y + gap);
+        Point screen;
+        Rect workArea;
+        if (OperatingSystem.IsWindows())
+        {
+            screen = PointToScreen(pointer);
+            workArea = GetWindowsWorkArea(screen, scale);
+        }
+        else if (((IWindowHost)this).TryGetClientOriginOnScreen(out var origin))
+        {
+            screen = new Point(origin.X + pointer.X * scale, origin.Y + pointer.Y * scale);
+            workArea = GetX11WorkArea(screen);
+        }
+        else
+        {
+            return position;
+        }
+
+        if (workArea.IsEmpty) return position;
+        double left = Math.Clamp(screen.X - grabX * scale, workArea.Left,
+            Math.Max(workArea.Left, workArea.Right - preview.Width * scale));
+        double top = screen.Y + (gap + preview.Height) * scale <= workArea.Bottom
+            ? position.Y
+            : pointer.Y - gap - preview.Height;
+        return new Point(pointer.X + (left - screen.X) / scale, top);
     }
 
     internal void PlaceDetachedWindow(WorksWindow source, Point? windowPosition, Point? grabOffset = null)
