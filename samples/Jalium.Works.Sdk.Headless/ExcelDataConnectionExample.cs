@@ -1,4 +1,3 @@
-using System.Text;
 using Jalium.Works.Engine;
 using Jalium.Works.Excel;
 
@@ -26,7 +25,8 @@ internal static class ExcelDataConnectionExample
                 new(WorkbookDataStepKind.SelectColumns, ["Item", "Qty"])
             ]);
         long baseline = session.GetSnapshot().Revision;
-        var preview = await ExcelSdk.PreviewDataConnectionAsync(session, definition, Encoding.UTF8.GetBytes(original), cancellationToken: token);
+        var preview = await ExcelSdk.PreviewBoundDataConnectionAsync(session, definition, new WorkbookFileDataInput(sourcePath),
+            cancellationToken: token);
         if (!preview.CanApply || preview.RowCount != 2 || preview.OutputSchema is not
             [{ Name: "Item", Type: WorkbookDataType.Text }, { Name: "Qty", Type: WorkbookDataType.Number }] ||
             preview.Steps.Length != 2 || session.GetSnapshot().Revision != baseline)
@@ -44,9 +44,9 @@ internal static class ExcelDataConnectionExample
             if (connection.Definition.Id != definition.Id || connection.SourceSha256 != preview.SourceSha256 ||
                 loaded.Sheets[0].Cells[new(2, 1)].Input != "001")
                 throw new InvalidDataException("The connection metadata or text field changed on reopen.");
-            var refresh = await ExcelSdk.PreviewDataConnectionAsync(reopened,
+            var refresh = await ExcelSdk.PreviewBoundDataConnectionAsync(reopened,
                 connection.Definition with { Source = connection.Definition.Source with { Label = Path.GetFileName(updatePath) } },
-                Encoding.UTF8.GetBytes(update), cancellationToken: token);
+                new WorkbookFileDataInput(updatePath), cancellationToken: token);
             if (!refresh.CanApply || refresh.SchemaChanges is not [{ Column: "Qty", Previous: WorkbookDataType.Number, Current: WorkbookDataType.Text }])
                 throw new InvalidDataException("The refresh preview did not report the changed quantity type.");
             ExcelSdk.ApplyDataConnection(reopened, refresh, acceptSchemaChange: true);

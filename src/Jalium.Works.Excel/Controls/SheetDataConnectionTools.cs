@@ -1,6 +1,8 @@
 using System.Collections.Immutable;
 using System.Globalization;
 using System.IO;
+using System.Net.Http.Headers;
+using System.Text;
 using System.Xml;
 using Jalium.UI;
 using Jalium.UI.Controls;
@@ -12,25 +14,48 @@ public partial class ExcelEditor
 {
     private sealed class DataConnectionTools : Bindable, IDisposable
     {
+        private static readonly ImmutableArray<(WorkbookDataConnector Kind, string Label)> SourceKinds =
+        [
+            (WorkbookDataConnector.Csv, "CSV 文件"),
+            (WorkbookDataConnector.Tsv, "TSV 文件"),
+            (WorkbookDataConnector.Text, "文本文件"),
+            (WorkbookDataConnector.Json, "JSON 文件"),
+            (WorkbookDataConnector.Xml, "XML 文件"),
+            (WorkbookDataConnector.Workbook, "工作簿"),
+            (WorkbookDataConnector.Folder, "文件夹"),
+            (WorkbookDataConnector.Http, "HTTP / HTTPS"),
+            (WorkbookDataConnector.OData, "OData"),
+            (WorkbookDataConnector.Sqlite, "SQLite"),
+            (WorkbookDataConnector.Odbc, "ODBC"),
+            (WorkbookDataConnector.OleDb, "OLE DB"),
+            (WorkbookDataConnector.Database, "数据库（SDK 宿主）")
+        ];
+        private static readonly ImmutableArray<string> SourceNames = [.. SourceKinds.Select(item => item.Label)];
+        private static readonly ImmutableArray<string> Formats = ["CSV", "TSV", "文本", "JSON", "XML"];
+
         private readonly ExcelEditor _owner;
-        private ImmutableArray<WorkbookDataConnection> _connections;
+        private readonly Dictionary<Guid, SourceBinding> _boundSources = [];
+        private ImmutableArray<WorkbookDataConnection> _connections = [];
         private ImmutableArray<WorkbookDataStep> _steps = [];
         private ImmutableArray<string> _options = ["新建连接"];
         private WorkbookDataPreview? _preview;
+        private SourceBinding? _previewBinding;
+        private DocumentSession? _bindingSession;
         private CancellationTokenSource? _reading;
+        private PasswordBox? _credentialBox;
         private bool _open, _header = true, _accept, _updatingChoices;
-        private int _selection, _encoding, _delimiter, _conversion;
+        private int _selection, _connector, _format, _auth, _encoding, _delimiter, _conversion;
         private Guid _destinationSheet;
-        private string? _file;
+        private string _location = "", _sheet = "", _range = "", _query = "", _account = "";
         private string _name = "", _address = "A1", _projection = "", _convertColumn = "", _status = "";
 
         internal DataConnectionTools(ExcelEditor owner)
         {
             _owner = owner;
             Toggle = new(TogglePane, () => owner.ActiveSheet is not null);
-            ChooseFile = new(() => owner.Dispatcher.BeginInvoke(Pick), () => CanWrite && _reading is null);
+            ChooseFile = new(() => owner.Dispatcher.BeginInvoke(Pick), () => CanWrite && _reading is null && TakesPath);
             UseSelection = new(UseAnchor, () => CanWrite && Selected is null && owner._grid is not null);
-            Preview = new(() => _ = PreviewAsync(), () => CanWrite && _reading is null && _file is not null && Name.Length != 0);
+            Preview = new(() => _ = PreviewAsync(), () => CanWrite && _reading is null && Name.Trim().Length != 0 && SourceReady);
             Cancel = new(() => _reading?.Cancel(), () => _reading is not null);
             Apply = new(ApplyPreview, () => CanWrite && _preview is { CanApply: true } preview &&
                 (preview.SchemaChanges.IsEmpty || AcceptDrift));
@@ -56,23 +81,52 @@ public partial class ExcelEditor
         public Visibility DriftVisibility => UiState.Visible(_preview is { SchemaChanges.IsEmpty: false });
         public Visibility IssuesVisibility => UiState.Visible(_preview is { } plan && (!plan.Issues.IsEmpty || plan.Steps.Any(step => !step.Issues.IsEmpty)));
         public Visibility ProgressVisibility => UiState.Visible(_reading is not null);
-        public Visibility TextOptionsVisibility => UiState.Visible(SourceType is WorkbookDataConnector.Csv or WorkbookDataConnector.Tsv or WorkbookDataConnector.Text);
-        public Visibility DelimiterVisibility => UiState.Visible(SourceType == WorkbookDataConnector.Text);
+        public Visibility EncodingVisibility => UiState.Visible(WorkbookDataConnections.IsTextualConnector(Representation) || Connector == WorkbookDataConnector.OData);
+        public Visibility HeaderVisibility => UiState.Visible(Representation is WorkbookDataConnector.Csv or WorkbookDataConnector.Tsv or WorkbookDataConnector.Text or WorkbookDataConnector.Workbook);
+        public Visibility DelimiterVisibility => UiState.Visible(Representation == WorkbookDataConnector.Text);
+        public Visibility FileVisibility => UiState.Visible(TakesPath);
+        public Visibility WorkbookVisibility => UiState.Visible(Connector == WorkbookDataConnector.Workbook);
+        public Visibility FormatVisibility => UiState.Visible(HasFormat);
+        public Visibility WebVisibility => UiState.Visible(TakesUrl);
+        public Visibility AccountVisibility => UiState.Visible(TakesUrl && _auth == 2);
+        public Visibility CredentialVisibility => UiState.Visible(TakesDriver || TakesUrl && _auth != 0);
+        public Visibility QueryVisibility => UiState.Visible(TakesDriver || Connector == WorkbookDataConnector.Sqlite);
+        public Visibility HostVisibility => UiState.Visible(Connector == WorkbookDataConnector.Database);
         public Visibility SavedVisibility => UiState.Visible(Selected is not null);
+        public Visibility StepsVisibility => UiState.Visible(!_steps.IsEmpty);
         public bool AnchorReadOnly => Selected is not null || !CanWrite;
         public ImmutableArray<string> Options => _options;
+        public ImmutableArray<string> ConnectorChoices => SourceNames;
+        public ImmutableArray<string> FormatChoices => Formats;
+        public string PickText => Connector == WorkbookDataConnector.Folder ? "选择文件夹" : "选择文件";
+        public string PreviewText => Selected is null ? "预览数据" : "预览刷新";
+        public string CredentialLabel => TakesDriver ? "连接字符串" : _auth == 2 ? "密码" : "访问令牌";
         public string DestinationSheet => _owner._workbook?.Sheets.FirstOrDefault(sheet => sheet.Id == _destinationSheet)?.Name ?? "未选择";
-        public string SourceLabel => _file is not null ? Path.GetFileName(_file) : Selected?.Definition.Source.Label ?? "尚未选择本地文件";
+        private string SourceLabel
+        {
+            get
+            {
+                if (_location.Length == 0) return Selected?.Definition.Source.Label ?? "尚未选择来源";
+                var name = Path.GetFileName(Path.TrimEndingDirectorySeparator(_location));
+                return name.Length != 0 ? name : SourceNames[_connector];
+            }
+        }
         public string SavedSourceVersion => Selected is { } selected
-            ? $"{selected.OutputRows - 1:N0} 条记录 · {selected.ObservedAt.ToLocalTime():yyyy-MM-dd HH:mm}\nSHA-256 {selected.SourceSha256}" : "";
+            ? $"上次加载 {selected.ObservedAt.ToLocalTime():yyyy-MM-dd HH:mm} · {selected.OutputRows - 1:N0} 条记录" : "";
         public string Name { get => _name; set { if (Set(ref _name, value ?? "")) Invalidate(); } }
         public string Address { get => _address; set { if (Set(ref _address, value ?? "")) Invalidate(); } }
+        public string Location { get => _location; set { if (Set(ref _location, value ?? "")) Invalidate(); } }
+        public string SourceSheet { get => _sheet; set { if (Set(ref _sheet, value ?? "")) Invalidate(); } }
+        public string SourceRange { get => _range; set { if (Set(ref _range, value ?? "")) Invalidate(); } }
+        public string Query { get => _query; set { if (Set(ref _query, value ?? "")) Invalidate(); } }
+        public string Account { get => _account; set { if (Set(ref _account, value ?? "")) Invalidate(); } }
         public string Projection { get => _projection; set { if (Set(ref _projection, value ?? "")) AddProjection.Requery(); } }
         public string ConvertField { get => _convertColumn; set { if (Set(ref _convertColumn, value ?? "")) AddConversion.Requery(); } }
         public int Conversion { get => _conversion; set { if (value is >= 0 and <= 2) Set(ref _conversion, value); } }
         public bool Header { get => _header; set { if (Set(ref _header, value)) Invalidate(); } }
         public bool AcceptDrift { get => _accept; set { if (Set(ref _accept, value)) Apply.Requery(); } }
         public string Status { get => _status; private set => Set(ref _status, value); }
+
         public int Selection
         {
             get => _selection;
@@ -82,37 +136,115 @@ public partial class ExcelEditor
                 LoadSelection();
             }
         }
+
+        public int ConnectorIndex
+        {
+            get => _connector;
+            set
+            {
+                if (_updatingChoices || value < 0 || value >= SourceKinds.Length || !Set(ref _connector, value)) return;
+                LoadSource(null);
+                FormatIndex = DefaultFormat(Connector);
+                Invalidate();
+                NotifySourceOptions();
+                Status = SourcePrompt();
+            }
+        }
+
+        public int FormatIndex
+        {
+            get => _format;
+            set
+            {
+                if (value < 0 || value >= Formats.Length || !Set(ref _format, value)) return;
+                Invalidate();
+                NotifyFormatOptions();
+            }
+        }
+
+        public int Authentication
+        {
+            get => _auth;
+            set
+            {
+                if (value is < 0 or > 2 || !Set(ref _auth, value)) return;
+                SetSecret("");
+                Invalidate();
+                NotifyCredentialOptions();
+            }
+        }
+
         public int EncodingIndex
         {
             get => _encoding;
             set { if (value is >= 0 and <= 4 && Set(ref _encoding, value)) Invalidate(); }
         }
+
         public int DelimiterIndex
         {
             get => _delimiter;
             set { if (value is >= 0 and <= 3 && Set(ref _delimiter, value)) Invalidate(); }
         }
-        public string StepSummary => _steps.IsEmpty ? "未添加变换步骤" : string.Join("\n", _steps.Select((step, index) =>
-            step.Kind == WorkbookDataStepKind.SelectColumns
-                ? $"{index + 1}. 保留列 · {string.Join("、", step.Columns)}"
-                : $"{index + 1}. 转换 {step.Columns[0]} 为{TypeName(step.Type)}"));
-        public string OutputSummary => _preview is { } plan
-            ? $"{plan.RowCount:N0} 条记录 · {plan.OutputSchema.Length} 列\n{DescribeSchema(plan.OutputSchema)}" : "";
-        public string DriftSummary => _preview is { } plan ? string.Join("\n", plan.SchemaChanges.Take(12).Select(item =>
+
+        public string StepSummary => string.Join("\n", _steps.Select((step, index) => step.Kind == WorkbookDataStepKind.SelectColumns
+            ? $"{index + 1}. 保留列 · {string.Join("、", step.Columns)}"
+            : $"{index + 1}. 转换 {step.Columns[0]} 为{TypeName(step.Type)}"));
+        public string OutputSummary => _preview is { } plan ? $"{plan.RowCount:N0} 条记录 · {plan.OutputSchema.Length} 列" : "";
+        public string DriftSummary => _preview is { } plan ? string.Join("\n", plan.SchemaChanges.Select(item =>
             $"{item.Column} · {TypeName(item.Previous)} → {TypeName(item.Current)}")) : "";
-        public string PreviewRows => _preview is { } plan ? string.Join("\n", plan.Sample.Take(6).Select((row, index) =>
-            $"{index + 1}  " + string.Join("  |  ", row.Take(6).Select(value => Snippet(value.Display(culture: CultureInfo.InvariantCulture)))))) : "";
+        public ImmutableArray<string> PreviewColumns => _preview is { } plan
+            ? [.. plan.OutputSchema.Select(column => $"{column.Name} · {TypeName(column.Type)}")] : [];
+        public ImmutableArray<ImmutableArray<string>> PreviewRows => _preview is { } plan
+            ? [.. plan.Sample.Select(row => row.Select(value => value.Display(culture: CultureInfo.InvariantCulture)).ToImmutableArray())] : [];
         public string PreviewSteps => _preview is { Steps.IsEmpty: false } plan ? string.Join("\n", plan.Steps.Select(step =>
-            $"{step.Step}. {DescribeSchema(step.InputSchema, 4)} → {DescribeSchema(step.OutputSchema, 4)}")) : "";
+            $"{step.Step}. {DescribeSchema(step.InputSchema)} → {DescribeSchema(step.OutputSchema)}")) : "";
         public string ErrorSummary => _preview is { } plan ? string.Join("\n", plan.Issues.Select(DescribeIssue)
             .Concat(plan.Steps.SelectMany(step => step.Issues.Select(issue => $"步骤 {step.Step} · {DescribeIssue(issue)}"))).Take(12)) : "";
 
         private WorkbookDataConnection? Selected => _selection > 0 && _selection <= _connections.Length ? _connections[_selection - 1] : null;
-        private WorkbookDataConnector? SourceType => _file is { } file ? Connector(file) : Selected?.Definition.Source.Connector;
+        private WorkbookDataConnector Connector => SourceKinds[_connector].Kind;
+        private WorkbookDataConnector Representation => HasFormat ? SourceKinds[_format].Kind : Connector;
+        private bool HasFormat => Connector is WorkbookDataConnector.Folder or WorkbookDataConnector.Http;
+        private bool TakesUrl => Connector is WorkbookDataConnector.Http or WorkbookDataConnector.OData;
+        private bool TakesDriver => Connector is WorkbookDataConnector.Odbc or WorkbookDataConnector.OleDb;
+        private bool TakesPath => WorkbookDataConnections.IsTextualConnector(Connector) ||
+            Connector is WorkbookDataConnector.Folder or WorkbookDataConnector.Workbook or WorkbookDataConnector.Sqlite;
         private bool CanWrite => _open && _owner.CanEditStructure;
+        private string Secret => _credentialBox?.Password ?? "";
+        private bool SourceReady => TakesPath ? _location.Length != 0 && (Connector != WorkbookDataConnector.Sqlite || !string.IsNullOrWhiteSpace(Query)) :
+            TakesUrl ? !string.IsNullOrWhiteSpace(Location) && (_auth == 0 || Secret.Length != 0 && (_auth != 2 || Account.Length != 0)) :
+            TakesDriver && !string.IsNullOrWhiteSpace(Query) && Secret.Length != 0 && (Connector != WorkbookDataConnector.OleDb || OperatingSystem.IsWindows());
+
+        internal void BindCredential(PasswordBox? part)
+        {
+            string password = Secret;
+            if (_credentialBox is { } previous)
+            {
+                previous.PasswordChanged -= CredentialChanged;
+                previous.Password = "";
+            }
+            _credentialBox = part;
+            if (part is null) return;
+            part.Password = password;
+            part.PasswordChanged += CredentialChanged;
+        }
+
+        private void CredentialChanged(object sender, RoutedEventArgs e) => Invalidate();
+        private void SetSecret(string value)
+        {
+            if (_credentialBox is { } box && box.Password != value) box.Password = value;
+        }
 
         internal void UpdateWorkbook(DocumentSnapshot snapshot)
         {
+            var session = _owner.Session;
+            if (!ReferenceEquals(session, _bindingSession))
+            {
+                _bindingSession = session;
+                _boundSources.Clear();
+                UpdateChoices([], null);
+                if (_open) LoadSelection();
+            }
             Toggle.Requery();
             if (!_open || snapshot.Document is not WorkbookDocument book) return;
             if (_preview is { } plan && plan.Revision != snapshot.Revision)
@@ -120,18 +252,26 @@ public partial class ExcelEditor
                 Invalidate();
                 Status = "工作簿已更新，请重新预览。";
             }
-            if (_connections == book.DataConnections) { Requery(); return; }
-            Guid? selected = Selected?.Definition.Id;
-            _connections = book.DataConnections;
-            _options = ["新建连接", .. _connections.Select(item => item.Definition.Name)];
-            int index = _connections.IndexOf(_connections.FirstOrDefault(item => item.Definition.Id == selected)!);
+            if (_connections != book.DataConnections)
+            {
+                var old = Selected?.Definition;
+                UpdateChoices(book.DataConnections, old?.Id);
+                if (old != Selected?.Definition) LoadSelection();
+            }
+            Requery();
+        }
+
+        private void UpdateChoices(ImmutableArray<WorkbookDataConnection> connections, Guid? selected)
+        {
+            _connections = connections;
+            _options = ["新建连接", .. connections.Select(item => item.Definition.Name)];
+            int index = connections.IndexOf(connections.FirstOrDefault(item => item.Definition.Id == selected)!);
             _updatingChoices = true;
             Notify(nameof(Options));
             _selection = index + 1;
             Notify(nameof(Selection));
             _updatingChoices = false;
-            Notify(nameof(SavedVisibility)); Notify(nameof(SavedSourceVersion)); Notify(nameof(AnchorReadOnly));
-            Requery();
+            NotifyConnectionOptions();
         }
 
         private void TogglePane()
@@ -142,40 +282,69 @@ public partial class ExcelEditor
             _owner._tools.ExternalLinks.Close();
             _owner._tools.Audit.Close();
             _open = true;
-            _connections = default;
-            _selection = 0;
-            Notify(nameof(IsOpen)); Notify(nameof(Visibility));
+            Notify(nameof(IsOpen));
+            Notify(nameof(Visibility));
             UpdateWorkbook(session.Snapshot);
             LoadSelection();
         }
 
         private void LoadSelection()
         {
-            _reading?.Cancel();
-            _file = null;
             if (Selected is { Definition: var definition })
             {
+                SetConnector(definition.Source.Connector);
                 Name = definition.Name;
                 _destinationSheet = definition.WorksheetId;
                 Address = definition.Anchor.ToString();
                 EncodingIndex = (int)definition.Source.Encoding;
                 Header = definition.Source.FirstRowIsHeader;
                 DelimiterIndex = definition.Source.TextDelimiter switch { ';' => 1, '\t' => 2, '|' => 3, _ => 0 };
+                FormatIndex = definition.Source.Representation is { } type ? (int)type : DefaultFormat(Connector);
                 SetSteps(definition.Steps);
+                var binding = _boundSources.GetValueOrDefault(definition.Id);
+                LoadSource(binding?.Connector == Connector ? binding : null);
             }
             else
             {
+                SetConnector(WorkbookDataConnector.Csv);
+                LoadSource(null);
                 Name = "";
-                EncodingIndex = 0; DelimiterIndex = 0; Header = true;
+                EncodingIndex = 0;
+                DelimiterIndex = 0;
+                FormatIndex = 0;
+                Header = true;
                 UseAnchor();
                 SetSteps([]);
             }
             Invalidate();
-            Status = "选择本地文件，查看模式和样本后加载。";
-            Notify(nameof(SourceLabel)); Notify(nameof(DestinationSheet)); Notify(nameof(AnchorReadOnly)); Notify(nameof(SavedVisibility));
-            Notify(nameof(SavedSourceVersion)); NotifySourceOptions();
-            Requery();
+            Status = SourcePrompt();
+            Notify(nameof(DestinationSheet));
+            NotifyConnectionOptions();
+            NotifySourceOptions();
         }
+
+        private void SetConnector(WorkbookDataConnector connector) =>
+            Set(ref _connector, Enumerable.Range(0, SourceKinds.Length).First(index => SourceKinds[index].Kind == connector), nameof(ConnectorIndex));
+
+        private void LoadSource(SourceBinding? binding)
+        {
+            Location = binding?.Location ?? "";
+            SourceSheet = binding?.Sheet ?? "";
+            SourceRange = binding?.Range ?? "";
+            Query = binding?.Query ?? "";
+            Account = binding?.Account ?? "";
+            Authentication = binding?.Authentication ?? 0;
+            SetSecret(binding?.Secret ?? "");
+        }
+
+        private static int DefaultFormat(WorkbookDataConnector type) => type == WorkbookDataConnector.Http ? (int)WorkbookDataConnector.Json : 0;
+
+        private string SourcePrompt() => SourceReady ? "可预览当前来源。" :
+            TakesPath ? (Connector == WorkbookDataConnector.Folder ? "选择包含数据文件的文件夹。" : "选择要读取的本地文件。") :
+            TakesUrl ? "输入数据源地址及所需凭据。" :
+            Connector == WorkbookDataConnector.Database ? "此连接由 SDK 宿主提供数据库会话。" :
+            Connector == WorkbookDataConnector.OleDb && !OperatingSystem.IsWindows() ? "OLE DB 需要 Windows 提供程序。" :
+            "输入连接字符串和 SELECT 查询。";
 
         private void UseAnchor()
         {
@@ -187,51 +356,107 @@ public partial class ExcelEditor
 
         private void Pick()
         {
-            if (!CanWrite || Window.GetWindow(_owner) is not { } window) return;
-            var picker = new Microsoft.Win32.OpenFileDialog
+            if (!CanWrite || !TakesPath || Window.GetWindow(_owner) is not { } window) return;
+            if (Connector == WorkbookDataConnector.Folder)
             {
-                Title = "选择本地数据文件",
-                Filter = "数据文件 (*.csv;*.tsv;*.txt;*.json;*.xml)|*.csv;*.tsv;*.txt;*.json;*.xml",
-                CheckFileExists = true
-            };
-            if (picker.ShowDialog(window) != true) return;
-            if (Connector(picker.FileName) is null) { Status = "请选择已登记的数据文件格式。"; return; }
-            _file = picker.FileName;
-            if (Name.Length == 0) Name = Path.GetFileNameWithoutExtension(_file) ?? "";
-            Notify(nameof(SourceLabel)); NotifySourceOptions();
-            Invalidate();
-            Status = "已选择文件。预览时读取并计算模式。";
+                var folder = new Microsoft.Win32.OpenFolderDialog { Title = "选择数据文件夹" };
+                if (folder.ShowDialog(window) != true) return;
+                Location = folder.FolderName;
+            }
+            else
+            {
+                var picker = new Microsoft.Win32.OpenFileDialog
+                {
+                    Title = "选择数据源文件",
+                    Filter = Connector switch
+                    {
+                        WorkbookDataConnector.Workbook => "工作簿|*.xlsx;*.xlsm;*.xlsb;*.xls;*.ods;*.jwork",
+                        WorkbookDataConnector.Sqlite => "SQLite 数据库|*.sqlite;*.sqlite3;*.db",
+                        _ => "数据文件|*.csv;*.tsv;*.txt;*.json;*.xml"
+                    },
+                    CheckFileExists = true
+                };
+                if (picker.ShowDialog(window) != true) return;
+                var detected = WorkbookConnectorReader.ConnectorForFile(picker.FileName);
+                if (detected != Connector && !(detected is { } kind && WorkbookDataConnections.IsTextualConnector(kind) &&
+                    WorkbookDataConnections.IsTextualConnector(Connector)))
+                {
+                    Status = "请选择匹配的连接器和文件格式。";
+                    return;
+                }
+
+                if (detected is { } actual && actual != Connector) SetConnector(actual);
+                Location = picker.FileName;
+            }
+            if (Name.Trim().Length == 0) Name = Connector == WorkbookDataConnector.Folder ? SourceLabel : Path.GetFileNameWithoutExtension(Location);
+            NotifySourceOptions();
+            Status = SourcePrompt();
+        }
+
+        private WorkbookDataInput CreateInput(SourceBinding binding)
+        {
+            switch (Connector)
+            {
+                case WorkbookDataConnector.Folder:
+                    return new WorkbookFolderDataInput(binding.Location);
+                case WorkbookDataConnector.Workbook:
+                    if (binding.Range.Length == 0) return new WorkbookFileDataInput(binding.Location, binding.Sheet);
+                    string[] addresses = binding.Range.Split(':', StringSplitOptions.TrimEntries);
+                    if (addresses.Length is < 1 or > 2 || !CellAddress.TryParse(addresses[0], out var first) ||
+                        !CellAddress.TryParse(addresses[^1], out var last))
+                        throw new InvalidDataException("来源区域请输入 A1 或 A1:D20 格式。");
+                    return new WorkbookFileDataInput(binding.Location, binding.Sheet, new(first, last));
+                case WorkbookDataConnector.Sqlite:
+                    return new WorkbookSqliteDataInput(binding.Location, binding.Query);
+                case WorkbookDataConnector.Odbc or WorkbookDataConnector.OleDb:
+                    return new WorkbookDriverDataInput(binding.Secret, binding.Query);
+                case WorkbookDataConnector.Http or WorkbookDataConnector.OData:
+                    if (!Uri.TryCreate(binding.Location, UriKind.Absolute, out var address))
+                        throw new InvalidDataException("请输入有效的 HTTP 或 HTTPS 数据源地址。");
+                    return new WorkbookWebDataInput(address, binding.Authentication switch
+                    {
+                        1 => new AuthenticationHeaderValue("Bearer", binding.Secret.Trim()),
+                        2 => new AuthenticationHeaderValue("Basic",
+                            Convert.ToBase64String(Encoding.UTF8.GetBytes(binding.Account + ":" + binding.Secret))),
+                        _ => null
+                    });
+                default:
+                    return new WorkbookFileDataInput(binding.Location);
+            }
         }
 
         private async Task PreviewAsync()
         {
-            if (!CanWrite || _file is not { } file || Connector(file) is not { } connector || _owner.Session is not { } session) return;
+            if (!CanWrite || !SourceReady || _owner.Session is not { } session) return;
             if (!CellAddress.TryParse(Address, out var address)) { Status = "请输入 A1 格式的加载位置。"; return; }
+
+            var binding = new SourceBinding(Connector, TakesUrl ? Location.Trim() : Location, SourceSheet, SourceRange.Trim(), Query,
+                Account, Authentication, Secret);
+            WorkbookDataInput input;
+            try { input = CreateInput(binding); }
+            catch (InvalidDataException error) { Status = error.Message; return; }
+            catch (ArgumentException) { Status = "数据源地址或凭据格式无效。"; return; }
+
             _owner.CommitPendingInput();
             var snapshot = session.Snapshot;
             var request = new CancellationTokenSource();
             _reading = request;
             _preview = null;
+            _previewBinding = null;
             AcceptDrift = false;
             Status = "正在读取和预览…";
             NotifyPreview();
             Requery();
+            var source = new WorkbookDataSource(Connector, TakesPath ? SourceLabel : SourceNames[_connector],
+                (WorksheetTextEncoding)EncodingIndex, ",;\t|"[DelimiterIndex], Header)
+            {
+                Representation = HasFormat ? Representation : null
+            };
             var definition = new WorkbookDataConnectionDefinition(Selected?.Definition.Id ?? Guid.NewGuid(), Name.Trim(),
-                new(connector, Path.GetFileName(file), (WorksheetTextEncoding)EncodingIndex, ",;\t|"[DelimiterIndex], Header),
-                _destinationSheet, address, _steps);
+                source, _destinationSheet, address, _steps);
             try
             {
-                var plan = await Task.Run(async () =>
-                {
-                    await using var input = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.Read, 81920, useAsync: true);
-                    long length = input.Length;
-                    if (length <= 0 || length > WorkbookDataConnections.MaximumBytes)
-                        throw new InvalidDataException("来源文件为空或超出 4 MiB 预算。");
-                    var bytes = new byte[(int)length];
-                    await input.ReadExactlyAsync(bytes, request.Token).ConfigureAwait(false);
-                    if (input.ReadByte() != -1) throw new InvalidDataException("预览过程中来源文件发生变化。");
-                    return WorkbookDataConnections.Preview(snapshot, definition, bytes, DateTimeOffset.UtcNow, request.Token);
-                }, request.Token);
+                var plan = await WorkbookConnectorReader.PreviewAsync(snapshot, definition, input, request.Token);
                 request.Token.ThrowIfCancellationRequested();
                 if (_owner.Session != session || session.Snapshot.Revision != snapshot.Revision)
                 {
@@ -239,12 +464,15 @@ public partial class ExcelEditor
                     return;
                 }
                 _preview = plan;
-                Status = plan.CanApply ? "预览就绪。加载只使用本次预览的数据。" : "请检查以下问题后重新预览。";
+                _previewBinding = binding;
+                Status = plan.CanApply ? "预览就绪。加载使用本次预览的数据。" : "修正预览中的问题后重试。";
             }
             catch (OperationCanceledException) { if (_open && _reading == request) Status = "已取消预览。"; }
-            catch (Exception error) when (error is InvalidOperationException or IOException or UnauthorizedAccessException or
-                ArgumentException or System.Text.Json.JsonException or XmlException)
-            { if (_open && _reading == request) Status = error.Message; }
+            catch (Exception error) when (error is InvalidDataException or InvalidOperationException or IOException or
+                UnauthorizedAccessException or ArgumentException or System.Text.Json.JsonException or XmlException or NotSupportedException)
+            {
+                if (_open && _reading == request) Status = error.Message;
+            }
             finally
             {
                 if (_reading == request) { _reading = null; NotifyPreview(); Requery(); }
@@ -254,14 +482,15 @@ public partial class ExcelEditor
 
         private void ApplyPreview()
         {
-            if (!CanWrite || _preview is not { } plan || _owner.Session is not { } session) return;
+            if (!CanWrite || _preview is not { } plan || _previewBinding is not { } binding || _owner.Session is not { } session) return;
             try
             {
                 _owner.CommitPendingInput();
                 session.Execute(WorkbookDataConnections.PrepareApply(plan, AcceptDrift, "Desktop"));
-                int index = _connections.IndexOf(_connections.First(item => item.Definition.Id == plan.Definition.Id));
-                _selection = index + 1;
-                Notify(nameof(Selection)); Notify(nameof(SavedVisibility)); Notify(nameof(SavedSourceVersion)); Notify(nameof(AnchorReadOnly));
+                _boundSources[plan.Definition.Id] = binding;
+                var workbook = (WorkbookDocument)session.Snapshot.Document;
+                UpdateChoices(workbook.DataConnections, plan.Definition.Id);
+                LoadSelection();
                 Status = $"已加载 {plan.RowCount:N0} 条记录，可撤销。";
                 Requery();
             }
@@ -274,9 +503,8 @@ public partial class ExcelEditor
             try
             {
                 session.Execute(new RemoveWorkbookDataConnection(item.Definition.Id), "Desktop");
-                _selection = 0;
-                Notify(nameof(Selection));
-                LoadSelection();
+                _boundSources.Remove(item.Definition.Id);
+                Selection = 0;
                 Status = "连接已移除，已有单元格值保留。";
             }
             catch (Exception error) when (error is InvalidOperationException or ArgumentException) { Status = error.Message; }
@@ -302,6 +530,7 @@ public partial class ExcelEditor
         {
             _steps = steps;
             Notify(nameof(StepSummary));
+            Notify(nameof(StepsVisibility));
             Invalidate();
         }
 
@@ -309,6 +538,7 @@ public partial class ExcelEditor
         {
             _reading?.Cancel();
             _preview = null;
+            _previewBinding = null;
             AcceptDrift = false;
             NotifyPreview();
             Requery();
@@ -317,12 +547,31 @@ public partial class ExcelEditor
         private void NotifyPreview()
         {
             Notify(nameof(PreviewVisibility)); Notify(nameof(DriftVisibility)); Notify(nameof(IssuesVisibility)); Notify(nameof(ProgressVisibility));
-            Notify(nameof(OutputSummary)); Notify(nameof(DriftSummary)); Notify(nameof(PreviewRows)); Notify(nameof(ErrorSummary)); Notify(nameof(PreviewSteps));
+            Notify(nameof(OutputSummary)); Notify(nameof(DriftSummary)); Notify(nameof(PreviewColumns)); Notify(nameof(PreviewRows));
+            Notify(nameof(ErrorSummary)); Notify(nameof(PreviewSteps));
         }
 
         private void NotifySourceOptions()
         {
-            Notify(nameof(TextOptionsVisibility)); Notify(nameof(DelimiterVisibility));
+            Notify(nameof(FileVisibility)); Notify(nameof(WorkbookVisibility)); Notify(nameof(WebVisibility));
+            Notify(nameof(QueryVisibility)); Notify(nameof(HostVisibility)); Notify(nameof(PickText)); Notify(nameof(SourceLabel));
+            NotifyCredentialOptions();
+            NotifyFormatOptions();
+        }
+
+        private void NotifyCredentialOptions()
+        {
+            Notify(nameof(CredentialVisibility)); Notify(nameof(AccountVisibility)); Notify(nameof(CredentialLabel));
+        }
+
+        private void NotifyFormatOptions()
+        {
+            Notify(nameof(FormatVisibility)); Notify(nameof(EncodingVisibility)); Notify(nameof(HeaderVisibility)); Notify(nameof(DelimiterVisibility));
+        }
+
+        private void NotifyConnectionOptions()
+        {
+            Notify(nameof(SavedVisibility)); Notify(nameof(SavedSourceVersion)); Notify(nameof(AnchorReadOnly)); Notify(nameof(PreviewText));
         }
 
         private void Requery()
@@ -334,28 +583,40 @@ public partial class ExcelEditor
         internal void Close()
         {
             _open = false;
-            _file = null;
+            LoadSource(null);
             Invalidate();
             Notify(nameof(IsOpen)); Notify(nameof(Visibility));
         }
 
-        public void Dispose() => Close();
+        public void Dispose()
+        {
+            Close();
+            BindCredential(null);
+            _boundSources.Clear();
+            _bindingSession = null;
+        }
 
-        private static WorkbookDataConnector? Connector(string path) => WorkbookDataConnections.Registered
-            .FirstOrDefault(item => item.Extension.Equals(Path.GetExtension(path), StringComparison.OrdinalIgnoreCase))?.Connector;
         private static string DescribeIssue(WorkbookDataDiagnostic issue) =>
             (issue.Row > 0 ? $"第 {issue.Row} 行 · " : "") + (issue.Column.Length > 0 ? issue.Column + " · " : "") + issue.Message;
-        private static string DescribeSchema(ImmutableArray<WorkbookDataColumn> schema, int limit = 8) =>
-            string.Join(" · ", schema.Take(limit).Select(column => $"{column.Name} [{TypeName(column.Type)}]")) + (schema.Length > limit ? " …" : "");
-        private static string Snippet(string value)
-        {
-            string text = value.Replace('\r', ' ').Replace('\n', ' ');
-            return text.Length > 24 ? text[..23] + "…" : text;
-        }
+        private static string DescribeSchema(ImmutableArray<WorkbookDataColumn> schema) =>
+            string.Join(" · ", schema.Select(column => $"{column.Name} [{TypeName(column.Type)}]"));
         private static string TypeName(WorkbookDataType? kind) => kind switch
         {
-            WorkbookDataType.Number => "数值", WorkbookDataType.Text => "文本", WorkbookDataType.Boolean => "布尔值",
+            WorkbookDataType.Number => "数值", WorkbookDataType.Text => "文本", WorkbookDataType.Boolean => "布尔",
             WorkbookDataType.Mixed => "混合", WorkbookDataType.Blank => "空值", _ => "无"
         };
+
+        private sealed class SourceBinding(WorkbookDataConnector connector, string location, string sheet, string range, string query,
+            string account, int authentication, string secret)
+        {
+            internal WorkbookDataConnector Connector { get; } = connector;
+            internal string Location { get; } = location;
+            internal string Sheet { get; } = sheet;
+            internal string Range { get; } = range;
+            internal string Query { get; } = query;
+            internal string Account { get; } = account;
+            internal int Authentication { get; } = authentication;
+            internal string Secret { get; } = secret;
+        }
     }
 }

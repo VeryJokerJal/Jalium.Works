@@ -1236,7 +1236,7 @@
                     <sdk:WorkButton Height="30" Padding="8,0" Content="数据模型" IsCurrent="{Binding DataModel.IsOpen}"
                                     Command="{Binding DataModel.Toggle}" AccessibleName="工作簿数据模型" />
                     <sdk:WorkButton Height="30" Padding="8,0" Content="数据连接" IsCurrent="{Binding DataConnections.IsOpen}"
-                                    Command="{Binding DataConnections.Toggle}" AccessibleName="管理本地数据连接" />
+                                    Command="{Binding DataConnections.Toggle}" AccessibleName="管理数据连接" />
                   </StackPanel>
                 </WrapPanel>
                 <WrapPanel ItemHeight="34" Visibility="{Binding FormulaTools}">
@@ -3646,100 +3646,189 @@
             </Border>
             <works:WorkbookDataModelPane DockPanel.Dock="Right" Width="408"
                                          Visibility="{Binding DataModel.Visibility}" />
-            <Border DockPanel.Dock="Right" Width="376" Visibility="{Binding DataConnections.Visibility}"
+            <Border DockPanel.Dock="Right" Width="408" Visibility="{Binding DataConnections.Visibility}"
                     Background="{DynamicResource Works.Surface}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="1,0,0,0">
               <DockPanel Margin="17,13,17,12">
                 <DockPanel DockPanel.Dock="Top" Margin="0,0,0,12">
                   <sdk:WorkButton DockPanel.Dock="Right" Style="{StaticResource Works.IconButton}" Width="29" Height="29" Icon="&#xE711;"
                                   Command="{Binding DataConnections.Toggle}" AccessibleName="关闭数据连接" />
-                  <TextBlock Style="{StaticResource Works.SectionTitle}" FontSize="17" Text="本地数据连接" VerticalAlignment="Center" />
+                  <TextBlock Style="{StaticResource Works.SectionTitle}" FontSize="17" Text="数据连接" VerticalAlignment="Center" />
                 </DockPanel>
                 <Border DockPanel.Dock="Bottom" BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,1,0,0" Padding="0,9,0,0" Margin="0,9,0,0">
                   <StackPanel>
-                    <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding DataConnections.Status}" TextWrapping="Wrap" Margin="0,0,0,6" />
+                    <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding DataConnections.Status}" TextWrapping="Wrap" Margin="0,0,0,8" />
                     <UniformGrid Columns="2">
-                      <sdk:WorkButton Height="33" Content="预览数据" Command="{Binding DataConnections.Preview}" HorizontalContentAlignment="Center" />
-                      <sdk:WorkButton Height="33" Content="加载预览" Command="{Binding DataConnections.Apply}" HorizontalContentAlignment="Center" />
+                      <sdk:WorkButton Height="34" Margin="0,0,4,0" Content="{Binding DataConnections.PreviewText}"
+                                      Command="{Binding DataConnections.Preview}" HorizontalContentAlignment="Center" />
+                      <sdk:WorkButton Style="{StaticResource Works.Primary}" Height="34" Margin="4,0,0,0" Content="加载到工作表"
+                                      Command="{Binding DataConnections.Apply}" HorizontalContentAlignment="Center" />
                     </UniformGrid>
-                    <sdk:WorkButton Height="29" Content="取消读取" Command="{Binding DataConnections.Cancel}"
+                    <sdk:WorkButton Height="29" Margin="0,6,0,0" Content="取消读取" Command="{Binding DataConnections.Cancel}"
                                     Visibility="{Binding DataConnections.ProgressVisibility}" HorizontalContentAlignment="Center" />
                   </StackPanel>
                 </Border>
                 <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                   <StackPanel>
                     <ComboBox Style="{StaticResource Works.ValidationSelect}" Height="34" ItemsSource="{Binding DataConnections.Options}"
-                              SelectedIndex="{Binding DataConnections.Selection, Mode=TwoWay}" Margin="0,0,0,9"
+                              SelectedIndex="{Binding DataConnections.Selection, Mode=TwoWay}" Margin="0,0,0,10"
                               automation:AutomationProperties.Name="已登记的数据连接" />
-                    <DockPanel Margin="0,0,0,8">
-                      <sdk:WorkButton DockPanel.Dock="Right" Height="32" Content="选择文件" Icon="&#xE8E5;" Command="{Binding DataConnections.ChooseFile}"
-                                      AccessibleName="选择本地数据文件" />
-                      <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding DataConnections.SourceLabel}"
-                                 TextTrimming="CharacterEllipsis" Margin="0,0,6,0" VerticalAlignment="Center" />
-                    </DockPanel>
-                    <TextBlock Style="{StaticResource Works.SecondaryText}" Visibility="{Binding DataConnections.SavedVisibility}"
-                               Text="{Binding DataConnections.SavedSourceVersion}" TextTrimming="CharacterEllipsis" Margin="0,0,0,7" />
-                    <UniformGrid Columns="2" Margin="0,0,0,8">
-                      <ComboBox Style="{StaticResource Works.ValidationSelect}" Height="31" Margin="0,0,4,0"
-                                SelectedIndex="{Binding DataConnections.EncodingIndex, Mode=TwoWay}" automation:AutomationProperties.Name="数据源编码">
-                        <ComboBoxItem Content="UTF-8" Style="{StaticResource Works.ValidationOption}" />
-                        <ComboBoxItem Content="UTF-16 LE" Style="{StaticResource Works.ValidationOption}" />
-                        <ComboBoxItem Content="UTF-16 BE" Style="{StaticResource Works.ValidationOption}" />
-                        <ComboBoxItem Content="GB18030" Style="{StaticResource Works.ValidationOption}" />
-                        <ComboBoxItem Content="Windows-1252" Style="{StaticResource Works.ValidationOption}" />
-                      </ComboBox>
-                      <CheckBox Content="首行是列名" IsChecked="{Binding DataConnections.Header, Mode=TwoWay}"
-                                Visibility="{Binding DataConnections.TextOptionsVisibility}" VerticalAlignment="Center" Margin="7,0,0,0" />
-                    </UniformGrid>
-                    <ComboBox Style="{StaticResource Works.ValidationSelect}" Height="31" Margin="0,0,0,8"
-                              SelectedIndex="{Binding DataConnections.DelimiterIndex, Mode=TwoWay}" Visibility="{Binding DataConnections.DelimiterVisibility}"
-                              automation:AutomationProperties.Name="文本分隔符">
-                      <ComboBoxItem Content="逗号" Style="{StaticResource Works.ValidationOption}" />
-                      <ComboBoxItem Content="分号" Style="{StaticResource Works.ValidationOption}" />
-                      <ComboBoxItem Content="制表符" Style="{StaticResource Works.ValidationOption}" />
-                      <ComboBoxItem Content="竖线" Style="{StaticResource Works.ValidationOption}" />
-                    </ComboBox>
-                    <TextBlock Style="{StaticResource Works.BodyText}" FontWeight="SemiBold" Text="加载位置" Margin="0,4,0,5" />
-                    <TextBox Style="{StaticResource Works.Field}" Height="33" Margin="0,0,0,6" PlaceholderText="连接名称" MaxLength="255"
+                    <Border BorderBrush="{DynamicResource Works.Line}" BorderThickness="1" CornerRadius="10"
+                            Background="{DynamicResource Works.Paper}" Padding="11" Margin="0,0,0,12">
+                      <StackPanel>
+                        <TextBlock Style="{StaticResource Works.BodyText}" FontWeight="SemiBold" Text="来源" Margin="0,0,0,6" />
+                        <ComboBox Style="{StaticResource Works.ValidationSelect}" Height="34" ItemsSource="{Binding DataConnections.ConnectorChoices}"
+                                  SelectedIndex="{Binding DataConnections.ConnectorIndex, Mode=TwoWay}" automation:AutomationProperties.Name="连接器类型" />
+                        <DockPanel Margin="0,8,0,0" Visibility="{Binding DataConnections.FileVisibility}">
+                          <sdk:WorkButton DockPanel.Dock="Right" Height="32" Content="{Binding DataConnections.PickText}" Icon="&#xE8E5;"
+                                          Command="{Binding DataConnections.ChooseFile}" AccessibleName="{Binding DataConnections.PickText}" />
+                          <TextBox Style="{StaticResource Works.Field}" Height="32" Margin="0,0,7,0" PlaceholderText="输入路径或浏览" MaxLength="4096"
+                                   Text="{Binding DataConnections.Location, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                   automation:AutomationProperties.Name="数据源路径" />
+                        </DockPanel>
+                        <UniformGrid Columns="2" Margin="0,8,0,0" Visibility="{Binding DataConnections.WorkbookVisibility}">
+                          <TextBox Style="{StaticResource Works.Field}" Height="32" Margin="0,0,4,0" PlaceholderText="工作表名（可选）" MaxLength="255"
+                                   Text="{Binding DataConnections.SourceSheet, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                   automation:AutomationProperties.Name="来源工作表名" />
+                          <TextBox Style="{StaticResource Works.Field}" Height="32" Margin="4,0,0,0" PlaceholderText="A1:D20（可选）" MaxLength="31"
+                                   Text="{Binding DataConnections.SourceRange, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                   automation:AutomationProperties.Name="来源工作表区域" />
+                        </UniformGrid>
+                        <StackPanel Margin="0,8,0,0" Visibility="{Binding DataConnections.WebVisibility}">
+                          <TextBox Style="{StaticResource Works.Field}" Height="34" PlaceholderText="输入数据源地址" MaxLength="4096"
+                                   Text="{Binding DataConnections.Location, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                   automation:AutomationProperties.Name="数据源地址" />
+                          <ComboBox Style="{StaticResource Works.ValidationSelect}" Height="32" Margin="0,7,0,0"
+                                    SelectedIndex="{Binding DataConnections.Authentication, Mode=TwoWay}" automation:AutomationProperties.Name="Web 身份验证">
+                            <ComboBoxItem Content="匿名访问" Style="{StaticResource Works.ValidationOption}" />
+                            <ComboBoxItem Content="Bearer 令牌" Style="{StaticResource Works.ValidationOption}" />
+                            <ComboBoxItem Content="Basic 用户名与密码" Style="{StaticResource Works.ValidationOption}" />
+                          </ComboBox>
+                          <TextBox Style="{StaticResource Works.Field}" Height="32" Margin="0,7,0,0" PlaceholderText="用户名" MaxLength="255"
+                                   Visibility="{Binding DataConnections.AccountVisibility}"
+                                   Text="{Binding DataConnections.Account, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                   automation:AutomationProperties.Name="Web 用户名" />
+                        </StackPanel>
+                        <StackPanel Margin="0,8,0,0" Visibility="{Binding DataConnections.CredentialVisibility}">
+                          <DockPanel Margin="0,0,0,4">
+                            <TextBlock DockPanel.Dock="Right" Style="{StaticResource Works.SecondaryText}" FontSize="11" Text="仅当前会话" />
+                            <TextBlock Style="{StaticResource Works.BodyText}" Text="{Binding DataConnections.CredentialLabel}" />
+                          </DockPanel>
+                          <PasswordBox x:Name="PART_DataConnectionCredential" Height="34" Padding="9,0" MaxLength="32767"
+                                       Background="{DynamicResource Works.Surface}" Foreground="{DynamicResource Works.Ink}"
+                                       BorderBrush="{DynamicResource Works.Line}" BorderThickness="1"
+                                       automation:AutomationProperties.Name="{Binding DataConnections.CredentialLabel}" />
+                        </StackPanel>
+                        <TextBox Style="{StaticResource Works.Field}" Height="70" Margin="0,8,0,0" Padding="9,6"
+                                 Visibility="{Binding DataConnections.QueryVisibility}" PlaceholderText="输入 SELECT 查询"
+                                 AcceptsReturn="True" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto" MaxLength="32767"
+                                 Text="{Binding DataConnections.Query, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                 automation:AutomationProperties.Name="数据库查询" />
+                        <TextBlock Style="{StaticResource Works.SecondaryText}" Visibility="{Binding DataConnections.HostVisibility}"
+                                   Text="此连接由 SDK 宿主提供数据库会话。" TextWrapping="Wrap" Margin="0,6,0,0" />
+                        <ComboBox Style="{StaticResource Works.ValidationSelect}" Height="32" Margin="0,8,0,0"
+                                  ItemsSource="{Binding DataConnections.FormatChoices}" SelectedIndex="{Binding DataConnections.FormatIndex, Mode=TwoWay}"
+                                  Visibility="{Binding DataConnections.FormatVisibility}" automation:AutomationProperties.Name="来源文件格式" />
+                        <DockPanel Margin="0,0,0,0">
+                          <ComboBox DockPanel.Dock="Left" Style="{StaticResource Works.ValidationSelect}" Width="143" Height="31" Margin="0,8,8,0"
+                                    SelectedIndex="{Binding DataConnections.EncodingIndex, Mode=TwoWay}" Visibility="{Binding DataConnections.EncodingVisibility}"
+                                    automation:AutomationProperties.Name="数据源编码">
+                            <ComboBoxItem Content="UTF-8" Style="{StaticResource Works.ValidationOption}" />
+                            <ComboBoxItem Content="UTF-16 LE" Style="{StaticResource Works.ValidationOption}" />
+                            <ComboBoxItem Content="UTF-16 BE" Style="{StaticResource Works.ValidationOption}" />
+                            <ComboBoxItem Content="GB18030" Style="{StaticResource Works.ValidationOption}" />
+                            <ComboBoxItem Content="Windows-1252" Style="{StaticResource Works.ValidationOption}" />
+                          </ComboBox>
+                          <CheckBox Content="首行是列名" IsChecked="{Binding DataConnections.Header, Mode=TwoWay}"
+                                    Visibility="{Binding DataConnections.HeaderVisibility}" Margin="0,8,0,0" VerticalAlignment="Center" />
+                        </DockPanel>
+                        <ComboBox Style="{StaticResource Works.ValidationSelect}" Height="31" Margin="0,8,0,0"
+                                  SelectedIndex="{Binding DataConnections.DelimiterIndex, Mode=TwoWay}" Visibility="{Binding DataConnections.DelimiterVisibility}"
+                                  automation:AutomationProperties.Name="文本分隔符">
+                          <ComboBoxItem Content="逗号" Style="{StaticResource Works.ValidationOption}" />
+                          <ComboBoxItem Content="分号" Style="{StaticResource Works.ValidationOption}" />
+                          <ComboBoxItem Content="制表符" Style="{StaticResource Works.ValidationOption}" />
+                          <ComboBoxItem Content="竖线" Style="{StaticResource Works.ValidationOption}" />
+                        </ComboBox>
+                        <TextBlock Style="{StaticResource Works.SecondaryText}" Visibility="{Binding DataConnections.SavedVisibility}"
+                                   Text="{Binding DataConnections.SavedSourceVersion}" Margin="0,8,0,0" />
+                      </StackPanel>
+                    </Border>
+                    <TextBlock Style="{StaticResource Works.BodyText}" FontWeight="SemiBold" Text="加载位置" Margin="0,1,0,6" />
+                    <TextBox Style="{StaticResource Works.Field}" Height="33" Margin="0,0,0,7" PlaceholderText="连接名称" MaxLength="255"
                              Text="{Binding DataConnections.Name, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
                              automation:AutomationProperties.Name="连接名称" />
-                    <DockPanel Margin="0,0,0,8">
+                    <DockPanel Margin="0,0,0,11">
                       <sdk:WorkButton DockPanel.Dock="Right" Content="使用选区" Command="{Binding DataConnections.UseSelection}" Height="32" />
                       <TextBlock DockPanel.Dock="Left" Style="{StaticResource Works.SecondaryText}" Text="{Binding DataConnections.DestinationSheet}"
                                  VerticalAlignment="Center" MaxWidth="120" TextTrimming="CharacterEllipsis" Margin="0,0,7,0" />
-                      <TextBox Style="{StaticResource Works.Field}" Height="32" Margin="0,0,4,0" MaxLength="14"
+                      <TextBox Style="{StaticResource Works.Field}" Height="32" Margin="0,0,5,0" MaxLength="14"
                                Text="{Binding DataConnections.Address, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
                                IsReadOnly="{Binding DataConnections.AnchorReadOnly}" automation:AutomationProperties.Name="连接加载地址" />
                     </DockPanel>
-                    <TextBlock Style="{StaticResource Works.BodyText}" FontWeight="SemiBold" Text="查询步骤" Margin="0,5,0,5" />
-                    <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding DataConnections.StepSummary}" TextWrapping="Wrap" Margin="0,0,0,6" />
+                    <TextBlock Style="{StaticResource Works.BodyText}" FontWeight="SemiBold" Text="查询步骤" Margin="0,3,0,6" />
+                    <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding DataConnections.StepSummary}"
+                               Visibility="{Binding DataConnections.StepsVisibility}" TextWrapping="Wrap" Margin="0,0,0,6" />
                     <DockPanel Margin="0,0,0,6">
                       <sdk:WorkButton DockPanel.Dock="Right" Height="31" Content="保留所填列" Command="{Binding DataConnections.AddProjection}" />
-                      <TextBox Style="{StaticResource Works.Field}" Height="31" Margin="0,0,4,0" PlaceholderText="列名，用逗号分隔" MaxLength="1024"
+                      <TextBox Style="{StaticResource Works.Field}" Height="31" Margin="0,0,5,0" PlaceholderText="列名，用逗号分隔" MaxLength="1024"
                                Text="{Binding DataConnections.Projection, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
                                automation:AutomationProperties.Name="保留列名" />
                     </DockPanel>
                     <DockPanel Margin="0,0,0,6">
                       <sdk:WorkButton DockPanel.Dock="Right" Height="31" Content="转换列" Command="{Binding DataConnections.AddConversion}" />
-                      <ComboBox DockPanel.Dock="Right" Style="{StaticResource Works.ValidationSelect}" Height="31" Width="76" Margin="0,0,4,0"
+                      <ComboBox DockPanel.Dock="Right" Style="{StaticResource Works.ValidationSelect}" Height="31" Width="76" Margin="0,0,5,0"
                                 SelectedIndex="{Binding DataConnections.Conversion, Mode=TwoWay}" automation:AutomationProperties.Name="转换目标类型">
                         <ComboBoxItem Content="数值" Style="{StaticResource Works.ValidationOption}" />
                         <ComboBoxItem Content="布尔值" Style="{StaticResource Works.ValidationOption}" />
                         <ComboBoxItem Content="文本" Style="{StaticResource Works.ValidationOption}" />
                       </ComboBox>
-                      <TextBox Style="{StaticResource Works.Field}" Height="31" Margin="0,0,4,0" PlaceholderText="指定列名" MaxLength="255"
+                      <TextBox Style="{StaticResource Works.Field}" Height="31" Margin="0,0,5,0" PlaceholderText="指定列名" MaxLength="255"
                                Text="{Binding DataConnections.ConvertField, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
                                automation:AutomationProperties.Name="转换列名" />
                     </DockPanel>
                     <sdk:WorkButton Height="29" Content="移除最后一步" Command="{Binding DataConnections.RemoveStep}" HorizontalContentAlignment="Center"
-                                    Margin="0,0,0,7" />
-                    <StackPanel Visibility="{Binding DataConnections.PreviewVisibility}" Margin="0,3,0,7">
-                      <Border Background="{DynamicResource Works.GreenTint}" CornerRadius="8" Padding="10,8">
-                        <StackPanel>
-                          <TextBlock Style="{StaticResource Works.BodyText}" FontWeight="SemiBold" Text="{Binding DataConnections.OutputSummary}" TextWrapping="Wrap" />
-                          <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding DataConnections.PreviewRows}" TextWrapping="Wrap" Margin="0,5,0,0" />
-                          <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding DataConnections.PreviewSteps}" TextWrapping="Wrap" Margin="0,5,0,0" />
-                        </StackPanel>
+                                    Visibility="{Binding DataConnections.StepsVisibility}" Margin="0,0,0,7" />
+                    <StackPanel Visibility="{Binding DataConnections.PreviewVisibility}" Margin="0,7,0,8">
+                      <DockPanel Margin="0,0,0,7">
+                        <TextBlock DockPanel.Dock="Right" Style="{StaticResource Works.SecondaryText}" Text="{Binding DataConnections.OutputSummary}" />
+                        <TextBlock Style="{StaticResource Works.BodyText}" FontWeight="SemiBold" Text="预览" />
+                      </DockPanel>
+                      <Border BorderBrush="{DynamicResource Works.Line}" BorderThickness="1" CornerRadius="7" ClipToBounds="True">
+                        <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled">
+                          <StackPanel>
+                            <sdk:WorkItemsControl ItemsSource="{Binding DataConnections.PreviewColumns}" Background="{DynamicResource Works.GreenTint}">
+                              <ItemsControl.ItemsPanel><ItemsPanelTemplate><StackPanel Orientation="Horizontal" /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+                              <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                  <Border Width="140" Height="31" Padding="8,0" BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,0,1,1">
+                                    <TextBlock Style="{StaticResource Works.BodyText}" FontSize="12" FontWeight="SemiBold" Text="{Binding}"
+                                               ToolTip="{Binding}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                                  </Border>
+                                </DataTemplate>
+                              </ItemsControl.ItemTemplate>
+                            </sdk:WorkItemsControl>
+                            <sdk:WorkItemsControl ItemsSource="{Binding DataConnections.PreviewRows}" automation:AutomationProperties.Name="连接样本数据">
+                              <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                  <sdk:WorkItemsControl ItemsSource="{Binding}">
+                                    <ItemsControl.ItemsPanel><ItemsPanelTemplate><StackPanel Orientation="Horizontal" /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+                                    <ItemsControl.ItemTemplate>
+                                      <DataTemplate>
+                                        <Border Width="140" Height="29" Padding="8,0" BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,0,1,1">
+                                          <TextBlock Style="{StaticResource Works.BodyText}" FontSize="12" Text="{Binding}" ToolTip="{Binding}"
+                                                     VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                                        </Border>
+                                      </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                  </sdk:WorkItemsControl>
+                                </DataTemplate>
+                              </ItemsControl.ItemTemplate>
+                            </sdk:WorkItemsControl>
+                          </StackPanel>
+                        </ScrollViewer>
                       </Border>
+                      <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding DataConnections.PreviewSteps}"
+                                 Visibility="{Binding DataConnections.StepsVisibility}" TextWrapping="Wrap" Margin="0,6,0,0" />
                       <Border Visibility="{Binding DataConnections.DriftVisibility}" Background="{DynamicResource Works.WarnTint}" CornerRadius="8" Padding="10,8"
                               Margin="0,7,0,0">
                         <StackPanel>

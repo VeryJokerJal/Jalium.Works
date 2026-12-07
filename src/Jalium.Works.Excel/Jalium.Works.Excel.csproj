@@ -2,6 +2,7 @@
   <Import Project="../Works.JaliumSdk.props" />
   <PropertyGroup>
     <Description>Spreadsheet sessions, calculation, XLSX workflows and a themeable Jalium ExcelEditor.</Description>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../Jalium.Works.Sdk/Jalium.Works.Sdk.csproj" />

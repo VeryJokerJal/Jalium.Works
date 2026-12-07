@@ -7,15 +7,30 @@ using System.Xml;
 
 namespace Jalium.Works.Engine;
 
-public enum WorkbookDataConnector { Csv, Tsv, Text, Json, Xml }
+public enum WorkbookDataConnector { Csv, Tsv, Text, Json, Xml, Workbook, Folder, Http, OData, Sqlite, Database, Odbc, OleDb }
 public enum WorkbookDataType { Blank, Text, Number, Boolean, Mixed }
 public enum WorkbookDataStepKind { SelectColumns, ConvertColumn }
+public enum WorkbookDataInputKind { File, Folder, Web, DatabaseFile, DatabaseConnection, DriverConnection }
 
-public sealed record WorkbookDataConnectorInfo(WorkbookDataConnector Connector, string Extension, bool HasHeaderOption);
+public sealed record WorkbookDataConnectorInfo(WorkbookDataConnector Connector, string Extension, bool HasHeaderOption)
+{
+    public WorkbookDataInputKind InputKind { get; init; }
+}
 public sealed record WorkbookDataSource(WorkbookDataConnector Connector, string Label,
-    WorksheetTextEncoding Encoding = WorksheetTextEncoding.Utf8, char TextDelimiter = ',', bool FirstRowIsHeader = true);
+    WorksheetTextEncoding Encoding = WorksheetTextEncoding.Utf8, char TextDelimiter = ',', bool FirstRowIsHeader = true)
+{
+    // The representation is safe to persist; addresses, paths and authentication belong to the host binding.
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public WorkbookDataConnector? Representation { get; init; }
+}
 public sealed record WorkbookDataColumn(string Name, WorkbookDataType Type);
 public sealed record WorkbookDataStep(WorkbookDataStepKind Kind, ImmutableArray<string> Columns, WorkbookDataType Type = WorkbookDataType.Blank);
+
+/// <summary>A materialized source page or table containing only column names, scalar values and optional type hints.</summary>
+public sealed record WorkbookDataTable(ImmutableArray<string> Columns, ImmutableArray<ImmutableArray<FormulaValue>> Rows,
+    ImmutableArray<WorkbookDataType> ColumnTypes = default);
+
+public sealed record WorkbookODataPage(WorkbookDataTable Table, string? NextLink);
 
 public sealed record WorkbookDataConnectionDefinition(Guid Id, string Name, WorkbookDataSource Source, Guid WorksheetId,
     CellAddress Anchor, ImmutableArray<WorkbookDataStep> Steps);
@@ -90,14 +105,25 @@ public static partial class WorkbookDataConnections
 {
     public const int MaximumBytes = WorksheetCleanup.MaximumSourceBytes;
     internal const int MaximumConnections = 32;
-    private const int MaximumColumns = 128;
-    private const int MaximumCells = 20_000;
+    public const int MaximumColumns = 128;
+    public const int MaximumCells = 20_000;
     private const int MaximumSteps = 12;
     private const int MaximumIssues = 24;
 
     public static ImmutableArray<WorkbookDataConnectorInfo> Registered { get; } =
         [new(WorkbookDataConnector.Csv, ".csv", true), new(WorkbookDataConnector.Tsv, ".tsv", true),
-         new(WorkbookDataConnector.Text, ".txt", true), new(WorkbookDataConnector.Json, ".json", false), new(WorkbookDataConnector.Xml, ".xml", false)];
+         new(WorkbookDataConnector.Text, ".txt", true), new(WorkbookDataConnector.Json, ".json", false), new(WorkbookDataConnector.Xml, ".xml", false),
+         new(WorkbookDataConnector.Workbook, ".xlsx", true),
+         new(WorkbookDataConnector.Folder, "", true) { InputKind = WorkbookDataInputKind.Folder },
+         new(WorkbookDataConnector.Http, "", true) { InputKind = WorkbookDataInputKind.Web },
+         new(WorkbookDataConnector.OData, "", false) { InputKind = WorkbookDataInputKind.Web },
+         new(WorkbookDataConnector.Sqlite, ".sqlite", false) { InputKind = WorkbookDataInputKind.DatabaseFile },
+         new(WorkbookDataConnector.Database, "", false) { InputKind = WorkbookDataInputKind.DatabaseConnection },
+         new(WorkbookDataConnector.Odbc, "", false) { InputKind = WorkbookDataInputKind.DriverConnection },
+         new(WorkbookDataConnector.OleDb, "", false) { InputKind = WorkbookDataInputKind.DriverConnection }];
+
+    public static bool IsTextualConnector(WorkbookDataConnector connector) => connector is
+        WorkbookDataConnector.Csv or WorkbookDataConnector.Tsv or WorkbookDataConnector.Text or WorkbookDataConnector.Json or WorkbookDataConnector.Xml;
 
     /// <summary>Creates a command against the exact preview revision. Passing true explicitly accepts recorded source-schema drift.</summary>
     public static EditCommand PrepareApply(WorkbookDataPreview preview, bool acceptSchemaChange = false, string origin = "SDK")
@@ -234,14 +260,17 @@ public static partial class WorkbookDataConnections
         }
     }
 
-    private static void ValidateDefinition(WorkbookDataConnectionDefinition definition, WorkbookDocument workbook)
+    internal static void ValidateDefinition(WorkbookDataConnectionDefinition definition, WorkbookDocument workbook)
     {
         if (definition is null || definition.Id == Guid.Empty || !ValidName(definition.Name) || !definition.Anchor.IsValid ||
             !workbook.Sheets.Any(sheet => sheet.Id == definition.WorksheetId) || definition.Source is not { } source ||
             !ValidName(source.Label) || source.Label.IndexOfAny(['/', '\\', ':']) >= 0 || !Enum.IsDefined(source.Connector) ||
-            !Enum.IsDefined(source.Encoding) || source.Connector == WorkbookDataConnector.Text &&
+            !Enum.IsDefined(source.Encoding) ||
+            source.Representation is { } format &&
+            (source.Connector is not (WorkbookDataConnector.Folder or WorkbookDataConnector.Http) || !IsTextualConnector(format)) ||
+            (source.Connector == WorkbookDataConnector.Text || source.Representation == WorkbookDataConnector.Text) &&
             source.TextDelimiter is not (',' or ';' or '\t' or '|') || definition.Steps.IsDefault || definition.Steps.Length > MaximumSteps)
-            throw new InvalidDataException("数据连接名称、目标或来源选项无效。来源标签仅记录文件名。");
+            throw new InvalidDataException("数据连接名称、目标或来源选项无效。来源标签应使用简短名称。");
         foreach (var step in definition.Steps)
             if (step is null || step.Columns.IsDefaultOrEmpty || step.Columns.Length > MaximumColumns ||
                 step.Columns.Any(name => !ValidName(name)) || step.Columns.Distinct(StringComparer.OrdinalIgnoreCase).Count() != step.Columns.Length ||

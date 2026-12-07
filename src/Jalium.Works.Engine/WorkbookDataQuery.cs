@@ -1,6 +1,7 @@
 using System.Collections.Immutable;
 using System.Globalization;
 using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using System.Xml;
 using System.Xml.Linq;
@@ -16,18 +17,96 @@ public static partial class WorkbookDataConnections
         cancellationToken.ThrowIfCancellationRequested();
         var book = WritableWorkbook(snapshot.Document);
         ValidateDefinition(definition, book);
-        if (source.Length == 0 || source.Length > MaximumBytes) throw new InvalidDataException("连接源为空或超出 4 MiB 预算。");
-        var bytes = source.ToArray();
-        string hash = Convert.ToHexStringLower(SHA256.HashData(bytes));
-        string text = WorksheetCleanup.DecodeSource(bytes, definition.Source.Encoding);
-        cancellationToken.ThrowIfCancellationRequested();
         var issues = ImmutableArray.CreateBuilder<WorkbookDataDiagnostic>();
-        var data = definition.Source.Connector switch
+        var data = ReadTextual(source, definition.Source, issues, cancellationToken);
+        string hash = Convert.ToHexStringLower(SHA256.HashData(source.Span));
+        return PreparePreview(book, snapshot.Revision, definition, data, hash, observedAt, issues, cancellationToken);
+    }
+
+    /// <summary>Creates a revision-bound preview from a connector's scalar result.</summary>
+    public static WorkbookDataPreview PreviewTable(DocumentSnapshot snapshot, WorkbookDataConnectionDefinition definition,
+        WorkbookDataTable table, DateTimeOffset observedAt, CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        ArgumentNullException.ThrowIfNull(table);
+        var book = WritableWorkbook(snapshot.Document);
+        ValidateDefinition(definition, book);
+        var data = new QueryData(table.Columns, table.Rows, FirstSourceRow: 1, table.ColumnTypes);
+        ValidateTable(table, cancellationToken);
+        return PreparePreview(book, snapshot.Revision, definition, data, HashTable(table, cancellationToken), observedAt,
+            ImmutableArray.CreateBuilder<WorkbookDataDiagnostic>(), cancellationToken);
+    }
+
+    /// <summary>Reads a flat table from bytes acquired by a host connector.</summary>
+    public static WorkbookDataTable ReadTable(ReadOnlyMemory<byte> source, WorkbookDataSource format, CancellationToken cancellationToken = default)
+    {
+        var issues = ImmutableArray.CreateBuilder<WorkbookDataDiagnostic>();
+        var data = ReadTextual(source, format, issues, cancellationToken);
+        if (issues.Count != 0) throw new InvalidDataException($"来源第 {issues[0].Row} 行：{issues[0].Message}");
+        return new(data.Names, data.Rows);
+    }
+
+    /// <summary>Reads an OData v4 JSON collection and its opaque continuation link.</summary>
+    public static WorkbookODataPage ReadODataPage(ReadOnlyMemory<byte> source, WorksheetTextEncoding encoding = WorksheetTextEncoding.Utf8,
+        CancellationToken cancellationToken = default)
+    {
+        string text = SourceText(source, encoding, cancellationToken);
+        using var json = JsonDocument.Parse(text, new JsonDocumentOptions { MaxDepth = 8 });
+        if (json.RootElement.ValueKind != JsonValueKind.Object) throw new InvalidDataException("OData 响应需要 JSON 对象。");
+        JsonElement values = default;
+        string? next = null;
+        bool hasNext = false;
+        foreach (var field in json.RootElement.EnumerateObject())
         {
-            WorkbookDataConnector.Json => ReadJson(text, cancellationToken),
-            WorkbookDataConnector.Xml => ReadXml(text, cancellationToken),
-            _ => ReadText(text, definition.Source, issues, cancellationToken)
+            if (field.NameEquals("value"))
+            {
+                if (values.ValueKind != JsonValueKind.Undefined || field.Value.ValueKind != JsonValueKind.Array)
+                    throw new InvalidDataException("OData 响应需要唯一的 value 数组。");
+                values = field.Value;
+            }
+            else if (field.NameEquals("@odata.nextLink") || field.NameEquals("@nextLink"))
+            {
+                if (hasNext || field.Value.ValueKind != JsonValueKind.String ||
+                    string.IsNullOrWhiteSpace(next = field.Value.GetString()))
+                    throw new InvalidDataException("OData 响应的下一页链接无效。");
+                hasNext = true;
+            }
+        }
+        if (values.ValueKind != JsonValueKind.Array) throw new InvalidDataException("OData 响应缺少 value 数组。");
+        var data = ReadJsonRecords(values, cancellationToken, odata: true, allowEmpty: true);
+        return new(new(data.Names, data.Rows), next);
+    }
+
+    private static QueryData ReadTextual(ReadOnlyMemory<byte> source, WorkbookDataSource format,
+        ImmutableArray<WorkbookDataDiagnostic>.Builder issues, CancellationToken token)
+    {
+        ArgumentNullException.ThrowIfNull(format);
+        if (!IsTextualConnector(format.Connector) ||
+            format.Connector == WorkbookDataConnector.Text && format.TextDelimiter is not (',' or ';' or '\t' or '|'))
+            throw new InvalidDataException("文本源格式或分隔符无效。其他连接器需要运行时源配置。");
+        string text = SourceText(source, format.Encoding, token);
+        return format.Connector switch
+        {
+            WorkbookDataConnector.Json => ReadJson(text, token),
+            WorkbookDataConnector.Xml => ReadXml(text, token),
+            _ => ReadText(text, format, issues, token)
         };
+    }
+
+    private static string SourceText(ReadOnlyMemory<byte> source, WorksheetTextEncoding encoding, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        if (source.Length == 0 || source.Length > MaximumBytes || !Enum.IsDefined(encoding))
+            throw new InvalidDataException("连接源为空、超出 4 MiB 预算或编码无效。");
+        string text = WorksheetCleanup.DecodeSource(source.ToArray(), encoding);
+        token.ThrowIfCancellationRequested();
+        return text;
+    }
+
+    private static WorkbookDataPreview PreparePreview(WorkbookDocument book, long revision,
+        WorkbookDataConnectionDefinition definition, QueryData data, string hash, DateTimeOffset observedAt,
+        ImmutableArray<WorkbookDataDiagnostic>.Builder issues, CancellationToken cancellationToken)
+    {
         var incoming = data.Schema(cancellationToken);
         var previous = book.DataConnections.FirstOrDefault(item => item.Definition.Id == definition.Id);
         var drift = previous is null ? [] : SchemaChanges(previous.SourceSchema, incoming);
@@ -56,8 +135,60 @@ public static partial class WorkbookDataConnections
             }
         }
         cancellationToken.ThrowIfCancellationRequested();
-        return new(book.Id, snapshot.Revision, definition, incoming, output, sample, data.Rows.Length, drift,
+        return new(book.Id, revision, definition, incoming, output, sample, data.Rows.Length, drift,
             steps.ToImmutable(), issues.ToImmutable(), hash, observedAt, command);
+    }
+
+    private static void ValidateTable(WorkbookDataTable table, CancellationToken token)
+    {
+        if (table.Columns.IsDefaultOrEmpty || table.Columns.Length > MaximumColumns || table.Rows.IsDefault ||
+            (long)(table.Rows.Length + 1) * table.Columns.Length > MaximumCells ||
+            !table.ColumnTypes.IsDefault && (table.ColumnTypes.Length != table.Columns.Length ||
+                table.ColumnTypes.Any(type => !Enum.IsDefined(type))) ||
+            table.Columns.Any(name => !ValidName(name)) ||
+            table.Columns.Distinct(StringComparer.OrdinalIgnoreCase).Count() != table.Columns.Length)
+            throw new InvalidDataException("来源行列或类型超出查询预算，或者列名重复。");
+        long size = table.Columns.Sum(name => Encoding.UTF8.GetByteCount(name));
+        foreach (var row in table.Rows)
+        {
+            token.ThrowIfCancellationRequested();
+            if (row.IsDefault || row.Length != table.Columns.Length) throw new InvalidDataException("来源记录列数不一致。");
+            foreach (var value in row)
+            {
+                size += value.Kind switch
+                {
+                    FormulaValueKind.Blank => 1,
+                    FormulaValueKind.Number when double.IsFinite(value.Number) => 9,
+                    FormulaValueKind.Boolean when value.Number is 0 or 1 => 2,
+                    FormulaValueKind.Text when ValidText(value.Text, 32_767) => 1 + Encoding.UTF8.GetByteCount(value.Text!),
+                    _ => throw new InvalidDataException("来源包含无法放入单元格的字段值。")
+                };
+                if (size > MaximumBytes) throw new InvalidDataException("连接结果超出 4 MiB 预算。");
+            }
+        }
+    }
+
+    private static string HashTable(WorkbookDataTable table, CancellationToken token)
+    {
+        using var stream = new MemoryStream();
+        using var writer = new BinaryWriter(stream, Encoding.UTF8, leaveOpen: true);
+        writer.Write(table.Columns.Length);
+        foreach (string name in table.Columns) writer.Write(name);
+        writer.Write(table.ColumnTypes.IsDefault ? 0 : table.ColumnTypes.Length);
+        if (!table.ColumnTypes.IsDefault)
+            foreach (var type in table.ColumnTypes) writer.Write((byte)type);
+        writer.Write(table.Rows.Length);
+        foreach (var row in table.Rows)
+        {
+            token.ThrowIfCancellationRequested();
+            foreach (var value in row)
+            {
+                writer.Write((byte)value.Kind);
+                if (value.Kind is FormulaValueKind.Number or FormulaValueKind.Boolean) writer.Write(value.Number);
+                else if (value.Kind == FormulaValueKind.Text) writer.Write(value.Text!);
+            }
+        }
+        return Convert.ToHexStringLower(SHA256.HashData(stream.GetBuffer().AsSpan(0, (int)stream.Length)));
     }
 
     internal static ImmutableArray<WorkbookDataSchemaChange> SchemaChanges(ImmutableArray<WorkbookDataColumn> previous,
@@ -110,10 +241,16 @@ public static partial class WorkbookDataConnections
     {
         using var json = JsonDocument.Parse(text, new JsonDocumentOptions { MaxDepth = 4 });
         if (json.RootElement.ValueKind != JsonValueKind.Array) throw new InvalidDataException("JSON 来源需要一组平面对象。");
-        return ReadRecords(json.RootElement.EnumerateArray().Select(item =>
+        return ReadJsonRecords(json.RootElement, token);
+    }
+
+    private static QueryData ReadJsonRecords(JsonElement records, CancellationToken token, bool odata = false, bool allowEmpty = false)
+    {
+        return ReadRecords(records.EnumerateArray().Select(item =>
         {
             if (item.ValueKind != JsonValueKind.Object) throw new InvalidDataException("每条 JSON 记录需要一个平面对象。");
-            return item.EnumerateObject().Select(field => new KeyValuePair<string, FormulaValue>(field.Name, field.Value.ValueKind switch
+            return item.EnumerateObject().Where(field => !odata || !field.Name.Contains('@'))
+                .Select(field => new KeyValuePair<string, FormulaValue>(field.Name, field.Value.ValueKind switch
             {
                 JsonValueKind.String => FormulaValue.String(field.Value.GetString() ?? ""),
                 JsonValueKind.True => FormulaValue.Boolean(true),
@@ -123,7 +260,7 @@ public static partial class WorkbookDataConnections
                     ? FormulaValue.Numeric(number) : FormulaValue.String(field.Value.GetRawText()),
                 _ => throw new InvalidDataException($"JSON 字段「{field.Name}」需要标量。")
             }));
-        }), token);
+        }), token, allowEmpty);
     }
 
     private static QueryData ReadXml(string text, CancellationToken token)
@@ -153,7 +290,8 @@ public static partial class WorkbookDataConnections
             element.Nodes().OfType<XText>().Any(node => !string.IsNullOrWhiteSpace(node.Value));
     }
 
-    private static QueryData ReadRecords(IEnumerable<IEnumerable<KeyValuePair<string, FormulaValue>>> entries, CancellationToken token)
+    private static QueryData ReadRecords(IEnumerable<IEnumerable<KeyValuePair<string, FormulaValue>>> entries, CancellationToken token,
+        bool allowEmpty = false)
     {
         var names = new List<string>();
         var known = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -173,7 +311,7 @@ public static partial class WorkbookDataConnections
             if ((long)(values.Count + 1) * Math.Max(1, names.Count) > MaximumCells)
                 throw new InvalidDataException("来源区域超出 20,000 个单元格预算。");
         }
-        if (names.Count == 0) throw new InvalidDataException("来源没有可读取的列。");
+        if (names.Count == 0 && (!allowEmpty || values.Count != 0)) throw new InvalidDataException("来源没有可读取的列。");
         return new([.. names], [.. values.Select(row => names.Select(name => row.GetValueOrDefault(name)).ToImmutableArray())], FirstSourceRow: 1);
     }
 
@@ -193,7 +331,11 @@ public static partial class WorkbookDataConnections
                 token.ThrowIfCancellationRequested();
                 rows.Add([.. columns.Select(column => row[column])]);
             }
-            data = current with { Names = [.. columns.Select(column => current.Names[column])], Rows = rows.MoveToImmutable() };
+            data = current with
+            {
+                Names = [.. columns.Select(column => current.Names[column])], Rows = rows.MoveToImmutable(),
+                ColumnTypes = current.ColumnTypes.IsDefault ? default : [.. columns.Select(column => current.ColumnTypes[column])]
+            };
             return [];
         }
         int target = columns[0];
@@ -208,7 +350,8 @@ public static partial class WorkbookDataConnections
                 if (issues.Count < MaximumIssues) issues.Add(new(index + current.FirstSourceRow, current.Names[target], $"无法转换为 {step.Type}。"));
             }
         }
-        data = current with { Rows = rows.MoveToImmutable() };
+        var hints = current.ColumnTypes.IsDefault ? ImmutableArray.CreateRange(new WorkbookDataType[current.Names.Length]) : current.ColumnTypes;
+        data = current with { Rows = rows.MoveToImmutable(), ColumnTypes = hints.SetItem(target, step.Type) };
         return issues.ToImmutable();
     }
 
@@ -243,7 +386,8 @@ public static partial class WorkbookDataConnections
         FormulaValueKind.Number => WorkbookDataType.Number, _ => WorkbookDataType.Blank
     };
 
-    private sealed record QueryData(ImmutableArray<string> Names, ImmutableArray<ImmutableArray<FormulaValue>> Rows, int FirstSourceRow)
+    private sealed record QueryData(ImmutableArray<string> Names, ImmutableArray<ImmutableArray<FormulaValue>> Rows, int FirstSourceRow,
+        ImmutableArray<WorkbookDataType> ColumnTypes = default)
     {
         internal ImmutableArray<WorkbookDataColumn> Schema(CancellationToken token)
         {
@@ -258,7 +402,8 @@ public static partial class WorkbookDataConnections
                     types[column] = types[column] == WorkbookDataType.Blank || types[column] == found ? found : WorkbookDataType.Mixed;
                 }
             }
-            return [.. Names.Select((name, index) => new WorkbookDataColumn(name, types[index]))];
+            return [.. Names.Select((name, index) => new WorkbookDataColumn(name,
+                types[index] == WorkbookDataType.Blank && !ColumnTypes.IsDefault ? ColumnTypes[index] : types[index]))];
         }
     }
 }

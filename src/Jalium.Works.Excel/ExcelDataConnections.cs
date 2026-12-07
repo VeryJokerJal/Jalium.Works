@@ -24,6 +24,14 @@ public static partial class ExcelSdk
             cancellationToken);
     }
 
+    /// <summary>Previews a registered connector using a runtime binding supplied by the host.</summary>
+    public static Task<WorkbookDataPreview> PreviewBoundDataConnectionAsync(WorksSession session, WorkbookDataConnectionDefinition definition,
+        WorkbookDataInput input, long? revision = null, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(session);
+        return WorkbookConnectorReader.PreviewAsync(session.GetSnapshot(revision), definition, input, cancellationToken);
+    }
+
     public static EditResult ApplyDataConnection(WorksSession session, WorkbookDataPreview preview, bool acceptSchemaChange = false,
         Guid? idempotencyKey = null)
     {

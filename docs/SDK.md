@@ -862,6 +862,38 @@ var state = ExcelSdk.GetSlicerState(session, slicer.Id);
 
 JWORK 保存完整的选择与连接。XLSX 使用原生表格切片器、同缓存透视表切片器和同缓存透视表时间线。跨多个普通表格、普通表格的时间线以及部分共享字段的组合，在 XLSX 中把筛选后的结果交给 Excel，并用工作簿扩展保存 Jalium Works 可编辑的连接。保存预览通过 `XLS-SLICER-CONNECTION` 标记这些连接。
 
+### Excel 数据连接
+
+`ExcelSdk.DataConnectors` 列出来源类型。`PreviewDataConnectionAsync` 读取由宿主提供的文本字节，`PreviewBoundDataConnectionAsync` 使用宿主显式绑定的运行时来源。预览返回列模式、样本和步骤诊断，`ApplyDataConnection` 在同一工作簿修订加载结果。已有连接通过原 ID 刷新，模式变化需要显式传入 `acceptSchemaChange: true`。`RemoveDataConnection` 移除连接记录并保留已加载单元格。
+
+| 连接器 | 运行时绑定 | 可配置内容 |
+| --- | --- | --- |
+| CSV、TSV、文本、JSON、XML | `WorkbookFileDataInput` | 指定文件、编码、分隔符和首行选项。JSON 和 XML 使用平面标量记录 |
+| 文件夹 | `WorkbookFolderDataInput` | 读取顶层匹配格式的文件，按列名对齐并附加文件名 |
+| 工作簿 | `WorkbookFileDataInput` | 指定工作表和 A1 区域，读取当前计算值。默认使用首个可见数据工作表 |
+| HTTP、OData | `WorkbookWebDataInput` | 显式地址和可选 Authorization。HTTP 解析所选格式，OData 解析 JSON 集合 |
+| SQLite | `WorkbookSqliteDataInput` | 系统 SQLite 库以只读方式打开文件，执行一条 SELECT |
+| 宿主数据库 | `WorkbookDatabaseDataInput` | 在调用者提供的 `DbConnection` 上执行查询。调用者保留连接所有权 |
+| ODBC、OLE DB | `WorkbookDriverDataInput` | 使用本机已安装的驱动或提供程序执行查询。OLE DB 需要 Windows 64 位 |
+
+```csharp
+await using var workbook = ExcelSdk.Create();
+var sheet = ExcelSdk.GetDocument(workbook).Sheets[0];
+var definition = new WorkbookDataConnectionDefinition(
+    Guid.NewGuid(), "月度订单",
+    new(WorkbookDataConnector.Folder, "订单文件夹") { Representation = WorkbookDataConnector.Csv },
+    sheet.Id, new CellAddress(0, 0), []);
+var preview = await ExcelSdk.PreviewBoundDataConnectionAsync(
+    workbook, definition, new WorkbookFolderDataInput(ordersDirectory),
+    cancellationToken: cancellationToken);
+if (preview.CanApply && preview.SchemaChanges.IsEmpty)
+    ExcelSdk.ApplyDataConnection(workbook, preview);
+```
+
+XLSX 与 JWORK 保存来源标签、步骤、加载区域、模式、摘要及上次加载时间。路径、地址、数据库语句和认证信息保留在运行时绑定。桌面当前工作簿会话可复用绑定，重开后可重新配置。OData 通过同源的服务器续页链接读取后续数据，按原样传递续页查询参数。带身份验证的远端地址使用 HTTPS，环回地址可用于本地验收。 [OData 续页协议](https://docs.oasis-open.org/odata/odata/v4.01/odata-v4.01-part1-protocol.html)
+
+支持 UTF-8、UTF-16 LE/BE、GB18030 和 Windows-1252。单次查询按 4 MiB、128 列和 20,000 个含表头的单元格控制输入或结果，OData 最多 64 页。数据库连接使用一条返回标量记录的 SELECT，可带 WITH。通过取消令牌中断预览，提供程序的响应时间取决于驱动。 [可运行的文件连接与刷新示例](../samples/Jalium.Works.Sdk.Headless/ExcelDataConnectionExample.cs)
+
 ### Excel 数据模型
 
 `GetDataModel` 读取指定修订的不可变模型，`SetDataModel` 一次提交整个模型。`SetModelTable`、`SetModelRelationship`、`SetModelCalculatedColumn`、`SetModelMeasure` 和 `SetModelHierarchy` 提供单项编辑，支持期望修订与撤销。`WorkbookModelColumn.Create` 接受类型明确的数据序列。文本使用字典编码，空白使用位图，整数和定点货币保留精度。`WorkbookModels.ImportDelimited` 可直接读取分隔数据，`ExcelSdk.ReadModelRange` 把选区的当前值复制进模型。

@@ -60,7 +60,6 @@ public sealed class WorkbookDataConnectionTests
         var bytes = Encoding.Unicode.GetPreamble().Concat(Encoding.Unicode.GetBytes(source)).ToArray();
         var result = await ExcelSdk.PreviewDataConnectionAsync(session, definition, bytes);
         Assert.True(result.CanApply);
-        Assert.Equal(5, ExcelSdk.DataConnectors.Length);
         Assert.Equal(new[] { WorkbookDataType.Text, WorkbookDataType.Number, WorkbookDataType.Boolean }, result.OutputSchema.Select(column => column.Type));
         Assert.Equal(new[] { FormulaValue.String("001"), FormulaValue.Numeric(23), FormulaValue.Boolean(true) }, result.Sample.Single());
         ExcelSdk.ApplyDataConnection(session, result);

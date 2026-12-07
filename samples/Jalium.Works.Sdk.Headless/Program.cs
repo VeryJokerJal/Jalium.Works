@@ -28,6 +28,8 @@ if (args is ["--excel-chart-format-sample", var excelChartOutput])
     return await ExcelChartFormatExample.RunAsync(excelChartOutput, token);
 if (args is ["--excel-external-link-sample", var excelExternalOutput])
     return await ExcelExternalLinkExample.RunAsync(excelExternalOutput, token);
+if (args is ["--excel-data-connection-sample", var dataConnectionOutput])
+    return await ExcelDataConnectionExample.RunAsync(dataConnectionOutput, token);
 if (args is ["--slide-equations"])
 {
     await SlideEquationExample.VerifyAsync(token);

@@ -19,6 +19,7 @@ namespace Jalium.Works.Excel;
 [TemplatePart(Name = "PART_CommentMessages", Type = typeof(ListBox))]
 [TemplatePart(Name = "PART_ChartSheetView", Type = typeof(WorksheetChartView))]
 [TemplatePart(Name = "PART_ChartSheetViewport", Type = typeof(ScrollViewer))]
+[TemplatePart(Name = "PART_DataConnectionCredential", Type = typeof(PasswordBox))]
 public partial class ExcelEditor : DocumentPane, ICellGridEditHost
 {
     private readonly SheetTools _tools;
@@ -135,6 +136,7 @@ public partial class ExcelEditor : DocumentPane, ICellGridEditHost
         _addressBox = GetTemplateChild("PART_Address") as TextBox;
         BindSearch();
         _protectionPassword = GetTemplateChild("PART_ProtectionPassword") as PasswordBox;
+        _tools.DataConnections.BindCredential(GetTemplateChild("PART_DataConnectionCredential") as PasswordBox);
         if (_addressBox is not null)
             _addressBox.KeyDown += AddressKey;
         BindGrid(resetView: true);
