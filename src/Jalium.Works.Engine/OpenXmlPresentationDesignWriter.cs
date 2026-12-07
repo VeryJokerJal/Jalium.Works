@@ -88,25 +88,34 @@ internal static partial class OpenXmlFormat
         private IEnumerable<XElement> TemplateShapes(string part, ImmutableArray<SlidePlaceholderDefinition> placeholders,
             ImmutableArray<SlideObject> artwork, List<(string Id, string Type, string Target)> relationships)
         {
-            for (int index = 0; index < artwork.Length; index++)
+            int nextId = 2;
+            foreach (var item in WriteLayer(artwork, null)) yield return item;
+            foreach (var placeholder in placeholders)
+                yield return WriteTemplatePlaceholder(placeholder, nextId++);
+
+            IEnumerable<XElement> WriteLayer(ImmutableArray<SlideObject> items, string? parentKey)
             {
-                var item = artwork[index];
-                _package.Identity(ArtworkKey(part, index), item.Id);
-                int id = index + 2;
-                yield return item.Visual is { } visual ? _visuals.Write(item, visual, id, null, relationships) :
-                    item.AssetId is not null ? WriteRasterPicture(_package, item, _assets, id, null, relationships) :
-                    WriteSlideObject(item, id);
+                for (int index = 0; index < items.Length; index++)
+                {
+                    var item = items[index];
+                    string key = ArtworkKey(part, index, parentKey);
+                    _package.Identity(key, item.Id);
+                    int id = nextId++;
+                    yield return item.Group is { } group
+                        ? WriteShapeAccessibility(WriteGroup(item, group, id, null, WriteLayer(group.Children, key)), item)
+                        : item.Visual is { } visual ? _visuals.Write(item, visual, id, null, relationships)
+                        : item.AssetId is not null ? WriteRasterPicture(_package, item, _assets, id, null, relationships)
+                        : WriteShapeAccessibility(WriteSlideObject(item, id), item);
+                }
             }
-            for (int index = 0; index < placeholders.Length; index++)
-                yield return WriteTemplatePlaceholder(placeholders[index], artwork.Length + index);
         }
     }
 
-    private static XElement WriteTemplatePlaceholder(SlidePlaceholderDefinition definition, int index)
+    private static XElement WriteTemplatePlaceholder(SlidePlaceholderDefinition definition, int id)
     {
         var style = definition.Formatting;
         return new(P + "sp", new XElement(P + "nvSpPr",
-                new XElement(P + "cNvPr", new XAttribute("id", index + 2), new XAttribute("name", $"{definition.Type} {definition.Index}")),
+                new XElement(P + "cNvPr", new XAttribute("id", id), new XAttribute("name", $"{definition.Type} {definition.Index}")),
                 new XElement(P + "cNvSpPr", new XElement(A + "spLocks", new XAttribute("noGrp", 1))),
                 new XElement(P + "nvPr", WritePlaceholder(definition.Index, definition.Type))),
             new XElement(P + "spPr", DesignTransform(style.Bounds, style.Rotation),

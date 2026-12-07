@@ -79,10 +79,11 @@ internal static partial class OpenDocumentPresentation
             var layout = document.Design!.Layouts.First(item => item.Id == layoutId);
             var projected = projection.Resolve(new Slide(Guid.Empty, null, [])
             {
-                Design = new(layoutId, ShowMasterArtwork: showArtwork)
+                Design = new(layoutId, ShowMasterArtwork: false)
             }, document.Width);
             string name = "Master" + (_masters.Count + 2).ToString(System.Globalization.CultureInfo.InvariantCulture);
-            _masters.Add(Master(name, layout.Name, projected.Background, projected.InheritedArtwork));
+            var artwork = showArtwork ? projection.ResolveArtworkTree(layoutId) : [];
+            _masters.Add(Master(name, layout.Name, projected.Background, artwork));
             _exportedMasters.Add(key, name);
             return name;
         }

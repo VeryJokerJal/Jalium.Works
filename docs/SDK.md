@@ -1121,7 +1121,7 @@ ODP 的 `NotesPaper` 和 `HandoutPaper` 分别描述备注页与讲义纸张，�
 
 ## 演示文稿母版与主题
 
-`PowerPointSdk.GetDesign()` 读取指定修订上的 `PresentationDesign`，其中的主题、母版和版式各有稳定标识。`Slide.Design.LayoutId` 指向当前版式。`SlideObject.Design` 记录占位符标识、继承字段和颜色或字体绑定，`Slide.Objects` 提供解析后的页面对象。母版和版式的基础图形位于 `Slide.InheritedArtwork`，在可编辑对象下方绘制。
+`PowerPointSdk.GetDesign()` 读取指定修订上的 `PresentationDesign`，其中的主题、母版和版式各有稳定标识。`Slide.Design.LayoutId` 指向当前版式。`SlideObject.Design` 记录占位符标识、继承字段和颜色或字体绑定，`Slide.Objects` 提供解析后的页面对象。母版和版式解析后的可绘制成员位于 `Slide.InheritedArtwork`，在可编辑对象下方绘制。
 
 `PowerPointSdk.SetDesign()` 将主题和母版更新作为一个可撤销修订提交。`SetSlideLayout()` 保留相符占位符的本地覆盖，补齐新布局中的文本占位符。未匹配的内容保留在页面上。空白演示可用 `CreateDesign()` 建立主题、母版和起始版式，再通过 `SetDesign()` 指定初始版式。
 
@@ -1137,7 +1137,7 @@ if (PowerPointSdk.GetDesign(session, revision) is { } design)
 }
 ```
 
-PPTX 保留原生母版、版式、主题映射和占位符引用。JWORK 保留同一语义模型。桌面、放映和固定页面解析相同的主题颜色、西文和受支持的东亚字体、背景及基础母版图形。直接指定的颜色与本地几何继续使用本地值。高级主题效果、变体、复杂占位符属性和母版图片仍有保真限制。 [PowerPoint 母版的文件结构](https://learn.microsoft.com/en-us/office/open-xml/presentation/working-with-slide-masters)
+PPTX 保留原生母版、版式、主题映射和占位符引用。JWORK 保留同一语义模型。桌面、放映和固定页面解析相同的主题颜色、西文和受支持的东亚字体、背景及基础母版图形。直接指定的颜色与本地几何继续使用本地值。高级主题效果、变体、复杂占位符属性及高级图片效果仍有保真限制。 [PowerPoint 母版的文件结构](https://learn.microsoft.com/en-us/office/open-xml/presentation/working-with-slide-masters)
 
 ### 母版和版式图片
 
@@ -1155,6 +1155,12 @@ PowerPointSdk.SetMasterArtwork(session, master.Id, master.Artwork.Add(logo),
 ```
 
 PPTX 在母版或版式对应的部件中保存原生图片和嵌入关系。放映、PDF 和 PNG 按母版、版式与幻灯片自身对象的顺序绘制。版式可隐藏母版的装饰，幻灯片的「隐藏本页背景图形」同时隐藏两层继承装饰。图片占位符继承版式的几何，移动页面上的图片可保留为局部位置。 [PresentationML 母版与版式](https://learn.microsoft.com/en-us/office/open-xml/presentation/working-with-slide-masters)
+
+#### 组合图形
+
+两个装饰列表都接受带有 `SlideObjectGroup` 的 `SlideObjectKind.Group`。对象的 `Bounds` 指定组合在上一层的位置与尺寸，`ChildBounds` 定义成员坐标系。成员可以继续嵌套。修改组合的 `Bounds`、`Rotation` 或翻转属性后，可继续用同一个装饰编辑接口提交。`GetDesign` 提供带标识的原始组合树，`Slide.InheritedArtwork` 返回按层叠顺序放置的成员。
+
+PPTX 使用原生组合、成员坐标及图片关系。JWORK 保存带有主题绑定的组合。ODP 保存嵌套的背景图形及其解析后的位置和颜色，转换时按对应的背景样式生成母版。基础文本、矩形、椭圆、线条与受支持的嵌入图片可用作组合成员。
 
 ## 会话和数据交付
 

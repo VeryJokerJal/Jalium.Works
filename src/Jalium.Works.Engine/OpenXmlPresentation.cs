@@ -156,14 +156,8 @@ internal static partial class OpenXmlFormat
                         var groupTransform = Child(groupProperties, "xfrm");
                         if (groupProperties?.Elements().Any(item => item.Name.LocalName != "xfrm") == true ||
                             Child(shape, "extLst") is not null) limited = true;
-                        var fallbackFrame = SlideObjectTree.Frame(children);
-                        var childSpace = ReadGroupFrame(groupTransform, "chOff", "chExt", fallbackFrame);
-                        var frame = ReadGroupFrame(groupTransform, "off", "ext", childSpace);
-                        string? name = Attr(SlideNonVisualProperties(shape), "name");
-                        if (!SlideObjectTree.ValidName(name)) name = $"组合 {index + 1}";
-                        AppendShape(items, shape, new SlideObject(package.Identity(shapeIdentity), SlideObjectKind.Group, frame,
-                            Rotation: Number(Attr(groupTransform, "rot")) / 60_000)
-                            { Group = new(name!, childSpace, children), ClickAction = actionReader.Read(shape) }, groupTransform);
+                        var grouped = ReadGroup(shape, groupTransform, children, package.Identity(shapeIdentity), index);
+                        AppendShape(items, shape, grouped with { ClickAction = actionReader.Read(shape) }, groupTransform);
                         continue;
                     }
 
@@ -511,6 +505,18 @@ internal static partial class OpenXmlFormat
     private static XElement XY(string name, double x, double y) => new(A + name, new XAttribute("x", Emu(x)), new XAttribute("y", Emu(y)));
     private static XElement Ext(string name, double width, double height) => new(A + name, new XAttribute("cx", Emu(width)), new XAttribute("cy", Emu(height)));
     private static XElement SolidFill(string color) => new(A + "solidFill", new XElement(A + "srgbClr", new XAttribute("val", ColorValue(color))));
+
+    private static SlideObject ReadGroup(XElement shape, XElement? transform, ImmutableArray<SlideObject> children, Guid id, int index)
+    {
+        var childSpace = ReadGroupFrame(transform, "chOff", "chExt", SlideObjectTree.Frame(children));
+        var frame = ReadGroupFrame(transform, "off", "ext", childSpace);
+        string? name = Attr(SlideNonVisualProperties(shape), "name");
+        if (!SlideObjectTree.ValidName(name)) name = $"组合 {index + 1}";
+        return new(id, SlideObjectKind.Group, frame, Rotation: Number(Attr(transform, "rot")) / 60_000)
+        {
+            Group = new(name!, childSpace, children)
+        };
+    }
 
     private static LogicalBounds ReadGroupFrame(XElement? transform, string position, string size, LogicalBounds fallback)
     {

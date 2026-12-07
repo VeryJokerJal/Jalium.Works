@@ -92,7 +92,8 @@ internal static partial class OpenDocumentPresentation
                 string location = $"母版 {name}";
                 Guid masterId = StableIds.From(identity, "master:" + name), layoutId = StableIds.From(identity, "layout:" + name);
                 var properties = _masterStyles.Get("drawing-page", Value(master, Draw + "style-name"));
-                var artwork = MasterArtwork(ReadObjects(master, _masterStyles, location, "master:" + name, skipPlaceholders: true), location);
+                var artwork = MasterArtwork(ReadObjects(master, _masterStyles, location, "master:" + name, skipPlaceholders: true),
+                    location, keepGroups: true);
                 var background = Background(properties, location);
                 string display = Value(master, Style + "display-name") ?? name;
                 if (!SlideObjectTree.ValidName(display)) display = "OpenDocument";

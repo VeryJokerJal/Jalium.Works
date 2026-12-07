@@ -178,6 +178,151 @@ public sealed class PresentationArtworkTests
         Assert.Same(previous, PowerPointSdk.GetDocument(session));
     }
 
+    [Theory]
+    [InlineData(WorksFormat.Pptx)]
+    [InlineData(WorksFormat.Works)]
+    public async Task NestedMasterAndLayoutGroupsRetainTheirGeometryResourcesAndInheritance(WorksFormat format)
+    {
+        var pictureAsset = Pixel(39, 83, 167);
+        var svg = SlideVisualAsset.ReadSvg("""
+            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><rect width="16" height="16" fill="#1C8F62"/></svg>
+            """u8);
+        await using var session = PowerPointSdk.Create();
+        var design = PowerPointSdk.CreateDesign(session);
+        var badge = new SlideObject(Guid.NewGuid(), SlideObjectKind.Rectangle, new(5, 5, 10, 10))
+        {
+            Design = new(Fill: new("accent1", FromTheme: true)), IsDecorative = true
+        };
+        var picture = Picture(pictureAsset, new(27, 17, 10, 8), "Logo");
+        var nested = new SlideObject(Guid.NewGuid(), SlideObjectKind.Group, new(10, 10, 50, 30))
+        {
+            FlipVertical = true, Group = new("Logo and accent", new(0, 0, 50, 30), [badge, picture])
+        };
+        var masterGroup = new SlideObject(Guid.NewGuid(), SlideObjectKind.Group, new(10, 20, 200, 120), Rotation: 90)
+        {
+            FlipHorizontal = true, Group = new("Brand lockup", new(0, 0, 100, 60), [nested])
+        };
+        var vector = new SlideObject(Guid.NewGuid(), SlideObjectKind.Image, new(0, 0, 30, 20))
+        {
+            Visual = new(SlideVisualKind.Svg, svg.Id)
+        };
+        var layoutGroup = new SlideObject(Guid.NewGuid(), SlideObjectKind.Group, new(410, 34, 120, 60))
+        {
+            Group = new("Layout mark", new(0, 0, 60, 30), [vector])
+        };
+        var layout = design.Layouts[0];
+        var hiddenMaster = design.Layouts[1] with
+        {
+            ShowMasterArtwork = false
+        };
+        PowerPointSdk.SetDesign(session, design with { Layouts = [layout, hiddenMaster] }, layout.Id);
+        var original = PowerPointSdk.GetDocument(session);
+        var local = new SlideObject(Guid.NewGuid(), SlideObjectKind.Rectangle, new(110, 140, 6, 7), Fill: "#A52F58");
+        var visible = original.Slides[0] with { Objects = [local] };
+        Apply(session, new SetSlides([visible,
+            new Slide(Guid.NewGuid(), null, []) { Design = new(layout.Id, ShowMasterArtwork: false) },
+            new Slide(Guid.NewGuid(), null, []) { Design = new(hiddenMaster.Id) }]));
+
+        var missing = PowerPointSdk.GetDocument(session);
+        Assert.Throws<WorksSdkException>(() => PowerPointSdk.SetMasterArtwork(session, design.Masters[0].Id, [masterGroup]));
+        Assert.Same(missing, PowerPointSdk.GetDocument(session));
+        PowerPointSdk.SetMasterArtwork(session, design.Masters[0].Id, [masterGroup], [pictureAsset]);
+        PowerPointSdk.SetLayoutArtwork(session, layout.Id, [layoutGroup], addVisualAssets: [svg]);
+        PowerPointSdk.SetLayoutArtwork(session, hiddenMaster.Id, [layoutGroup with { Id = Guid.NewGuid() }]);
+        using var file = new MemoryStream();
+        await session.SaveCopyAsync(file, format);
+        file.Position = 0;
+        if (format == WorksFormat.Pptx)
+        {
+            using var native = Pptx.Open(file, false);
+            Assert.Empty(new OpenXmlValidator(FileFormatVersions.Office2021).Validate(native).Select(error => error.Description));
+            var master = Assert.Single(native.PresentationPart!.SlideMasterParts);
+            Assert.Single(master.ImageParts);
+            Assert.Single(master.SlideMaster!.Descendants<DocumentFormat.OpenXml.Presentation.Picture>());
+            Assert.Equal(2, master.SlideMaster.Descendants<DocumentFormat.OpenXml.Presentation.GroupShape>().Count());
+        }
+        file.Position = 0;
+
+        await using var opened = await PowerPointSdk.OpenAsync(file, new("grouped-artwork" + DocumentStore.Extension(format)));
+        var before = PowerPointSdk.GetDocument(opened);
+        var importedGroup = Assert.Single(before.Design!.Masters[0].Artwork);
+        Assert.Equal(masterGroup.Id, importedGroup.Id);
+        Assert.Equal(masterGroup.Bounds, importedGroup.Bounds);
+        Assert.Equal(masterGroup.Rotation, importedGroup.Rotation);
+        Assert.True(importedGroup.FlipHorizontal);
+        Assert.Equal(masterGroup.Group!.ChildBounds, importedGroup.Group!.ChildBounds);
+        var importedNested = Assert.Single(importedGroup.Group.Children);
+        Assert.Equal(nested.Id, importedNested.Id);
+        Assert.True(importedNested.FlipVertical);
+        Assert.Equal([badge.Id, picture.Id], importedNested.Group!.Children.Select(item => item.Id));
+        Assert.Equal(pictureAsset.Id, importedNested.Group.Children[1].AssetId);
+        Assert.Equal(svg.Id, Assert.Single(before.Design.Layouts[0].Artwork[0].Group!.Children).Visual!.AssetId);
+
+        Assert.Equal([badge.Id, picture.Id, vector.Id], before.Slides[0].InheritedArtwork.Select(item => item.Id));
+        var projectedBadge = before.Slides[0].InheritedArtwork[0];
+        Assert.Equal(new LogicalBounds(100, 130, 20, 20), projectedBadge.Bounds);
+        Assert.Equal(90, projectedBadge.Rotation);
+        Assert.True(projectedBadge.FlipHorizontal);
+        Assert.True(projectedBadge.FlipVertical);
+        Assert.Empty(before.Slides[1].InheritedArtwork);
+        Assert.Equal(vector.Id, Assert.Single(before.Slides[2].InheritedArtwork).Id);
+        var page = await Render(opened, 1);
+        Assert.Equal((36, 118, 88), At(page, 104, 134));
+        Assert.Equal((165, 47, 88), At(page, 112, 143));
+        Assert.Equal((28, 143, 98), At(page, 415, 40));
+
+        var moved = importedGroup with { Bounds = importedGroup.Bounds with { X = 106 } };
+        Assert.True(PowerPointSdk.SetMasterArtwork(opened, design.Masters[0].Id, [moved]).Changed);
+        var after = PowerPointSdk.GetDocument(opened);
+        Assert.Equal(new LogicalBounds(196, 130, 20, 20), after.Slides[0].InheritedArtwork[0].Bounds);
+        Assert.Equal(before.Slides[0].Objects, after.Slides[0].Objects);
+        Assert.Same(before.Slides[1], after.Slides[1]);
+        Assert.Same(before.Slides[2], after.Slides[2]);
+        Assert.Equal((36, 118, 88), At(await Render(opened, 1), 200, 134));
+        Assert.True(opened.Undo());
+        Assert.Same(before, PowerPointSdk.GetDocument(opened));
+        Assert.True(opened.Redo());
+        Assert.Same(after, PowerPointSdk.GetDocument(opened));
+
+        PowerPointSdk.SetMasterArtwork(opened, design.Masters[0].Id, []);
+        var cleaned = PowerPointSdk.GetDocument(opened);
+        Assert.False(cleaned.Assets.ContainsKey(pictureAsset.Id));
+        Assert.True(cleaned.VisualAssets.ContainsKey(svg.Id));
+    }
+
+    [Fact]
+    public async Task OdpMasterGroupsKeepChildrenAndTheirProjectedPlacement()
+    {
+        await using var session = PowerPointSdk.Create();
+        var initial = PowerPointSdk.CreateDesign(session);
+        var shape = new SlideObject(Guid.NewGuid(), SlideObjectKind.Rectangle, new(24, 16, 48, 28), Fill: "#4E58BB");
+        var inner = new SlideObject(Guid.NewGuid(), SlideObjectKind.Group, new(68, 90, 48, 28))
+        {
+            Group = new("Inner", shape.Bounds, [shape])
+        };
+        var parent = new SlideObject(Guid.NewGuid(), SlideObjectKind.Group, new(240, 170, 96, 56), Rotation: 90)
+        {
+            Group = new("Outer", inner.Bounds, [inner])
+        };
+        var master = initial.Masters[0] with { Placeholders = [], Artwork = [parent] };
+        var layout = initial.Layouts[0];
+        PowerPointSdk.SetDesign(session, initial with { Masters = [master], Layouts = [layout] }, layout.Id);
+        using var output = new MemoryStream();
+        await session.SaveCopyAsync(output, WorksFormat.Odp);
+        output.Position = 0;
+        await using var reopened = await PowerPointSdk.OpenAsync(output, new("grouped-master.odp"));
+        var deck = PowerPointSdk.GetDocument(reopened);
+        var outer = Assert.Single(Assert.Single(deck.Design!.Masters).Artwork).Group!;
+        Assert.Equal(parent.Group.Name, outer.Name);
+        var group = Assert.Single(outer.Children).Group!;
+        Assert.Equal(inner.Group.Name, group.Name);
+        Assert.Equal("#4E58BB", Assert.Single(group.Children).Fill);
+        var drawn = Assert.Single(deck.Slides[0].InheritedArtwork);
+        Assert.Equal(new LogicalBounds(240, 170, 96, 56), drawn.Bounds);
+        Assert.Equal(90, drawn.Rotation, 5);
+        Assert.Equal((78, 88, 187), At(await Render(reopened, 1), 288, 195));
+    }
+
     private static void CheckNativeParts(Stream file)
     {
         using (var native = Pptx.Open(file, false))

@@ -57,8 +57,8 @@ public sealed record SlideLayoutDesign(Guid Id, string Name, Guid MasterId,
 public sealed record PresentationDesign(ImmutableArray<SlideThemeDesign> Themes,
     ImmutableArray<SlideMasterDesign> Masters, ImmutableArray<SlideLayoutDesign> Layouts)
 {
-    internal IEnumerable<SlideObject> ArtworkObjects() => Masters.SelectMany(master => master.Artwork)
-        .Concat(Layouts.SelectMany(layout => layout.Artwork));
+    internal IEnumerable<SlideObject> ArtworkObjects() => Masters.SelectMany(master => SlideObjectTree.All(master.Artwork))
+        .Concat(Layouts.SelectMany(layout => SlideObjectTree.All(layout.Artwork)));
 }
 
 public sealed record SlideDesignBinding(Guid LayoutId, SlidePaint? Background = null,

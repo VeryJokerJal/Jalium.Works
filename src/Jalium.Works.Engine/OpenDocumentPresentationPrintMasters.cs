@@ -247,18 +247,39 @@ internal static partial class OpenDocumentPresentation
             }
         }
 
-        private ImmutableArray<SlideObject> MasterArtwork(ImmutableArray<SlideObject> objects, string location)
+        private ImmutableArray<SlideObject> MasterArtwork(ImmutableArray<SlideObject> objects, string location, bool keepGroups = false)
         {
-            var projected = SlideObjectTree.Project(objects).ToArray();
-            var artwork = projected.Where(item => item.Kind is
-                SlideObjectKind.Text or SlideObjectKind.Rectangle or SlideObjectKind.Ellipse or SlideObjectKind.Line or SlideObjectKind.Image)
-                .Select(item => item with { ClickAction = null, RichText = null, Text = ClipPrintText(item.Text) }).Take(512).ToImmutableArray();
-            if (objects.Any(item => item.Group is not null || item.ClickAction is not null) || artwork.Length != projected.Length ||
-                projected.Any(item => item.Text.Length > 8192 || item.RichText?.Paragraphs.Any(paragraph =>
-                    paragraph.Bullet != SlideBulletKind.None || paragraph.Runs.Length > 1 ||
-                    paragraph.Runs.Any(run => run.Style is { Italic: true } or { Underline: true })) == true))
-                Loss("ODP-MASTER-ARTWORK", location, "母版内的组合、复杂文字、嵌入对象或动作会在另存时简化。");
+            bool limited = !keepGroups && objects.Any(item => item.Group is not null || item.ClickAction is not null);
+            int visited = 0;
+            var artwork = ReadLayer(keepGroups ? objects : SlideObjectTree.Project(objects));
+            if (limited) Loss("ODP-MASTER-ARTWORK", location, "超出支持范围的母版图形、复杂文字、嵌入对象或动作会在另存时简化。");
             return artwork;
+
+            ImmutableArray<SlideObject> ReadLayer(IEnumerable<SlideObject> items)
+            {
+                var result = ImmutableArray.CreateBuilder<SlideObject>();
+                foreach (var item in items)
+                {
+                    if (++visited > SlideDesignProjection.MaximumArtworkObjects) { limited = true; break; }
+                    if (item.Group is { } group)
+                    {
+                        var children = ReadLayer(group.Children);
+                        if (!children.IsEmpty) result.Add(item with { Group = group with { Children = children }, ClickAction = null });
+                        limited |= children.IsEmpty || item.ClickAction is not null;
+                        continue;
+                    }
+                    if (item.Kind is not (SlideObjectKind.Text or SlideObjectKind.Rectangle or SlideObjectKind.Ellipse or SlideObjectKind.Line or SlideObjectKind.Image))
+                    {
+                        limited = true;
+                        continue;
+                    }
+                    limited |= item.ClickAction is not null || item.Text.Length > 8192 || item.RichText?.Paragraphs.Any(paragraph =>
+                        paragraph.Bullet != SlideBulletKind.None || paragraph.Runs.Length > 1 ||
+                        paragraph.Runs.Any(run => run.Style is { Italic: true } or { Underline: true })) == true;
+                    result.Add(item with { ClickAction = null, RichText = null, Text = ClipPrintText(item.Text) });
+                }
+                return result.ToImmutable();
+            }
         }
 
         private static XElement[] PrintArtworkNodes(XElement? inherited, XElement? local) =>

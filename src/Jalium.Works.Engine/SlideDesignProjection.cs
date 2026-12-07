@@ -4,6 +4,8 @@ namespace Jalium.Works.Engine;
 
 internal sealed class SlideDesignProjection
 {
+    internal const int MaximumArtworkObjects = 512;
+
     internal static readonly ImmutableArray<string> ColorSlots =
         ["dk1", "lt1", "dk2", "lt2", "accent1", "accent2", "accent3", "accent4", "accent5", "accent6", "hlink", "folHlink"];
     internal static readonly ImmutableDictionary<string, string> DefaultColors = ColorSlots.Zip(
@@ -28,7 +30,7 @@ internal sealed class SlideDesignProjection
     private readonly Dictionary<Guid, SlideThemeDesign> _themes = [];
     private readonly Dictionary<Guid, SlideMasterDesign> _masters = [];
     private readonly Dictionary<Guid, SlideLayoutDesign> _layouts = [];
-    private readonly Dictionary<(Guid Layout, bool ShowMaster), ImmutableArray<SlideObject>> _artwork = [];
+    private readonly Dictionary<Guid, ImmutableArray<SlideObject>> _artwork = [];
 
     internal SlideDesignProjection(PresentationDesign design)
     {
@@ -55,7 +57,7 @@ internal sealed class SlideDesignProjection
             ValidateFormatting(master.TitleStyle);
             ValidateFormatting(master.BodyStyle);
             ValidateFormatting(master.OtherStyle);
-            ValidateArtwork(master.Artwork);
+            ValidateArtwork(master.Artwork, allowGroups: true);
         }
         foreach (var layout in design.Layouts)
         {
@@ -64,7 +66,7 @@ internal sealed class SlideDesignProjection
                 !ValidPaint(layout.Background) || !ValidMap(layout.ColorMap))
                 throw new InvalidDataException("幻灯片版式的标识、关系或背景无效。");
             ValidatePlaceholders(layout.Placeholders);
-            ValidateArtwork(layout.Artwork);
+            ValidateArtwork(layout.Artwork, allowGroups: true);
         }
         var parents = design.Layouts.Select(layout => layout.MasterId).ToHashSet();
         if (design.Masters.Any(master => !parents.Contains(master.Id)))
@@ -127,36 +129,42 @@ internal sealed class SlideDesignProjection
         {
             index++;
             var resolved = shape.Design is { } style
-                ? ResolveObject(shape, style, layout, master, theme, map, slideWidth, index, preserveFallbackGeometry) : shape;
+                ? ResolveObject(shape, style, GetFormatting(style, layout, master), theme, map, slideWidth, index, preserveFallbackGeometry)
+                : shape;
             if (shape.RichText is { } rich && ResolveRichText(rich, theme, map) is { } text)
                 resolved = resolved with { RichText = text };
             return resolved == shape ? shape : resolved;
         });
         var artwork = binding.ShowMasterArtwork
-            ? ResolveArtwork(slide.InheritedArtwork, layout.ShowMasterArtwork, layout, master, theme, slideWidth) : [];
+            ? ResolveArtwork(slide.InheritedArtwork, layout.Id) : [];
         return objects == slide.Objects && background == slide.Background && artwork == slide.InheritedArtwork ? slide :
             slide with { Background = background, Objects = objects, InheritedArtwork = artwork };
     }
 
-    private ImmutableArray<SlideObject> ResolveArtwork(ImmutableArray<SlideObject> previous, bool showMaster,
-        SlideLayoutDesign layout, SlideMasterDesign master, SlideThemeDesign theme, double width)
+    private ImmutableArray<SlideObject> ResolveArtwork(ImmutableArray<SlideObject> previous, Guid layoutId)
     {
-        if ((!showMaster || master.Artwork.IsEmpty) && layout.Artwork.IsEmpty) return [];
-        var key = (layout.Id, showMaster);
-        if (_artwork.TryGetValue(key, out var resolved)) return resolved == previous || resolved.SequenceEqual(previous) ? previous : resolved;
-        var items = ImmutableArray.CreateBuilder<SlideObject>((showMaster ? master.Artwork.Length : 0) + layout.Artwork.Length);
-        if (showMaster) Append(master.Artwork, master.ColorMap);
-        Append(layout.Artwork, layout.ColorMap ?? master.ColorMap);
-        resolved = items.SequenceEqual(previous) ? previous : items.MoveToImmutable();
-        _artwork.Add(key, resolved);
-        return resolved;
+        if (_artwork.TryGetValue(layoutId, out var resolved))
+            return resolved == previous || resolved.SequenceEqual(previous) ? previous : resolved;
 
-        void Append(ImmutableArray<SlideObject> artwork, ImmutableDictionary<string, string>? map)
-        {
-            foreach (var item in artwork)
-                items.Add(item.Design is { } style ? ResolveObject(item, style, layout, master, theme, map, width, 0) : item);
-        }
+        resolved = [.. SlideObjectTree.Project(ResolveArtworkTree(layoutId))];
+        if (resolved.SequenceEqual(previous)) resolved = previous;
+        _artwork.Add(layoutId, resolved);
+        return resolved;
     }
+
+    internal ImmutableArray<SlideObject> ResolveArtworkTree(Guid layoutId)
+    {
+        var layout = _layouts[layoutId];
+        var master = _masters[layout.MasterId];
+        var theme = _themes[master.ThemeId];
+        var upper = ResolveArtworkStyles(layout.Artwork, theme, layout.ColorMap ?? master.ColorMap);
+        return layout.ShowMasterArtwork ? ResolveArtworkStyles(master.Artwork, theme, master.ColorMap).AddRange(upper) : upper;
+    }
+
+    internal static ImmutableArray<SlideObject> ResolveArtworkStyles(ImmutableArray<SlideObject> artwork,
+        SlideThemeDesign theme, ImmutableDictionary<string, string>? map) => SlideObjectTree.Map(artwork, item =>
+        item.Design is not { } style ? item :
+            ResolveObject(item, style, SlidePlaceholderFormatting.Empty, theme, map, width: 0, index: 0));
 
     private static SlideRichText? ResolveRichText(SlideRichText rich, SlideThemeDesign theme, ImmutableDictionary<string, string>? map)
     {
@@ -183,11 +191,10 @@ internal sealed class SlideDesignProjection
         return paragraphs is null ? null : new SlideRichText(paragraphs.MoveToImmutable());
     }
 
-    private static SlideObject ResolveObject(SlideObject shape, SlideObjectDesign style, SlideLayoutDesign layout,
-        SlideMasterDesign master, SlideThemeDesign theme, ImmutableDictionary<string, string>? map, double width, int index,
+    private static SlideObject ResolveObject(SlideObject shape, SlideObjectDesign style, SlidePlaceholderFormatting inherited,
+        SlideThemeDesign theme, ImmutableDictionary<string, string>? map, double width, int index,
         bool preserveFallbackGeometry = false)
     {
-        var inherited = GetFormatting(style, layout, master);
         var bounds = Has(SlideInheritedFormatting.Bounds)
             ? inherited.Bounds ?? new(40, 25 + index * 60, Math.Max(1, width - 80), 55) : shape.Bounds;
         double points = inherited.PointSize ?? (IsTitle(style.PlaceholderType) ? 36 : 22);
@@ -356,14 +363,23 @@ internal sealed class SlideDesignProjection
         }
     }
 
-    internal static void ValidateArtwork(ImmutableArray<SlideObject> artwork)
+    internal static void ValidateArtwork(ImmutableArray<SlideObject> artwork, bool allowGroups = false)
     {
-        if (artwork.IsDefault || artwork.Length > 512) throw new InvalidDataException("母版装饰数量超出范围。");
+        if (artwork.IsDefault || artwork.Length > MaximumArtworkObjects)
+            throw new InvalidDataException("母版装饰数量超出范围。");
         var ids = new HashSet<Guid>();
-        foreach (var shape in artwork)
+        foreach (var shape in SlideObjectTree.All(artwork))
         {
-            if (shape is null || shape.Id == Guid.Empty || !ids.Add(shape.Id) || shape.Bounds is null ||
-                shape.Kind is not (SlideObjectKind.Text or SlideObjectKind.Rectangle or SlideObjectKind.Ellipse or SlideObjectKind.Line or SlideObjectKind.Image) ||
+            if (ids.Count == MaximumArtworkObjects) throw new InvalidDataException("母版装饰数量超出范围。");
+            bool isGroup = shape.Kind == SlideObjectKind.Group;
+            if (shape.Id == Guid.Empty || !ids.Add(shape.Id) || !SlideObjectTree.ValidFrame(shape.Bounds) ||
+                (!isGroup && (shape.Bounds.Width <= 0 || shape.Bounds.Height <= 0)) ||
+                shape.Kind is not (SlideObjectKind.Text or SlideObjectKind.Rectangle or SlideObjectKind.Ellipse or
+                    SlideObjectKind.Line or SlideObjectKind.Image or SlideObjectKind.Group) ||
+                isGroup != (shape.Group is not null) ||
+                shape.Group is { } group && (!allowGroups || !SlideObjectTree.ValidName(group.Name) ||
+                    !SlideObjectTree.ValidFrame(group.ChildBounds) ||
+                    group.Children.IsDefaultOrEmpty || shape.Text != "" || shape.TextBox is not null || shape.Design is not null) ||
                 shape.Text is null || shape.Text.Length > 8192 || !IsRgb(shape.Color) ||
                 shape.Fill is { } fill && !IsRgb(fill) || shape.Stroke is { } line && !IsRgb(line) ||
                 shape.RichText is not null || shape.ClickAction is not null || shape.Table is not null || shape.Chart is not null || shape.Media is not null ||
@@ -376,7 +392,8 @@ internal sealed class SlideDesignProjection
                     !ValidPaint(style.TextColor) || !ValidPaint(style.Fill) || !ValidPaint(style.Line) ||
                     !Font(style.LatinFont, true) || !Font(style.EastAsianFont, true)))
                 throw new InvalidDataException("母版装饰的几何或格式无效。");
-            ValidateFormatting(new(shape.Bounds, shape.Rotation, shape.PointSize, shape.Bold, shape.Alignment));
+            ValidateFormatting(new(Rotation: shape.Rotation, PointSize: shape.PointSize, Bold: shape.Bold, Alignment: shape.Alignment));
+            shape.TextBox?.Validate();
         }
     }
 

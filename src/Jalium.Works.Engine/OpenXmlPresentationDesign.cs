@@ -164,7 +164,7 @@ internal static partial class OpenXmlFormat
                     masterId, Placeholders(content), Background(content),
                     ReadMap(Child(Child(layout, "clrMapOvr"), "overrideClrMapping")), type)
                 {
-                    Artwork = Artwork(content, layoutPath),
+                    Artwork = Artwork(content, layoutPath, allowGroups: true),
                     ShowMasterArtwork = MasterArtworkVisible(layout)
                 });
                 Limited |= layout.Elements().Any(el => el.Name.LocalName is not ("cSld" or "clrMapOvr"));
@@ -182,7 +182,7 @@ internal static partial class OpenXmlFormat
                 TitleStyle = TextDefaults(Child(styles, "titleStyle")),
                 BodyStyle = TextDefaults(Child(styles, "bodyStyle")),
                 OtherStyle = TextDefaults(Child(styles, "otherStyle")),
-                Artwork = Artwork(masterContent, path)
+                Artwork = Artwork(masterContent, path, allowGroups: true)
             });
             Limited |= master.Elements().Any(el => el.Name.LocalName is not ("cSld" or "clrMap" or "sldLayoutIdLst" or "txStyles"));
         }
@@ -257,69 +257,106 @@ internal static partial class OpenXmlFormat
             return result.ToImmutable();
         }
 
-        private ImmutableArray<SlideObject> Artwork(XElement? content, string part)
+        private ImmutableArray<SlideObject> Artwork(XElement? content, string part, bool allowGroups = false)
         {
-            var objects = ImmutableArray.CreateBuilder<SlideObject>();
-            foreach (var native in Child(content, "spTree")?.Elements() ?? [])
+            int visited = 0;
+            return ReadLayer(Child(content, "spTree"), null, 0);
+
+            ImmutableArray<SlideObject> ReadLayer(XElement? tree, string? parentKey, int depth)
             {
-                if (native.Name.LocalName is "nvGrpSpPr" or "grpSpPr" || SlideShapePlaceholder(native) is not null) continue;
-                var properties = Child(native, "spPr");
-                var transform = Child(properties, "xfrm");
-                if (objects.Count == 512 || ReadBounds(transform) is not { } bounds)
+                var objects = ImmutableArray.CreateBuilder<SlideObject>();
+                foreach (var native in tree?.Elements() ?? [])
                 {
-                    Limited = true;
-                    continue;
+                    if (native.Name.LocalName is "nvGrpSpPr" or "grpSpPr" || SlideShapePlaceholder(native) is not null) continue;
+                    if (++visited > SlideDesignProjection.MaximumArtworkObjects)
+                    {
+                        Limited = true;
+                        break;
+                    }
+                    _package.CheckCancellation();
+                    var key = ArtworkKey(part, objects.Count, parentKey);
+                    var item = native.Name.LocalName == "grpSp"
+                        ? ReadArtworkGroup(native, key, depth, objects.Count) : ReadArtworkShape(native, part, key);
+                    if (item is not null) objects.Add(item);
                 }
-                if (native.Name.LocalName == "pic")
-                {
-                    if (ReadArtworkPicture(native, part, objects.Count, bounds, transform) is { } picture) objects.Add(picture);
-                    continue;
-                }
-                string? geometry = Attr(Child(properties, "prstGeom"), "prst");
-                if (native.Name.LocalName is not ("sp" or "cxnSp") || geometry is not ("rect" or "ellipse" or "line"))
-                {
-                    Limited = true;
-                    continue;
-                }
-                var body = Child(native, "txBody");
-                var paragraph = Child(Items(body, "p").FirstOrDefault(), "pPr") ?? SlideTextDefaultParagraph(body);
-                var font = Child(paragraph, "defRPr") ?? ChildrenDeep(body, "rPr").FirstOrDefault();
-                string text = string.Join('\n', Items(body, "p").Select(p => string.Concat(ChildrenDeep(p, "t").Select(run => run.Value))));
-                if (text.Length > 8192)
-                {
-                    Limited = true;
-                    continue;
-                }
-                var style = BindShape(native, null, transform, paragraph, font);
-                var color = Paint(font);
-                var fill = Paint(properties);
-                var line = Paint(Child(properties, "ln"));
-                var kind = geometry switch
-                {
-                    "ellipse" => SlideObjectKind.Ellipse,
-                    "line" => SlideObjectKind.Line,
-                    _ => SlideObjectKind.Rectangle
-                };
-                var item = new SlideObject(_package.Identity(ArtworkKey(part, objects.Count)), kind, bounds, text,
-                    Math.Clamp(Number(Attr(font, "sz"), 2400) / 100, 1, 400),
-                    color is { FromTheme: false, Value: { } rgb } ? rgb : "#172A24",
-                    fill is { FromTheme: false } ? fill.Value : null, Attr(font, "b") is "1" or "true",
-                    line is { FromTheme: false } ? line.Value : null, Number(Attr(transform, "rot")) / 60_000,
-                    ReadSlideTextAlignment(Attr(paragraph, "algn")) ?? ParagraphAlignment.Left)
-                {
-                    IsDecorative = true,
-                    Design = style,
-                    TextBox = ReadSlideTextBox(body, null, font, null, kind, null, out bool limitedBox)
-                };
-                Limited |= limitedBox || body is not null && HasRichSlideText(body) ||
-                    properties?.Elements().Any(el => el.Name.LocalName is not ("xfrm" or "prstGeom" or "solidFill" or "noFill" or "ln")) == true ||
-                    Attr(transform, "flipH") is "1" or "true" || Attr(transform, "flipV") is "1" or "true";
-                objects.Add(item);
+                return objects.ToImmutable();
             }
-            return objects.ToImmutable();
+
+            SlideObject? ReadArtworkGroup(XElement native, string key, int depth, int index)
+            {
+                if (!allowGroups || depth == SlideObjectTree.MaximumDepth)
+                {
+                    Limited = true;
+                    return null;
+                }
+                var children = ReadLayer(native, key, depth + 1);
+                if (children.IsEmpty) { Limited = true; return null; }
+                var properties = Child(native, "grpSpPr");
+                var transform = Child(properties, "xfrm");
+                var item = ReadGroup(native, transform, children, _package.Identity(key), index);
+                if (!SlideObjectTree.ValidFrame(item.Bounds) || !SlideObjectTree.ValidFrame(item.Group!.ChildBounds))
+                {
+                    Limited = true;
+                    return null;
+                }
+                Limited |= properties?.Elements().Any(element => element.Name.LocalName != "xfrm") == true ||
+                    Child(native, "extLst") is not null;
+                return ArtworkShape(native, transform, item);
+            }
         }
 
-        private SlideObject? ReadArtworkPicture(XElement native, string part, int index, LogicalBounds bounds, XElement? transform)
+        private SlideObject? ReadArtworkShape(XElement native, string part, string key)
+        {
+            var properties = Child(native, "spPr");
+            var transform = Child(properties, "xfrm");
+            if (ReadBounds(transform, 1d / EmuPerPoint) is not { } bounds)
+            {
+                Limited = true;
+                return null;
+            }
+            if (native.Name.LocalName == "pic") return ReadArtworkPicture(native, part, key, bounds, transform);
+            string? geometry = Attr(Child(properties, "prstGeom"), "prst");
+            if (native.Name.LocalName is not ("sp" or "cxnSp") || geometry is not ("rect" or "ellipse" or "line"))
+            {
+                Limited = true;
+                return null;
+            }
+            var body = Child(native, "txBody");
+            var paragraph = Child(Items(body, "p").FirstOrDefault(), "pPr") ?? SlideTextDefaultParagraph(body);
+            var font = Child(paragraph, "defRPr") ?? ChildrenDeep(body, "rPr").FirstOrDefault();
+            string text = string.Join('\n', Items(body, "p").Select(PrintParagraph));
+            if (text.Length > 8192)
+            {
+                Limited = true;
+                return null;
+            }
+            var style = BindShape(native, null, transform, paragraph, font);
+            var color = Paint(font);
+            var fill = Paint(properties);
+            var line = Paint(Child(properties, "ln"));
+            var kind = geometry switch
+            {
+                "ellipse" => SlideObjectKind.Ellipse,
+                "line" => SlideObjectKind.Line,
+                _ when Attr(Child(Child(native, "nvSpPr"), "cNvSpPr"), "txBox") is "1" or "true" => SlideObjectKind.Text,
+                _ => SlideObjectKind.Rectangle
+            };
+            var item = new SlideObject(_package.Identity(key), kind, bounds, text,
+                Math.Clamp(Number(Attr(font, "sz"), 2400) / 100, 1, 400),
+                color is { FromTheme: false, Value: { } rgb } ? rgb : "#172A24",
+                fill is { FromTheme: false } ? fill.Value : null, Attr(font, "b") is "1" or "true",
+                line is { FromTheme: false } ? line.Value : null, Number(Attr(transform, "rot")) / 60_000,
+                ReadSlideTextAlignment(Attr(paragraph, "algn")) ?? ParagraphAlignment.Left)
+            {
+                Design = style,
+                TextBox = ReadSlideTextBox(body, null, font, null, kind, null, out bool limitedBox)
+            };
+            Limited |= limitedBox || body is not null && HasRichSlideText(body) ||
+                properties?.Elements().Any(el => el.Name.LocalName is not ("xfrm" or "prstGeom" or "solidFill" or "noFill" or "ln")) == true;
+            return ArtworkShape(native, transform, item) with { IsDecorative = true };
+        }
+
+        private SlideObject? ReadArtworkPicture(XElement native, string part, string key, LogicalBounds bounds, XElement? transform)
         {
             var fill = Child(native, "blipFill");
             var blip = Child(fill, "blip");
@@ -334,31 +371,39 @@ internal static partial class OpenXmlFormat
                 return null;
             }
             var crop = PictureCrop(fill);
-            var descriptor = SlideNonVisualProperties(native);
             var shapeProperties = Child(native, "spPr");
             var mask = ReadPictureMask(shapeProperties, out var maskAdjustments, out var outline, out bool limitedMask);
             var opacity = ReadPictureOpacity(blip, out bool limitedEffects);
             var original = _images.ReadOriginal(blip, part, vector is null ? raster : null);
-            Limited |= crop is { IsValid: false } || Attr(transform, "flipH") is "1" or "true" || Attr(transform, "flipV") is "1" or "true" ||
-                Child(fill, "tile") is not null || limitedEffects || blip?.Attribute(R + "link") is not null ||
-                Child(descriptor, "hlinkClick") is not null || Child(descriptor, "hlinkHover") is not null ||
-                limitedMask ||
+            Limited |= crop is { IsValid: false } || Child(fill, "tile") is not null || limitedEffects ||
+                blip?.Attribute(R + "link") is not null || limitedMask ||
                 shapeProperties?.Elements().Any(item => item.Name.LocalName is not ("xfrm" or "prstGeom" or "custGeom")) == true;
-            var picture = new SlideObject(_package.Identity(ArtworkKey(part, index)), SlideObjectKind.Image, bounds,
+            var picture = new SlideObject(_package.Identity(key), SlideObjectKind.Image, bounds,
                 Rotation: Number(Attr(transform, "rot")) / 60_000, AssetId: raster?.Id, Crop: crop is { IsValid: true } ? crop : null)
             { Visual = vector, PictureMask = mask, PictureMaskAdjustments = maskAdjustments, PictureOutline = outline,
                 PictureOpacity = opacity, OriginalPictureAssetId = original };
-            return ReadShapeAccessibility(descriptor, picture);
+            return ArtworkShape(native, transform, picture);
         }
 
-        private static LogicalBounds? ReadBounds(XElement? transform)
+        private SlideObject ArtworkShape(XElement native, XElement? transform, SlideObject item)
+        {
+            var descriptor = SlideNonVisualProperties(native);
+            Limited |= Child(descriptor, "hlinkClick") is not null || Child(descriptor, "hlinkHover") is not null;
+            return ReadShapeAccessibility(descriptor, item with
+            {
+                FlipHorizontal = Attr(transform, "flipH") is "1" or "true",
+                FlipVertical = Attr(transform, "flipV") is "1" or "true"
+            });
+        }
+
+        private static LogicalBounds? ReadBounds(XElement? transform, double minimum = 1)
         {
             var position = Child(transform, "off");
             var size = Child(transform, "ext");
             return position is null || size is null ? null :
                 new(Number(Attr(position, "x")) / EmuPerPoint, Number(Attr(position, "y")) / EmuPerPoint,
-                    Math.Clamp(Number(Attr(size, "cx")) / EmuPerPoint, 1, 14_400),
-                    Math.Clamp(Number(Attr(size, "cy")) / EmuPerPoint, 1, 14_400));
+                    Math.Clamp(Number(Attr(size, "cx")) / EmuPerPoint, minimum, 14_400),
+                    Math.Clamp(Number(Attr(size, "cy")) / EmuPerPoint, minimum, 14_400));
         }
 
         private SlidePlaceholderFormatting? TextDefaults(XElement? style)
@@ -467,6 +512,6 @@ internal static partial class OpenXmlFormat
     private static XElement? SlideShapePlaceholder(XElement shape) =>
         Child(Child(Child(shape, "nvSpPr") ?? Child(shape, "nvPicPr"), "nvPr"), "ph");
     private static string DesignKey(string kind, string part) => $"presentation:{kind}:{part.ToLowerInvariant()}";
-    private static string ArtworkKey(string part, int index) => $"{DesignKey("artwork", part)}:{index}";
+    private static string ArtworkKey(string part, int index, string? parent = null) => $"{parent ?? DesignKey("artwork", part)}:{index}";
     private static bool MasterArtworkVisible(XElement element) => Attr(element, "showMasterSp") is not ("0" or "false");
 }
