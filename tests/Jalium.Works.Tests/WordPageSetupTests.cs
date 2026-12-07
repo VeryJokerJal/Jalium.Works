@@ -35,6 +35,12 @@ public sealed class WordPageSetupTests
         };
         var result = await DocumentOutput.RenderPdfAsync(new(0, document), "Page setup");
         using var pdf = PdfDocument.Open(result.Bytes);
+        var regular = await DocumentOutput.RenderPdfAsync(new(0, document with { PageBinding = TextPageBinding.Standard,
+            Page = Paper }), "Page setup");
+        using var reference = PdfDocument.Open(regular.Bytes);
+        var original = reference.GetPage(1).GetWords().ToDictionary(word => word.Text);
+        double rightOrigin = original["RIGHTMARK"].Letters[0].StartBaseLine.X;
+        double standardRight = Paper.Width - Paper.Right;
         Assert.Equal(2, pdf.NumberOfPages);
         AssertPage(1, firstLeft, firstRight);
         AssertPage(2, secondLeft, secondRight);
@@ -45,10 +51,6 @@ public sealed class WordPageSetupTests
 
         if (binding == TextPageBinding.Top)
         {
-            var regular = await DocumentOutput.RenderPdfAsync(new(0, document with { PageBinding = TextPageBinding.Standard,
-                Page = Paper }), "Page setup");
-            using var reference = PdfDocument.Open(regular.Bytes);
-            var original = reference.GetPage(1).GetWords().ToDictionary(word => word.Text);
             var moved = pdf.GetPage(1).GetWords().ToDictionary(word => word.Text);
             Assert.Equal(original["HEADMARK"].BoundingBox.Top, moved["HEADMARK"].BoundingBox.Top, 2);
             Assert.Equal(24, original["LEFTMARK"].BoundingBox.Top - moved["LEFTMARK"].BoundingBox.Top, 2);
@@ -59,7 +61,8 @@ public sealed class WordPageSetupTests
             var words = pdf.GetPage(number).GetWords().ToDictionary(word => word.Text);
             Assert.InRange(words["LEFTMARK"].Letters[0].StartBaseLine.X, expectedLeft - .1, expectedLeft + .1);
             Assert.InRange(words["HEADMARK"].Letters[0].StartBaseLine.X, expectedLeft - .1, expectedLeft + .1);
-            Assert.InRange(words["RIGHTMARK"].Letters[^1].EndBaseLine.X, expectedRight - .25, expectedRight + .25);
+            double expectedOrigin = rightOrigin + expectedRight - standardRight;
+            Assert.InRange(words["RIGHTMARK"].Letters[0].StartBaseLine.X, expectedOrigin - .1, expectedOrigin + .1);
         }
     }
 

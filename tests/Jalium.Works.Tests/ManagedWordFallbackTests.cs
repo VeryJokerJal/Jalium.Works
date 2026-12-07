@@ -34,7 +34,9 @@ public sealed class ManagedWordFallbackTests
         Assert.Contains(fallback, font => font.RequestedFamily == "Arial" && font.RequestedBold && font.Fingerprint == bold.Fingerprint &&
             font.ResolvedFamily == bold.Family && font.MissingCodePoints.IsEmpty);
 
-        var reference = await DocumentOutput.RenderPdfAsync(new(2, document with { PageDecorations = new TextPageDecorations() }), "Fallback");
+        var reference = await DocumentOutput.RenderPdfWithEnvironmentAsync(
+            new(2, document with { PageDecorations = new TextPageDecorations() }), "Fallback", settings);
+        Assert.NotEqual(output.RendererVersion, reference.RendererVersion);
         Assert.Equal(reference.PageCount, output.PageCount);
         using var actual = PdfReader.Open(output.Bytes);
         using var legacy = PdfReader.Open(reference.Bytes);

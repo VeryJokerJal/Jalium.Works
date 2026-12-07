@@ -66,9 +66,6 @@ try {
     }
     Add-Type -AssemblyName System.Reflection.Metadata
 
-    Invoke-CheckedDotNet @('test', 'tests/Jalium.Works.Tests/Jalium.Works.Tests.csproj', '-c', 'Release',
-        '--disable-build-servers', '--artifacts-path', (Join-Path $work 'build/tests'), '-p:RestoreLockedMode=true')
-
     $desktopProperties = @()
     if ($IsLinux) { $desktopProperties += '-p:WorksLinuxDesktop=true' }
     $desktop = Publish-NativeApplication 'src/Jalium.Works.Desktop' 'Jalium.Works' $desktopProperties

@@ -222,17 +222,23 @@ public sealed class NativePresentationPngTests
             var mask = new HashSet<(int, int)>();
             for (int y = 0; y < image.Height; y++)
                 for (int x = 0; x < image.Width; x++)
-                    if (image.Pixels[(y * image.Width + x) * 4 + 3] >= 128) mask.Add((x, y));
+                {
+                    int offset = (y * image.Width + x) * 4;
+                    if (image.Pixels[offset + 3] >= 128 && IsTextInk(image.Pixels, offset)) mask.Add((x, y));
+                }
             return mask;
         }
 
         static long Opacity(DecodedRaster image)
         {
             long total = 0;
-            for (int offset = 3; offset < image.Pixels.Length; offset += 4)
-                total += image.Pixels[offset];
+            for (int offset = 0; offset < image.Pixels.Length; offset += 4)
+                if (IsTextInk(image.Pixels, offset)) total += image.Pixels[offset + 3];
             return total;
         }
+
+        // Blue glyphs and the orange overflow marker occupy different parts of the text frame.
+        static bool IsTextInk(byte[] pixels, int offset) => pixels[offset + 2] > pixels[offset];
 
         static double Coverage(HashSet<(int X, int Y)> source, HashSet<(int X, int Y)> target, int radius)
         {

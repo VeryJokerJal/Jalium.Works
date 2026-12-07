@@ -53,6 +53,12 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends clang zlib1g-dev fontconfig fonts-noto-cjk \
-            fonts-liberation libpoppler-glib8t64 libgl1-mesa-dri mesa-vulkan-drivers openbox xauth xdotool xvfb
+            fonts-liberation fonts-lohit-deva libpoppler-glib8t64 libgl1-mesa-dri mesa-vulkan-drivers openbox xauth xdotool xvfb
+      - name: Run managed regression tests
+        id: regression
+        run: |
+          dotnet test tests/Jalium.Works.Tests/Jalium.Works.Tests.csproj -c Release --disable-build-servers `
+            --artifacts-path (Join-Path $env:RUNNER_TEMP 'jalium-works-regression') -p:RestoreLockedMode=true
       - name: Verify native applications and SDK consumers
+        if: ${{ !cancelled() && (steps.regression.outcome == 'success' || steps.regression.outcome == 'failure') }}
         run: ./eng/Verify-NativeAot.ps1 -TemporaryRoot $env:RUNNER_TEMP
