@@ -145,7 +145,7 @@ internal static partial class OpenXmlFormat
                 .Select(item => (Offset: item.Bookmark.Start + item.Bookmark.Length, item.Number, item.Bookmark.Start))
                 .Concat(Ending[paragraph.Id].Select(item => (item.Range.End.Offset, item.Number, Start: -1)))
                 .ToLookup(item => item.Offset);
-            var fields = paragraph.Fields.IsEmpty ? null : new WordFieldWriter(package, paragraph.Id, paragraph.Fields);
+            var fields = paragraph.Fields.IsEmpty ? null : new WordFieldWriter(package.Identity, paragraph.Id, paragraph.Fields);
             var review = revisions.HasRevisions(paragraph.Id) ? revisions.At(paragraph.Id) : null;
             fields?.Prepare();
             ParagraphLink? current = null;

@@ -688,12 +688,13 @@
             </Grid.RowDefinitions>
             <DockPanel>
               <sdk:WorkButton DockPanel.Dock="Right" Style="{StaticResource Works.IconButton}" Icon="&#xE711;" Width="31"
-                              Command="{Binding Close}" AccessibleName="关闭题注与交叉引用" />
+                              Command="{Binding Close}" AccessibleName="关闭引用窗格" />
               <sdk:WorkButton DockPanel.Dock="Right" Style="{StaticResource Works.IconButton}" Icon="&#xE72C;" Width="31"
-                              Command="{Binding Update}" AccessibleName="更新题注及交叉引用" Margin="0,0,3,0" />
-              <TextBlock Text="题注与交叉引用" Style="{StaticResource Works.SectionTitle}" FontSize="18" VerticalAlignment="Center" />
+                              Command="{Binding Update}" AccessibleName="更新引用和目录域" Margin="0,0,3,0" />
+              <TextBlock Text="引用" Style="{StaticResource Works.SectionTitle}" FontSize="18" VerticalAlignment="Center" />
             </DockPanel>
-            <DockPanel Grid.Row="1" Margin="0,11,0,10">
+            <StackPanel Grid.Row="1" Margin="0,11,0,10">
+              <DockPanel>
               <sdk:WorkButton DockPanel.Dock="Right" Content="新建题注" Icon="&#xE710;" Command="{Binding New}"
                               Visibility="{Binding CaptionsVisibility}" Height="30" Padding="8,0" />
               <Border CornerRadius="6" Background="{DynamicResource Works.Rail}" Padding="2" HorizontalAlignment="Left">
@@ -702,11 +703,20 @@
                                   IsCurrent="{Binding CaptionsActive}" Height="27" Padding="8,0" />
                   <sdk:WorkButton Content="标题" Command="{Binding Switch}" CommandParameter="Headings"
                                   IsCurrent="{Binding HeadingsActive}" Height="27" Padding="8,0" />
+                  <sdk:WorkButton Content="目录" Command="{Binding Switch}" CommandParameter="Directories"
+                                  IsCurrent="{Binding DirectoriesActive}" Height="27" Padding="7,0" />
                   <sdk:WorkButton Content="{Binding IssueTab}" Command="{Binding Switch}" CommandParameter="Issues"
-                                  IsCurrent="{Binding IssuesActive}" Height="27" Padding="8,0" />
+                                  IsCurrent="{Binding IssuesActive}" Height="27" Padding="7,0" />
                 </StackPanel>
               </Border>
-            </DockPanel>
+              </DockPanel>
+              <UniformGrid Columns="2" Visibility="{Binding DirectoriesVisibility}" Margin="0,9,0,0">
+                <sdk:WorkButton Content="主题索引" Command="{Binding Directory.Switch}" CommandParameter="Index"
+                                IsCurrent="{Binding Directory.IsIndex}" Height="30" Margin="0,0,3,0" />
+                <sdk:WorkButton Content="引文目录" Command="{Binding Directory.Switch}" CommandParameter="TableOfAuthorities"
+                                IsCurrent="{Binding Directory.IsAuthority}" Height="30" Margin="3,0,0,0" />
+              </UniformGrid>
+            </StackPanel>
             <Grid Grid.Row="2">
               <ListBox x:Name="PART_ReferenceRows" ItemsSource="{Binding Rows}" SelectedItem="{Binding Selected, Mode=TwoWay}"
                        ItemContainerStyle="{StaticResource Works.TextNavigationItem}" ItemTemplate="{StaticResource Works.WordReferenceRow}"
@@ -736,6 +746,60 @@
                   </StackPanel>
                 </StackPanel>
               </Border>
+              <Grid Visibility="{Binding DirectoriesVisibility}">
+                <StackPanel Visibility="{Binding Directory.ActionsVisibility}">
+                  <Border Background="{DynamicResource Works.Rail}" CornerRadius="7" Padding="8,4"
+                          Visibility="{Binding Directory.SelectionVisibility}" Margin="0,0,0,7">
+                    <UniformGrid Columns="3">
+                      <sdk:WorkButton Content="定位" Command="{Binding Locate}" Height="30" Margin="0,0,2,0" />
+                      <sdk:WorkButton Content="编辑" Command="{Binding Directory.Change}" Height="30" Margin="2,0" />
+                      <sdk:WorkButton Content="移除" Command="{Binding Directory.Remove}" Height="30" Margin="2,0,0,0" />
+                    </UniformGrid>
+                  </Border>
+                  <DockPanel>
+                    <sdk:WorkButton DockPanel.Dock="Right" Content="{Binding Directory.InsertLabel}" Command="{Binding Directory.Insert}"
+                                    Style="{StaticResource Works.Primary}" Height="34" Padding="10,0" />
+                    <sdk:WorkButton Content="新建标记" Icon="&#xE710;" Command="{Binding Directory.New}"
+                                    HorizontalAlignment="Left" Height="34" Padding="9,0" />
+                  </DockPanel>
+                </StackPanel>
+                <Border Background="{DynamicResource Works.Rail}" CornerRadius="7" Padding="11"
+                        Visibility="{Binding Directory.DraftVisibility}">
+                  <StackPanel>
+                    <TextBlock Text="{Binding Directory.DraftTitle}" Style="{StaticResource Works.BodyText}"
+                               FontWeight="SemiBold" Margin="0,0,0,8" />
+                    <TextBlock Text="{Binding Directory.MainLabel}" Style="{StaticResource Works.GroupLabel}" />
+                    <TextBox Text="{Binding Directory.Main, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource Works.Field}"
+                             IsEnabled="{Binding CanModify}" Height="33" Margin="0,4,0,8" MaxLength="1024"
+                             automation:AutomationProperties.Name="{Binding Directory.MainLabel}" />
+                    <TextBlock Text="{Binding Directory.DetailLabel}" Style="{StaticResource Works.GroupLabel}" TextWrapping="Wrap" />
+                    <TextBox Text="{Binding Directory.Detail, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource Works.Field}"
+                             IsEnabled="{Binding CanModify}" Height="33" Margin="0,4,0,8" MaxLength="2048"
+                             automation:AutomationProperties.Name="{Binding Directory.DetailLabel}" />
+                    <StackPanel Visibility="{Binding Directory.IndexVisibility}">
+                      <TextBlock Text="参见（选填）" Style="{StaticResource Works.GroupLabel}" />
+                      <TextBox Text="{Binding Directory.See, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource Works.Field}"
+                               IsEnabled="{Binding CanModify}" Height="33" Margin="0,4,0,8" MaxLength="1024"
+                               automation:AutomationProperties.Name="索引参见" />
+                    </StackPanel>
+                    <StackPanel Visibility="{Binding Directory.CategoryVisibility}">
+                      <TextBlock Text="引文类别" Style="{StaticResource Works.GroupLabel}" />
+                      <ComboBox ItemsSource="{Binding Directory.Categories}" SelectedIndex="{Binding Directory.CategoryIndex, Mode=TwoWay}"
+                                Style="{StaticResource Works.PictureSelect}" IsEnabled="{Binding CanModify}" Height="31" Margin="0,4,0,8"
+                                automation:AutomationProperties.Name="引文类别" />
+                    </StackPanel>
+                    <TextBlock Text="页码范围" Style="{StaticResource Works.GroupLabel}" />
+                    <ComboBox ItemsSource="{Binding Directory.RangeNames}" SelectedIndex="{Binding Directory.BookmarkIndex, Mode=TwoWay}"
+                              Style="{StaticResource Works.PictureSelect}" IsEnabled="{Binding CanModify}" Height="31" Margin="0,4,0,9"
+                              automation:AutomationProperties.Name="页码范围书签" />
+                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                      <sdk:WorkButton Content="取消" Command="{Binding Directory.Cancel}" Height="31" Padding="9,0" Margin="0,0,5,0" />
+                      <sdk:WorkButton Content="保存标记" Command="{Binding Directory.Save}" Style="{StaticResource Works.Primary}"
+                                      Height="33" Padding="11,0" />
+                    </StackPanel>
+                  </StackPanel>
+                </Border>
+              </Grid>
               <Border Background="{DynamicResource Works.Rail}" CornerRadius="7" Padding="10" Visibility="{Binding SelectedCaptionVisibility}">
                 <StackPanel>
                   <TextBlock Text="在正文放置光标后插入引用。" Style="{StaticResource Works.SecondaryText}" Margin="0,0,0,5" />
@@ -1047,7 +1111,7 @@
                   <StackPanel Style="{StaticResource Works.ToolbarGroup}">
                     <sdk:WorkButton Content="链接与书签" Command="{Binding Navigation.Toggle}" IsCurrent="{Binding Navigation.IsOpen}" Height="30" Padding="8,0" />
                     <sdk:WorkButton Content="插入目录" Command="{Binding InsertContentsCommand}" Height="30" Padding="8,0" />
-                    <sdk:WorkButton Content="题注与引用" Command="{Binding ToggleReferencesCommand}" Height="30" Padding="8,0" />
+                    <sdk:WorkButton Content="引用" Command="{Binding ToggleReferencesCommand}" Height="30" Padding="8,0" />
                     <sdk:WorkButton Content="脚注和尾注" Command="{Binding ToggleNotesCommand}" Height="30" Padding="8,0" />
                     <sdk:WorkButton Content="内容控件" Command="{Binding ContentControls.Toggle}" IsCurrent="{Binding ContentControls.IsOpen}"
                                     Height="30" Padding="8,0" AccessibleName="内容控件管理" />

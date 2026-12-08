@@ -3,16 +3,18 @@ using Jalium.Works.Engine;
 
 namespace Jalium.Works.Word;
 
-internal enum WordFieldKind { Page, PageCount, Date, Time, Reference, PageReference, NumberReference, Contents, ContentsMark, Sequence }
+internal enum WordFieldKind { Page, PageCount, Date, Time, Reference, PageReference, NumberReference, Contents, ContentsMark, Sequence, Directory }
 
 internal sealed record WordFieldCode(WordFieldKind Kind, string? Target = null, int FirstLevel = 1, int LastLevel = 3,
     bool IncludeHeadings = true, bool IncludeMarks = false, bool Hyperlinks = false, string? MarkType = null,
-    TextListFormat NumberFormat = TextListFormat.Decimal, int? ResetNumber = null, bool RepeatNumber = false, int RestartHeading = 0)
+    TextListFormat NumberFormat = TextListFormat.Decimal, int? ResetNumber = null, bool RepeatNumber = false, int RestartHeading = 0, WordDirectoryCode? Directory = null)
 {
     internal static WordFieldCode? Parse(TextFieldDefinition definition)
     {
         if (TextReferenceFields.Words(definition) is not { Count: > 0 } words) return null;
         string type = words[0].ToUpperInvariant();
+        if (type is "INDEX" or "TOA")
+            return WordDirectoryCode.Parse(definition) is { } directory ? new(WordFieldKind.Directory, Directory: directory) : null;
         if (words.Count == 1)
             return type switch
             {

@@ -6,17 +6,25 @@ using Jalium.Works.Engine;
 
 namespace Jalium.Works.Word;
 
-public enum WordReferenceActionKind { AddCaption, Locate, InsertReference, MoveCaption, DeleteCaption, UpdateFields, InsertHeadingReference }
+public enum WordReferenceActionKind
+{
+    AddCaption, Locate, InsertReference, MoveCaption, DeleteCaption, UpdateFields, InsertHeadingReference,
+    SaveDirectoryMark, DeleteDirectoryMark, InsertDirectory
+}
 
 public sealed record WordReferenceAction(WordReferenceActionKind Kind, Guid? ObjectId = null, Guid? CaptionId = null,
     Guid? ParagraphId = null, int Start = 0, int Length = 0, string? Text = null,
     WordCrossReferenceKind ReferenceKind = WordCrossReferenceKind.FullCaption)
 {
     public WordHeadingReferenceKind HeadingKind { get; init; }
+    public WordDirectoryKind DirectoryKind { get; init; }
+    public WordDirectoryMark? DirectoryMark { get; init; }
+    public WordIndexEntry? IndexEntry { get; init; }
+    public WordAuthorityCitation? Citation { get; init; }
 }
 
 /// <summary>A lookless command and navigation pane for native Word captions and cross-references.</summary>
-public sealed class WordReferencesPanel : Control
+public sealed partial class WordReferencesPanel : Control
 {
     private readonly ReferenceModel _model;
 
@@ -25,6 +33,7 @@ public sealed class WordReferencesPanel : Control
 
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(ReferenceModel))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(ReferenceRow))]
+    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(DirectoryState))]
     public WordReferencesPanel() => _model = new(this);
 
     public static readonly DependencyProperty DocumentProperty = DependencyProperty.Register(nameof(Document), typeof(TextDocument),
@@ -50,14 +59,15 @@ public sealed class WordReferencesPanel : Control
         _model.Selected = _model.Rows.FirstOrDefault(row => row.Caption?.ParagraphId == paragraphId) ?? _model.Selected;
     }
     internal void Reset() => _model.Reset();
+    internal void FinishDirectoryMark() => _model.Directory.EndDraft();
 
     private sealed record ReferenceRow(string Badge, string Title, string Detail, WordCaptionInfo? Caption = null,
-        WordReferenceIssue? Issue = null, WordHeadingReferenceTarget? Heading = null)
+        WordReferenceIssue? Issue = null, WordHeadingReferenceTarget? Heading = null, WordDirectoryMark? Mark = null)
     {
-        public Guid Id => Heading?.ParagraphId ?? Caption?.Id ?? Issue!.FieldId;
+        public Guid Id => Heading?.ParagraphId ?? Caption?.Id ?? Mark?.Id ?? Issue!.FieldId;
     }
 
-    private enum ReferenceTab { Captions, Headings, Issues }
+    private enum ReferenceTab { Captions, Headings, Directories, Issues }
 
     private sealed class ReferenceModel : Bindable
     {
@@ -73,12 +83,14 @@ public sealed class WordReferencesPanel : Control
         internal ReferenceModel(WordReferencesPanel owner)
         {
             _owner = owner;
+            Directory = new(this);
             Close = new(() => owner.Dismissed?.Invoke(owner, EventArgs.Empty));
             Switch = new(value =>
             {
                 if (value is not string tab || !Enum.TryParse<ReferenceTab>(tab, out var choice) || choice == _tab) return;
                 _tab = choice;
                 EndDraft();
+                Directory.EndDraft();
                 Refresh();
             });
             New = new(() =>
@@ -114,10 +126,13 @@ public sealed class WordReferencesPanel : Control
                     Request(new(WordReferenceActionKind.Locate, ParagraphId: caption.ParagraphId, Length: caption.Text.Length));
                 else if (Selected?.Heading is { } heading)
                     Request(new(WordReferenceActionKind.Locate, ParagraphId: heading.ParagraphId));
+                else if (Selected?.Mark is { } mark)
+                    Request(new(WordReferenceActionKind.Locate, ParagraphId: mark.Position.ParagraphId, Start: mark.Position.Offset));
             }, () => Selected is not null);
             Update = new(() => Request(new(WordReferenceActionKind.UpdateFields)), () => CanModify);
         }
 
+        public DirectoryState Directory { get; }
         public WorksCommand Close { get; }
         public WorksCommand Switch { get; }
         public WorksCommand New { get; }
@@ -137,12 +152,15 @@ public sealed class WordReferencesPanel : Control
         public bool CaptionsActive => _tab == ReferenceTab.Captions;
         public bool HeadingsActive => _tab == ReferenceTab.Headings;
         public bool IssuesActive => _tab == ReferenceTab.Issues;
+        public bool DirectoriesActive => _tab == ReferenceTab.Directories;
+        public Visibility DirectoriesVisibility => UiState.Visible(DirectoriesActive);
         public Visibility CaptionsVisibility => UiState.Visible(CaptionsActive);
         public string IssueTab => _issueCount == 0 ? "引用问题" : $"引用问题 ({_issueCount})";
         public string EmptyText => _tab switch
         {
             ReferenceTab.Headings => "先为正文应用标题样式，即可引用该标题。",
             ReferenceTab.Issues => "当前没有发现引用问题。",
+            ReferenceTab.Directories => Directory.IsIndex ? "此文档还没有索引标记。" : "此文档还没有引文标记。",
             _ => "此文档还没有图片或表格题注。"
         };
         public Visibility EmptyVisibility => UiState.Visible(Rows.Count == 0);
@@ -204,6 +222,10 @@ public sealed class WordReferencesPanel : Control
                         Rows.Add(new(badge, caption.LabelAndNumber, caption.Text[caption.LabelAndNumber.Length..].TrimStart(), Caption: caption));
                     }
                 }
+                else if (DirectoriesActive && document is not null)
+                {
+                    foreach (var row in Directory.Read(document)) Rows.Add(row);
+                }
                 else if (document is not null)
                 {
                     foreach (var heading in WordSdk.HeadingReferenceTargets(document))
@@ -217,12 +239,14 @@ public sealed class WordReferencesPanel : Control
             finally { _refreshing = false; }
             Notify(nameof(ObjectNames)); Notify(nameof(Selected)); Notify(nameof(EmptyVisibility)); Notify(nameof(EmptyText));
             Notify(nameof(CaptionsActive)); Notify(nameof(HeadingsActive)); Notify(nameof(IssuesActive)); Notify(nameof(CaptionsVisibility)); Notify(nameof(IssueTab));
+            Notify(nameof(DirectoriesActive)); Notify(nameof(DirectoriesVisibility));
             Requery();
         }
 
         internal void Reset()
         {
             _tab = ReferenceTab.Captions;
+            Directory.EndDraft();
             SetHeadingKind(WordHeadingReferenceKind.Text);
             EndDraft();
             Refresh();
@@ -239,6 +263,7 @@ public sealed class WordReferencesPanel : Control
         {
             New.Requery(); Add.Requery(); Insert.Requery(); ChooseHeadingKind.Requery(); InsertHeading.Requery();
             Move.Requery(); Delete.Requery(); Locate.Requery(); Update.Requery();
+            Directory.Requery();
             Notify(nameof(CanModify)); Notify(nameof(DraftVisibility)); Notify(nameof(SelectedCaptionVisibility));
             Notify(nameof(SelectedHeadingVisibility)); Notify(nameof(SelectedIssueVisibility));
         }
@@ -257,6 +282,6 @@ public sealed class WordReferencesPanel : Control
             InsertHeading.Requery();
         }
 
-        private void Request(WordReferenceAction action) => _owner.ActionRequested?.Invoke(_owner, action);
+        internal void Request(WordReferenceAction action) => _owner.ActionRequested?.Invoke(_owner, action);
     }
 }

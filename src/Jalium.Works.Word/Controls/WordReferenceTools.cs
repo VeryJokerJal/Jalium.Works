@@ -90,9 +90,16 @@ public partial class WordEditor
     private async Task RunReferenceEditAsync(WordReferencesPanel panel, WordReferenceAction action)
     {
         if (!CanEdit || _workingFields || Session is not { } session) return;
-        CommitPendingInput();
-        if (session.Snapshot is not { Document: TextDocument document } snapshot) return;
+        if (!TryCommitPendingInput() || session.Snapshot is not { Document: TextDocument document } snapshot) return;
         var selection = ReadNavigationRange(document);
+        var fixedSelection = IsPageViewOpen ? _pageView?.TextSelection(snapshot) : null;
+        Guid? directoryAfter = IsPageViewOpen ? fixedSelection?.End.ParagraphId : selection?.ParagraphId;
+        if (action.Kind == WordReferenceActionKind.InsertDirectory &&
+            (directoryAfter is not { } target || !document.Paragraphs.Any(paragraph => paragraph.Id == target)))
+        {
+            panel.Status = "请先将光标放在目录前的正文段落。";
+            return;
+        }
         if (action.Kind is WordReferenceActionKind.InsertReference or WordReferenceActionKind.InsertHeadingReference or WordReferenceActionKind.MoveCaption &&
             selection is not { Length: 0 })
         {
@@ -105,9 +112,14 @@ public partial class WordEditor
         _tools.Refresh();
         try
         {
-            var planned = action.Kind == WordReferenceActionKind.UpdateFields
-                ? await PrepareRefreshAsync().ConfigureAwait(false)
-                : await WordSdk.PrepareStructureEditAsync(snapshot, Prepare, request.Token).ConfigureAwait(false);
+            (DocumentEdit? Edit, Guid? FocusParagraph, int Changed) planned = action.Kind switch
+            {
+                WordReferenceActionKind.UpdateFields => await PrepareRefreshAsync().ConfigureAwait(false),
+                WordReferenceActionKind.SaveDirectoryMark or WordReferenceActionKind.DeleteDirectoryMark => (PrepareDirectoryMark(), (Guid?)null, 0),
+                WordReferenceActionKind.InsertDirectory => await WordSdk.PrepareDirectoryCommandAsync(snapshot, action.DirectoryKind,
+                    directoryAfter!.Value, request.Token).ConfigureAwait(false),
+                _ => await WordSdk.PrepareStructureEditAsync(snapshot, Prepare, request.Token).ConfigureAwait(false)
+            };
             await UiState.PublishAsync(Dispatcher, request, () =>
             {
                 if (!ReferenceEquals(session, Session)) return;
@@ -115,15 +127,20 @@ public partial class WordEditor
                     session.Execute(new EditCommand(Guid.NewGuid(), document.Id, snapshot.Revision, "Word", planned.Edit, "Desktop"));
                 if (planned.FocusParagraph is { } focus)
                 {
-                    panel.FocusCaption(focus);
+                    if (action.Kind != WordReferenceActionKind.InsertDirectory) panel.FocusCaption(focus);
                     NavigateTo(focus, 0, 0);
                 }
+                if (action.Kind is WordReferenceActionKind.SaveDirectoryMark or WordReferenceActionKind.DeleteDirectoryMark)
+                    panel.FinishDirectoryMark();
                 panel.Status = action.Kind switch
                 {
                     WordReferenceActionKind.AddCaption => "已插入题注。",
                     WordReferenceActionKind.InsertReference or WordReferenceActionKind.InsertHeadingReference => "已在光标处插入交叉引用。",
                     WordReferenceActionKind.MoveCaption => "已移动对象和题注，并更新引用。",
                     WordReferenceActionKind.DeleteCaption => "已移除题注。可在引用问题中定位受影响的引用。",
+                    WordReferenceActionKind.SaveDirectoryMark => "已保存标记，可更新目录。",
+                    WordReferenceActionKind.DeleteDirectoryMark => "已移除标记，可更新目录。",
+                    WordReferenceActionKind.InsertDirectory => action.DirectoryKind == WordDirectoryKind.Index ? "已插入索引。" : "已插入引文目录。",
                     _ => planned.Changed == 0 ? "域结果已是最新。" : $"已更新 {planned.Changed} 个域。"
                 };
             }).ConfigureAwait(false);
@@ -153,6 +170,20 @@ public partial class WordEditor
             WordReferenceActionKind.DeleteCaption => WordSdk.RemoveCaption(source, action.CaptionId!.Value),
             _ => throw new InvalidOperationException("无法处理当前题注操作。")
         };
+
+        DocumentEdit PrepareDirectoryMark()
+        {
+            var mark = action.DirectoryMark;
+            var range = IsPageViewOpen ? null : ReadNavigationSelection(document, includeCells: true);
+            var position = mark?.Position ??
+                (fixedSelection is { } page && page.Start.ParagraphId == page.End.ParagraphId ? page.End : null) ??
+                (range is { } selected && selected.First.Id == selected.Last.Id ? new TextRangePoint(selected.Last.Id, selected.End) : null)
+                ?? throw new InvalidOperationException("请在一个正文段落或表格单元格内放置光标或选择文字。");
+            string? instruction = action.IndexEntry is { } entry ? WordDirectoryCode.IndexInstruction(entry)
+                : action.Citation is { } citation ? WordDirectoryCode.CitationInstruction(citation) : null;
+            return WordSdk.PrepareDirectoryMark(document, position, instruction,
+                action.IndexEntry?.PageRangeBookmark ?? action.Citation?.PageRangeBookmark, mark?.Id);
+        }
 
         async Task<(DocumentEdit? Edit, Guid? FocusParagraph, int Changed)> PrepareRefreshAsync()
         {

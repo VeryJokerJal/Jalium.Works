@@ -234,6 +234,7 @@ await PdfTextRecoveryExample.VerifyAsync(null, token);
 await PdfSearchExample.VerifyAsync(null, token);
 await PdfContentEditExample.RunAsync(null, token);
 await WordCaptionsExample.VerifyAsync(token);
+await WordDirectoriesExample.VerifyAsync(token);
 await WordChaptersExample.VerifyAsync(token);
 await WorksheetOutlineExample.VerifyAsync(token);
 await FormulaAuditExample.VerifyAsync(token);

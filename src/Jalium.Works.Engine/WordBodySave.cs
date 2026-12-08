@@ -7,11 +7,13 @@ namespace Jalium.Works.Engine;
 internal sealed record WordPackageLayout(ImmutableDictionary<Guid, WordSourceParagraph> TextParagraphs,
     ImmutableArray<WordSourceBodyBlock> Body, ImmutableDictionary<Guid, int> ListIds, ImmutableHashSet<string> CharacterStyles);
 
-internal readonly record struct WordSourceParagraph(int Position, bool Literal, bool CanRewriteRuns);
+internal readonly record struct WordSourceParagraph(int Position, bool Literal, bool CanRewriteRuns,
+    bool CanPatchDirectoryMarks, bool CanRewriteDirectoryCache);
 internal readonly record struct WordSourceBodyBlock(int ParagraphCount, bool CanRemove, bool FinalSection);
 
 internal sealed record WordBodySave(ImmutableArray<WordParagraphTextChange> Paragraphs,
-    ImmutableArray<WordParagraphRunChange> RunChanges, WordBodyStructureSave? Structure)
+    ImmutableArray<WordParagraphRunChange> RunChanges, ImmutableArray<WordDirectoryParagraphChange> DirectoryChanges,
+    WordBodyStructureSave? Structure)
 {
     internal static WordBodySave? ForChanges(TextDocument before, TextDocument after, WordPackageLayout layout)
     {
@@ -30,6 +32,7 @@ internal sealed record WordBodySave(ImmutableArray<WordParagraphTextChange> Para
             return null;
         var changes = ImmutableArray.CreateBuilder<WordParagraphTextChange>();
         var runChanges = ImmutableArray.CreateBuilder<WordParagraphRunChange>();
+        var directoryChanges = ImmutableArray.CreateBuilder<WordDirectoryParagraphChange>();
         WordBodyStructureSave? structure = null;
         if (before.Paragraphs == after.Paragraphs || (layout.Body.Any(block => block.ParagraphCount != 0) &&
             before.Paragraphs.Select(paragraph => paragraph.Id).SequenceEqual(after.Paragraphs.Select(paragraph => paragraph.Id))))
@@ -44,7 +47,7 @@ internal sealed record WordBodySave(ImmutableArray<WordParagraphTextChange> Para
         }
         if (!CollectTables(before.Tables, after.Tables))
             return null;
-        return new(changes.ToImmutable(), runChanges.ToImmutable(), structure);
+        return new(changes.ToImmutable(), runChanges.ToImmutable(), directoryChanges.ToImmutable(), structure);
 
         bool CollectParagraphs(ImmutableArray<TextParagraph> originals, ImmutableArray<TextParagraph> updates)
         {
@@ -58,6 +61,8 @@ internal sealed record WordBodySave(ImmutableArray<WordParagraphTextChange> Para
         bool CollectParagraph(TextParagraph previous, TextParagraph current, bool structureChanged = false)
         {
             if (current == previous) return true;
+            if (layout.TextParagraphs.TryGetValue(previous.Id, out var native) && CollectDirectory(previous, current, native))
+                return true;
             if (current with
                 {
                     Runs = previous.Runs,
@@ -79,6 +84,26 @@ internal sealed record WordBodySave(ImmutableArray<WordParagraphTextChange> Para
             }
             if (!source.CanRewriteRuns || !CanWriteRuns(current.Runs)) return false;
             runChanges.Add(new(source.Position, current));
+            return true;
+        }
+
+        bool CollectDirectory(TextParagraph previous, TextParagraph current, WordSourceParagraph source)
+        {
+            if (current with { Runs = previous.Runs, Fields = previous.Fields, Bookmarks = previous.Bookmarks, Links = previous.Links } != previous)
+                return false;
+            if (source.CanRewriteDirectoryCache && OpenXmlFormat.CanWriteWordDirectory(previous) && OpenXmlFormat.CanWriteWordDirectory(current))
+            {
+                directoryChanges.Add(new(source.Position, previous, current, RebuildResult: true));
+                return true;
+            }
+            if (!source.CanPatchDirectoryMarks || !previous.Runs.AsSpan().SequenceEqual(current.Runs.AsSpan()) ||
+                !previous.Links.AsSpan().SequenceEqual(current.Links.AsSpan()) ||
+                !(previous.Fields.All(OpenXmlFormat.IsWordDirectoryMark) && current.Fields.All(OpenXmlFormat.IsWordDirectoryMark)) ||
+                previous.Bookmarks.Any(mark => !current.Bookmarks.Contains(mark)) ||
+                current.Bookmarks.Where(mark => !previous.Bookmarks.Contains(mark)).Any(mark => mark.Length != 0 || mark.End is not null) ||
+                previous.Fields.SequenceEqual(current.Fields) && previous.Bookmarks.SequenceEqual(current.Bookmarks))
+                return false;
+            directoryChanges.Add(new(source.Position, previous, current, RebuildResult: false));
             return true;
         }
 
@@ -162,4 +187,5 @@ internal sealed record WordParagraphTextChange(int Position,
     ImmutableArray<WordTextGroup> Before, ImmutableArray<WordTextGroup> After);
 
 internal sealed record WordParagraphRunChange(int Position, TextParagraph Paragraph);
+internal sealed record WordDirectoryParagraphChange(int Position, TextParagraph Before, TextParagraph After, bool RebuildResult);
 internal sealed record WordTextGroup(TextFormat Format, string Text);

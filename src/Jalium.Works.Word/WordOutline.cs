@@ -143,7 +143,13 @@ public static partial class WordSdk
         throw new InvalidOperationException("目录页码无法稳定，请调整目录或页幅后重试。");
     }
 
-    private static (TextDocument Document, string[] Names) MakeContentsAnchors(TextDocument document, ImmutableArray<WordOutlineEntry> entries)
+    private readonly record struct ReferenceAnchor(Guid Id, Guid ParagraphId, int Offset, bool ExistingBookmark);
+
+    private static (TextDocument Document, string[] Names) MakeContentsAnchors(TextDocument document, ImmutableArray<WordOutlineEntry> entries) =>
+        MakeReferenceAnchors(document, entries.Select(entry => new ReferenceAnchor(entry.Id, entry.ParagraphId, entry.Offset,
+            entry.Kind == WordOutlineEntryKind.Bookmark)).ToArray(), "Toc");
+
+    private static (TextDocument Document, string[] Names) MakeReferenceAnchors(TextDocument document, ReferenceAnchor[] entries, string prefix)
     {
         var originals = ParagraphsInReadingOrder(document).ToDictionary(paragraph => paragraph.Id);
         var byId = originals.Values.SelectMany(paragraph => paragraph.Bookmarks).ToDictionary(bookmark => bookmark.Id);
@@ -153,7 +159,7 @@ public static partial class WordSdk
         for (int index = 0; index < entries.Length; index++)
         {
             var entry = entries[index];
-            if (entry.Kind == WordOutlineEntryKind.Bookmark)
+            if (entry.ExistingBookmark)
             {
                 names[index] = byId[entry.Id].Name;
                 continue;
@@ -168,24 +174,14 @@ public static partial class WordSdk
                 names[index] = samePosition.Name;
                 continue;
             }
-            string name = $"Toc_{entry.Id:N}";
-            while (!usedNames.Add(name)) name = $"Toc_{Guid.NewGuid():N}";
+            string name = $"{prefix}_{entry.Id:N}";
+            while (!usedNames.Add(name)) name = $"{prefix}_{Guid.NewGuid():N}";
             added.Add((entry.ParagraphId, entry.Offset), new ParagraphBookmark(Guid.NewGuid(), name, entry.Offset));
             names[index] = name;
         }
         if (added.Count == 0) return (document, names);
         var lookup = added.ToLookup(item => item.Key.Paragraph, item => item.Value);
-        return (document with
-        {
-            Paragraphs = [.. document.Paragraphs.Select(AddBookmark)],
-            Tables = [.. document.Tables.Select(table => table with
-            {
-                Rows = [.. table.Rows.Select(row => row with
-                {
-                    Cells = [.. row.Cells.Select(cell => cell with { Paragraphs = [.. cell.Paragraphs.Select(AddBookmark)] })]
-                })]
-            })]
-        }, names);
+        return (TextNavigation.RewriteParagraphs(document, AddBookmark), names);
 
         TextParagraph AddBookmark(TextParagraph paragraph) => lookup.Contains(paragraph.Id)
             ? paragraph with { Bookmarks = paragraph.Bookmarks.AddRange(lookup[paragraph.Id]) } : paragraph;

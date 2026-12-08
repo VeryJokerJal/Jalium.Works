@@ -28,7 +28,10 @@ internal static partial class OpenXmlFormat
                 {
                     bool literal = ReadWordLiteralTextNodes(paragraph, null);
                     bool rewritable = paragraph.Parent == body && CanRewriteWordRuns(paragraph);
-                    if (literal || rewritable) positions.Add(id, new(position, literal, rewritable));
+                    bool directoryCache = !literal && !rewritable && paragraph.Parent == body && CanRewriteWordDirectoryCache(paragraph);
+                    bool directoryMarks = literal || rewritable || !directoryCache && ReadNativeDirectoryMarks(paragraph) is not null;
+                    if (literal || rewritable || directoryMarks || directoryCache)
+                        positions.Add(id, new(position, literal, rewritable, directoryMarks, directoryCache));
                 }
             }
             position++;
@@ -143,7 +146,7 @@ internal static partial class OpenXmlFormat
     internal static (byte[] Bytes, WordPackageLayout? Layout) PatchWordBody(byte[] bytes, WordBodySave edit,
         WordPackageLayout layout, DocumentFormat format, CancellationToken token)
     {
-        if (edit is { Paragraphs.IsEmpty: true, RunChanges.IsEmpty: true, Structure: null }) return (bytes, null);
+        if (edit is { Paragraphs.IsEmpty: true, RunChanges.IsEmpty: true, DirectoryChanges.IsEmpty: true, Structure: null }) return (bytes, null);
         using var package = new PackageReader(bytes, token);
         if (package.HasPackageSignatures || package.IdentityPart is not null && !package.IdentityIsReadable)
             throw new InvalidDataException("原生 Word 包的签名或标识无法在正文编辑后保留。");
@@ -173,19 +176,28 @@ internal static partial class OpenXmlFormat
         }
         var parts = new Dictionary<string, XElement>(StringComparer.OrdinalIgnoreCase) { [part] = root };
         string identities = PreservePackageIdentityScope(package, parts, "jalium/word-identities");
+        var identityMap = PackageXml(package, parts, identities);
+        Dictionary<string, XElement>? keys = null;
+        HashSet<int>? usedBookmarks = null;
+        int nextBookmark = 0;
+        foreach (var change in edit.DirectoryChanges)
+        {
+            token.ThrowIfCancellationRequested();
+            if ((uint)change.Position >= paragraphs.Length) throw InvalidParagraph();
+            PatchWordDirectoryParagraph(paragraphs[change.Position], change, Identify, BookmarkNumber, token);
+        }
         WordPackageLayout? saved = null;
-        if (edit.Structure is not null || !edit.RunChanges.IsEmpty)
+        if (edit.Structure is not null || !edit.RunChanges.IsEmpty || !edit.DirectoryChanges.IsEmpty)
         {
             var editable = new Dictionary<XElement, Guid>(layout.TextParagraphs.Count, ReferenceEqualityComparer.Instance);
             foreach (var (id, source) in layout.TextParagraphs) editable.Add(paragraphs[source.Position], id);
             if (edit.Structure is { } structure)
             {
-                RewriteWordBody(body, structure, editable, token);
-                var table = PackageXml(package, parts, identities);
-                table.Elements(Id + "object").Where(element => Attr(element, "key") is { } key &&
+                RewriteWordBody(body, structure, editable, Identify, token);
+                identityMap.Elements(Id + "object").Where(element => Attr(element, "key") is { } key &&
                     key.StartsWith("paragraph:", StringComparison.Ordinal) && int.TryParse(key.AsSpan("paragraph:".Length), out _)).Remove();
                 for (int i = 0; i < structure.ParagraphIds.Length; i++)
-                    table.Add(new XElement(Id + "object", new XAttribute("key", $"paragraph:{i}"), new XAttribute("id", structure.ParagraphIds[i])));
+                    identityMap.Add(new XElement(Id + "object", new XAttribute("key", $"paragraph:{i}"), new XAttribute("id", structure.ParagraphIds[i])));
             }
             var elements = body.Elements().ToArray();
             var counts = edit.Structure?.SavedParagraphCounts;
@@ -200,10 +212,31 @@ internal static partial class OpenXmlFormat
             };
         }
         return (WritePatchedPackage(bytes, parts, new HashSet<string>(StringComparer.OrdinalIgnoreCase), token), saved);
+
+        void Identify(string key, Guid id)
+        {
+            keys ??= identityMap.Elements(Id + "object").Where(node => Attr(node, "key") is not null)
+                .ToDictionary(node => Attr(node, "key")!, StringComparer.Ordinal);
+            if (keys.TryGetValue(key, out var previous)) previous.SetAttributeValue("id", id);
+            else
+            {
+                var entry = new XElement(Id + "object", new XAttribute("key", key), new XAttribute("id", id));
+                identityMap.Add(entry);
+                keys.Add(key, entry);
+            }
+        }
+
+        int BookmarkNumber()
+        {
+            usedBookmarks ??= body.Descendants(body.Name.Namespace + "bookmarkStart")
+                .Select(node => Integer(Attr(node, "id"), -1)).ToHashSet();
+            while (!usedBookmarks.Add(nextBookmark)) nextBookmark++;
+            return nextBookmark++;
+        }
     }
 
     private static void RewriteWordBody(XElement body, WordBodyStructureSave structure,
-        Dictionary<XElement, Guid> editable, CancellationToken token)
+        Dictionary<XElement, Guid> editable, Action<string, Guid> identity, CancellationToken token)
     {
         var original = body.Elements().ToArray();
         foreach (var insertion in structure.Insertions)
@@ -213,8 +246,9 @@ internal static partial class OpenXmlFormat
             var style = insertion.Style is { } name ? StyleProperty("pStyle", name) : null;
             var numbering = insertion.NativeListId is { } list ? WordNumberingWriter.WriteNumbering(list, model.Numbering?.Level) : null;
             var properties = WriteWordParagraphProperties(model, style, numbering);
-            var paragraph = InWordNamespace(new XElement(W + "p", properties.HasElements ? properties : null,
-                model.Runs.Select(run => WriteProofedRun(run, model.Proofing))), body.Name.Namespace);
+            var paragraph = InWordNamespace(new XElement(W + "p", properties.HasElements ? properties : null), body.Name.Namespace);
+            if (CanWriteWordDirectory(model)) AppendWordDirectoryResult(paragraph, model, identity);
+            else paragraph.Add(model.Runs.Select(run => InWordNamespace(WriteProofedRun(run, model.Proofing), body.Name.Namespace)));
             if (insertion.BeforeBlock == original.Length) body.Add(paragraph);
             else original[insertion.BeforeBlock].AddBeforeSelf(paragraph);
             editable.Add(paragraph, model.Id);

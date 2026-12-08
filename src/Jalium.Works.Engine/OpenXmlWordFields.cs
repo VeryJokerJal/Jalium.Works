@@ -198,7 +198,7 @@ internal static partial class OpenXmlFormat
         }
     }
 
-    private sealed class WordFieldWriter(PackageWriter package, Guid paragraph, ImmutableArray<TextField> fields)
+    private sealed class WordFieldWriter(Action<string, Guid> identity, Guid paragraph, ImmutableArray<TextField> fields)
     {
         private readonly Dictionary<int, List<XElement>> _markers = [];
         private int _index;
@@ -224,10 +224,11 @@ internal static partial class OpenXmlFormat
 
         private void AddField(TextField field, Action<int, XElement> emit, string? hidden = null)
         {
-            package.Identity(FieldKey(paragraph, _index++), field.Id);
+            identity(FieldKey(paragraph, _index++), field.Id);
             var definition = field.Definition;
             int start = field.Start, end = start + field.Length;
-            emit(start, NativeMarker("begin", definition));
+            bool hiddenMark = !definition.HasResult && TextFields.InstructionTokens(definition.Code).FirstOrDefault()?.ToUpperInvariant() is "XE" or "TA";
+            WriteMarker(start, NativeMarker("begin", definition));
             int codeOffset = 0;
             foreach (var argument in definition.Arguments)
             {
@@ -255,11 +256,17 @@ internal static partial class OpenXmlFormat
                     if (offset < end) emit(start, WriteRun(new TextRun(hidden[offset..end])));
                 }
             }
-            emit(end, NativeMarker("end"));
+            WriteMarker(end, NativeMarker("end"));
 
             void WriteCode(int from, int to)
             {
-                if (from < to) emit(start, new XElement(W + "r", Literal(W + "instrText", definition.Code[from..to])));
+                if (from < to) WriteMarker(start, new XElement(W + "r", Literal(W + "instrText", definition.Code[from..to])));
+            }
+
+            void WriteMarker(int offset, XElement run)
+            {
+                if (hiddenMark) run.AddFirst(new XElement(W + "rPr", new XElement(W + "vanish")));
+                emit(offset, run);
             }
         }
 

@@ -120,6 +120,7 @@ public static partial class WordSdk
             var requested = new HashSet<WordLayoutAnchor>();
             bool paginate = false;
             var anchored = current;
+            DirectoryLayout? directory = null;
             foreach (var (paragraph, field, parsed) in candidates)
             {
                 var code = parsed!;
@@ -142,6 +143,14 @@ public static partial class WordSdk
                         if (code.Hyperlinks) (anchored, names) = MakeContentsAnchors(anchored, entries);
                         contents.Add(field.Id, (entries, names));
                         paginate |= entries.Length > 0;
+                        break;
+                    case WordFieldKind.Directory:
+                        if (directory is null)
+                        {
+                            directory = new(current, paragraphs, token);
+                            anchored = directory.Locate(anchored, requested);
+                        }
+                        paginate |= requested.Count > 0;
                         break;
                 }
             }
@@ -172,6 +181,7 @@ public static partial class WordSdk
                     WordFieldKind.Date => new(time.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture), []),
                     WordFieldKind.Time => new(time.ToString("HH:mm", CultureInfo.InvariantCulture), []),
                     WordFieldKind.Contents => MakeContentsCache(field, contents[field.Id], layout),
+                    WordFieldKind.Directory => directory!.Cache(field, code.Directory!, layout),
                     _ => null
                 };
                 if (value is null) continue;

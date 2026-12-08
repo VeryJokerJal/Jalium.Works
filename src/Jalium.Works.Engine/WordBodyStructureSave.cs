@@ -26,7 +26,7 @@ internal sealed record WordBodyStructureSave(ImmutableArray<WordParagraphInserti
             if (block.ParagraphCount == 1 && !retained.Contains(before.Paragraphs[original].Id))
             {
                 if (!block.CanRemove || !layout.TextParagraphs.TryGetValue(before.Paragraphs[original].Id, out var source) ||
-                    !source.CanRewriteRuns) return null;
+                    !source.CanRewriteRuns && !source.CanRewriteDirectoryCache) return null;
                 removals.Add(index);
                 original++;
                 continue;
@@ -54,8 +54,9 @@ internal sealed record WordBodyStructureSave(ImmutableArray<WordParagraphInserti
             while (edited < after.Paragraphs.Length && !existing.Contains(after.Paragraphs[edited].Id))
             {
                 var paragraph = after.Paragraphs[edited++];
-                if (!paragraph.Links.IsEmpty || !paragraph.Bookmarks.IsEmpty || !paragraph.Fields.IsEmpty ||
-                    !WordBodySave.CanWriteRuns(paragraph.Runs)) return false;
+                if (!OpenXmlFormat.CanWriteWordDirectory(paragraph) &&
+                    (!paragraph.Links.IsEmpty || !paragraph.Bookmarks.IsEmpty || !paragraph.Fields.IsEmpty ||
+                        !WordBodySave.CanWriteRuns(paragraph.Runs))) return false;
                 int? listId = paragraph.SuppressStyleNumbering ? 0 : null;
                 if (paragraph.Numbering is { FromParagraphStyle: false } numbering)
                 {

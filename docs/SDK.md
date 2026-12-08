@@ -1734,6 +1734,22 @@ if (WordSdk.GetTheme(session, revision) is { } theme)
 
 `WordSdk.InsertTableOfContentsAsync(session, title)` 插入可更新的原生 DOCX TOC 域，根据标题层级和 TC 域生成带内部书签链接的目录。正文改名或重新分页后可再次更新域。导入域的支持范围为单段正文及表格单元格。
 
+## Word 索引与引文目录
+
+`WordSdk.SetIndexEntry` 在段落或表格单元格的 UTF-16 位置写入隐藏的 `XE` 标记。它支持主项、多级子项、参见文字以及基于书签的页码范围。`SetAuthorityCitation` 写入 `TA` 标记，支持长引文、简称和 16 个类别。省略长引文与类别时，可以沿用同一简称对应的长引文及其类别。`GetDirectoryMarks` 返回可定位的标记。传入已有标记 ID 可更新标记，也可用 `RemoveDirectoryMark` 删除标记。
+
+`InsertDirectoryAsync` 在指定正文段落之后插入原生 `INDEX` 或按类别拆分的 `TOA` 域。`UpdateFieldsAsync` 根据当前分页重新排序、合并同页重复项，并生成可跳回正文的页码链接。范围链接指向原书签。DOCX 和 JWORK 保存标记及可见缓存，打印和 PDF 输出可见结果。符合条件的源 DOCX 可以原包插入或更新目录及标记，同时保留已有样式、分节和部件。重新写入源 DOCX 前可查看 `DOC-FIELD` 兼容性提示，了解原件中跨段生成域的保留范围。 [Word 索引域](https://support.microsoft.com/en-us/word/field-codes-index-field) · [Word 引文目录域](https://support.microsoft.com/en-us/word/field-codes-toa-table-of-authorities)
+
+```csharp
+var position = new TextRangePoint(sourceParagraphId, utf16Offset);
+WordSdk.SetIndexEntry(session, position, new WordIndexEntry("农业", "储藏", "StoragePages"));
+WordSdk.SetAuthorityCitation(session, position, new WordAuthorityCitation("Example", "Example v. North, 12 Rep. 43", 1));
+await WordSdk.InsertDirectoryAsync(session, WordDirectoryKind.Index, directoryAnchorId);
+await WordSdk.InsertDirectoryAsync(session, WordDirectoryKind.TableOfAuthorities, directoryAnchorId);
+```
+
+桌面「引用 → 目录」提供相同的标记、定位、移除和插入操作。正文换页或调整书签后，可通过窗格的更新按钮刷新页码。 [NativeAOT SDK 示例](../samples/Jalium.Works.Sdk.Headless/WordDirectoriesExample.cs)
+
 ## Word 题注和交叉引用
 
 `WordSdk.GetCaptionObjects` 返回可添加题注的正文图片和表格。`InsertCaptionAsync` 添加原生 SEQ 域和书签，图与表独立计数。`InsertCrossReferenceAsync` 在正文 UTF-16 偏移处插入带链接的 REF 或 PAGEREF，可选择标签和编号、完整题注或固定版式页码。`MoveCaptionedObjectAsync` 在同一事务移动对象和题注并更新引用。移除题注后可通过 `GetReferenceIssues` 得到发生错误的段落、域标识和文字范围。[原生往返示例](../samples/Jalium.Works.Sdk.Headless/WordCaptionsExample.cs)
