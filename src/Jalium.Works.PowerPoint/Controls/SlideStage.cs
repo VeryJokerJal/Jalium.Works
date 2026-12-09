@@ -517,10 +517,12 @@ public partial class SlideStage : Control
 
 internal readonly record struct SlideMotion(Slide Outgoing, ImmutableDictionary<Guid, double> OutgoingOpacity, Guid Incoming,
     SlideTransition Transition, double Progress, SlideMorphFrame? Morph = null, SlideZoomFrame? Zoom = null,
-    ImmutableDictionary<Guid, SlideAnimationTransform>? OutgoingTransforms = null);
+    ImmutableDictionary<Guid, SlideAnimationTransform>? OutgoingTransforms = null,
+    ImmutableDictionary<Guid, ImmutableDictionary<SlideAnimationPart, SlideAnimationPartFrame>>? OutgoingParts = null);
 internal readonly record struct SlideActionInvocation(SlideAction Action, LogicalBounds Bounds, double Rotation);
 internal readonly record struct SlideObjectFrame(Guid SlideId, ImmutableDictionary<Guid, double> Opacities,
-    ImmutableDictionary<Guid, SlideAnimationTransform> Transforms);
+    ImmutableDictionary<Guid, SlideAnimationTransform> Transforms,
+    ImmutableDictionary<Guid, ImmutableDictionary<SlideAnimationPart, SlideAnimationPartFrame>> Parts);
 
 /// <summary>Presentation drawing primitive shared by thumbnails, the edit stage and playback.</summary>
 public sealed partial class SlideArtwork : FrameworkElement
@@ -700,13 +702,13 @@ public sealed partial class SlideArtwork : FrameworkElement
                     SlideTransitionDirection.Down => new Vector(0, area.Height),
                     _ => new Vector(-area.Width, 0)
                 };
-                DrawSlide(context, motion.Outgoing, Shift(progress), scale, motion.OutgoingOpacity, motion.OutgoingTransforms);
+                DrawSlide(context, motion.Outgoing, Shift(progress), scale, motion.OutgoingOpacity, motion.OutgoingTransforms, motion.OutgoingParts);
                 DrawSlide(context, slide, Shift(progress - 1), scale);
 
                 Rect Shift(double step) => new(area.X + movement.X * step, area.Y + movement.Y * step, area.Width, area.Height);
                 break;
             case SlideTransitionKind.Wipe:
-                DrawSlide(context, motion.Outgoing, area, scale, motion.OutgoingOpacity, motion.OutgoingTransforms);
+                DrawSlide(context, motion.Outgoing, area, scale, motion.OutgoingOpacity, motion.OutgoingTransforms, motion.OutgoingParts);
                 var reveal = motion.Transition.Direction switch
                 {
                     SlideTransitionDirection.Right => new Rect(area.Left, area.Top, area.Width * progress, area.Height),
@@ -719,13 +721,13 @@ public sealed partial class SlideArtwork : FrameworkElement
                 context.Pop();
                 break;
             case SlideTransitionKind.FadeThroughBlack:
-                if (progress < .5) DrawSlide(context, motion.Outgoing, area, scale, motion.OutgoingOpacity, motion.OutgoingTransforms);
+                if (progress < .5) DrawSlide(context, motion.Outgoing, area, scale, motion.OutgoingOpacity, motion.OutgoingTransforms, motion.OutgoingParts);
                 else DrawSlide(context, slide, area, scale);
                 byte alpha = (byte)Math.Round((1 - Math.Abs(progress * 2 - 1)) * 255);
                 context.DrawRectangle(new SolidColorBrush(Color.FromArgb(alpha, 0, 0, 0)), null, area);
                 break;
             default:
-                DrawSlide(context, motion.Outgoing, area, scale, motion.OutgoingOpacity, motion.OutgoingTransforms);
+                DrawSlide(context, motion.Outgoing, area, scale, motion.OutgoingOpacity, motion.OutgoingTransforms, motion.OutgoingParts);
                 context.PushOpacity(progress);
                 DrawSlide(context, slide, area, scale);
                 context.Pop();
@@ -737,7 +739,7 @@ public sealed partial class SlideArtwork : FrameworkElement
     {
         bool returning = frame.Travel.Returning;
         DrawSlide(context, returning ? slide : motion.Outgoing, area, scale, returning ? null : motion.OutgoingOpacity,
-            returning ? null : motion.OutgoingTransforms);
+            returning ? null : motion.OutgoingTransforms, returning ? null : motion.OutgoingParts);
         var card = frame.Travel.Origin.Bounds;
         double amount = frame.Amount;
         double x = area.X + card.X * scale * (1 - amount);
@@ -749,7 +751,7 @@ public sealed partial class SlideArtwork : FrameworkElement
         context.PushTransform(new TranslateTransform(x, y));
         context.PushTransform(new ScaleTransform(width / area.Width, height / area.Height));
         DrawSlide(context, returning ? motion.Outgoing : slide, new Rect(0, 0, area.Width, area.Height), scale,
-            returning ? motion.OutgoingOpacity : null, returning ? motion.OutgoingTransforms : null);
+            returning ? motion.OutgoingOpacity : null, returning ? motion.OutgoingTransforms : null, returning ? motion.OutgoingParts : null);
         context.Pop();
         context.Pop();
         context.Pop();
@@ -757,12 +759,14 @@ public sealed partial class SlideArtwork : FrameworkElement
     }
 
     private void DrawSlide(DrawingContext context, Slide slide, Rect area, double scale, ImmutableDictionary<Guid, double>? opacities = null,
-        ImmutableDictionary<Guid, SlideAnimationTransform>? transforms = null)
+        ImmutableDictionary<Guid, SlideAnimationTransform>? transforms = null,
+        ImmutableDictionary<Guid, ImmutableDictionary<SlideAnimationPart, SlideAnimationPartFrame>>? parts = null)
     {
         if (opacities is null && _objects is { } frame && frame.SlideId == slide.Id)
         {
             opacities = frame.Opacities;
             transforms = frame.Transforms;
+            parts = frame.Parts;
         }
         context.DrawRectangle(ColorOf(slide.Background, DefaultPaper), null, area);
         context.PushClip(new RectangleGeometry(area));
@@ -787,7 +791,7 @@ public sealed partial class SlideArtwork : FrameworkElement
             bool selected = SelectedObjects.Contains(item.Id);
             var drawing = PictureOpacityPreview is { } preview && preview.Picture == item.Id
                 ? item with { PictureOpacity = preview.Opacity } : item;
-            DrawObject(context, drawing, area, scale, opacity, selected, selected ? PreviewTransform : null, null, opacities, transforms);
+            DrawObject(context, drawing, area, scale, opacity, selected, selected ? PreviewTransform : null, null, opacities, transforms, parts);
         }
         if (EditingView is { } view) DrawGuides(context, area, scale, view, PreviewTransform);
         context.Pop();
@@ -833,12 +837,14 @@ public sealed partial class SlideArtwork : FrameworkElement
         else
             foreach (var item in incoming) DrawObject(context, item, area, scale, 1, false, null, null);
         foreach (var layer in morph.Layers)
-            DrawObject(context, layer.Object, area, scale, layer.Opacity, false, null, layer.CornerFraction, transforms: layer.AnimationTransforms);
+            DrawObject(context, layer.Object, area, scale, layer.Opacity, false, null, layer.CornerFraction,
+                transforms: layer.AnimationTransforms, parts: layer.AnimationParts);
     }
 
     private void DrawObject(DrawingContext context, SlideObject item, Rect area, double scale, double opacity,
         bool selected, SlideTranslation? preview, double? corner, ImmutableDictionary<Guid, double>? opacities = null,
-        ImmutableDictionary<Guid, SlideAnimationTransform>? transforms = null)
+        ImmutableDictionary<Guid, SlideAnimationTransform>? transforms = null,
+        ImmutableDictionary<Guid, ImmutableDictionary<SlideAnimationPart, SlideAnimationPartFrame>>? parts = null)
     {
         if (opacity <= 0) return;
         item = DocumentOutput.FitSlideTextFrame(item);
@@ -855,7 +861,7 @@ public sealed partial class SlideArtwork : FrameworkElement
         {
             foreach (var child in group.Children)
                 DrawObject(context, SlideObjectTree.Place(item, child), area, scale,
-                    opacity * (opacities?.GetValueOrDefault(child.Id, 1) ?? 1), false, preview, null, opacities, transforms);
+                    opacity * (opacities?.GetValueOrDefault(child.Id, 1) ?? 1), false, preview, null, opacities, transforms, parts);
             if (selected)
             {
                 var frame = ScreenBounds();
@@ -876,42 +882,47 @@ public sealed partial class SlideArtwork : FrameworkElement
         if (transform is not null) context.PushTransform(transform);
         var brush = ColorOf(item.Fill, null);
         var outline = item.Stroke is { } stroke ? new Pen(ColorOf(stroke, DefaultInk)!, Math.Max(.65, scale)) : null;
-        if (corner is { } radius)
+        var partAppearances = parts?.GetValueOrDefault(item.Id);
+        var background = PartAppearance(partAppearances, SlideAnimationPartKind.ShapeBackground);
+        using (BeginPart(context, background, bounds, scale, scale))
         {
-            if (brush is not null || outline is not null)
-                context.DrawRoundedRectangle(brush, outline, bounds, bounds.Width * radius / 2, bounds.Height * radius / 2);
-        }
-        else switch (item.Kind)
-        {
-            case SlideObjectKind.Table:
-                DrawTable(context, item.Table!, bounds, scale, selected && item.Id == SelectedObject ? SelectedCells : null);
-                break;
-            case SlideObjectKind.Chart:
-                DrawChart(context, item, bounds);
-                break;
-            case SlideObjectKind.Image:
-                if (item.HasPictureOutline)
-                    context.PushClip(SlidePictureVisuals.Outline(item, bounds));
-                DrawImage(context, item, bounds, opacity * (item.PictureOpacity ?? 1));
-                if (item.HasPictureOutline) context.Pop();
-                break;
-            case SlideObjectKind.Media:
-                DrawMedia(context, item, bounds, scale);
-                break;
-            case SlideObjectKind.Line:
-                context.DrawLine(outline ?? new Pen(ColorOf(item.Color, DefaultInk)!, Math.Max(.65, scale)),
-                    new Point(bounds.Left, bounds.Top), new Point(bounds.Right, bounds.Bottom));
-                break;
-            case SlideObjectKind.Ellipse:
-                DocumentDrawing.DrawEllipse(context, brush, outline, center, bounds.Width / 2, bounds.Height / 2);
-                break;
-            default:
-                DocumentDrawing.DrawRectangle(context, brush, outline, bounds);
-                break;
+            if (corner is { } radius)
+            {
+                if (brush is not null || outline is not null)
+                    context.DrawRoundedRectangle(brush, outline, bounds, bounds.Width * radius / 2, bounds.Height * radius / 2);
+            }
+            else switch (item.Kind)
+            {
+                case SlideObjectKind.Table:
+                    DrawTable(context, item.Table!, bounds, scale, selected && item.Id == SelectedObject ? SelectedCells : null);
+                    break;
+                case SlideObjectKind.Chart:
+                    DrawChart(context, item, bounds, scale, partAppearances);
+                    break;
+                case SlideObjectKind.Image:
+                    if (item.HasPictureOutline)
+                        context.PushClip(SlidePictureVisuals.Outline(item, bounds));
+                    DrawImage(context, item, bounds, opacity * (item.PictureOpacity ?? 1));
+                    if (item.HasPictureOutline) context.Pop();
+                    break;
+                case SlideObjectKind.Media:
+                    DrawMedia(context, item, bounds, scale);
+                    break;
+                case SlideObjectKind.Line:
+                    context.DrawLine(outline ?? new Pen(ColorOf(item.Color, DefaultInk)!, Math.Max(.65, scale)),
+                        new Point(bounds.Left, bounds.Top), new Point(bounds.Right, bounds.Bottom));
+                    break;
+                case SlideObjectKind.Ellipse:
+                    DocumentDrawing.DrawEllipse(context, brush, outline, center, bounds.Width / 2, bounds.Height / 2);
+                    break;
+                default:
+                    DocumentDrawing.DrawRectangle(context, brush, outline, bounds);
+                    break;
+            }
         }
         if (item.Kind is not (SlideObjectKind.Image or SlideObjectKind.Table or SlideObjectKind.Chart or SlideObjectKind.Media) &&
             (item.Text.Length > 0 || item.RichText is not null) && bounds.Width > 1 && bounds.Height > 1)
-            Text(context, item, bounds, scale);
+            Text(context, item, bounds, scale, partAppearances);
         else if (EditingView is not null && item.Design is { PlaceholderType: "title" or "ctrTitle" or "body" or "obj" or "subTitle" } placeholder &&
             bounds.Width >= 36 && bounds.Height >= 18)
         {
@@ -931,13 +942,20 @@ public sealed partial class SlideArtwork : FrameworkElement
             area.Y + (item.Bounds.Y + (preview?.Y ?? 0)) * scale, item.Bounds.Width * scale, item.Bounds.Height * scale);
     }
 
-    private void DrawChart(DrawingContext context, SlideObject item, Rect bounds)
+    private void DrawChart(DrawingContext context, SlideObject item, Rect bounds, double scale,
+        ImmutableDictionary<SlideAnimationPart, SlideAnimationPartFrame>? parts)
     {
+        if (bounds.Width <= 0 || bounds.Height <= 0) return;
         double width = Math.Max(180, item.Bounds.Width), height = Math.Max(180, item.Bounds.Height);
-        context.DrawRectangle(DefaultPaper, null, bounds);
+        var frame = new Rect(0, 0, width, height);
+        using (BeginPart(context, PartAppearance(parts, SlideAnimationPartKind.ChartBackground), bounds, scale, scale))
+            context.DrawRectangle(DefaultPaper, null, bounds);
+        double xScale = bounds.Width / width, yScale = bounds.Height / height;
         context.PushTransform(new TranslateTransform(bounds.X, bounds.Y));
-        context.PushTransform(new ScaleTransform(bounds.Width / width, bounds.Height / height));
-        item.Chart!.Draw(new JaliumChartDrawing(context, ChartPaint), width, height);
+        context.PushTransform(new ScaleTransform(xScale, yScale));
+        item.Chart!.DrawBuild(new JaliumChartDrawing(context, ChartPaint), width, height,
+            parts is null ? null : part => BeginPart(context, parts.GetValueOrDefault(part, SlideAnimationPartFrame.Identity),
+                frame, scale / xScale, scale / yScale));
         context.Pop();
         context.Pop();
     }
@@ -1038,29 +1056,30 @@ public sealed partial class SlideArtwork : FrameworkElement
         if (opacity < 1) context.Pop();
     }
 
-    private void Text(DrawingContext context, SlideObject item, Rect bounds, double scale)
+    private void Text(DrawingContext context, SlideObject item, Rect bounds, double scale,
+        ImmutableDictionary<SlideAnimationPart, SlideAnimationPartFrame>? parts = null)
     {
         var box = item.TextBox ?? SlideTextBox.DefaultFor(item.Kind);
         if (item.RichText is { } rich)
         {
-            DrawRichText(context, item, box, rich, bounds, scale);
+            DrawRichText(context, item, box, rich, bounds, scale, parts: parts);
             return;
         }
         if (box.Columns > 1 || box.Fit != SlideTextFit.Default || box.Direction != SlideTextDirection.Horizontal)
         {
-            DrawRichText(context, item, box, SlideRichText.FromPlainText(item.Text), bounds, scale);
+            DrawRichText(context, item, box, SlideRichText.FromPlainText(item.Text), bounds, scale, parts: parts);
             return;
         }
         var content = box.ContentBounds(item.Bounds);
         DrawTextBlock(context, item.Text, new Rect(bounds.Left + box.LeftInset * scale, bounds.Top + box.TopInset * scale,
                 content.Width * scale, content.Height * scale),
             Math.Max(.01, item.PointSize * box.FontScale * scale), ColorOf(item.Color, DefaultInk)!,
-            box.LatinFont ?? SlideTextBox.DefaultLatinFont, item.Bold, false, item.Alignment, SlideCellAnchor.Top, box, scale);
+            box.LatinFont ?? SlideTextBox.DefaultLatinFont, item.Bold, false, item.Alignment, SlideCellAnchor.Top, box, scale, parts);
     }
 
     private static void DrawTextBlock(DrawingContext context, string value, Rect rect, double pointSize, Brush brush,
         string font, bool bold, bool italic, ParagraphAlignment alignment, SlideCellAnchor anchor,
-        SlideTextBox? box = null, double scale = 1)
+        SlideTextBox? box = null, double scale = 1, ImmutableDictionary<SlideAnimationPart, SlideAnimationPartFrame>? parts = null)
     {
         bool grows = box?.Fit == SlideTextFit.GrowShape, wrap = box?.Wrap ?? true;
         if ((!grows || wrap) && rect.Width <= 0 || !grows && rect.Height <= 0)
@@ -1072,15 +1091,17 @@ public sealed partial class SlideArtwork : FrameworkElement
         var latinSample = FormatRun("Ag", latin);
         var boxMetrics = box?.LineMetrics(pointSize, latinSample.Baseline, latinSample.LineHeight);
         double advance = boxMetrics is { } lineMetrics ? box!.LineAdvance(lineMetrics.Height / scale) * scale : 0;
-        var lines = new List<(StageTextLine Line, bool EndsParagraph)>();
+        var lines = new List<(StageTextLine Line, bool EndsParagraph, int Paragraph)>();
         double height = 0;
-        foreach (string paragraph in value.ReplaceLineEndings("\n").Split('\n'))
+        string[] textParagraphs = value.ReplaceLineEndings("\n").Split('\n');
+        for (int paragraphIndex = 0; paragraphIndex < textParagraphs.Length; paragraphIndex++)
         {
             if (!grows && height >= rect.Height)
                 break;
+            string paragraph = textParagraphs[paragraphIndex];
             if (!wrap)
             {
-                lines.Add((Format(paragraph), true));
+                lines.Add((Format(paragraph), true, paragraphIndex));
                 height += advance;
                 continue;
             }
@@ -1122,7 +1143,7 @@ public sealed partial class SlideArtwork : FrameworkElement
                     start = next;
                     while (start < graphemes.Length && char.IsWhiteSpace(paragraph[Offset(start)])) start++;
                 }
-                lines.Add((line, start == graphemes.Length));
+                lines.Add((line, start == graphemes.Length, paragraphIndex));
                 height += box is null ? Math.Max(pointSize * 1.2, line.Height) : advance;
             } while (start < graphemes.Length && (grows || height < rect.Height));
 
@@ -1137,9 +1158,20 @@ public sealed partial class SlideArtwork : FrameworkElement
         double free = Math.Max(0, rect.Height - textHeight);
         double top = rect.Top + (box?.Offset(rect.Height, textHeight) ??
             (anchor == SlideCellAnchor.Center ? free / 2 : anchor == SlideCellAnchor.Bottom ? free : 0));
-        context.PushClip(new RectangleGeometry(rect));
-        foreach (var (line, endsParagraph) in lines)
+        bool movingParts = HasMotion(parts);
+        var clip = new RectangleGeometry(rect);
+        if (!movingParts) context.PushClip(clip);
+        foreach (var (line, endsParagraph, paragraphIndex) in lines)
         {
+            var appearance = PartAppearance(parts, SlideAnimationPartKind.Paragraph, paragraphIndex);
+            double increment = box is null ? Math.Max(pointSize * 1.2, line.Height) : advance;
+            if (appearance.Opacity <= 0)
+            {
+                top += increment;
+                continue;
+            }
+            using var layer = BeginPart(context, appearance, rect, scale, scale);
+            if (movingParts) context.PushClip(clip);
             double remaining = Math.Max(0, rect.Width - line.Width);
             double left = rect.Left + (alignment == ParagraphAlignment.Center ? remaining / 2 : alignment == ParagraphAlignment.Right ? remaining : 0);
             if (alignment == ParagraphAlignment.Justify && !endsParagraph && remaining > 0)
@@ -1147,9 +1179,9 @@ public sealed partial class SlideArtwork : FrameworkElement
                 var words = Regex.Split(line.Text, @"\s+");
                 if (words.Length > 1)
                 {
-                    var parts = words.Select(Format).ToArray();
-                    double gap = Math.Max(0, (rect.Width - parts.Sum(word => word.Width)) / (parts.Length - 1));
-                    foreach (var word in parts)
+                    var wordRuns = words.Select(Format).ToArray();
+                    double gap = Math.Max(0, (rect.Width - wordRuns.Sum(word => word.Width)) / (wordRuns.Length - 1));
+                    foreach (var word in wordRuns)
                     {
                         Draw(word, left);
                         left += word.Width + gap;
@@ -1158,9 +1190,10 @@ public sealed partial class SlideArtwork : FrameworkElement
                 else Draw(line, left);
             }
             else Draw(line, left);
-            top += box is null ? Math.Max(pointSize * 1.2, line.Height) : advance;
+            top += increment;
+            if (movingParts) context.Pop();
         }
-        context.Pop();
+        if (!movingParts) context.Pop();
 
         Typeface Face(string family) => new(new FontFamily(family), italic ? FontStyles.Italic : FontStyles.Normal,
             bold ? FontWeights.Bold : FontWeights.Normal, FontStretches.Normal);

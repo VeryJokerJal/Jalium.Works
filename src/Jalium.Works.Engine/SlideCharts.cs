@@ -53,8 +53,12 @@ public sealed record SlideChart(WorksheetChartKind Kind, string Title, Immutable
 
     /// <summary>Draws the chart using the same geometry used by the editor, slideshow, and fixed output.</summary>
     public void Draw(IWorksheetChartDrawing drawing, double width, double height, CultureInfo? culture = null) =>
+        DrawBuild(drawing, width, height, null, culture);
+
+    internal void DrawBuild(IWorksheetChartDrawing drawing, double width, double height,
+        Func<SlideAnimationPart, IDisposable?>? beginPart, CultureInfo? culture = null) =>
         WorksheetChartGeometry.Draw(drawing, this, DrawingProjections.GetValue(this,
-            static chart => chart.Project(Guid.Empty, workbookReferences: false)), width, height, culture);
+            static chart => chart.Project(Guid.Empty, workbookReferences: false)), width, height, culture, beginPart);
 
     internal WorksheetChartProjection Project(Guid id, bool workbookReferences)
     {

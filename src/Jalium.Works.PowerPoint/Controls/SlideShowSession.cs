@@ -446,7 +446,8 @@ internal sealed partial class SlideShowSession : IDisposable
         SlideMotion? motion = animating && _outgoing is { } outgoing
             ? CreateMotion(outgoing, frame, _timeline.Progress(now), _timeline.ZoomFrame(now))
             : null;
-        SlideObjectFrame? objects = frame.Opacities.IsEmpty && frame.Transforms.IsEmpty ? null : new(Current.Slide.Id, frame.Opacities, frame.Transforms);
+        SlideObjectFrame? objects = frame.Opacities.IsEmpty && frame.Transforms.IsEmpty && frame.Parts.IsEmpty
+            ? null : new(Current.Slide.Id, frame.Opacities, frame.Transforms, frame.Parts);
         _player.ShowFrame(motion, objects);
         _speaker?.ShowFrame(motion, objects);
         _presenterModel?.UpdateAnimations(frame.RemainingClicks);
@@ -468,8 +469,9 @@ internal sealed partial class SlideShowSession : IDisposable
     private SlideMotion CreateMotion(Slide outgoing, SlideAnimationFrame incoming, double progress, SlideZoomFrame? zoom) =>
         new(outgoing, _timeline.OutgoingOpacity, Current.Slide.Id, _timeline.Settings, progress,
             zoom is null && _timeline.Settings.Kind == SlideTransitionKind.Morph
-                ? _morph?.Frame(progress, _timeline.OutgoingOpacity, incoming.Opacities, _timeline.OutgoingTransforms) : null,
-            zoom, _timeline.OutgoingTransforms);
+                ? _morph?.Frame(progress, _timeline.OutgoingOpacity, incoming.Opacities, _timeline.OutgoingTransforms, _timeline.OutgoingParts, incoming.Parts)
+                : null,
+            zoom, _timeline.OutgoingTransforms, _timeline.OutgoingParts);
 
     private void PublishSlide()
     {

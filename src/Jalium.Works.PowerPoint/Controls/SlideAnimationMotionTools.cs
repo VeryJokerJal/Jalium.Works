@@ -129,7 +129,8 @@ public partial class PowerPointEditor
                 RotationDegrees = angle,
                 Scale = size,
                 Path = kind == SlideAnimationKind.MotionPath ? _path : null,
-                Easing = ease
+                Easing = ease,
+                Part = SelectedPart.Part
             };
             return SlideAnimations.IsValid(effect) || Report("时长须为 1 至 120 000 毫秒，延迟不超过 24 小时，重复为 1 至 20 次。");
         }
@@ -148,9 +149,18 @@ public partial class PowerPointEditor
             if (_previewClock.IsRunning) { PausePreview(); return; }
             if (_owner._stage is null || !_owner.TryCommitPendingInput() || _owner.CurrentSlide is not { } slide ||
                 _owner._document is not { } deck || !BuildDraft(out var effect)) return;
-            var preview = slide with { Animations = [effect with { Trigger = SlideAnimationTrigger.WithPrevious, DelayMilliseconds = 0 }] };
+            var draft = DraftEffects(effect);
+            if (draft.IsDefaultOrEmpty || draft.Length > SlideAnimations.MaximumEffects) return;
+            var preview = slide with
+            {
+                Animations = [.. draft.Select(item => item with
+                {
+                    Trigger = item.Trigger == SlideAnimationTrigger.WithPrevious ? item.Trigger : SlideAnimationTrigger.AfterPrevious,
+                    DelayMilliseconds = draft.Length > 1 ? item.DelayMilliseconds : 0
+                })]
+            };
             _previewPlan = new(preview, deck.Width, deck.Height);
-            _previewLength = SlideAnimations.TotalDuration(effect);
+            _previewLength = SlideAnimations.Schedule(preview.Animations).Max(step => step.End);
             _previewStart = _previewPosition >= 1000 ? 0 : (long)Math.Round(_previewPosition * _previewLength / 1000);
             if (_previewTimer is null)
             {

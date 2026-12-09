@@ -86,7 +86,7 @@ public partial class SlideStage
     internal void ShowAnimationPreview(SlideAnimationFrame? frame, Action? stop = null)
     {
         _stopAnimationPreview = frame is null ? null : stop;
-        _artwork?.ShowObjects(frame is not null && _slide is { } slide ? new(slide.Id, frame.Opacities, frame.Transforms) : null);
+        _artwork?.ShowObjects(frame is not null && _slide is { } slide ? new(slide.Id, frame.Opacities, frame.Transforms, frame.Parts) : null);
         if (_artwork is not null)
         {
             _artwork.SelectedObjects = frame is null ? _selection : ImmutableHashSet<Guid>.Empty;

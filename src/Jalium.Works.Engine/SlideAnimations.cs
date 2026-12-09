@@ -6,6 +6,10 @@ namespace Jalium.Works.Engine;
 public enum SlideAnimationKind { Appear, FadeIn, Disappear, FadeOut, FlyIn, FlyOut, Spin, GrowShrink, MotionPath }
 public enum SlideAnimationTrigger { OnClick, WithPrevious, AfterPrevious }
 public enum SlideAnimationDirection { Bottom, Top, Right, Left, BottomRight, BottomLeft, TopRight, TopLeft }
+public enum SlideAnimationPartKind { Paragraph, ShapeBackground, ChartSeries, ChartBackground }
+
+/// <summary>An independently animated part of a slide object. Paragraphs and series use zero-based indices.</summary>
+public readonly record struct SlideAnimationPart(SlideAnimationPartKind Kind, int Index = 0);
 
 /// <summary>The final horizontal and vertical factors of a grow or shrink effect.</summary>
 public sealed record SlideAnimationScale(double X, double Y);
@@ -39,6 +43,8 @@ public sealed record SlideAnimation(Guid Id, Guid ObjectId, SlideAnimationKind K
     public SlideMotionPath? Path { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public SlideAnimationEasing? Easing { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public SlideAnimationPart? Part { get; init; }
 }
 
 public sealed record SetSlideAnimations(Guid SlideId, ImmutableArray<SlideAnimation> Animations) : DocumentEdit
@@ -90,13 +96,15 @@ internal static class SlideAnimations
     {
         if (effects.IsDefault || effects.Length > MaximumEffects) throw new InvalidDataException("幻灯片动画超出支持数量。");
         if (effects.IsEmpty) return;
-        var shapes = SlideObjectTree.All(objects).Select(item => item.Id).ToHashSet();
+        var shapes = new Dictionary<Guid, SlideObject>();
+        foreach (var shape in SlideObjectTree.All(objects)) shapes.TryAdd(shape.Id, shape);
         var ids = new HashSet<Guid>();
         int segments = 0;
         foreach (var effect in effects)
         {
-            if (effect is null || !IsValid(effect) || !shapes.Contains(effect.ObjectId) || !ids.Add(effect.Id))
-                throw new InvalidDataException("动画效果、目标或时间设置无效。");
+            if (effect is null || !IsValid(effect) || !shapes.TryGetValue(effect.ObjectId, out var shape) ||
+                !SupportsPart(shape, effect.Part) || !ids.Add(effect.Id))
+                throw new InvalidDataException("动画效果、目标部件或时间设置无效。");
             segments += effect.Path?.Segments.Length ?? 0;
             if (segments > MaximumPathSegmentsPerSlide)
                 throw new InvalidDataException("幻灯片的运动路径节点超出支持数量。");
@@ -105,23 +113,43 @@ internal static class SlideAnimations
             throw new InvalidDataException("动画组超出 PPTX 支持的计时范围。");
     }
 
-    internal static ImmutableArray<Slide> RemoveDeletedTargets(ImmutableArray<Slide> current, ImmutableArray<Slide> previous)
+    internal static bool HasTextParts(SlideObject shape) =>
+        shape.Kind is SlideObjectKind.Text or SlideObjectKind.Rectangle or SlideObjectKind.Ellipse;
+
+    internal static bool SupportsPart(SlideObject shape, SlideAnimationPart? part) => part is not { } target || target.Kind switch
     {
-        if (current.IsDefaultOrEmpty || !current.Any(slide => slide is { Animations.IsDefaultOrEmpty: false })) return current;
-        var old = previous.ToDictionary(slide => slide.Id);
-        ImmutableArray<Slide>.Builder? slides = null;
-        for (int index = 0; index < current.Length; index++)
+        SlideAnimationPartKind.Paragraph => HasTextParts(shape) && target.Index >= 0 &&
+            target.Index < (shape.RichText is { Paragraphs.IsDefault: false } rich ? rich.Paragraphs.Length : CountPlainParagraphs(shape.Text)),
+        SlideAnimationPartKind.ShapeBackground => target.Index == 0 && HasTextParts(shape),
+        SlideAnimationPartKind.ChartSeries => shape.Kind == SlideObjectKind.Chart && shape.Chart is { Series.IsDefault: false } chart &&
+            (uint)target.Index < (uint)chart.Series.Length,
+        SlideAnimationPartKind.ChartBackground => target.Index == 0 && shape is { Kind: SlideObjectKind.Chart, Chart: not null },
+        _ => false
+    };
+
+    private static int CountPlainParagraphs(string? text) => text is null ? 0 : text.ReplaceLineEndings("\n").Count(character => character == '\n') + 1;
+
+    internal static ImmutableArray<SlideAnimationPart> BuildParts(SlideObject shape, SlideAnimationPartKind kind, bool includeBackground)
+    {
+        var parts = ImmutableArray.CreateBuilder<SlideAnimationPart>();
+        switch (kind)
         {
-            var slide = current[index];
-            if (slide is null || slide.Objects.IsDefault || slide.Animations.IsDefaultOrEmpty || !old.TryGetValue(slide.Id, out var previousSlide)) continue;
-            var remaining = SlideObjectTree.All(slide.Objects).Select(item => item.Id).ToHashSet();
-            var removed = SlideObjectTree.All(previousSlide.Objects).Select(item => item.Id).Where(id => !remaining.Contains(id)).ToHashSet();
-            if (removed.Count == 0) continue;
-            var effects = slide.Animations.Where(item => item is null || !removed.Contains(item.ObjectId) ||
-                !previousSlide.Animations.Contains(item)).ToImmutableArray();
-            if (effects.Length != slide.Animations.Length) (slides ??= current.ToBuilder())[index] = slide with { Animations = effects };
+            case SlideAnimationPartKind.Paragraph when HasTextParts(shape):
+                if (includeBackground) parts.Add(new(SlideAnimationPartKind.ShapeBackground));
+                var text = shape.EditableRichText();
+                for (int index = 0; index < text.Paragraphs.Length; index++)
+                {
+                    var paragraph = text.Paragraphs[index];
+                    if (paragraph.Runs.Any(run => run.Equation is not null || !string.IsNullOrWhiteSpace(run.Text)))
+                        parts.Add(new(kind, index));
+                }
+                break;
+            case SlideAnimationPartKind.ChartSeries when shape.Chart is { } chart:
+                if (includeBackground) parts.Add(new(SlideAnimationPartKind.ChartBackground));
+                for (int index = 0; index < chart.Series.Length; index++) parts.Add(new(kind, index));
+                break;
         }
-        return slides?.MoveToImmutable() ?? current;
+        return parts.ToImmutable();
     }
 
     internal static ImmutableArray<SlideAnimationStep> Schedule(ImmutableArray<SlideAnimation> effects)

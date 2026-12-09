@@ -1,3 +1,4 @@
+using System.Collections.Immutable;
 using System.Globalization;
 using System.Text;
 using Jalium.UI;
@@ -24,7 +25,8 @@ public sealed partial class SlideArtwork
     }
 
     private void DrawRichText(DrawingContext context, SlideObject item, SlideTextBox box, SlideRichText text, Rect visual, double zoom,
-        bool defaultItalic = false, bool showOverflow = true)
+        bool defaultItalic = false, bool showOverflow = true,
+        ImmutableDictionary<SlideAnimationPart, SlideAnimationPartFrame>? parts = null)
     {
         if (box.Fit == SlideTextFit.GrowShape) box = box with { Fit = SlideTextFit.None };
         var fonts = new Dictionary<(string Family, bool Bold, bool Italic), Typeface>();
@@ -37,9 +39,15 @@ public sealed partial class SlideArtwork
             Transform? rotation = flow.IsIdentity ? null : new MatrixTransform(new Matrix(flow.M11, flow.M12, flow.M21, flow.M22,
                 TranslateX(flow.M31) - (originX * flow.M11 + originY * flow.M21),
                 TranslateY(flow.M32) - (originX * flow.M12 + originY * flow.M22)));
-            context.PushClip(new RectangleGeometry(new Rect(TranslateX(bounds.X), TranslateY(bounds.Y), bounds.Width * zoom, bounds.Height * zoom)));
+            bool movingParts = HasMotion(parts);
+            var clip = new RectangleGeometry(new Rect(TranslateX(bounds.X), TranslateY(bounds.Y), bounds.Width * zoom, bounds.Height * zoom));
+            if (!movingParts) context.PushClip(clip);
             foreach (var line in layout.Lines)
             {
+                var appearance = PartAppearance(parts, SlideAnimationPartKind.Paragraph, line.ParagraphIndex);
+                if (appearance.Opacity <= 0) continue;
+                using var layer = BeginPart(context, appearance, visual, zoom, zoom);
+                if (movingParts) context.PushClip(clip);
                 bool rotate = rotation is not null && !line.PhysicalCoordinates;
                 if (rotate) context.PushTransform(rotation!);
                 var measured = line.Measure;
@@ -49,6 +57,7 @@ public sealed partial class SlideArtwork
                         context.DrawImage(bitmap, new Rect(TranslateX(line.Left), TranslateY(line.Top),
                             measured.Width * zoom, measured.Height * zoom));
                     if (rotate) context.Pop();
+                    if (movingParts) context.Pop();
                     continue;
                 }
                 double extra = Math.Max(0, (line.AvailableWidth - measured.Width) * zoom);
@@ -82,6 +91,7 @@ public sealed partial class SlideArtwork
                     }
                 }
                 if (rotate) context.Pop();
+                if (movingParts) context.Pop();
 
                 void Draw(string value, FormattedSlideSpan span, double spacing)
                 {
@@ -94,7 +104,7 @@ public sealed partial class SlideArtwork
                     x += width + spacing;
                 }
             }
-            context.Pop();
+            if (!movingParts) context.Pop();
         }
         if (showOverflow && layout.Overflow)
         {

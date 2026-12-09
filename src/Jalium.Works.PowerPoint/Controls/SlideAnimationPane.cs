@@ -74,7 +74,7 @@ public partial class PowerPointEditor
         public AnimationRow[] Rows => _rows;
         public string Summary => _effects.IsEmpty ? "此页没有动画" : $"{_effects.Length} 项动画";
         public string EditorTitle => _selected is null ? "添加效果" : $"编辑第 {Selection + 1} 项";
-        public string ApplyLabel => _selected is null ? "添加动画" : "应用动画";
+        public string ApplyLabel => SelectedPart.Build is not null ? "添加整组动画" : _selected is null ? "添加动画" : "应用动画";
         public WorksCommand Add { get; }
         public WorksCommand Apply { get; }
         public WorksCommand Earlier { get; }
@@ -88,6 +88,7 @@ public partial class PowerPointEditor
             {
                 if (value < -1 || value >= _objects.Length || !Set(ref _target, value)) return;
                 StopPreview();
+                RefreshParts();
                 RefreshPathGuide();
                 Requery();
             }
@@ -158,7 +159,11 @@ public partial class PowerPointEditor
                 if (selection < 0) _selected = null;
                 Load(selection >= 0 ? _effects[selection] : null);
             }
-            else if (objectsChanged) RebuildRows();
+            else if (objectsChanged)
+            {
+                RefreshParts(SelectedPart.Part);
+                RebuildRows();
+            }
             Notify(nameof(EditableVisibility));
             RefreshPathGuide();
             Requery();
@@ -175,6 +180,8 @@ public partial class PowerPointEditor
                 ? effect.DurationMilliseconds : 500u).ToString(CultureInfo.CurrentCulture);
             Repeats = (effect?.RepeatCount ?? 1).ToString(CultureInfo.CurrentCulture);
             Reverse = effect?.AutoReverse == true;
+            RefreshParts(effect?.Part);
+            AnimateBackground = false;
             LoadMotion(effect);
             RebuildRows();
             Requery();
@@ -183,11 +190,17 @@ public partial class PowerPointEditor
         private void ApplyDraft()
         {
             if (!BuildDraft(out var effect)) return;
+            var draft = DraftEffects(effect);
+            if (draft.IsEmpty || Selection < 0 && _effects.Length + draft.Length > SlideAnimations.MaximumEffects)
+            {
+                Report("请减少动画数量或选择一个段落或系列。");
+                return;
+            }
             StopPreview();
             Guid? previous = _selected;
             int index = Selection;
-            _selected = effect.Id;
-            if (!ApplyEffects(index < 0 ? _effects.Add(effect) : _effects.SetItem(index, effect))) _selected = previous;
+            _selected = draft[0].Id;
+            if (!ApplyEffects(index < 0 ? _effects.AddRange(draft) : _effects.SetItem(index, draft[0]))) _selected = previous;
         }
 
         private void Move(int direction)
@@ -202,14 +215,18 @@ public partial class PowerPointEditor
 
         private void RebuildRows()
         {
-            var captions = _objects.ToDictionary(item => item.Id, item => Caption(item));
+            var objects = _objects.ToDictionary(item => item.Id);
             _rows = _effects.Select((effect, index) =>
             {
                 string detail = StartNames[(int)effect.Trigger] + $" · {effect.DurationMilliseconds:N0} 毫秒";
                 if (effect.DelayMilliseconds > 0) detail += $" · 延迟 {effect.DelayMilliseconds:N0}";
                 if (effect.RepeatCount > 1) detail += $" · {effect.RepeatCount} 次";
                 if (effect.AutoReverse) detail += " · 自动倒放";
-                return new AnimationRow($"{index + 1} · {EffectNames[(int)effect.Kind]}", captions.GetValueOrDefault(effect.ObjectId, ""),
+                var target = objects.GetValueOrDefault(effect.ObjectId);
+                string caption = target is null ? "" : Caption(target);
+                if (target is not null && effect.Part is { } part)
+                    caption = PartCaption(target, part) + " · " + caption;
+                return new AnimationRow($"{index + 1} · {EffectNames[(int)effect.Kind]}", caption,
                     detail, effect.Id == _selected, new WorksCommand(() => { _selected = effect.Id; Load(effect); }));
             }).ToArray();
             Notify(nameof(Rows));

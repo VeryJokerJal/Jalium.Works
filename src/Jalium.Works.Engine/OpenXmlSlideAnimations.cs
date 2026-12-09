@@ -7,7 +7,7 @@ namespace Jalium.Works.Engine;
 internal static partial class OpenXmlFormat
 {
     private static ImmutableArray<SlideAnimation> ReadSlideAnimations(XElement slide, string part, int slideIndex,
-        IReadOnlyDictionary<uint, Guid> shapes, IReadOnlySet<uint> mediaIds, PackageReader package,
+        IReadOnlyDictionary<uint, Guid> shapes, ImmutableArray<SlideObject> objects, IReadOnlySet<uint> mediaIds, PackageReader package,
         ImmutableArray<CompatibilityNotice>.Builder notices)
     {
         var ns = slide.Name.Namespace;
@@ -17,16 +17,14 @@ internal static partial class OpenXmlFormat
         var supported = ImmutableArray.CreateBuilder<SlideAnimation>();
         var unsupportedGroups = new List<string>();
         int pathSegments = 0;
+        var targets = timing is null ? null : SlideObjectTree.All(objects).ToDictionary(shape => shape.Id);
         if (timing is not null)
         {
             var nodes = timing.Descendants(ns + "cTn").ToArray();
             var main = nodes.Where(item => Attr(item, "nodeType") == "mainSeq").ToArray();
             limited |= nodes.Any(item => Attr(item, "nodeType") == "interactiveSeq") ||
                 timing.Elements().Any(item => item.Name.LocalName is not ("tnLst" or "bldLst")) ||
-                Items(Child(timing, "bldLst"), "bldP").Any(item =>
-                    Attr(item, "build") is not (null or "allAtOnce") || Attr(item, "animBg") is "1" or "true" ||
-                    Attr(item, "rev") is "1" or "true" || item.HasElements) ||
-                Child(timing, "bldLst")?.Elements().Any(item => item.Name != ns + "bldP") == true ||
+                Child(timing, "bldLst")?.Elements().Any(item => !SupportedBuild(item)) == true ||
                 Child(timing, "extLst") is not null;
             var roots = Child(timing, "tnLst")?.Elements().ToArray() ?? [];
             var root = roots.Length == 1 && roots[0].Name.LocalName == "par" ? Child(roots[0], "cTn") : null;
@@ -46,7 +44,7 @@ internal static partial class OpenXmlFormat
                 foreach (var group in Child(main[0], "childTnLst")?.Elements() ?? [])
                 {
                     package.CheckCancellation();
-                    var batch = Group(group, groupIndex++ == 0, ref ordinal);
+                    var batch = Group(group, groupIndex++ == 0, Attr(main[0], "id"), ref ordinal);
                     int segments = batch.IsDefaultOrEmpty ? 0 : batch.Sum(item => item.Path?.Segments.Length ?? 0);
                     if (batch.IsDefaultOrEmpty || supported.Count + batch.Length > SlideAnimations.MaximumEffects ||
                         pathSegments + segments > SlideAnimations.MaximumPathSegmentsPerSlide)
@@ -54,9 +52,9 @@ internal static partial class OpenXmlFormat
                         limited = true;
                         if (unsupportedGroups.Count < 12)
                         {
-                            var targets = group.Descendants(ns + "spTgt").Select(target => Attr(target, "spid"))
+                            var targetIds = group.Descendants(ns + "spTgt").Select(target => Attr(target, "spid"))
                                 .Where(value => uint.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out _)).Distinct().Take(6);
-                            string ids = string.Join("、", targets);
+                            string ids = string.Join("、", targetIds);
                             unsupportedGroups.Add(ids.Length == 0 ? $"第 {groupIndex} 组" : $"第 {groupIndex} 组（对象 {ids}）");
                         }
                         continue;
@@ -78,10 +76,10 @@ internal static partial class OpenXmlFormat
             uint.TryParse(Attr(Child(Child(Child(element, "cMediaNode"), "tgtEl"), "spTgt"), "spid"),
                 NumberStyles.None, CultureInfo.InvariantCulture, out uint shape) && mediaIds.Contains(shape);
 
-        ImmutableArray<SlideAnimation> Group(XElement group, bool firstGroup, ref int ordinal)
+        ImmutableArray<SlideAnimation> Group(XElement group, bool firstGroup, string? sequenceId, ref int ordinal)
         {
             var node = group.Name == ns + "par" ? Child(group, "cTn") : null;
-            if (node is null || !PlainContainer(node) || !TryDelay(node, out long groupDelay, allowIndefinite: true) ||
+            if (node is null || !PlainContainer(node) || !TryAnimationGroupDelay(node, sequenceId, firstGroup, out long groupDelay) ||
                 (groupDelay >= 0 && !firstGroup))
                 return default;
             var result = ImmutableArray.CreateBuilder<SlideAnimation>();
@@ -125,7 +123,7 @@ internal static partial class OpenXmlFormat
             var children = Child(node, "childTnLst")?.Elements().Take(5).ToArray() ?? [];
             if (children.Length is < 1 or > 4) return false;
 
-            Guid target = Guid.Empty;
+            AnimationTarget target = default;
             var timing = new AnimationTiming(1, 1, false, null);
             var motion = children.Where(item => item.Name != ns + "set").ToArray();
             bool enters = SlideAnimations.IsEntrance(kind), exits = SlideAnimations.IsExit(kind);
@@ -135,7 +133,7 @@ internal static partial class OpenXmlFormat
                 if (motion.Length != (SlideAnimations.IsFly(kind) ? 2 : 1)) return false;
                 for (int index = 0; index < motion.Length; index++)
                 {
-                    if (!Behavior(motion[index], out Guid shape, out var time) ||
+                    if (!Behavior(motion[index], out var shape, out var time) ||
                         !ReadEffectTiming(node, time, out var properties) ||
                         (index != 0 && (shape != target || properties != timing))) return false;
                     target = shape;
@@ -149,8 +147,8 @@ internal static partial class OpenXmlFormat
             var sets = new HashSet<string>();
             foreach (var set in children.Where(item => item.Name == ns + "set"))
             {
-                if (!enters && !exits || !Behavior(set, out Guid setTarget, out var time) ||
-                    target != Guid.Empty && target != setTarget || Attr(time, "dur") != "1" ||
+                if (!enters && !exits || !Behavior(set, out var setTarget, out var time) ||
+                    target.ObjectId != Guid.Empty && target != setTarget || Attr(time, "dur") != "1" ||
                     !TryDelay(time, out long offset) || Attr(time, "repeatCount") is not null ||
                     Attr(time, "autoRev") is not (null or "0" or "false") ||
                     !BehaviorAttributes(set).SequenceEqual(["style.visibility"]))
@@ -164,20 +162,24 @@ internal static partial class OpenXmlFormat
                 target = setTarget;
             }
 
-            effect = new(id, target, kind, trigger, timing.Duration, delay, timing.Repeats, timing.Reverse)
-                { Direction = direction, Easing = timing.Easing };
+            effect = new(id, target.ObjectId, kind, trigger, timing.Duration, delay, timing.Repeats, timing.Reverse)
+                { Direction = direction, Easing = timing.Easing, Part = target.Part };
             return (!timed || TryReadAnimationBehavior(motion, ref effect)) && SlideAnimations.IsValid(effect);
         }
 
-        bool Behavior(XElement leaf, out Guid target, out XElement time)
+        bool Behavior(XElement leaf, out AnimationTarget target, out XElement time)
         {
             var common = Child(leaf, "cBhvr");
             var source = Child(Child(common, "tgtEl"), "spTgt");
-            target = Guid.Empty;
+            target = default;
             time = Child(common, "cTn")!;
-            return time is not null && KnownTiming(time, effectRoot: false) && source is { HasElements: false } &&
-                uint.TryParse(Attr(source, "spid"), NumberStyles.None, CultureInfo.InvariantCulture, out uint shape) &&
-                shapes.TryGetValue(shape, out target);
+            if (time is null || !KnownTiming(time, effectRoot: false) || source is null ||
+                !uint.TryParse(Attr(source, "spid"), NumberStyles.None, CultureInfo.InvariantCulture, out uint shape) ||
+                !shapes.TryGetValue(shape, out Guid objectId) || !targets!.TryGetValue(objectId, out var model) ||
+                !ReadAnimationPart(source, out var animationPart) || !SlideAnimations.SupportsPart(model, animationPart))
+                return false;
+            target = new(objectId, animationPart);
+            return true;
         }
     }
 
@@ -247,13 +249,14 @@ internal static partial class OpenXmlFormat
                 layerRows.Add(Effect(step, step.Start - layerStart));
             }
             return Parallel(new XElement(P + "cTn", new XAttribute("id", groupId), new XAttribute("fill", "hold"),
-                group.Key == 0 ? Condition(0) : new XElement(P + "stCondLst", new XElement(P + "cond", new XAttribute("delay", "indefinite"))),
+                WriteAnimationGroupStart(group.Key == 0),
                 new XElement(P + "childTnLst", layers)));
         }).ToArray();
-        var affected = slide.Animations.Select(item => item.ObjectId).Distinct().Select(key => shapes[key])
-            .Where(entry => entry.item.Kind is not (SlideObjectKind.Image or SlideObjectKind.Table or SlideObjectKind.Line or SlideObjectKind.Media) &&
-                (entry.item.Kind == SlideObjectKind.Text || entry.item.Text.Length > 0))
-            .Select(entry => new XElement(P + "bldP", new XAttribute("spid", entry.Number), new XAttribute("grpId", 0))).ToArray();
+        var affected = slide.Animations.GroupBy(item => item.ObjectId).Select(group =>
+        {
+            var entry = shapes[group.Key];
+            return WriteAnimationBuild(entry.item, entry.Number, group);
+        }).OfType<XElement>().ToArray();
         var sequence = slide.Animations.IsEmpty ? null : new XElement(P + "seq", new XAttribute("concurrent", 1), new XAttribute("nextAc", "seek"),
             new XElement(P + "cTn", new XAttribute("id", 2), new XAttribute("dur", "indefinite"),
                 new XAttribute("nodeType", "mainSeq"), new XElement(P + "childTnLst", groups)),
@@ -272,12 +275,12 @@ internal static partial class OpenXmlFormat
             bool fade = SlideAnimations.IsFade(animation.Kind), entrance = SlideAnimations.IsEntrance(animation.Kind);
             bool timed = SlideAnimations.IsTimed(animation.Kind), exit = SlideAnimations.IsExit(animation.Kind);
             var behaviors = new XElement(P + "childTnLst");
-            if (entrance || !timed) behaviors.Add(Visibility(shape, entrance, 0));
+            if (entrance || !timed) behaviors.Add(Visibility(shape, animation.Part, entrance, 0));
             if (timed)
             {
                 behaviors.Add(WriteAnimationBehavior(animation, shape, ref id));
                 if ((entrance || exit) && entrance == animation.AutoReverse)
-                    behaviors.Add(Visibility(shape, false, SlideAnimations.TotalDuration(animation) - 1));
+                    behaviors.Add(Visibility(shape, animation.Part, false, SlideAnimations.TotalDuration(animation) - 1));
             }
             string trigger = animation.Trigger switch
             {
@@ -294,14 +297,13 @@ internal static partial class OpenXmlFormat
                 new XAttribute("fill", "hold"), new XAttribute("grpId", 0), new XAttribute("nodeType", trigger), Condition(delay), behaviors));
         }
 
-        XElement Visibility(int shape, bool visible, long delay) =>
+        XElement Visibility(int shape, SlideAnimationPart? part, bool visible, long delay) =>
             new(P + "set", new XElement(P + "cBhvr", new XElement(P + "cTn", new XAttribute("id", ++id),
-                new XAttribute("dur", 1), new XAttribute("fill", "hold"), Condition(delay)), Target(shape),
+                new XAttribute("dur", 1), new XAttribute("fill", "hold"), Condition(delay)), WriteAnimationTarget(shape, part),
                 new XElement(P + "attrNameLst", new XElement(P + "attrName", "style.visibility"))),
                 new XElement(P + "to", new XElement(P + "strVal", new XAttribute("val", visible ? "visible" : "hidden"))));
 
         static XElement Parallel(XElement node) => new(P + "par", node);
-        static XElement Target(int shape) => new(P + "tgtEl", new XElement(P + "spTgt", new XAttribute("spid", shape)));
         static XElement Condition(long delay) => new(P + "stCondLst", new XElement(P + "cond", new XAttribute("delay", delay)));
         static XElement Navigate(string list, string trigger) => new(P + list, new XElement(P + "cond", new XAttribute("evt", trigger),
             new XAttribute("delay", 0), new XElement(P + "tgtEl", new XElement(P + "sldTgt"))));

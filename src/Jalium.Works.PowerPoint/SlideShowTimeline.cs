@@ -16,6 +16,7 @@ internal sealed class SlideShowTimeline
     internal ImmutableDictionary<Guid, double> OutgoingOpacity { get; private set; } = ImmutableDictionary<Guid, double>.Empty;
     internal ImmutableDictionary<Guid, SlideAnimationTransform> OutgoingTransforms { get; private set; } =
         ImmutableDictionary<Guid, SlideAnimationTransform>.Empty;
+    internal ImmutableDictionary<Guid, ImmutableDictionary<SlideAnimationPart, SlideAnimationPartFrame>>? OutgoingParts { get; private set; }
     private long _enteredAt;
     private long _effectDuration;
     private SlideZoomTravel? _zoom;
@@ -93,6 +94,7 @@ internal sealed class SlideShowTimeline
         Outgoing = -1;
         OutgoingOpacity = ImmutableDictionary<Guid, double>.Empty;
         OutgoingTransforms = ImmutableDictionary<Guid, SlideAnimationTransform>.Empty;
+        OutgoingParts = null;
         _enteredAt = now;
         _effectDuration = 0;
         _zoom = null;
@@ -150,6 +152,7 @@ internal sealed class SlideShowTimeline
         var outgoing = Frame(now);
         OutgoingOpacity = outgoing.Opacities;
         OutgoingTransforms = outgoing.Transforms;
+        OutgoingParts = outgoing.Parts.IsEmpty ? null : outgoing.Parts;
         var previousZoom = ZoomFrame(now);
         bool reverses = IsAnimating(now) && Outgoing == Navigation.Current;
         Outgoing = previous;

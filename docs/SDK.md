@@ -1708,6 +1708,10 @@ PowerPoint 动画面板支持飞入、飞出、旋转、放大缩小及运动路
 
 `SlideMotionPath` 的起点、终点及控制点以目标对象中心为基准，分别按幻灯片宽高的比例表示。可混合直线和三次贝塞尔曲线，闭合路径回到起点。`SlideAnimationEasing` 分别设置加速和减速的时段比例。PPTX 和 JWORK 保留这些效果和参数。 [运动路径 SDK 示例](../samples/Jalium.Works.Sdk.Headless/SlideMotionAnimationExample.cs)
 
+动画的 `SlideAnimation.Part` 可指向某个文字段落、文字框背景、图表系列或图表背景。段落和系列从零计数。`PowerPointSdk.AddAnimationBuild` 按顺序添加各段或各系列，允许包含背景，整组可撤销。每个效果继承原型的时长和触发方式，可在动画面板单独编辑。
+
+`EvaluateAnimations` 通过 `SlideAnimationFrame.Parts` 返回各部件的透明度和变换，并保留原有的对象级 `Opacities` 和 `Transforms`。渲染时综合对象和部件的状态，文字沿用原有换行、行距和段落位置，图表沿用全部数据计算出的轴刻度和系列位置。PPTX 使用原生段落和系列目标，JWORK 保存同一组可编辑效果。 [分段和分系列构建示例](../samples/Jalium.Works.Sdk.Headless/SlideAnimationBuildExample.cs)
+
 ## Word 样式与主题
 
 `WordSdk.GetParagraphStyles(session, revision)` 读取样式表，`GetCharacterStyles` 列出字符样式，`GetTheme` 返回配色与字体方案。`GetEffectiveRunFormat` 解析指定修订中正文或表格的文字格式。基样式链逐属性合并，随后应用表格、段落和字符样式各层。显式的字符颜色、字体、字号和粗斜体优先。DOCX 读写原生基样式、段落与字符的关联、主题槽及文字引用。

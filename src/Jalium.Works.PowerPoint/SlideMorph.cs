@@ -11,6 +11,7 @@ public sealed record SlideMorphAnalysis(ImmutableArray<SlideMorphPair> Pairs, in
 public sealed record SlideMorphLayer(SlideObject Object, double Opacity, double? CornerFraction = null)
 {
     internal ImmutableDictionary<Guid, SlideAnimationTransform>? AnimationTransforms { get; init; }
+    internal ImmutableDictionary<Guid, ImmutableDictionary<SlideAnimationPart, SlideAnimationPartFrame>>? AnimationParts { get; init; }
 }
 public sealed record SlideMorphFrame(string? Background, string? PreviousBackground, double BackgroundProgress,
     ImmutableArray<SlideMorphLayer> Layers);
@@ -76,10 +77,12 @@ public sealed class SlideMorphPlan
     }
 
     internal SlideMorphFrame Frame(double progress, IReadOnlyDictionary<Guid, double>? previousOpacity,
-        IReadOnlyDictionary<Guid, double>? nextOpacity, ImmutableDictionary<Guid, SlideAnimationTransform>? previousTransforms = null)
+        IReadOnlyDictionary<Guid, double>? nextOpacity, ImmutableDictionary<Guid, SlideAnimationTransform>? previousTransforms = null,
+        ImmutableDictionary<Guid, ImmutableDictionary<SlideAnimationPart, SlideAnimationPartFrame>>? previousParts = null,
+        ImmutableDictionary<Guid, ImmutableDictionary<SlideAnimationPart, SlideAnimationPartFrame>>? nextParts = null)
     {
-        if (progress <= 0) return Endpoint(_outgoing, previousOpacity, previousTransforms);
-        if (progress >= 1) return Endpoint(_incoming, nextOpacity);
+        if (progress <= 0) return Endpoint(_outgoing, previousOpacity, previousTransforms, previousParts);
+        if (progress >= 1) return Endpoint(_incoming, nextOpacity, parts: nextParts);
         double time = progress * progress * (3 - 2 * progress);
         var drawings = ImmutableArray.CreateBuilder<SlideMorphLayer>();
         foreach (var layer in _layers.OrderBy(item => Z(item, time)).ThenBy(item => item.Incoming).ThenBy(item => item.Outgoing))
@@ -90,10 +93,11 @@ public sealed class SlideMorphPlan
             double b = to is null ? 0 : Opacity(nextOpacity, to);
             var pose = source is not null ? previousTransforms?.GetValueOrDefault(source.Id, SlideAnimationTransform.Identity) ??
                 SlideAnimationTransform.Identity : SlideAnimationTransform.Identity;
-            if (source is null || to is null || layer.Treatment == SlideMorphTreatment.Fade || pose.ScaleX != 1 || pose.ScaleY != 1)
+            if (source is null || to is null || layer.Treatment == SlideMorphTreatment.Fade || pose.ScaleX != 1 || pose.ScaleY != 1 ||
+                previousParts?.ContainsKey(source.Id) == true || nextParts?.ContainsKey(to.Id) == true)
             {
-                if (source is not null) Add(source, a * (1 - time), animations: previousTransforms);
-                if (to is not null) Add(to, b * time);
+                if (source is not null) Add(source, a * (1 - time), animations: previousTransforms, parts: previousParts);
+                if (to is not null) Add(to, b * time, parts: nextParts);
                 continue;
             }
             if (pose != SlideAnimationTransform.Identity)
@@ -125,9 +129,10 @@ public sealed class SlideMorphPlan
         return background is null ? new(_incoming.Background, _outgoing.Background, time, drawings.ToImmutable())
             : new(background, null, 1, drawings.ToImmutable());
 
-        void Add(SlideObject item, double opacity, double? corner = null, ImmutableDictionary<Guid, SlideAnimationTransform>? animations = null)
+        void Add(SlideObject item, double opacity, double? corner = null, ImmutableDictionary<Guid, SlideAnimationTransform>? animations = null,
+            ImmutableDictionary<Guid, ImmutableDictionary<SlideAnimationPart, SlideAnimationPartFrame>>? parts = null)
         {
-            if (opacity > 0) drawings.Add(new(item, opacity, corner) { AnimationTransforms = animations });
+            if (opacity > 0) drawings.Add(new(item, opacity, corner) { AnimationTransforms = animations, AnimationParts = parts });
         }
     }
 
@@ -139,8 +144,10 @@ public sealed class SlideMorphPlan
     }
 
     private static SlideMorphFrame Endpoint(Slide slide, IReadOnlyDictionary<Guid, double>? opacities,
-        ImmutableDictionary<Guid, SlideAnimationTransform>? animations = null) => new(slide.Background, null, 1,
-        slide.Objects.Select(item => new SlideMorphLayer(item, Opacity(opacities, item)) { AnimationTransforms = animations })
+        ImmutableDictionary<Guid, SlideAnimationTransform>? animations = null,
+        ImmutableDictionary<Guid, ImmutableDictionary<SlideAnimationPart, SlideAnimationPartFrame>>? parts = null) =>
+        new(slide.Background, null, 1, slide.Objects.Select(item => new SlideMorphLayer(item, Opacity(opacities, item))
+            { AnimationTransforms = animations, AnimationParts = parts })
             .Where(layer => layer.Opacity > 0).ToImmutableArray());
 
     private static double Opacity(IReadOnlyDictionary<Guid, double>? opacities, SlideObject item) => opacities?.GetValueOrDefault(item.Id, 1) ?? 1;

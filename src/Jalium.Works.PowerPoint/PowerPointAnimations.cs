@@ -10,12 +10,20 @@ public readonly record struct SlideAnimationTransform(double OffsetX, double Off
     public static SlideAnimationTransform Identity { get; } = new(0, 0, 1, 1, 0);
 }
 
+/// <summary>Opacity and geometry of a paragraph, a series or a background at one instant.</summary>
+public readonly record struct SlideAnimationPartFrame(double Opacity, SlideAnimationTransform Transform)
+{
+    public static SlideAnimationPartFrame Identity { get; } = new(1, SlideAnimationTransform.Identity);
+}
+
 /// <summary>The transient object appearance and timing status at one instant on a slide.</summary>
 public sealed record SlideAnimationFrame(ImmutableDictionary<Guid, double> Opacities, int RemainingClicks,
     long? CompletionTime, long? NextChangeAt, bool IsInterpolating)
 {
     public ImmutableDictionary<Guid, SlideAnimationTransform> Transforms { get; init; } =
         ImmutableDictionary<Guid, SlideAnimationTransform>.Empty;
+    public ImmutableDictionary<Guid, ImmutableDictionary<SlideAnimationPart, SlideAnimationPartFrame>> Parts { get; init; } =
+        ImmutableDictionary<Guid, ImmutableDictionary<SlideAnimationPart, SlideAnimationPartFrame>>.Empty;
 }
 
 public static partial class PowerPointSdk
@@ -33,6 +41,28 @@ public static partial class PowerPointSdk
         return session.ApplyCommands(new(session.DocumentId, snapshot.Revision, Guid.NewGuid(), "powerpoint.animations",
             [new SetSlideAnimations(slideId, animations)]));
     }
+
+    /// <summary>Appends an editable text or chart build. All parts inherit the prototype's effect and timing.</summary>
+    public static EditResult AddAnimationBuild(WorksSession session, Guid slideId, SlideAnimation prototype,
+        SlideAnimationPartKind parts, bool animateBackground = false, long? expectedRevision = null)
+    {
+        ArgumentNullException.ThrowIfNull(session);
+        ArgumentNullException.ThrowIfNull(prototype);
+        var snapshot = session.GetSnapshot(expectedRevision);
+        if (snapshot.Document is not PresentationDocument deck)
+            throw new ArgumentException("仅演示文稿支持动画。", nameof(session));
+        var slide = AnimationSlide(deck, slideId);
+        var shape = SlideObjectTree.All(slide.Objects).FirstOrDefault(item => item.Id == prototype.ObjectId)
+            ?? throw new ArgumentException("找不到动画所指的对象。", nameof(prototype));
+        var additions = BuildAnimationEffects(shape, prototype, parts, animateBackground);
+        if (additions.IsEmpty) throw new ArgumentException("该对象没有可逐段或逐系列播放的内容。", nameof(parts));
+        return session.ApplyCommands(new(session.DocumentId, snapshot.Revision, Guid.NewGuid(), "powerpoint.animation.build",
+            [new SetSlideAnimations(slideId, slide.Animations.AddRange(additions))]));
+    }
+
+    internal static ImmutableArray<SlideAnimation> BuildAnimationEffects(SlideObject shape, SlideAnimation prototype,
+        SlideAnimationPartKind parts, bool animateBackground) => [.. SlideAnimations.BuildParts(shape, parts, animateBackground)
+        .Select(part => prototype with { Id = Guid.NewGuid(), ObjectId = shape.Id, Part = part })];
 
     /// <summary>Evaluates a slide at the given elapsed time using previously accepted click timestamps.</summary>
     public static SlideAnimationFrame EvaluateAnimations(WorksSession session, Guid slideId, long elapsedMilliseconds,
@@ -66,6 +96,7 @@ internal sealed class SlideAnimationPlan
     private static readonly SlideAnimationFrame EmptyFrame = new(ImmutableDictionary<Guid, double>.Empty, 0, 0, null, false);
     private readonly ImmutableArray<SlideAnimationStep> _steps;
     private readonly ImmutableDictionary<Guid, double> _initial;
+    private readonly Dictionary<Guid, ImmutableDictionary<SlideAnimationPart, SlideAnimationPartFrame>> _initialParts;
     private readonly Dictionary<Guid, MotionPathPlan> _paths = [];
     private readonly Dictionary<Guid, SlideMotionPoint> _flyOffsets = [];
     private readonly long[] _groupEnds;
@@ -79,17 +110,26 @@ internal sealed class SlideAnimationPlan
         ClickCount = _steps.IsEmpty ? 0 : _steps[^1].ClickGroup;
         _groupEnds = new long[ClickCount + 1];
         var initial = ImmutableDictionary.CreateBuilder<Guid, double>();
+        var initialParts = new Dictionary<Guid, ImmutableDictionary<SlideAnimationPart, SlideAnimationPartFrame>.Builder>();
         foreach (var step in _steps)
         {
             _groupEnds[step.ClickGroup] = Math.Max(_groupEnds[step.ClickGroup], step.End);
             var effect = step.Effect;
-            if (SlideAnimations.IsEntrance(effect.Kind) || SlideAnimations.IsExit(effect.Kind))
+            if (effect.Part is { } part)
+            {
+                if (!initialParts.TryGetValue(effect.ObjectId, out var owner))
+                    initialParts.Add(effect.ObjectId, owner = ImmutableDictionary.CreateBuilder<SlideAnimationPart, SlideAnimationPartFrame>());
+                if (SlideAnimations.IsEntrance(effect.Kind) || SlideAnimations.IsExit(effect.Kind))
+                    owner.TryAdd(part, new(SlideAnimations.IsEntrance(effect.Kind) ? 0 : 1, SlideAnimationTransform.Identity));
+            }
+            else if (SlideAnimations.IsEntrance(effect.Kind) || SlideAnimations.IsExit(effect.Kind))
                 initial.TryAdd(effect.ObjectId, SlideAnimations.IsEntrance(effect.Kind) ? 0 : 1);
             if (effect.Path is { } path) _paths.Add(effect.Id, new(path, width, height));
             if (SlideAnimations.IsFly(effect.Kind) && bounds!.TryGetValue(effect.ObjectId, out var frame))
                 _flyOffsets.Add(effect.Id, FlyOffset(effect.Direction, frame, width, height));
         }
         _initial = initial.ToImmutable();
+        _initialParts = initialParts.ToDictionary(entry => entry.Key, entry => entry.Value.ToImmutable());
     }
 
     internal int ClickCount { get; }
@@ -103,6 +143,7 @@ internal sealed class SlideAnimationPlan
         int activeClicks = 0;
         while (activeClicks < clicks.Length && clicks[activeClicks] <= elapsed) activeClicks++;
         var opacities = _initial.ToBuilder();
+        var parts = _initialParts.ToDictionary(entry => entry.Key, entry => entry.Value.ToBuilder());
         ImmutableDictionary<Guid, SlideAnimationTransform>.Builder? transforms = null;
         long? next = null;
         bool interpolating = false;
@@ -130,20 +171,22 @@ internal sealed class SlideAnimationPlan
             }
 
             var target = effect.ObjectId;
+            var part = effect.Part;
+            var owner = part is not null ? parts[target] : null;
             switch (effect.Kind)
             {
                 case SlideAnimationKind.Appear:
                 case SlideAnimationKind.FadeIn:
-                    opacities[target] = progress;
+                    WriteOpacity(progress);
                     break;
                 case SlideAnimationKind.Disappear:
                 case SlideAnimationKind.FadeOut:
-                    opacities[target] = 1 - progress;
+                    WriteOpacity(1 - progress);
                     break;
                 case SlideAnimationKind.FlyIn:
                 case SlideAnimationKind.FlyOut:
                     bool entrance = SlideAnimations.IsEntrance(effect.Kind);
-                    opacities[target] = active || entrance != effect.AutoReverse ? 1 : 0;
+                    WriteOpacity(active || entrance != effect.AutoReverse ? 1 : 0);
                     var edge = _flyOffsets.GetValueOrDefault(effect.Id);
                     double distance = entrance ? 1 - progress : progress;
                     Move(new(edge.X * distance, edge.Y * distance));
@@ -161,10 +204,18 @@ internal sealed class SlideAnimationPlan
                     break;
             }
 
-            SlideAnimationTransform Current() => transforms?.GetValueOrDefault(target, SlideAnimationTransform.Identity) ?? SlideAnimationTransform.Identity;
+            SlideAnimationPartFrame CurrentPart() => owner!.GetValueOrDefault(part!.Value, SlideAnimationPartFrame.Identity);
+            SlideAnimationTransform Current() => part is not null ? CurrentPart().Transform :
+                transforms?.GetValueOrDefault(target, SlideAnimationTransform.Identity) ?? SlideAnimationTransform.Identity;
+            void WriteOpacity(double opacity)
+            {
+                if (part is { } key) owner![key] = CurrentPart() with { Opacity = opacity };
+                else opacities[target] = opacity;
+            }
             void WriteTransform(SlideAnimationTransform pose)
             {
-                if (pose == SlideAnimationTransform.Identity) transforms?.Remove(target);
+                if (part is { } key) owner![key] = CurrentPart() with { Transform = pose };
+                else if (pose == SlideAnimationTransform.Identity) transforms?.Remove(target);
                 else (transforms ??= ImmutableDictionary.CreateBuilder<Guid, SlideAnimationTransform>())[target] = pose;
             }
             void Move(SlideMotionPoint position) => WriteTransform(Current() with { OffsetX = position.X, OffsetY = position.Y });
@@ -172,7 +223,8 @@ internal sealed class SlideAnimationPlan
         if (activeClicks < clicks.Length) next = Minimum(next, clicks[activeClicks]);
         return new(opacities.ToImmutable(), ClickCount - activeClicks, CompletionTime(clicks), next, interpolating)
         {
-            Transforms = transforms?.ToImmutable() ?? ImmutableDictionary<Guid, SlideAnimationTransform>.Empty
+            Transforms = transforms?.ToImmutable() ?? ImmutableDictionary<Guid, SlideAnimationTransform>.Empty,
+            Parts = parts.Where(entry => entry.Value.Count != 0).ToImmutableDictionary(entry => entry.Key, entry => entry.Value.ToImmutable())
         };
     }
 

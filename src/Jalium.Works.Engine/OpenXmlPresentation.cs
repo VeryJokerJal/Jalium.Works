@@ -117,7 +117,7 @@ internal static partial class OpenXmlFormat
             var mediaObjects = SlideObjectTree.All(shapes).Where(shape => shape.Media is not null).Select(shape => shape.Id).ToHashSet();
             var mediaIds = nativeShapeIds.Where(entry => mediaObjects.Contains(entry.Value))
                 .Select(entry => entry.Key).ToHashSet();
-            var animations = ReadSlideAnimations(slide, slidePart, slides.Count, nativeShapeIds, mediaIds, package, notices);
+            var animations = ReadSlideAnimations(slide, slidePart, slides.Count, nativeShapeIds, shapes, mediaIds, package, notices);
             slides.Add(new Slide(slideId, background ?? "#FFFFFF", shapes, notes, Attr(slide, "show") is "0" or "false")
             {
                 Design = designBinding,

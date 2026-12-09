@@ -208,7 +208,7 @@ internal static partial class OpenXmlFormat
                     !fade && (!fly || entrance) ? new XAttribute("fill", "hold") : null,
                     (fade || fly) && effect.RepeatCount > 1 ? new XAttribute("repeatCount", effect.RepeatCount * 1000) : null,
                     (fade || fly) && effect.AutoReverse ? new XAttribute("autoRev", 1) : null),
-                new XElement(P + "tgtEl", new XElement(P + "spTgt", new XAttribute("spid", shapeId))),
+                WriteAnimationTarget(shapeId, effect.Part),
                 properties.Length == 0 ? null : new XElement(P + "attrNameLst", properties.Select(value => new XElement(P + "attrName", value))));
 
         XElement FlyAxis(string attribute, string outside)

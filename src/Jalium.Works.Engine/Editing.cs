@@ -451,7 +451,7 @@ public sealed record SetSlides(ImmutableArray<Slide> Slides,
             : presentation.MediaAssets.SetItems(AddMediaAssets.Select(asset => KeyValuePair.Create(asset.Id, asset)));
         var visualAssets = AddVisualAssets.IsDefaultOrEmpty ? presentation.VisualAssets
             : presentation.VisualAssets.SetItems(AddVisualAssets.Select(asset => KeyValuePair.Create(asset.Id, asset)));
-        var slides = SlideAnimations.RemoveDeletedTargets(SlideAction.RemoveDeletedTargets(Slides, presentation.Slides), presentation.Slides);
+        var slides = SlideAnimationTargets.Reconcile(SlideAction.RemoveDeletedTargets(Slides, presentation.Slides), presentation.Slides);
         slides = SlideRehearsal.Reconcile(slides, presentation.Slides);
         if (presentation.Design is { } design)
         {

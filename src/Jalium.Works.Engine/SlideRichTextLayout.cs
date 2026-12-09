@@ -16,6 +16,7 @@ internal readonly record struct SlideTextPlacement<T>(SlideTextMeasurement<T> Me
 {
     internal bool PhysicalCoordinates { get; init; }
     internal Guid? PictureAssetId { get; init; }
+    internal int ParagraphIndex { get; init; }
     internal LogicalBounds PictureBounds => new(Left, Top, Measure.Width, Measure.Height);
 }
 
@@ -161,10 +162,12 @@ internal static class SlideRichTextLayout
                     if (activeMarker is { } markerText)
                     {
                         placed.Add(new(markerText, columnLeft + firstIndent, y + ascent - markerText.Ascent,
-                            markerText.Width, ParagraphAlignment.Left, true) { PictureAssetId = picture?.AssetId });
+                            markerText.Width, ParagraphAlignment.Left, true)
+                            { PictureAssetId = picture?.AssetId, ParagraphIndex = paragraphIndex });
                         index++;
                     }
-                    placed.Add(new(body, columnLeft + lineInset, y + ascent - body.Ascent, available, alignment, finished));
+                    placed.Add(new(body, columnLeft + lineInset, y + ascent - body.Ascent, available, alignment, finished)
+                        { ParagraphIndex = paragraphIndex });
                     index++;
                     double lineWidth = lineInset + body.Width + paragraph.RightIndent;
                     right = Math.Max(right, columnLeft + lineWidth);
@@ -227,12 +230,13 @@ internal static class SlideRichTextLayout
                 {
                     var center = Vector2.Transform(new((float)(at + span.Advance / 2), (float)(line.Top + line.Measure.Height / 2)), transform);
                     placed.Add(new(measure, center.X - measure.Width / 2, center.Y - measure.Height / 2,
-                        measure.Width, ParagraphAlignment.Left, true) { PhysicalCoordinates = true });
+                        measure.Width, ParagraphAlignment.Left, true) { PhysicalCoordinates = true, ParagraphIndex = line.ParagraphIndex });
                 }
                 else
                 {
                     placed.Add(new(measure, at, line.Top + line.Measure.Ascent - measure.Ascent, advance,
-                        expansion > 0 ? ParagraphAlignment.Justify : ParagraphAlignment.Left, expansion == 0));
+                        expansion > 0 ? ParagraphAlignment.Justify : ParagraphAlignment.Left, expansion == 0)
+                        { ParagraphIndex = line.ParagraphIndex });
                 }
                 at += advance;
             }

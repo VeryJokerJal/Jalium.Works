@@ -37,16 +37,20 @@ public sealed partial class WorksheetChartGeometry
     private readonly double ActualWidth, ActualHeight;
     private readonly CultureInfo culture;
     private readonly SlideChart? slideChart;
+    private readonly Func<SlideAnimationPart, IDisposable?>? beginPart;
+    private static readonly SlideAnimationPart ChartBackground = new(SlideAnimationPartKind.ChartBackground);
     private static readonly ChartBrush Ink = new(WorksheetChartPaint.Ink);
     private static readonly ChartBrush Muted = new(WorksheetChartPaint.Muted);
     private static readonly ChartBrush Rule = new(WorksheetChartPaint.Rule);
 
-    private WorksheetChartGeometry(double width, double height, CultureInfo culture, SlideChart? slideChart = null)
+    private WorksheetChartGeometry(double width, double height, CultureInfo culture, SlideChart? slideChart = null,
+        Func<SlideAnimationPart, IDisposable?>? beginPart = null)
     {
         ActualWidth = width;
         ActualHeight = height;
         this.culture = culture;
         this.slideChart = slideChart;
+        this.beginPart = beginPart;
     }
 
     private static readonly CellStyle DateLabel = new(NumberFormat: CellNumberFormat.Date);
@@ -63,10 +67,10 @@ public sealed partial class WorksheetChartGeometry
     }
 
     internal static void Draw(IWorksheetChartDrawing context, SlideChart chart, WorksheetChartProjection projection,
-        double width, double height, CultureInfo? culture)
+        double width, double height, CultureInfo? culture, Func<SlideAnimationPart, IDisposable?>? beginPart = null)
     {
         ArgumentNullException.ThrowIfNull(context);
-        var geometry = new WorksheetChartGeometry(width, height, culture ?? CultureInfo.CurrentCulture, chart);
+        var geometry = new WorksheetChartGeometry(width, height, culture ?? CultureInfo.CurrentCulture, chart, beginPart);
         geometry.DrawCore(context, projection);
     }
 
@@ -76,7 +80,8 @@ public sealed partial class WorksheetChartGeometry
         ChartBrush[] palette = [new(WorksheetChartPaint.SeriesOne), new(WorksheetChartPaint.SeriesTwo), new(WorksheetChartPaint.SeriesThree),
             new(WorksheetChartPaint.SeriesFour), new(WorksheetChartPaint.SeriesFive), new(WorksheetChartPaint.SeriesSix)];
         if (projection.Chart.Title.Length > 0)
-            Text(context, projection.Chart.Title, new ChartRect(16, 12, ActualWidth - 32, 24), 15, Ink, bold: true);
+            using (beginPart?.Invoke(ChartBackground))
+                Text(context, projection.Chart.Title, new ChartRect(16, 12, ActualWidth - 32, 24), 15, Ink, bold: true);
         bool legend = projection.Chart.ShowLegend;
         var format = slideChart is null ? projection.Chart.Formatting : null;
         var legendPosition = format?.LegendPosition ?? WorksheetChartLegendPosition.Bottom;
@@ -93,25 +98,30 @@ public sealed partial class WorksheetChartGeometry
             : slideChart?.CategoryAxisTitle ?? format?.CategoryAxis?.Title) ?? "";
         if (yTitle.Length > 0)
         {
-            Text(context, yTitle, new ChartRect(8, top, ActualWidth - 16, 16), 10, Muted, bold: true);
+            using (beginPart?.Invoke(ChartBackground))
+                Text(context, yTitle, new ChartRect(8, top, ActualWidth - 16, 16), 10, Muted, bold: true);
             top += 17;
         }
         if (xTitle.Length > 0)
         {
-            Text(context, xTitle, new ChartRect(16, bottom + 4, ActualWidth - 32, 16), 10, Muted, bold: true,
-                alignment: WorksheetChartTextAlignment.Center);
+            using (beginPart?.Invoke(ChartBackground))
+                Text(context, xTitle, new ChartRect(16, bottom + 4, ActualWidth - 32, 16), 10, Muted, bold: true,
+                    alignment: WorksheetChartTextAlignment.Center);
             bottom -= 17;
         }
         var plot = new ChartRect(52 + leftGutter, top, Math.Max(1, ActualWidth - 71 - gutter), Math.Max(1, bottom - top));
         var rows = ReadRows(projection);
         bool pie = projection.Chart.Kind is WorksheetChartKind.Pie or WorksheetChartKind.Doughnut;
         bool drawn = pie ? DrawPie(context, projection, rows, palette, plot) : DrawCartesian(context, projection, rows, palette, plot);
-        if (!drawn)
-            Text(context, projection.HasWarnings ? "数据源不可用" : "没有可绘制的数据",
-                new ChartRect(14, ActualHeight * .45, ActualWidth - 28, 22), 12, Muted, alignment: WorksheetChartTextAlignment.Center);
-        if (legend && !pie)
-            DrawLegend(context, projection.Series.Select((series, index) => (series.Name, SeriesBrush(projection.Chart, palette, index))),
-                legendPosition, projection.Chart.Title.Length > 0);
+        using (beginPart?.Invoke(ChartBackground))
+        {
+            if (!drawn)
+                Text(context, projection.HasWarnings ? "数据源不可用" : "没有可绘制的数据",
+                    new ChartRect(14, ActualHeight * .45, ActualWidth - 28, 22), 12, Muted, alignment: WorksheetChartTextAlignment.Center);
+            if (legend && !pie)
+                DrawLegend(context, projection.Series.Select((series, index) => (series.Name, SeriesBrush(projection.Chart, palette, index))),
+                    legendPosition, projection.Chart.Title.Length > 0);
+        }
         context.PopClip();
     }
 
@@ -175,33 +185,36 @@ public sealed partial class WorksheetChartGeometry
         var yTicks = yAxis?.MajorTicks ?? [.. Enumerable.Range(0, 5).Select(tick => new ChartAxisTick(oldY.ValueAt(tick / 4d), tick / 4d))];
         var yReference = projection.Series.FirstOrDefault()?.Values;
         var xReference = projection.Series.FirstOrDefault()?.Categories;
-        foreach (var tick in yAxis?.MinorTicks ?? []) DrawValueGrid(tick.Position, minorGrid);
-        foreach (var tick in yTicks)
+        using (beginPart?.Invoke(ChartBackground))
         {
-            double fraction = tick.Position;
-            if (valueOptions?.MajorGridlines != false) DrawValueGrid(fraction, majorGrid);
-            if (valueOptions?.ShowTickLabels == false) continue;
-            string text = slideChart is not null ? tick.Value.ToString("G4", culture)
-                : FormatAxisValue(tick.Value, valueOptions, yReference, projection.DateSystem, isDate: false);
-            if (bar)
+            foreach (var tick in yAxis?.MinorTicks ?? []) DrawValueGrid(tick.Position, minorGrid);
+            foreach (var tick in yTicks)
             {
-                double x = plot.Left + plot.Width * fraction;
-                Text(context, text, new ChartRect(x - 28, plot.Bottom + 4, 56, 16), 10, Muted, alignment: WorksheetChartTextAlignment.Center);
+                double fraction = tick.Position;
+                if (valueOptions?.MajorGridlines != false) DrawValueGrid(fraction, majorGrid);
+                if (valueOptions?.ShowTickLabels == false) continue;
+                string text = slideChart is not null ? tick.Value.ToString("G4", culture)
+                    : FormatAxisValue(tick.Value, valueOptions, yReference, projection.DateSystem, isDate: false);
+                if (bar)
+                {
+                    double x = plot.Left + plot.Width * fraction;
+                    Text(context, text, new ChartRect(x - 28, plot.Bottom + 4, 56, 16), 10, Muted, alignment: WorksheetChartTextAlignment.Center);
+                }
+                else
+                {
+                    double y = plot.Bottom - plot.Height * fraction;
+                    Text(context, text, new ChartRect(4, y - 8, 41, 16), 10, Muted, alignment: WorksheetChartTextAlignment.Right);
+                }
             }
-            else
+            foreach (var tick in xAxis?.MinorTicks ?? []) DrawCategoryGrid(tick.Position, minorGrid);
+            if (categoryOptions?.MajorGridlines == true)
             {
-                double y = plot.Bottom - plot.Height * fraction;
-                Text(context, text, new ChartRect(4, y - 8, 41, 16), 10, Muted, alignment: WorksheetChartTextAlignment.Right);
+                if (xAxis is not null)
+                    foreach (var tick in xAxis.MajorTicks) DrawCategoryGrid(tick.Position, majorGrid);
+                else
+                    for (int index = 0; index < visible.Length; index += Math.Max(1, visible.Length / 24))
+                        DrawCategoryGrid(CategorySlot(index), majorGrid);
             }
-        }
-        foreach (var tick in xAxis?.MinorTicks ?? []) DrawCategoryGrid(tick.Position, minorGrid);
-        if (categoryOptions?.MajorGridlines == true)
-        {
-            if (xAxis is not null)
-                foreach (var tick in xAxis.MajorTicks) DrawCategoryGrid(tick.Position, majorGrid);
-            else
-                for (int index = 0; index < visible.Length; index += Math.Max(1, visible.Length / 24))
-                    DrawCategoryGrid(CategorySlot(index), majorGrid);
         }
 
         double spacing = (bar ? plot.Height : plot.Width) / visible.Length;
@@ -209,6 +222,7 @@ public sealed partial class WorksheetChartGeometry
         context.PushClip(plot);
         for (int s = 0; s < rows.Length; s++)
         {
+            using var appearance = beginPart?.Invoke(new SlideAnimationPart(SlideAnimationPartKind.ChartSeries, s));
             var color = SeriesBrush(chart, palette, s);
             var line = new ChartPen(color, 2);
             var points = new List<ChartPoint>();
@@ -303,6 +317,7 @@ public sealed partial class WorksheetChartGeometry
         context.PopClip();
 
         if (categoryOptions?.ShowTickLabels == false) return true;
+        using var categoryAppearance = beginPart?.Invoke(ChartBackground);
         if (scatter || chart.DateAxis && xAxis is not null && categoryOptions?.MajorUnit is not null)
         {
             var xTicks = xAxis?.MajorTicks ?? [.. Enumerable.Range(0, 5).Select(tick => new ChartAxisTick(oldX.ValueAt(tick / 4d), tick / 4d))];
@@ -378,29 +393,33 @@ public sealed partial class WorksheetChartGeometry
         var center = new ChartPoint(sideLegend ? plot.Left + plot.Width / 2 : ActualWidth / 2, plot.Top + plot.Height / 2);
         double inner = projection.Chart.Kind == WorksheetChartKind.Doughnut ? radius * .55 : 0;
         double angle = -Math.PI / 2;
-        for (int i = 0; i < values.Length; i++)
+        using (beginPart?.Invoke(new SlideAnimationPart(SlideAnimationPartKind.ChartSeries, 0)))
         {
-            double end = angle + Math.PI * 2 * (Math.Abs(values[i].Y!.Value) / peak) / total;
-            int steps = Math.Max(2, (int)Math.Ceiling((end - angle) * 19));
-            var polygon = new List<ChartPoint>(2 * (steps + 1));
-            for (int j = 0; j <= steps; j++) polygon.Add(At(radius, angle + (end - angle) * j / steps));
-            if (inner == 0) polygon.Add(center);
-            else for (int j = steps; j >= 0; j--) polygon.Add(At(inner, angle + (end - angle) * j / steps));
-            Figure(context, polygon, palette[i % palette.Length]);
-            if (ShouldLabel(format?.DataLabels, values.Length, 1))
+            for (int i = 0; i < values.Length; i++)
             {
-                var label = At(radius * (inner == 0 ? .63 : .77), (angle + end) / 2);
-                string text = LabelText(format?.DataLabels, values[i], projection.DateSystem, projection.Series[0].Values.FormatCode,
-                    (Math.Abs(values[i].Y!.Value) / peak) / total);
-                Text(context, text, new ChartRect(label.X - 39, label.Y - 7, 78, 14), 9,
-                    new ChartBrush(WorksheetChartPaint.Ink) { CustomColor = "#FFFFFF" }, bold: true,
-                    alignment: WorksheetChartTextAlignment.Center);
+                double end = angle + Math.PI * 2 * (Math.Abs(values[i].Y!.Value) / peak) / total;
+                int steps = Math.Max(2, (int)Math.Ceiling((end - angle) * 19));
+                var polygon = new List<ChartPoint>(2 * (steps + 1));
+                for (int j = 0; j <= steps; j++) polygon.Add(At(radius, angle + (end - angle) * j / steps));
+                if (inner == 0) polygon.Add(center);
+                else for (int j = steps; j >= 0; j--) polygon.Add(At(inner, angle + (end - angle) * j / steps));
+                Figure(context, polygon, palette[i % palette.Length]);
+                if (ShouldLabel(format?.DataLabels, values.Length, 1))
+                {
+                    var label = At(radius * (inner == 0 ? .63 : .77), (angle + end) / 2);
+                    string text = LabelText(format?.DataLabels, values[i], projection.DateSystem, projection.Series[0].Values.FormatCode,
+                        (Math.Abs(values[i].Y!.Value) / peak) / total);
+                    Text(context, text, new ChartRect(label.X - 39, label.Y - 7, 78, 14), 9,
+                        new ChartBrush(WorksheetChartPaint.Ink) { CustomColor = "#FFFFFF" }, bold: true,
+                        alignment: WorksheetChartTextAlignment.Center);
+                }
+                angle = end;
             }
-            angle = end;
         }
         if (projection.Chart.ShowLegend)
-            DrawLegend(context, values.Select((item, index) => (item.Label, palette[index % palette.Length])),
-                format?.LegendPosition ?? WorksheetChartLegendPosition.Bottom, projection.Chart.Title.Length > 0);
+            using (beginPart?.Invoke(ChartBackground))
+                DrawLegend(context, values.Select((item, index) => (item.Label, palette[index % palette.Length])),
+                    format?.LegendPosition ?? WorksheetChartLegendPosition.Bottom, projection.Chart.Title.Length > 0);
         return true;
 
         ChartPoint At(double distance, double direction) => new(center.X + distance * Math.Cos(direction), center.Y + distance * Math.Sin(direction));

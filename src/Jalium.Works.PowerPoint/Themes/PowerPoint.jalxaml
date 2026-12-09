@@ -651,6 +651,13 @@
               <TextBlock Style="{StaticResource Works.GroupLabel}" Text="{Binding EditorTitle}" Margin="0,0,0,5" />
               <ComboBox ItemsSource="{Binding Targets}" SelectedIndex="{Binding Target, Mode=TwoWay}" Height="30"
                         automation:AutomationProperties.Name="动画目标对象" />
+              <StackPanel Visibility="{Binding PartVisibility}" Margin="0,6,0,1">
+                <TextBlock Style="{StaticResource Works.SecondaryText}" Text="动画范围" Margin="1,0,0,4" />
+                <ComboBox ItemsSource="{Binding PartNames}" SelectedIndex="{Binding PartIndex, Mode=TwoWay}" Height="31"
+                          automation:AutomationProperties.Name="动画范围" />
+                <CheckBox Visibility="{Binding BuildVisibility}" Content="背景也参与动画" Height="29"
+                          IsChecked="{Binding AnimateBackground, Mode=TwoWay}" />
+              </StackPanel>
               <ComboBox ItemsSource="{Binding EffectNames}" SelectedIndex="{Binding Kind, Mode=TwoWay}" Height="30" Margin="0,5,0,0"
                         automation:AutomationProperties.Name="动画效果" />
               <ComboBox ItemsSource="{Binding StartNames}" SelectedIndex="{Binding Trigger, Mode=TwoWay}" Height="30" Margin="0,5,0,0"
