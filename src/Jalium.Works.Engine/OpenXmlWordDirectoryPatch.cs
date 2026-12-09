@@ -44,7 +44,7 @@ internal static partial class OpenXmlFormat
     private sealed record NativeDirectoryRun(int Start, int End, XElement Run);
     private sealed record NativeDirectoryParagraph(string Text, List<NativeDirectoryMark> Marks, List<NativeDirectoryRun> Runs);
 
-    private static NativeDirectoryParagraph? ReadNativeDirectoryMarks(XElement paragraph)
+    private static NativeDirectoryParagraph? ReadNativeDirectoryMarks(XElement paragraph, IEnumerable<XElement>? fragment = null)
     {
         var ns = paragraph.Name.Namespace;
         var text = new StringBuilder();
@@ -52,7 +52,7 @@ internal static partial class OpenXmlFormat
         var visible = new List<NativeDirectoryRun>();
         List<XElement>? field = null;
         var code = new StringBuilder();
-        foreach (var node in paragraph.Elements())
+        foreach (var node in fragment ?? paragraph.Elements())
         {
             if (node.Name.Namespace == ns && node.Name.LocalName is "pPr" or "bookmarkStart" or "bookmarkEnd" or "proofErr" && field is null)
                 continue;
@@ -181,11 +181,17 @@ internal static partial class OpenXmlFormat
         }
     }
 
-    private static void InsertDirectoryAt(XElement paragraph, NativeDirectoryParagraph source, int offset, List<XElement> nodes)
+    private static void InsertDirectoryAt(XElement paragraph, NativeDirectoryParagraph source, int offset, List<XElement> nodes,
+        XElement? boundary = null)
     {
         if (offset < 0 || offset > source.Text.Length) throw InvalidParagraph();
         var spot = source.Runs.FirstOrDefault(run => offset < run.End);
-        if (spot is null) { paragraph.Add(nodes); return; }
+        if (spot is null)
+        {
+            if (boundary is null) paragraph.Add(nodes);
+            else boundary.AddBeforeSelf(nodes);
+            return;
+        }
         if (offset == spot.Start) { spot.Run.AddBeforeSelf(nodes); return; }
 
         var ns = paragraph.Name.Namespace;

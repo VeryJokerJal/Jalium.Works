@@ -23,6 +23,7 @@ internal static partial class OpenXmlFormat
         var revisions = new WordRevisionReader(package, part, notices);
         var permissions = new WordPermissionReader(package, part, notices);
         var navigation = new TextNavigationReader(package, part, notices, comments, permissions);
+        var fieldSpans = new WordFieldSpanReader(package, body);
         var pictures = new WordPictureReader(package, part, notices);
         var figures = new WordFigureReader(package, part, notices);
         var controls = new WordContentControlReader(package, part, notices, pictures);
@@ -47,7 +48,7 @@ internal static partial class OpenXmlFormat
             if (element.Name.LocalName == "p")
             {
                 var paragraph = ParseParagraph(element, package.Identity($"paragraph:{paragraphs.Count}"), part, notices, navigation, pictures,
-                    numbering, revisions, notes, controls, sectionAtParagraph: true, figures: figures, styleIds: styleIds);
+                    numbering, revisions, notes, controls, sectionAtParagraph: true, figures: figures, styleIds: styleIds, fieldSpans: fieldSpans);
                 paragraphs.Add(paragraph);
                 if (element.Name.Namespace == main.Name.Namespace)
                     RememberWordParagraph(editable, element, paragraph.Id);
@@ -62,18 +63,28 @@ internal static partial class OpenXmlFormat
             {
                 Guid id = package.Identity($"paragraph:{paragraphs.Count}");
                 int pictureIndex = 0;
-                var control = controls.Read(element, id, 0, true, ref pictureIndex);
+                bool directory = fieldSpans.ContainsDirectory(element);
+                var control = directory ? null : controls.Read(element, id, 0, true, ref pictureIndex);
+                if (directory)
+                    notices.Add(Loss("DOC-FIELD-CONTAINER", part, "原生目录的内容控件外框随源 DOCX 保留。"));
                 if (control is not null)
                     paragraphs.Add(new TextParagraph(id, [TextRun.FromContentControl(control)]));
                 else
                     foreach (var paragraph in ChildrenDeep(element, "p").Where(p => p.Name.Namespace == main.Name.Namespace))
-                        paragraphs.Add(ParseParagraph(paragraph, package.Identity($"paragraph:{paragraphs.Count}"), part, notices, navigation, pictures, numbering, revisions, notes, controls, styleIds: styleIds));
+                    {
+                        var projected = ParseParagraph(paragraph, package.Identity($"paragraph:{paragraphs.Count}"), part, notices,
+                            navigation, pictures, numbering, revisions, notes, controls, styleIds: styleIds, fieldSpans: fieldSpans);
+                        paragraphs.Add(projected);
+                        RememberWordParagraph(editable, paragraph, projected.Id);
+                    }
             }
             else if (element.Name.LocalName == "tbl" && ReadTable(element, package, $"table:{tableIndex}",
                          paragraphs.Count == 0 ? null : paragraphs[^1].Id, null, 1, tables,
                          part, notices, navigation, pictures, numbering, revisions, notes, controls, styleIds, tableStyleIds,
                          element.Name.Namespace == main.Name.Namespace ? editable : null))
                 tableIndex++;
+            else if (element.Name.Namespace == body.Name.Namespace && element.Name.LocalName is "bookmarkStart" or "bookmarkEnd")
+                navigation.BodyMark(element);
             else if (element.Name.LocalName != "sectPr")
             {
                 foreach (var paragraph in ChildrenDeep(element, "p").Where(p => p.Name.Namespace == main.Name.Namespace))
@@ -140,11 +151,12 @@ internal static partial class OpenXmlFormat
         var characterStyles = styles?.CharacterStyles.Select(style => style.Id).ToImmutableHashSet(StringComparer.Ordinal)
             ?? ImmutableHashSet<string>.Empty;
         nativeLayout = editable is null ? null : new(IndexWordParagraphs(body, editable, characterStyles, package.Cancellation),
-            bodyBlocks!.MoveToImmutable(), numbering.NativeListIds, characterStyles);
+            bodyBlocks!.MoveToImmutable(), numbering.NativeListIds, characterStyles, fieldSpans.CanPatch);
 
         var document = new TextDocument(package.Identity("document"), paragraphs.ToImmutable(), firstLayout.Page)
         {
             PageBinding = binding,
+            FieldSpans = fieldSpans.Complete(() => notices.Add(Loss("DOC-FIELD", part, "部分正文多段域的边界随原文件保留。"))),
             Proofing = ReadWordDefaultProofing(package, part),
             Styles = styles,
             DefaultTabWidth = ReadWordDefaultTabWidth(settings, part, notices),
@@ -471,7 +483,8 @@ internal static partial class OpenXmlFormat
     private static TextParagraph ParseParagraph(XElement paragraph, Guid id, string part,
         ImmutableArray<CompatibilityNotice>.Builder notices, TextNavigationReader navigation, WordPictureReader pictures,
         WordNumberingReader numbering, WordRevisionReader revisions, WordNoteReader notes, WordContentControlReader controls,
-        bool sectionAtParagraph = false, bool allowFloatingPictures = true, WordFigureReader? figures = null, HashSet<string>? styleIds = null)
+        bool sectionAtParagraph = false, bool allowFloatingPictures = true, WordFigureReader? figures = null, HashSet<string>? styleIds = null,
+        WordFieldSpanReader? fieldSpans = null)
     {
         var properties = Child(paragraph, "pPr");
         string? nativeStyleId = Attr(Child(properties, "pStyle"), "val");
@@ -595,6 +608,7 @@ internal static partial class OpenXmlFormat
                 else if (item.Name.LocalName is "fldChar" or "instrText" or "commentReference")
                 {
                     FlushText();
+                    if (fieldSpans?.Consume(item, id, positions.Offset) == true) continue;
                     if (item.Name.LocalName == "fldChar") fields.Marker(item);
                     else if (item.Name.LocalName == "instrText") fields.Code(item.Value);
                     else if (fields.IsVisible) positions.Comment(item);

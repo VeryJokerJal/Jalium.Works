@@ -5,15 +5,16 @@ using System.Xml;
 namespace Jalium.Works.Engine;
 
 internal sealed record WordPackageLayout(ImmutableDictionary<Guid, WordSourceParagraph> TextParagraphs,
-    ImmutableArray<WordSourceBodyBlock> Body, ImmutableDictionary<Guid, int> ListIds, ImmutableHashSet<string> CharacterStyles);
+    ImmutableArray<WordSourceBodyBlock> Body, ImmutableDictionary<Guid, int> ListIds, ImmutableHashSet<string> CharacterStyles,
+    bool CanPatchFieldSpans = false);
 
 internal readonly record struct WordSourceParagraph(int Position, bool Literal, bool CanRewriteRuns,
     bool CanPatchDirectoryMarks, bool CanRewriteDirectoryCache);
-internal readonly record struct WordSourceBodyBlock(int ParagraphCount, bool CanRemove, bool FinalSection);
+internal readonly record struct WordSourceBodyBlock(int ParagraphCount, bool CanRemove, bool FinalSection, bool FieldContainer = false);
 
 internal sealed record WordBodySave(ImmutableArray<WordParagraphTextChange> Paragraphs,
     ImmutableArray<WordParagraphRunChange> RunChanges, ImmutableArray<WordDirectoryParagraphChange> DirectoryChanges,
-    WordBodyStructureSave? Structure)
+    WordBodyStructureSave? Structure, WordFieldSpanSave? Spans)
 {
     internal static WordBodySave? ForChanges(TextDocument before, TextDocument after, WordPackageLayout layout)
     {
@@ -21,6 +22,7 @@ internal sealed record WordBodySave(ImmutableArray<WordParagraphTextChange> Para
         if (after with
             {
                 Paragraphs = before.Paragraphs,
+                FieldSpans = before.FieldSpans,
                 Tables = before.Tables,
                 Figures = ReuseUnchanged(before.Figures, after.Figures),
                 SectionBreaks = ReuseUnchanged(before.SectionBreaks, after.SectionBreaks),
@@ -30,6 +32,10 @@ internal sealed record WordBodySave(ImmutableArray<WordParagraphTextChange> Para
                 EditableRanges = ReuseUnchanged(before.EditableRanges, after.EditableRanges)
             } != before)
             return null;
+        if (!WordFieldSpanSave.SameFields(before.FieldSpans, after.FieldSpans) ||
+            !layout.CanPatchFieldSpans && !before.FieldSpans.SequenceEqual(after.FieldSpans))
+            return null;
+        var spans = WordFieldSpanSave.Create(before, after, layout.CanPatchFieldSpans);
         var changes = ImmutableArray.CreateBuilder<WordParagraphTextChange>();
         var runChanges = ImmutableArray.CreateBuilder<WordParagraphRunChange>();
         var directoryChanges = ImmutableArray.CreateBuilder<WordDirectoryParagraphChange>();
@@ -42,12 +48,12 @@ internal sealed record WordBodySave(ImmutableArray<WordParagraphTextChange> Para
         else
         {
             structure = WordBodyStructureSave.ForChanges(before, after, layout,
-                (previous, current) => CollectParagraph(previous, current, structureChanged: true));
+                (previous, current) => CollectParagraph(previous, current, structureChanged: true), spans);
             if (structure is null) return null;
         }
         if (!CollectTables(before.Tables, after.Tables))
             return null;
-        return new(changes.ToImmutable(), runChanges.ToImmutable(), directoryChanges.ToImmutable(), structure);
+        return new(changes.ToImmutable(), runChanges.ToImmutable(), directoryChanges.ToImmutable(), structure, spans);
 
         bool CollectParagraphs(ImmutableArray<TextParagraph> originals, ImmutableArray<TextParagraph> updates)
         {
@@ -61,6 +67,8 @@ internal sealed record WordBodySave(ImmutableArray<WordParagraphTextChange> Para
         bool CollectParagraph(TextParagraph previous, TextParagraph current, bool structureChanged = false)
         {
             if (current == previous) return true;
+            if (spans?.Covers(previous.Id) == true)
+                return layout.TextParagraphs.TryGetValue(previous.Id, out var spanningSource) && spans.Collect(previous, current, spanningSource);
             if (layout.TextParagraphs.TryGetValue(previous.Id, out var native) && CollectDirectory(previous, current, native))
                 return true;
             if (current with

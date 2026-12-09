@@ -12,9 +12,26 @@ internal static partial class OpenXmlFormat
         private readonly HashSet<string> _bookmarks = new(StringComparer.OrdinalIgnoreCase);
         private readonly Dictionary<string, (string Name, TextRangePoint Point)> _starts = new(StringComparer.Ordinal);
         private readonly List<TextBookmarkRange> _ranges = [];
+        private readonly List<XElement> _bodyMarkers = [];
         private bool _reported;
 
-        internal ParagraphReader StartParagraph(Guid id) => new(this, id);
+        internal ParagraphReader StartParagraph(Guid id)
+        {
+            ApplyBodyMarks(new(id, 0));
+            return new(this, id);
+        }
+
+        internal void BodyMark(XElement marker)
+        {
+            if (_bodyMarkers.Count < TextNavigation.MaximumBookmarkCount) _bodyMarkers.Add(marker);
+            else Loss();
+        }
+
+        private void ApplyBodyMarks(TextRangePoint point)
+        {
+            foreach (var marker in _bodyMarkers) Mark(marker, point);
+            _bodyMarkers.Clear();
+        }
         internal Guid FieldIdentity(Guid paragraph, int index) => package.Identity(FieldKey(paragraph, index));
         internal Guid EquationIdentity(Guid paragraph, int index) => package.Identity(EquationKey(paragraph, index));
         private void Comment(XElement marker, Guid paragraph, int offset) => comments.Mark(marker, paragraph, offset);
@@ -49,6 +66,11 @@ internal static partial class OpenXmlFormat
 
         internal TextDocument Complete(TextDocument document)
         {
+            if (_bodyMarkers.Count > 0)
+            {
+                var last = TextNavigation.Story(document).Last();
+                ApplyBodyMarks(new(last.Id, last.Text.Length));
+            }
             if (_starts.Count != 0) Loss();
             return _ranges.Count == 0 ? document : TextNavigation.AttachImportedBookmarks(document, _ranges, Loss);
         }
@@ -120,12 +142,19 @@ internal static partial class OpenXmlFormat
             .Where(mark => mark.Start.ParagraphId != mark.End.ParagraphId)
             .Select((mark, index) => (Range: mark, Number: index)).ToDictionary(item => item.Range.Id);
         private ILookup<Guid, (TextBookmarkRange Range, int Number)>? _ending;
+        private readonly ILookup<Guid, TextFieldSpan> _openingFields = document.FieldSpans.Select((span, ordinal) =>
+        {
+            package.Identity(WordFieldSpanKey(ordinal), span.Id);
+            return span;
+        }).ToLookup(span => span.Start.ParagraphId);
+        private readonly ILookup<Guid, TextFieldSpan> _closingFields = document.FieldSpans.ToLookup(span => span.End.ParagraphId);
         private int _nextBookmark;
         private ILookup<Guid, (TextBookmarkRange Range, int Number)> Ending =>
             _ending ??= _spanning.Values.ToLookup(item => item.Range.End.ParagraphId);
         internal bool HasLinks { get; private set; }
         internal bool HasAnnotations(Guid paragraph) => comments.HasAnchors(paragraph) || revisions.HasRevisions(paragraph) ||
-            notes.HasNotes(paragraph) || permissions.Cuts(paragraph).Any() || Ending.Contains(paragraph);
+            notes.HasNotes(paragraph) || permissions.Cuts(paragraph).Any() || Ending.Contains(paragraph) ||
+            _openingFields.Contains(paragraph) || _closingFields.Contains(paragraph);
         internal void EquationIdentity(Guid paragraph, int index, Guid equation) => package.Identity(EquationKey(paragraph, index), equation);
 
         internal (string Id, string Type, string Target)[] Relationships
@@ -152,10 +181,18 @@ internal static partial class OpenXmlFormat
             XElement parent = element;
             int offset = 0, lastMark = -1, linkIndex = 0;
             var noteCuts = notes.Cuts(paragraph.Id).ToHashSet();
+            var fieldStarts = _openingFields[paragraph.Id].ToLookup(span => span.Start.Offset);
+            var fieldEnds = _closingFields[paragraph.Id].ToLookup(span => span.End.Offset);
             foreach (var segment in TextNavigation.Segments(paragraph,
                 comments.Cuts(paragraph.Id).Concat(review?.Cuts ?? []).Concat(noteCuts).Concat(permissions.Cuts(paragraph.Id))
-                    .Concat(ends.Select(group => group.Key))))
+                    .Concat(ends.Select(group => group.Key)).Concat(fieldStarts.Select(group => group.Key)).Concat(fieldEnds.Select(group => group.Key))))
             {
+                if (fieldStarts.Contains(segment.Offset) || fieldEnds.Contains(segment.Offset))
+                {
+                    AddMarks(element, segment.Offset);
+                    current = null;
+                    parent = element;
+                }
                 if (segment.Link != current)
                 {
                     current = segment.Link;
@@ -192,6 +229,7 @@ internal static partial class OpenXmlFormat
 
                 void AddBoundaryMarks()
                 {
+                    foreach (var _ in fieldEnds[at]) owner.Add(WordFieldWriter.NativeMarker("end"));
                     foreach (var close in ends[at].OrderByDescending(item => item.Start).ThenByDescending(item => item.Number))
                         owner.Add(new XElement(W + "bookmarkEnd", BookmarkId(close.Number)));
                     foreach (var open in starts[at].OrderByDescending(item => item.Bookmark.End is null ? item.Bookmark.Length : int.MaxValue))
@@ -203,6 +241,7 @@ internal static partial class OpenXmlFormat
                     comments.Append(owner, paragraph.Id, at);
                     permissions.Append(owner, paragraph.Id, at);
                     if (noteCuts.Contains(at)) notes.Append(owner, paragraph.Id, at);
+                    foreach (var field in fieldStarts[at]) OpenWordFieldSpan(owner, field);
                 }
             }
         }

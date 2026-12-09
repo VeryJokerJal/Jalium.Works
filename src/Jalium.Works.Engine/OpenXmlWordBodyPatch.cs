@@ -30,9 +30,9 @@ internal static partial class OpenXmlFormat
                     bool rewritable = paragraph.Parent == body && CanRewriteWordRuns(paragraph);
                     bool directoryCache = !literal && !rewritable && paragraph.Parent == body && CanRewriteWordDirectoryCache(paragraph);
                     bool directoryMarks = literal || rewritable || !directoryCache && ReadNativeDirectoryMarks(paragraph) is not null;
-                    if (literal || rewritable || directoryMarks || directoryCache)
-                        positions.Add(id, new(position, literal, rewritable, directoryMarks, directoryCache));
+                    positions.Add(id, new(position, literal, rewritable, directoryMarks, directoryCache));
                 }
+                else positions.Add(id, new(position, false, false, false, false));
             }
             position++;
         }
@@ -77,7 +77,8 @@ internal static partial class OpenXmlFormat
             (properties is null || properties.DescendantsAndSelf().All(node => node.Name.Namespace == ns &&
                 node.Name.LocalName is not ("sectPr" or "pPrChange" or "rPrChange") &&
                 node.Attributes().All(attribute => attribute.IsNamespaceDeclaration || attribute.Name.Namespace == ns)));
-        return new(paragraphs, removable, last && element.Name == ns + "sectPr");
+        bool fieldContainer = WordFieldContainer(element, ns) is { } content && content.Elements().Count() == paragraphs;
+        return new(paragraphs, removable, last && element.Name == ns + "sectPr", fieldContainer);
     }
 
     private static bool IsWordRevisionId(XAttribute attribute, XNamespace ns)
@@ -146,7 +147,7 @@ internal static partial class OpenXmlFormat
     internal static (byte[] Bytes, WordPackageLayout? Layout) PatchWordBody(byte[] bytes, WordBodySave edit,
         WordPackageLayout layout, DocumentFormat format, CancellationToken token)
     {
-        if (edit is { Paragraphs.IsEmpty: true, RunChanges.IsEmpty: true, DirectoryChanges.IsEmpty: true, Structure: null }) return (bytes, null);
+        if (edit is { Paragraphs.IsEmpty: true, RunChanges.IsEmpty: true, DirectoryChanges.IsEmpty: true, Structure: null } && edit.Spans is null) return (bytes, null);
         using var package = new PackageReader(bytes, token);
         if (package.HasPackageSignatures || package.IdentityPart is not null && !package.IdentityIsReadable)
             throw new InvalidDataException("原生 Word 包的签名或标识无法在正文编辑后保留。");
@@ -186,14 +187,16 @@ internal static partial class OpenXmlFormat
             if ((uint)change.Position >= paragraphs.Length) throw InvalidParagraph();
             PatchWordDirectoryParagraph(paragraphs[change.Position], change, Identify, BookmarkNumber, token);
         }
+        if (edit.Spans is { } spans)
+            PatchWordFieldSpans(body, paragraphs, spans, Identify, BookmarkNumber, token);
         WordPackageLayout? saved = null;
-        if (edit.Structure is not null || !edit.RunChanges.IsEmpty || !edit.DirectoryChanges.IsEmpty)
+        if (edit.Structure is not null || !edit.RunChanges.IsEmpty || !edit.DirectoryChanges.IsEmpty || edit.Spans?.Paragraphs.Count > 0)
         {
             var editable = new Dictionary<XElement, Guid>(layout.TextParagraphs.Count, ReferenceEqualityComparer.Instance);
             foreach (var (id, source) in layout.TextParagraphs) editable.Add(paragraphs[source.Position], id);
             if (edit.Structure is { } structure)
             {
-                RewriteWordBody(body, structure, editable, Identify, token);
+                RewriteWordBody(body, structure, editable, Identify, edit.Spans, token);
                 identityMap.Elements(Id + "object").Where(element => Attr(element, "key") is { } key &&
                     key.StartsWith("paragraph:", StringComparison.Ordinal) && int.TryParse(key.AsSpan("paragraph:".Length), out _)).Remove();
                 for (int i = 0; i < structure.ParagraphIds.Length; i++)
@@ -236,9 +239,10 @@ internal static partial class OpenXmlFormat
     }
 
     private static void RewriteWordBody(XElement body, WordBodyStructureSave structure,
-        Dictionary<XElement, Guid> editable, Action<string, Guid> identity, CancellationToken token)
+        Dictionary<XElement, Guid> editable, Action<string, Guid> identity, WordFieldSpanSave? spans, CancellationToken token)
     {
         var original = body.Elements().ToArray();
+        var containers = new Dictionary<int, XElement[]>();
         foreach (var insertion in structure.Insertions)
         {
             token.ThrowIfCancellationRequested();
@@ -248,8 +252,15 @@ internal static partial class OpenXmlFormat
             var properties = WriteWordParagraphProperties(model, style, numbering);
             var paragraph = InWordNamespace(new XElement(W + "p", properties.HasElements ? properties : null), body.Name.Namespace);
             if (CanWriteWordDirectory(model)) AppendWordDirectoryResult(paragraph, model, identity);
+            else if (spans?.CanInsert(model) == true)
+            {
+                var result = new XElement(W + "p");
+                AppendWordSpanResult(result, model, 0, model.Text.Length, identity);
+                paragraph.Add(InWordNamespace(result, body.Name.Namespace).Elements());
+            }
             else paragraph.Add(model.Runs.Select(run => InWordNamespace(WriteProofedRun(run, model.Proofing), body.Name.Namespace)));
-            if (insertion.BeforeBlock == original.Length) body.Add(paragraph);
+            if (insertion.WrappedOffset is { } offset) Wrapped(insertion.BeforeBlock, offset).AddBeforeSelf(paragraph);
+            else if (insertion.BeforeBlock == original.Length) body.Add(paragraph);
             else original[insertion.BeforeBlock].AddBeforeSelf(paragraph);
             editable.Add(paragraph, model.Id);
         }
@@ -258,6 +269,21 @@ internal static partial class OpenXmlFormat
             token.ThrowIfCancellationRequested();
             if (original[index].Name != body.Name.Namespace + "p") throw InvalidParagraph();
             original[index].Remove();
+        }
+        foreach (var removal in structure.WrappedRemovals)
+        {
+            token.ThrowIfCancellationRequested();
+            Wrapped(removal.Block, removal.Paragraph).Remove();
+        }
+
+        XElement Wrapped(int index, int offset)
+        {
+            if (!containers.TryGetValue(index, out var paragraphs))
+            {
+                var content = WordFieldContainer(original[index], body.Name.Namespace) ?? throw InvalidParagraph();
+                containers.Add(index, paragraphs = content.Elements().ToArray());
+            }
+            return (uint)offset < paragraphs.Length ? paragraphs[offset] : throw InvalidParagraph();
         }
     }
 

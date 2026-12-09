@@ -1732,13 +1732,13 @@ if (WordSdk.GetTheme(session, revision) is { } theme)
 
 `WordSdk.GetFields(session, revision)` 读取段落及表格中的域代码、缓存结果和锁定状态。`WordSdk.UpdateFieldsAsync(session, calculationTime)` 用同一修订更新已支持的顶层域，包括 PAGE、NUMPAGES、DATE、TIME、REF、PAGEREF 和 TOC。更新使用实际分页和可选固定时间。未知域和锁定域保留原缓存与状态。
 
-`WordSdk.InsertTableOfContentsAsync(session, title)` 插入可更新的原生 DOCX TOC 域，根据标题层级和 TC 域生成带内部书签链接的目录。正文改名或重新分页后可再次更新域。导入域的支持范围为单段正文及表格单元格。
+`WordSdk.InsertTableOfContentsAsync(session, title)` 插入可更新的原生 DOCX TOC 域，根据标题层级和 TC 域生成带内部书签链接的目录。正文改名或重新分页后可再次更新域。导入的跨段 `TOC`、`INDEX` 和 `TOA` 也可刷新，`WordFieldInfo.ResultEnd` 返回结果结束的段落与 UTF-16 偏移，`CachedResult` 用换行连接各段。DOCX 和 JWORK 保存域定义、结果边界与跳转链接。 [Word 跨段复合域](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.wordprocessing.fieldchar?view=openxml-3.0.1) · [NativeAOT SDK 示例](../samples/Jalium.Works.Sdk.Headless/WordSpanningFieldsExample.cs)
 
 ## Word 索引与引文目录
 
 `WordSdk.SetIndexEntry` 在段落或表格单元格的 UTF-16 位置写入隐藏的 `XE` 标记。它支持主项、多级子项、参见文字以及基于书签的页码范围。`SetAuthorityCitation` 写入 `TA` 标记，支持长引文、简称和 16 个类别。省略长引文与类别时，可以沿用同一简称对应的长引文及其类别。`GetDirectoryMarks` 返回可定位的标记。传入已有标记 ID 可更新标记，也可用 `RemoveDirectoryMark` 删除标记。
 
-`InsertDirectoryAsync` 在指定正文段落之后插入原生 `INDEX` 或按类别拆分的 `TOA` 域。`UpdateFieldsAsync` 根据当前分页重新排序、合并同页重复项，并生成可跳回正文的页码链接。范围链接指向原书签。DOCX 和 JWORK 保存标记及可见缓存，打印和 PDF 输出可见结果。符合条件的源 DOCX 可以原包插入或更新目录及标记，同时保留已有样式、分节和部件。重新写入源 DOCX 前可查看 `DOC-FIELD` 兼容性提示，了解原件中跨段生成域的保留范围。 [Word 索引域](https://support.microsoft.com/en-us/word/field-codes-index-field) · [Word 引文目录域](https://support.microsoft.com/en-us/word/field-codes-toa-table-of-authorities)
+`InsertDirectoryAsync` 在指定正文段落之后插入原生 `INDEX` 或按类别拆分的 `TOA` 域。`UpdateFieldsAsync` 根据当前分页重新排序、合并同页重复项，并生成可跳回正文的页码链接。范围链接指向原书签。DOCX 和 JWORK 保存标记及可见缓存。打印和 PDF 输出可见结果，Microsoft Word 可以根据保存的标记重新生成目录。符合条件的源 DOCX 可以原包插入或更新目录及标记。跨段结果可增减行，原包保留连续分节及多栏索引、目录样式、共享段落中的正文和自动目录内容控件。锁定域和未知开关保留原缓存。结果含复杂对象或修订时，更新会保留该范围。转换到其他格式的外框差异可在兼容性预览中查看。 [Word 索引域](https://support.microsoft.com/en-us/word/field-codes-index-field) · [Word 引文目录域](https://support.microsoft.com/en-us/word/field-codes-toa-table-of-authorities)
 
 ```csharp
 var position = new TextRangePoint(sourceParagraphId, utf16Offset);

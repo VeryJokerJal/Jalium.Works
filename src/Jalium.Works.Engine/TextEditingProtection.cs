@@ -177,7 +177,7 @@ internal static class TextEditingProtectionPolicy
         else if (edit is ReplaceParagraphs projection)
         {
             if (protection.Mode is TextEditingMode.None or TextEditingMode.ReadOnly or TextEditingMode.TrackedChanges &&
-                !projection.UseSuppliedFields && !projection.UseSuppliedNavigation &&
+                !projection.UseSuppliedFields && !projection.UseSuppliedNavigation && projection.FieldSpans.IsDefault &&
                 (!document.TrackTextRevisions || !string.IsNullOrWhiteSpace(projection.RevisionAuthor)))
             {
                 if (protection.Mode == TextEditingMode.ReadOnly)

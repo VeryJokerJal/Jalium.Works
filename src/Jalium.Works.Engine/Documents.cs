@@ -186,6 +186,7 @@ public sealed record TextDocument(Guid Id, ImmutableArray<TextParagraph> Paragra
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public TextPunctuationCompression? PunctuationCompression { get; init; }
     public ImmutableArray<TextSectionBreak> SectionBreaks { get; init; } = [];
+    public ImmutableArray<TextFieldSpan> FieldSpans { get; init; } = [];
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public TextColumnLayout? Columns { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]

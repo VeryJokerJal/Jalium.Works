@@ -188,6 +188,9 @@ public abstract record DocumentEdit
         if (document is WorkbookDocument workbook) WorksheetProtectionPolicy.CheckCommand(workbook, this);
         if (document is TextDocument text) TextEditingProtectionPolicy.CheckCommand(text, this);
         var result = Apply(document);
+        if (document is TextDocument prior && result is TextDocument projected && this is not EditBatch &&
+            this is not ReplaceParagraphs { FieldSpans.IsDefault: false } && projected.FieldSpans == prior.FieldSpans)
+            result = TextFieldSpans.Remap(prior, projected);
         if (document is TextDocument previous && result is TextDocument current &&
             this is not (EditBatch or ApplyTextProofingSuggestion or ReplaceTextRanges))
         {
@@ -239,6 +242,9 @@ public sealed record ReplaceParagraphs(ImmutableArray<TextParagraph> Paragraphs,
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public ImmutableArray<RasterAsset> AddAssets { get; init; }
 
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public ImmutableArray<TextFieldSpan> FieldSpans { get; init; }
+
     public override ImmutableArray<Guid> Targets => Paragraphs.Select(paragraph => paragraph.Id).ToImmutableArray();
 
     internal override OfficeDocument Apply(OfficeDocument document)
@@ -253,13 +259,19 @@ public sealed record ReplaceParagraphs(ImmutableArray<TextParagraph> Paragraphs,
             foreach (var asset in AddAssets) asset.Validate();
             assets = assets.SetItems(AddAssets.Select(asset => KeyValuePair.Create(asset.Id, asset)));
         }
-        DocumentValidation.TextBody(paragraphs, tables, assets, text.PagePictures);
+        var spans = FieldSpans.IsDefault ? text.FieldSpans : FieldSpans;
+        DocumentValidation.TextBody(paragraphs, tables, assets, text.PagePictures, spans);
         TextStyleResolver.ValidateAssignments(text.Styles, paragraphs, tables);
         TextTableStyleResolver.ValidateAssignments(text.TableStyles, tables);
         TextContentControls.CheckLocks(text, paragraphs, tables);
         TextNumbering.Validate(text with { Paragraphs = paragraphs, Tables = tables });
-        if (text.Paragraphs.SequenceEqual(paragraphs) && text.Tables.SequenceEqual(tables)) return text;
-        var updated = TextNotes.Remap(text, TextComments.Remap(text, TextPictures.Prune(TextSections.AfterBodyEdit(text, paragraphs) with { Tables = tables, Assets = assets })));
+        if (text.Paragraphs.SequenceEqual(paragraphs) && text.Tables.SequenceEqual(tables) && text.FieldSpans.SequenceEqual(spans))
+            return text;
+        var updated = TextNotes.Remap(text, TextComments.Remap(text, TextPictures.Prune(TextSections.AfterBodyEdit(text, paragraphs) with
+        {
+            Tables = tables, Assets = assets, FieldSpans = spans
+        })));
+        if (!FieldSpans.IsDefault) TextFieldSpans.Validate(updated);
         if (!AddAssets.IsDefaultOrEmpty) DocumentValidation.AssetBudget(updated.Assets);
         return TextRevisions.AfterProjection(text, updated, RevisionAuthor, RevisionTime);
 
@@ -815,8 +827,9 @@ internal static class DocumentValidation
                 if (text.DefaultTabWidth is { } tabWidth && !TextParagraphLayout.ValidDefaultTab(tabWidth))
                     throw new InvalidDataException("默认制表位间距无效。");
                 Assets(text.Assets);
-                TextBody(text.Paragraphs, text.Tables, text.Assets, text.PagePictures);
+                TextBody(text.Paragraphs, text.Tables, text.Assets, text.PagePictures, text.FieldSpans);
                 TextNavigation.ValidateBookmarkEnds(text);
+                TextFieldSpans.Validate(text);
                 TextStyleResolver.Validate(text);
                 TextTableStyleResolver.Validate(text);
                 TextContentControls.ValidateItems(text.CustomXmlItems);
@@ -887,7 +900,8 @@ internal static class DocumentValidation
     }
 
     internal static void TextBody(ImmutableArray<TextParagraph> paragraphs, ImmutableArray<TextTable> tables,
-        ImmutableDictionary<Guid, RasterAsset> assets, ImmutableArray<TextPagePicture> pagePictures)
+        ImmutableDictionary<Guid, RasterAsset> assets, ImmutableArray<TextPagePicture> pagePictures,
+        ImmutableArray<TextFieldSpan> fieldSpans = default)
     {
         if (paragraphs.IsDefaultOrEmpty || paragraphs.Length > 100_000 || tables.IsDefault || tables.Length > TextTableHierarchy.MaximumTables)
             throw new InvalidDataException("文档的段落数量超出支持范围。");
@@ -935,6 +949,9 @@ internal static class DocumentValidation
             new TextTableGrid(table).Validate();
         }
         if (tables.Any(table => table.ParentCellId.HasValue)) new TextTableHierarchy(tables).Validate();
+        if (!fieldSpans.IsDefault)
+            foreach (var field in fieldSpans)
+                if (field is null || !Unique(field.Id)) throw new InvalidDataException("正文多段域的标识无效。");
 
         bool Unique(Guid id) => id != Guid.Empty && ids.Add(id);
 

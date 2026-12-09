@@ -45,7 +45,7 @@ internal sealed record WordDirectoryCode(WordDirectoryKind Kind, int Category, s
             {
                 case @"\b" when Next(out string name) && TextNavigation.IsBookmarkName(name): scope = name; break;
                 case @"\c" when Next(out string group) && int.TryParse(group, NumberStyles.None, CultureInfo.InvariantCulture, out int number):
-                    if (index ? number != 1 : number is < 1 or > 16) return null;
+                    if (index ? number is < 1 or > 4 : number is < 1 or > 16) return null;
                     category = index ? 0 : number;
                     break;
                 case @"\e" when Next(out string entryValue) && Separator(entryValue): entry = entryValue; break;

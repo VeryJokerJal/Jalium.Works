@@ -8,19 +8,39 @@ using Jalium.Works.Sdk;
 
 namespace Jalium.Works.Word;
 
-public sealed record WordFieldInfo(Guid ParagraphId, TextField Field, string CachedResult);
+public sealed record WordFieldInfo(Guid ParagraphId, TextField Field, string CachedResult)
+{
+    public TextRangePoint? ResultEnd { get; init; }
+}
 
 public sealed record WordFieldUpdate(long SourceRevision, long Revision, int ChangedFields);
 
 public static partial class WordSdk
 {
     /// <summary>Returns visible fields with separate code and cached result, including nested result fields.</summary>
-    public static ImmutableArray<WordFieldInfo> GetFields(WorksSession session, long? revision = null) =>
-        [.. ParagraphsInReadingOrder(GetDocument(session, revision)).SelectMany(paragraph =>
+    public static ImmutableArray<WordFieldInfo> GetFields(WorksSession session, long? revision = null)
+    {
+        var document = GetDocument(session, revision);
+        var spanning = document.FieldSpans.ToLookup(span => span.Start.ParagraphId);
+        var results = ImmutableArray.CreateBuilder<WordFieldInfo>();
+        foreach (var paragraph in ParagraphsInReadingOrder(document))
         {
             string text = paragraph.Text;
-            return VisibleFields(paragraph.Fields).Select(field => new WordFieldInfo(paragraph.Id, field, text.Substring(field.Start, field.Length)));
-        })];
+            foreach (var span in spanning[paragraph.Id])
+            {
+                var field = SpanField(span, paragraph);
+                string cached = TextNavigation.BookmarkText(document, new(span.Id, "", span.Start, span.End),
+                    DocumentValidation.MaximumParagraphCharacters);
+                results.Add(new(paragraph.Id, field, cached) { ResultEnd = span.End });
+            }
+            foreach (var field in VisibleFields(paragraph.Fields))
+                results.Add(new(paragraph.Id, field, text.Substring(field.Start, field.Length)));
+        }
+        return results.ToImmutable();
+    }
+
+    private static TextField SpanField(TextFieldSpan span, TextParagraph paragraph) =>
+        new(span.Id, span.Start.Offset, paragraph.Text.Length - span.Start.Offset, span.Definition);
 
     /// <summary>Recalculates supported unlocked fields and publishes their caches as one edit.</summary>
     public static async Task<WordFieldUpdate> UpdateFieldsAsync(WorksSession session, DateTimeOffset? calculationTime = null,
@@ -78,7 +98,7 @@ public static partial class WordSdk
         DocumentEdit? edit = ReferenceEquals(source.Document, result.Document)
             ? tableFields.Count == 0 ? null : new RefreshTextTableFormulas()
             : new ReplaceParagraphs(result.Document.Paragraphs, result.Document.Tables, UseSuppliedPictures: true,
-                UseSuppliedFields: true, UseSuppliedNavigation: true);
+                UseSuppliedFields: true, UseSuppliedNavigation: true) { FieldSpans = result.Document.FieldSpans };
         return (edit, result.ChangedFields + tableFields.Count);
     }
 
@@ -104,12 +124,18 @@ public static partial class WordSdk
             current = RefreshCaptionBookmarks(current);
             current = TextHeadingReferences.Refresh(current, token, changed);
             var paragraphs = ParagraphsInReadingOrder(current).ToArray();
-            var candidates = paragraphs.SelectMany(paragraph => paragraph.Fields.Where(field => !field.Definition.Locked)
-                .Select(field => (Paragraph: paragraph, Field: field, Code: WordFieldCode.Parse(field.Definition))))
+            var spanning = current.FieldSpans.ToLookup(span => span.Start.ParagraphId);
+            var generated = current.FieldSpans.IsEmpty ? null : SpanningFieldSlices(current);
+            var candidates = paragraphs.SelectMany(paragraph =>
+                paragraph.Fields.Select(field => (Paragraph: paragraph, Field: field, Span: (TextFieldSpan?)null))
+                    .Concat(spanning[paragraph.Id].Select(span => (Paragraph: paragraph, Field: SpanField(span, paragraph), Span: (TextFieldSpan?)span))))
+                .Where(item => !item.Field.Definition.Locked)
+                .Select(item => (item.Paragraph, item.Field, item.Span, Code: WordFieldCode.Parse(item.Field.Definition)))
                 .Where(item => item.Code is { Kind: not WordFieldKind.ContentsMark } code &&
                     (!referencesOnly || code.Kind is WordFieldKind.Sequence or WordFieldKind.Reference or WordFieldKind.PageReference or WordFieldKind.NumberReference) &&
                     !(code.Kind is WordFieldKind.Reference or WordFieldKind.NumberReference && TextHeadingReferences.IsHeadingBookmark(code.Target!)) &&
-                    !TextFields.OverlapsInlineObject(item.Paragraph, item.Field)).ToArray();
+                    (item.Span is not null || !TextFields.OverlapsInlineObject(item.Paragraph, item.Field) &&
+                        generated?[item.Paragraph.Id].Any(slice => TextFieldSpans.ContainsResult(item.Field, slice.Start, slice.End)) != true)).ToArray();
             if (candidates.Length == 0) return new(current, changed.Count);
             var order = ParagraphOrder(paragraphs);
             var bookmarks = ReferenceTargets(current, paragraphs);
@@ -121,7 +147,7 @@ public static partial class WordSdk
             bool paginate = false;
             var anchored = current;
             DirectoryLayout? directory = null;
-            foreach (var (paragraph, field, parsed) in candidates)
+            foreach (var (paragraph, field, span, parsed) in candidates)
             {
                 var code = parsed!;
                 switch (code.Kind)
@@ -140,7 +166,7 @@ public static partial class WordSdk
                         var entries = outline.Where(entry => IncludesContentsEntry(code, entry)).ToImmutableArray();
                         foreach (var entry in entries) requested.Add(new(entry.ParagraphId, entry.Offset));
                         string[]? names = null;
-                        if (code.Hyperlinks) (anchored, names) = MakeContentsAnchors(anchored, entries);
+                        if (code.Hyperlinks || span is not null) (anchored, names) = MakeContentsAnchors(anchored, entries);
                         contents.Add(field.Id, (entries, names));
                         paginate |= entries.Length > 0;
                         break;
@@ -157,7 +183,8 @@ public static partial class WordSdk
             var layout = paginate ? await DocumentOutput.LocateWordAnchorsAsync(source with { Document = anchored }, requested, token)
                 .ConfigureAwait(false) : null;
             var edits = new Dictionary<Guid, List<(Guid Field, CachedValue Value)>>();
-            foreach (var (paragraph, field, parsed) in candidates)
+            var spans = new List<(TextFieldSpan Field, CachedValue Value)>();
+            foreach (var (paragraph, field, span, parsed) in candidates)
             {
                 var code = parsed!;
                 CachedValue? value = code.Kind switch
@@ -180,11 +207,16 @@ public static partial class WordSdk
                     WordFieldKind.Sequence when sequences.TryGetValue(field.Id, out var number) => new(number, []),
                     WordFieldKind.Date => new(time.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture), []),
                     WordFieldKind.Time => new(time.ToString("HH:mm", CultureInfo.InvariantCulture), []),
-                    WordFieldKind.Contents => MakeContentsCache(field, contents[field.Id], layout),
+                    WordFieldKind.Contents => MakeContentsCache(field, contents[field.Id], layout, pageLinks: span is not null && !code.Hyperlinks),
                     WordFieldKind.Directory => directory!.Cache(field, code.Directory!, layout),
                     _ => null
                 };
                 if (value is null) continue;
+                if (span is not null)
+                {
+                    spans.Add((span, value));
+                    continue;
+                }
                 if (!edits.TryGetValue(paragraph.Id, out var fields)) edits.Add(paragraph.Id, fields = []);
                 fields.Add((field.Id, value));
             }
@@ -199,8 +231,24 @@ public static partial class WordSdk
                     Cells = [.. row.Cells.Select(cell => cell with { Paragraphs = [.. cell.Paragraphs.Select(Update)] })]
                 })]
             }).ToImmutableArray();
-            if (!updated && ReferenceEquals(current, anchored)) return new(current, changed.Count);
-            current = TextNavigation.RemapBookmarks(anchored, anchored with { Paragraphs = updatedBody, Tables = updatedTables }, changes);
+            var next = anchored;
+            if (updated)
+            {
+                next = TextNavigation.RemapBookmarks(anchored, anchored with { Paragraphs = updatedBody, Tables = updatedTables }, changes);
+                next = TextFieldSpans.Remap(anchored, next, changes);
+            }
+            for (int item = spans.Count - 1; item >= 0; item--)
+            {
+                token.ThrowIfCancellationRequested();
+                var (original, cache) = spans[item];
+                if (next.FieldSpans.FirstOrDefault(span => span.Id == original.Id) is not { } remapped) continue;
+                var revised = ReplaceSpanningCache(next, remapped, cache);
+                if (ReferenceEquals(revised, next)) continue;
+                changed.Add(remapped.Id);
+                next = revised;
+            }
+            if (ReferenceEquals(current, next)) return new(current, changed.Count);
+            current = next;
 
             TextParagraph Update(TextParagraph paragraph)
             {
@@ -236,7 +284,7 @@ public static partial class WordSdk
                 string.Equals(entry.ContentsType ?? "C", code.MarkType, StringComparison.OrdinalIgnoreCase)));
 
     private static CachedValue? MakeContentsCache(TextField field, (ImmutableArray<WordOutlineEntry> Entries, string[]? Names) contents,
-        WordAnchorLayout? layout)
+        WordAnchorLayout? layout, bool pageLinks = false)
     {
         if (contents.Entries.IsEmpty) return new("", [], ReplaceLinks: true);
         var output = new StringBuilder();
@@ -249,9 +297,13 @@ public static partial class WordSdk
             output.Append('\u2002', (entry.Level - 1) * 2);
             int start = output.Length;
             output.Append(entry.Title);
+            output.Append('\t');
+            int pageStart = output.Length;
+            string label = page.PageLabel.ToString(CultureInfo.InvariantCulture);
+            output.Append(label);
             if (contents.Names is { } names)
-                links.Add(new(ContentsLinkId(field.Id, entry.Id), start, entry.Title.Length, TextLinkKind.Bookmark, names[index]));
-            output.Append('\t').Append(page.PageLabel.ToString(CultureInfo.InvariantCulture));
+                links.Add(new(ContentsLinkId(field.Id, entry.Id), pageLinks ? pageStart : start,
+                    pageLinks ? label.Length : entry.Title.Length, TextLinkKind.Bookmark, names[index]));
         }
         return new(output.ToString(), links.ToImmutable(), ReplaceLinks: true);
     }

@@ -67,7 +67,7 @@ public sealed class WordDirectoryTests
                     node.Value.TrimStart().StartsWith("XE ") || node.Value.TrimStart().StartsWith("TA ")));
                 Assert.All(main.Descendants(w + "instrText").Where(node =>
                     node.Value.TrimStart().StartsWith("XE ") || node.Value.TrimStart().StartsWith("TA ")),
-                    node => Assert.NotNull(node.Parent!.Element(w + "rPr")?.Element(w + "vanish")));
+                    node => Assert.Null(node.Parent!.Element(w + "rPr")?.Element(w + "vanish")));
                 Assert.DoesNotContain(main.Descendants(w + "t"), node => node.Value.Contains("PRIVATE_INDEX_MARK", StringComparison.Ordinal));
             }
             bytes.Position = 0;
