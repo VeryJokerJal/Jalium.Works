@@ -1685,7 +1685,7 @@ Resources.MergedDictionaries.Add(WordSdk.CreateTheme());
 
 ## 文档审阅和页面输出
 
-- `WordSdk.SetRevisionTracking` 控制后续编辑的追踪状态。`ReviseText` 和 `MoveText` 可显式提交带作者和时间的文字修订。开启追踪后，`SetParagraphLayout`、`InsertTableRow` 和 `DeleteTableRow` 记录段落版式和普通表格行的变化。`GetRevisions` 返回 UTF-16 范围内的文字修订，`GetStructureRevisions` 返回段落和表格行修订，`LocateStructureRevisionAsync` 给出修订在固定页面中的位置。一个 `ReviewRevisions` 调用可接受或拒绝两类修订，整次操作可撤销。配对移动一起处理。 [Word 修订示例](../samples/Jalium.Works.Sdk.Headless/WordRevisionsExample.cs)
+- `WordSdk.SetRevisionTracking` 控制后续编辑的追踪状态。`ReviseText` 和 `MoveText` 可显式提交带作者和时间的文字修订。开启追踪后，`ReplaceText` 可记录正文或同一单元格中的段落拆分、合并与跨段替换。`SetParagraphLayout`、`InsertTableRow` 和 `DeleteTableRow` 记录段落版式和普通表格行的变化。`GetRevisions` 返回 UTF-16 范围内的文字修订，`GetStructureRevisions` 返回段落标记、段落格式和表格行修订，`LocateStructureRevisionAsync` 给出修订在固定页面中的位置。单次 `ReviewRevisions` 可一起接受或拒绝文字、结构与格式修订，操作可撤销。配对移动一起处理。 [Word 修订示例](../samples/Jalium.Works.Sdk.Headless/WordRevisionsExample.cs)
 - Excel 的 `WorksheetChartAnchor` 支持绝对、单单元格和双单元格锚点，偏移和尺寸以 EMU 表示。`SetWorksheetRowHeight` 以磅更新行高，`PrintWithSheet` 控制图表是否进入固定页面。分页按同一图表的实际边界裁切。[Excel 图表打印示例](../samples/Jalium.Works.Sdk.Headless/ExcelChartPrintExample.cs)
 - `PowerPointSdk.InspectAsync` 对固定修订生成检查结果。`PreviewCleanup` 预览选定操作，`PowerPointSdk.ApplyCleanup` 对同一修订一次提交。检查会报告原包中的未用母版，清理操作覆盖受支持的越界位置、外部点击动作和未用图片。[PowerPoint 检查示例](../samples/Jalium.Works.Sdk.Headless/SlideInspectionExample.cs)
 - `PdfSdk.AuthorizeAsync` 返回绑定到当前 PDF 修订的 `PdfReadAccess`。宿主使用完毕应释放它。`Info` 报告所有者或查看授权及其有效权限，受限的正文读取和搜索返回明确错误。`PdfSdk.ProtectCopyAsync` 以未签名的普通 PDF 为输入，生成独立 AES-128 或 AES-256 副本。[PDF 授权示例](../samples/Jalium.Works.Sdk.Headless/PdfProtectionExample.cs)
@@ -1746,7 +1746,7 @@ await WordSdk.InsertTableOfContentsAsync(session,
 
 ## Word 版本审阅与三方合并
 
-`CompareVersions(original, revised)` 返回两份冻结版本、可定位的差异以及独立的审阅文档。能对齐的正文和单元格可生成原生文字、字符格式和段落格式修订，对齐的普通表格可以生成行插入与删除修订。删除的行保留在 DOCX 和 JWORK 中，正文显示最终版本。拒绝修订可恢复行的位置与单元格内容。段落分合、含纵向合并或依赖其他文档对象的复杂行变更，以及表格列网格的变化，在差异列表和源版本中查看。关系明确的原生 Word 版本可依据原有段落标识对齐。 [Word 段落标识](https://learn.microsoft.com/en-us/openspecs/office_standards/ms-docx/a0e7d2e2-2246-44c6-96e8-1cf009823615) · [WordprocessingML 修订](https://learn.microsoft.com/en-us/office/open-xml/word/how-to-accept-all-revisions-in-a-word-processing-document)
+`CompareVersions(original, revised)` 返回两份冻结版本、可定位的差异以及独立的审阅文档。能对齐的正文和单元格可生成原生文字、字符格式和段落格式修订，也可识别文字与字符格式一致的相邻段落拆分及合并。对齐的普通表格可以生成行插入与删除修订。DOCX 和 JWORK 保存段落标记与被删除的行，正文显示最终版本。拒绝修订可恢复原段落边界、表格行和单元格内容。涉及分节、跨段复杂对象及表格网格的变更可在差异列表和源版本中查看。关系明确的原生 Word 版本可依据原有段落标识对齐。 [Word 段落标识](https://learn.microsoft.com/en-us/openspecs/office_standards/ms-docx/a0e7d2e2-2246-44c6-96e8-1cf009823615) · [WordprocessingML 段落标记修订](https://learn.microsoft.com/en-us/openspecs/office_standards/ms-oi29500/1d66ba8a-1eeb-4cff-ab8a-eaa79113cc89)
 
 ```csharp
 var comparison = WordSdk.CompareVersions(original, current);

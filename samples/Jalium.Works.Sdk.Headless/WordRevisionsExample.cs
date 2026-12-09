@@ -39,6 +39,7 @@ internal static class WordRevisionsExample
             throw new InvalidDataException("Rejecting all revisions did not restore the original text.");
         Console.WriteLine("Verified DOCX text revisions and undoable review.");
         await VerifyStructureAsync(token);
+        await VerifyParagraphMarksAsync(token);
     }
 
     private static async Task VerifyStructureAsync(CancellationToken token)
@@ -82,5 +83,38 @@ internal static class WordRevisionsExample
         Console.WriteLine("Verified native table row and paragraph layout revisions through DOCX and JWORK.");
 
         static IEnumerable<string> Labels(TextDocument document) => document.Tables[0].Rows.Select(row => row.Cells[0].Paragraphs[0].Text);
+    }
+
+    private static async Task VerifyParagraphMarksAsync(CancellationToken token)
+    {
+        var first = TextParagraph.Create("Opening") with { Layout = new(12) };
+        var second = TextParagraph.Create("Closing") with { Layout = new(30) };
+        var original = new TextDocument(Guid.NewGuid(), [first, second], new());
+        await using var word = WordSdk.FromDocument(original);
+        WordSdk.SetRevisionTracking(word, true);
+        WordSdk.ReplaceText(word, new(first.Id, 0), new(second.Id, 0), "New\nDraft", revisionAuthor: "Paragraph reviewer");
+        var revised = WordSdk.GetDocument(word);
+        if (!revised.Paragraphs.Select(item => item.Text).SequenceEqual(new[] { "New", "DraftClosing" }))
+            throw new InvalidDataException("Tracked replacement did not apply to the final paragraph layout.");
+
+        using var docx = new MemoryStream();
+        await word.SaveCopyAsync(docx, DocumentFormat.Docx, cancellationToken: token);
+        docx.Position = 0;
+        await using var copy = await WordSdk.OpenAsync(docx, new WorksOpenOptions("paragraph-marks.docx"), token);
+        var marks = WordSdk.GetStructureRevisions(copy).OfType<TextParagraphBoundaryRevision>().ToArray();
+        if (marks.Length != 2 || marks.Count(item => item.IsDeletion) != 1 ||
+            !WordSdk.GetRevisions(copy).Any(item => item.Kind == TextRevisionKind.Deletion && item.PartitionId == first.Id))
+            throw new InvalidDataException("DOCX did not retain both paragraph marks and the hidden opening text.");
+        var ids = marks.Select(item => item.Id).Concat(WordSdk.GetRevisions(copy).Select(item => item.Id)).ToImmutableArray();
+        WordSdk.ReviewRevisions(copy, ids, accept: false);
+        var restored = WordSdk.GetDocument(copy);
+        if (!restored.Paragraphs.Select(item => item.Text).SequenceEqual(new[] { "Opening", "Closing" }) ||
+            !restored.Paragraphs.Select(item => item.Layout?.LeftIndent).SequenceEqual(new double?[] { 12, 30 }) || !copy.Undo())
+            throw new InvalidDataException("Rejecting the paragraph revisions did not restore both paragraphs.");
+        WordSdk.ReviewRevisions(copy, ids, accept: true);
+        if (!WordSdk.GetDocument(copy).Paragraphs.Select(item => item.Text).SequenceEqual(new[] { "New", "DraftClosing" }) ||
+            !WordSdk.GetStructureRevisions(copy).IsEmpty)
+            throw new InvalidDataException("Accepting the paragraph revisions did not preserve the final text.");
+        Console.WriteLine("Verified native paragraph marks and cross-paragraph review.");
     }
 }

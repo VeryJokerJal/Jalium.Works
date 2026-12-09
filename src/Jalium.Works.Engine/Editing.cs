@@ -21,6 +21,8 @@ public sealed class EditConflictException(string message) : InvalidOperationExce
 [JsonDerivedType(typeof(EditBatch), "batch")]
 [JsonDerivedType(typeof(ReplaceParagraphs), "replaceParagraphs")]
 [JsonDerivedType(typeof(ReplaceTextParagraphSpan), "replaceTextParagraphSpan")]
+[JsonDerivedType(typeof(InsertTextParagraphBoundary), "insertTextParagraphBoundary")]
+[JsonDerivedType(typeof(DeleteTextParagraphBoundary), "deleteTextParagraphBoundary")]
 [JsonDerivedType(typeof(ReplaceTextRanges), "replaceTextRanges")]
 [JsonDerivedType(typeof(SetTextCommentBody), "setTextCommentBody")]
 [JsonDerivedType(typeof(SetTextParagraphStyle), "setTextParagraphStyle")]
@@ -188,8 +190,9 @@ public abstract record DocumentEdit
         if (document is WorkbookDocument workbook) WorksheetProtectionPolicy.CheckCommand(workbook, this);
         if (document is TextDocument text) TextEditingProtectionPolicy.CheckCommand(text, this);
         var result = Apply(document);
-        if (document is TextDocument prior && result is TextDocument projected && this is not EditBatch &&
-            this is not ReplaceParagraphs { FieldSpans.IsDefault: false } && projected.FieldSpans == prior.FieldSpans)
+        if (document is TextDocument prior && result is TextDocument projected &&
+            this is not (EditBatch or InsertTextParagraphBoundary or DeleteTextParagraphBoundary or ReplaceParagraphs { FieldSpans.IsDefault: false }) &&
+            !(this is ReviewTextRevisions && TextParagraphBoundaries.Present(prior)) && projected.FieldSpans == prior.FieldSpans)
             result = TextFieldSpans.Remap(prior, projected);
         if (document is TextDocument previous && result is TextDocument current &&
             this is not (EditBatch or ApplyTextProofingSuggestion or ReplaceTextRanges))
@@ -199,7 +202,8 @@ public abstract record DocumentEdit
                 current = current with { Figures = figures };
             if (this is not (SetTextBookmark or SetParagraphNavigation or RefreshTextTableFormulas or ReviseText or
                 MoveTextWithRevision or ReviewTextRevisions or SetParagraphEquation or DeleteParagraphEquation or
-                SetParagraphContentControl or DeleteParagraphContentControl or ReplaceTextParagraphSpan or ReplaceParagraphs { UseSuppliedNavigation: true }))
+                SetParagraphContentControl or DeleteParagraphContentControl or ReplaceTextParagraphSpan or InsertTextParagraphBoundary or
+                DeleteTextParagraphBoundary or ReplaceParagraphs { UseSuppliedNavigation: true }))
                 current = TextNavigation.RemapBookmarks(previous, current);
             if (current.Paragraphs != previous.Paragraphs || current.Tables != previous.Tables)
                 TextNavigation.ValidateBookmarkEnds(current);

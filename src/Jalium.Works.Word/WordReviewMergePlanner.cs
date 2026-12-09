@@ -12,20 +12,22 @@ internal sealed class WordReviewMergePlanner
     private readonly CancellationToken _token;
     private readonly DateTimeOffset _at;
     private readonly Branch _left, _right;
+    private readonly Dictionary<Guid, PhysicalParagraphMark> _baselineMarks;
 
     private WordReviewMergePlanner(TextDocument baseline, TextDocument current, TextDocument incoming, WordReviewOptions options, CancellationToken token)
     {
-        _baseline = baseline;
-        _current = current;
-        _incoming = incoming;
+        _baseline = TextParagraphBoundaryProjection.Expand(baseline, out var baselineMarks);
+        _current = TextParagraphBoundaryProjection.Expand(current, out var currentMarks);
+        _incoming = TextParagraphBoundaryProjection.Expand(incoming, out var incomingMarks);
+        _baselineMarks = baselineMarks.ToDictionary(item => item.ParagraphId);
         _options = options;
         _token = token;
         _at = options.At ?? DateTimeOffset.UtcNow;
-        _baseContent = new(baseline);
-        _currentContent = new(current);
-        _incomingContent = new(incoming);
-        _left = new(baseline, current, token);
-        _right = new(baseline, incoming, token);
+        _baseContent = new(_baseline, baseline);
+        _currentContent = new(_current, current);
+        _incomingContent = new(_incoming, incoming);
+        _left = new(_baseline, _current, currentMarks, token);
+        _right = new(_baseline, _incoming, incomingMarks, token);
     }
 
     internal static WordVersionMerge Build(WordReviewVersion baseline, WordReviewVersion current, WordReviewVersion incoming,
@@ -80,6 +82,7 @@ internal sealed class WordReviewMergePlanner
                 .ToDictionary(item => item.Id, item => item.index);
             var revisions = new Dictionary<Guid, ImmutableArray<TextRevision>>();
             var formats = new Dictionary<Guid, TextParagraphFormatRevision?>();
+            var boundaries = new Dictionary<Guid, PhysicalParagraphMark?>();
             var source = paragraphs.ToBuilder();
             foreach (var item in body)
             {
@@ -90,6 +93,7 @@ internal sealed class WordReviewMergePlanner
                 source[index] = resolved.Paragraph;
                 revisions[id] = resolved.Revisions;
                 formats[id] = resolved.Format;
+                boundaries[id] = resolved.Boundary;
             }
 
             var resolvedTables = new Dictionary<Guid, ImmutableArray<TextTable>>();
@@ -109,6 +113,7 @@ internal sealed class WordReviewMergePlanner
                 {
                     revisions[paragraph.Paragraph.Id] = paragraph.Revisions;
                     formats[paragraph.Paragraph.Id] = paragraph.Format;
+                    boundaries[paragraph.Paragraph.Id] = paragraph.Boundary;
                 }
                 if (resolution.Owner is { } owner) KeepAnnotations(owner, resolution.Tables);
             }
@@ -156,6 +161,11 @@ internal sealed class WordReviewMergePlanner
                 .Concat(tableAnnotations.SelectMany(entry => entry.Document.StructureRevisions.OfType<TextParagraphFormatRevision>()
                     .Where(item => entry.Paragraphs.Contains(item.ParagraphId))))
                 .Concat(formats.Values.OfType<TextParagraphFormatRevision>());
+            var paragraphMarks = selected.Marks.Where(item => allIds.Contains(item.ParagraphId) &&
+                    !boundaries.ContainsKey(item.ParagraphId) && !introduced.Contains(item.ParagraphId))
+                .Concat(tableAnnotations.SelectMany(entry => (ReferenceEquals(entry.Document, _incoming) ? _right : _left)
+                    .Marks.Where(item => entry.Paragraphs.Contains(item.ParagraphId))))
+                .Concat(boundaries.Values.OfType<PhysicalParagraphMark>()).DistinctBy(item => item.ParagraphId).ToArray();
             var result = document with
             {
                 Paragraphs = source.ToImmutable(),
@@ -170,16 +180,24 @@ internal sealed class WordReviewMergePlanner
                     .DistinctBy(note => note.Id)],
                 CommentThreads = []
             };
-            result = TextPictures.Prune(result);
-            result = TextTableFormulaCalculation.Refresh(result, token);
-            result = result with { CommentThreads = comments(result, materialization.Incoming, token) };
+            if (paragraphMarks.Length == 0)
+            {
+                result = TextTableFormulaCalculation.Refresh(TextPictures.Prune(result), token);
+                result = result with { CommentThreads = comments(result, materialization.Incoming, token) };
+            }
+            else
+            {
+                result = result with { CommentThreads = comments(result, materialization.Incoming, token) };
+                result = TextParagraphBoundaryProjection.Collapse(result, paragraphMarks);
+                result = TextTableFormulaCalculation.Refresh(TextPictures.Prune(result), token);
+            }
             DocumentValidation.Validate(result);
             return result;
 
             void KeepAnnotations(TextDocument owner, ImmutableArray<TextTable> bundle)
             {
                 foreach (var table in bundle) rowOwners[table.Id] = owner;
-                if (owner == document) return;
+                if (ReferenceEquals(owner, document)) return;
                 var ids = bundle.SelectMany(table => table.Rows).SelectMany(row => row.Cells).SelectMany(cell => cell.Paragraphs)
                     .Select(paragraph => paragraph.Id).ToHashSet();
                 tableAnnotations.Add((owner, ids));
@@ -215,6 +233,13 @@ internal sealed class WordReviewMergePlanner
 
     private ParagraphProjection PlanParagraph(TextParagraph original, TextParagraph current, TextParagraph incoming)
     {
+        var baseline = _baselineMarks.TryGetValue(original.Id, out var priorMark) ? priorMark : (PhysicalParagraphMark?)null;
+        var leftMark = _left.Mark(current.Id);
+        var rightMark = _right.Mark(incoming.Id);
+        var markSide = Pick(baseline, leftMark, rightMark, (left, right) => left?.Removed == right?.Removed,
+            WordReviewPart.ParagraphStructure, () => _baseContent.Paragraph(original, summary: "段落边界"),
+            () => _currentContent.Paragraph(current, summary: "段落边界"),
+            () => _incomingContent.Paragraph(incoming, summary: "段落边界"));
         bool compatible = Local(_baseContent, original) && Local(_currentContent, current) && Local(_incomingContent, incoming);
         if (!compatible)
         {
@@ -231,14 +256,14 @@ internal sealed class WordReviewMergePlanner
                 if (branch != skeleton && !CanTransplant(chosen))
                 {
                     if (WordReviewContent.Same(WordReviewContent.ParagraphValue(chosen), WordReviewContent.ParagraphValue(destination)))
-                        return new(destination, skeleton.Revisions(destination.Id), skeleton.Format(destination.Id));
+                        return new(destination, skeleton.Revisions(destination.Id), skeleton.Format(destination.Id), Mark(choices, destination.Id));
                     throw new InvalidOperationException("这段文字依赖原稿中的跨段书签、域或批注。请打开保留的版本核对。");
                 }
                 var owner = useIncoming ? _incomingContent : _currentContent;
                 return new(chosen with { Id = destination.Id, NativeParagraphId = destination.NativeParagraphId,
                     Numbering = owner.PlaceNumbering(chosen.Numbering, LayoutContent(skeleton)) },
                     [.. branch.Revisions(chosen.Id).Select(item => item with { ParagraphId = destination.Id })],
-                    TransferFormat(branch, chosen.Id, skeleton, destination.Id));
+                    TransferFormat(branch, chosen.Id, skeleton, destination.Id), Mark(choices, destination.Id));
             };
         }
 
@@ -259,7 +284,8 @@ internal sealed class WordReviewMergePlanner
             {
                 // Pending marks can remain on versions with identical final text.
                 var prior = skeleton.Revisions(destination.Id);
-                return new(selected with { Id = destination.Id, NativeParagraphId = destination.NativeParagraphId, Numbering = numbering }, prior, format);
+                return new(selected with { Id = destination.Id, NativeParagraphId = destination.NativeParagraphId, Numbering = numbering },
+                    prior, format, Mark(choices, destination.Id));
             }
             var runs = ImmutableArray.CreateBuilder<TextRun>();
             var revisions = ImmutableArray.CreateBuilder<TextRevision>();
@@ -285,8 +311,11 @@ internal sealed class WordReviewMergePlanner
                 NativeParagraphId = destination.NativeParagraphId,
                 Numbering = numbering,
                 Runs = runs.Count == 0 ? [new("")] : TextNavigation.JoinPlainRuns(runs.ToImmutable())
-            }, revisions.ToImmutable(), format);
+            }, revisions.ToImmutable(), format, Mark(choices, destination.Id));
         };
+
+        PhysicalParagraphMark? Mark(Resolution choices, Guid id) =>
+            (markSide(choices) ? rightMark : leftMark) is { } mark ? mark with { ParagraphId = id } : null;
     }
 
     private WordReviewContent LayoutContent(Branch branch) => branch == _left ? _currentContent : _incomingContent;
@@ -555,13 +584,14 @@ internal sealed class WordReviewMergePlanner
     {
         private readonly ILookup<Guid, TextRevision> _revisions;
         private readonly Dictionary<Guid, TextParagraphFormatRevision> _formats;
+        private readonly Dictionary<Guid, PhysicalParagraphMark> _marks;
         private readonly HashSet<Guid> _rowTables;
         internal TextDocument Document { get; }
         internal Dictionary<Guid, TextParagraph> BeforeToAfter { get; }
         internal Dictionary<Guid, Guid> AfterToBefore { get; }
         internal Dictionary<Guid, TextTable> Tables { get; }
 
-        internal Branch(TextDocument origin, TextDocument document, CancellationToken token)
+        internal Branch(TextDocument origin, TextDocument document, ImmutableArray<PhysicalParagraphMark> marks, CancellationToken token)
         {
             Document = document;
             var pairs = WordReviewAlignment.Paragraphs(origin.Paragraphs, document.Paragraphs, token);
@@ -572,6 +602,7 @@ internal sealed class WordReviewMergePlanner
             Tables = WordReviewAlignment.Tables(oldTables, tables, token).ToDictionary(pair => oldTables[pair.Before].Id, pair => tables[pair.After]);
             _revisions = document.Revisions.ToLookup(item => item.ParagraphId);
             _formats = document.StructureRevisions.OfType<TextParagraphFormatRevision>().ToDictionary(item => item.ParagraphId);
+            _marks = marks.ToDictionary(item => item.ParagraphId);
             _rowTables = document.StructureRevisions.OfType<TextTableRowRevision>().Select(item => item.TableId).ToHashSet();
         }
 
@@ -579,6 +610,8 @@ internal sealed class WordReviewMergePlanner
             ? id.ToString("N") : "+" + item.Role + "\u001f" + item.Text)];
         internal ImmutableArray<TextRevision> Revisions(Guid paragraph) => [.. _revisions[paragraph]];
         internal TextParagraphFormatRevision? Format(Guid paragraph) => _formats.GetValueOrDefault(paragraph);
+        internal IEnumerable<PhysicalParagraphMark> Marks => _marks.Values;
+        internal PhysicalParagraphMark? Mark(Guid paragraph) => _marks.TryGetValue(paragraph, out var mark) ? mark : null;
         internal bool HasRowRevisions(Guid table) => _rowTables.Contains(table);
     }
 
@@ -587,7 +620,8 @@ internal sealed class WordReviewMergePlanner
         internal bool Incoming(Guid id) => Choices[id] == WordReviewDecision.UseIncoming;
     }
 
-    private sealed record ParagraphResult(TextParagraph Paragraph, ImmutableArray<TextRevision> Revisions, TextParagraphFormatRevision? Format);
+    private sealed record ParagraphResult(TextParagraph Paragraph, ImmutableArray<TextRevision> Revisions, TextParagraphFormatRevision? Format,
+        PhysicalParagraphMark? Boundary);
     private sealed record TableResult(ImmutableArray<TextTable> Tables, TextDocument? Owner, ImmutableArray<ParagraphResult> Paragraphs);
     private sealed record VariantHunk(WordReviewHunk Hunk, bool Incoming, int From, int To);
     private sealed record EditChoice(Guid? Id, ImmutableArray<VariantHunk> Current, ImmutableArray<VariantHunk> Incoming)

@@ -18,6 +18,9 @@ internal static class WordReviewComparison
         var formats = structure.OfType<TextParagraphFormatRevision>().ToDictionary(item => item.ParagraphId);
         var started = options.At ?? DateTimeOffset.UtcNow;
         var rowReview = new WordReviewRows(before, after, options.IncomingAuthor, started, structure, token);
+        var paragraphReview = new WordReviewParagraphBoundaries(before, after, options.IncomingAuthor, started, structure);
+        var pendingBreaks = after.Document.StructureRevisions.OfType<TextParagraphBoundaryRevision>()
+            .Where(item => item.IsDeletion).Select(item => item.ParagraphId).ToHashSet();
         long stored = revisions.Sum(item => (long)TextRevisions.RunText(item.PreviousRuns).Length);
         var paragraphs = WordReviewAlignment.Paragraphs(before.Document.Paragraphs, after.Document.Paragraphs, token);
         CompareParagraphs(before.Document.Paragraphs, after.Document.Paragraphs, paragraphs);
@@ -42,11 +45,35 @@ internal static class WordReviewComparison
         return new(original, revised, new("比较结果", copy), changes.ToImmutable());
 
         void CompareParagraphs(ImmutableArray<TextParagraph> oldParagraphs, ImmutableArray<TextParagraph> newParagraphs,
-            WordReviewAlignment.Match[] pairs) =>
-            CompareList(oldParagraphs, newParagraphs, pairs, WordReviewPart.ParagraphStructure,
-                item => before.Paragraph(item), item => after.Paragraph(item), CompareParagraph);
+            WordReviewAlignment.Match[] pairs)
+        {
+            var usedBefore = new HashSet<int>();
+            var usedAfter = new HashSet<int>();
+            foreach (var match in paragraphReview.Find(oldParagraphs, newParagraphs, pairs, token))
+            {
+                var oldFirst = oldParagraphs[match.Before];
+                var newFirst = newParagraphs[match.After];
+                usedBefore.Add(match.Before);
+                usedAfter.Add(match.After);
+                changes.Add(new(WordReviewPart.ParagraphStructure, DocumentChangeKind.Modified,
+                    before.Paragraph(oldFirst, summary: match.Joined ? "合并前的段落" : "拆分前的段落"),
+                    after.Paragraph(newFirst, summary: match.Joined ? "合并段落" : "拆分段落"), HasRevision: true));
+                if (match.Joined)
+                {
+                    usedBefore.Add(match.Before + 1);
+                    CompareParagraphFormat(oldParagraphs[match.Before + 1], newFirst);
+                }
+                else
+                {
+                    usedAfter.Add(match.After + 1);
+                    CompareParagraphFormat(oldFirst, newParagraphs[match.After + 1]);
+                }
+            }
+            CompareList(oldParagraphs, newParagraphs, [.. pairs.Where(pair => !usedBefore.Contains(pair.Before) && !usedAfter.Contains(pair.After))],
+                WordReviewPart.ParagraphStructure, item => before.Paragraph(item), item => after.Paragraph(item), CompareParagraph, usedBefore, usedAfter);
+        }
 
-        void CompareParagraph(TextParagraph previous, TextParagraph current)
+        void CompareParagraphFormat(TextParagraph previous, TextParagraph current)
         {
             bool format = !WordReviewContent.Same(before.ParagraphProperties(previous), after.ParagraphProperties(current));
             if (format ||
@@ -66,12 +93,17 @@ internal static class WordReviewComparison
                 }
                 changes.Add(new(WordReviewPart.ParagraphFormat, DocumentChangeKind.Modified, before.Paragraph(previous), after.Paragraph(current), tracked));
             }
+        }
+
+        void CompareParagraph(TextParagraph previous, TextParagraph current)
+        {
+            CompareParagraphFormat(previous, current);
             foreach (var change in WordReviewInline.Find(previous, current))
             {
                 token.ThrowIfCancellationRequested();
                 var part = change.Format ? WordReviewPart.CharacterFormat : WordReviewPart.Text;
                 int slots = change.Format || change.Length == 0 || change.RevisedLength == 0 ? 1 : 2;
-                bool tracked = revisions.Count + slots <= TextRevisions.Maximum && stored + change.Length <= 2_000_000 &&
+                bool tracked = !pendingBreaks.Contains(current.Id) && revisions.Count + slots <= TextRevisions.Maximum && stored + change.Length <= 2_000_000 &&
                     WordReviewInline.CanRecord(after.Document, previous, current, change);
                 if (tracked)
                 {
@@ -123,10 +155,13 @@ internal static class WordReviewComparison
         }
 
         void CompareList<T>(ImmutableArray<T> a, ImmutableArray<T> b, WordReviewAlignment.Match[] matches, WordReviewPart part,
-            Func<T, WordReviewFragment> oldFragment, Func<T, WordReviewFragment> newFragment, Action<T, T> compare)
+            Func<T, WordReviewFragment> oldFragment, Func<T, WordReviewFragment> newFragment, Action<T, T> compare,
+            HashSet<int>? usedBefore = null, HashSet<int>? usedAfter = null)
         {
             var left = matches.Select(pair => pair.Before).ToHashSet();
             var right = matches.Select(pair => pair.After).ToHashSet();
+            if (usedBefore is not null) left.UnionWith(usedBefore);
+            if (usedAfter is not null) right.UnionWith(usedAfter);
             for (int index = 0; index < a.Length; index++)
                 if (!left.Contains(index)) changes.Add(new(part, DocumentChangeKind.Removed, oldFragment(a[index]), null));
             for (int index = 0; index < b.Length; index++)

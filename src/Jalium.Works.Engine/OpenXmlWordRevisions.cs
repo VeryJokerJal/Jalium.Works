@@ -85,6 +85,7 @@ internal static partial class OpenXmlFormat
         private readonly List<TextRevision> _items = [];
         private readonly Dictionary<Guid, int> _indices = [];
         private readonly Dictionary<Guid, TextStructureRevision> _structure = [];
+        private readonly Dictionary<Guid, PhysicalParagraphMark> _boundaries = [];
         private bool _loss;
         private int _stored;
 
@@ -99,8 +100,26 @@ internal static partial class OpenXmlFormat
                 .Where(group => group.Count() == 2 && group.Select(item => item.Kind).Distinct().Count() == 2)
                 .Select(group => group.Key).ToHashSet();
             var items = _items.Select(item => item.MoveId is { } move && !validMoves.Contains(move) ? Unmatched(item) : item).ToImmutableArray();
-            if (_loss) notices.Add(OpenXmlFormat.Loss("DOC-REVISION", part, "部分段落标记、复杂表格或嵌套修订以可提取的内容显示。请保留源文件。"));
             return items;
+        }
+
+        internal TextDocument ProjectParagraphMarks(TextDocument document)
+        {
+            if (_boundaries.Count != 0)
+            {
+                try
+                {
+                    var projected = TextParagraphBoundaryProjection.Collapse(document, _boundaries.Values, Loss);
+                    TextStructureRevisions.Validate(projected);
+                    document = projected;
+                }
+                catch (Exception error) when (error is InvalidDataException or InvalidOperationException)
+                {
+                    Loss();
+                }
+            }
+            if (_loss) notices.Add(OpenXmlFormat.Loss("DOC-REVISION", part, "部分段落标记、复杂表格或嵌套修订以可提取的内容显示。请保留源文件。"));
+            return document;
         }
 
         private TextRevision Unmatched(TextRevision item)
@@ -111,7 +130,7 @@ internal static partial class OpenXmlFormat
 
         private void Add(XElement revision, Guid paragraph, int at, int length, TextRevisionKind kind, ImmutableArray<TextRun> before, string? moveName)
         {
-            if (Metadata(revision) is not { } meta || _structure.ContainsKey(meta.Id))
+            if (Metadata(revision) is not { } meta || _structure.ContainsKey(meta.Id) || _boundaries.ContainsKey(meta.Id))
             {
                 Loss();
                 return;
@@ -156,11 +175,30 @@ internal static partial class OpenXmlFormat
 
         internal bool AddStructure(XElement revision, Func<Guid, string, DateTimeOffset?, TextStructureRevision> create)
         {
-            if (Metadata(revision) is not { } meta || _indices.ContainsKey(meta.Id) || _structure.ContainsKey(meta.Id) ||
-                _structure.Count >= TextRevisions.Maximum) return false;
+            if (Metadata(revision) is not { } meta || !AvailableStructureId(meta.Id)) return false;
             _structure.Add(meta.Id, create(meta.Id, meta.Author, meta.At));
             return true;
         }
+
+        internal bool ReadParagraphMark(XElement paragraph, XElement? properties, Guid paragraphId)
+        {
+            var paragraphMark = Child(properties, "rPr");
+            var changes = paragraphMark?.Elements().Where(item => item.Name.LocalName is "ins" or "del" or "moveFrom" or "moveTo").ToArray() ?? [];
+            if (changes.Length == 0) return false;
+            if (changes is not [var change] || change.Name.LocalName is not ("ins" or "del") ||
+                paragraph.Parent?.Name.LocalName is not ("body" or "tc") ||
+                paragraph.ElementsAfterSelf().FirstOrDefault()?.Name != paragraph.Name ||
+                Child(properties, "sectPr") is not null || Metadata(change) is not { } meta || !AvailableStructureId(meta.Id))
+            {
+                Loss();
+                return false;
+            }
+            _boundaries.Add(meta.Id, new(meta.Id, meta.Author, meta.At, paragraphId, change.Name.LocalName == "del"));
+            return true;
+        }
+
+        private bool AvailableStructureId(Guid id) => !_indices.ContainsKey(id) && !_structure.ContainsKey(id) && !_boundaries.ContainsKey(id) &&
+            _structure.Count + _boundaries.Count < TextRevisions.Maximum;
 
         internal ImmutableArray<TextTableRow> ProjectRows(Guid table, ImmutableArray<TextTableRow> rows,
             List<(int Index, XElement Element)> marks)
@@ -170,9 +208,9 @@ internal static partial class OpenXmlFormat
             foreach (var (index, element) in marks)
             {
                 var row = rows[index];
-                if (Metadata(element) is not { } meta || _indices.ContainsKey(meta.Id) || _structure.ContainsKey(meta.Id) ||
+                if (Metadata(element) is not { } meta || !AvailableStructureId(meta.Id) ||
                     pending.ContainsKey(meta.Id) || !TextStructureRevisions.Independent(row) ||
-                    _structure.Count + pending.Count >= TextRevisions.Maximum)
+                    _structure.Count + _boundaries.Count + pending.Count >= TextRevisions.Maximum)
                 {
                     Loss();
                     return rows;
@@ -272,7 +310,7 @@ internal static partial class OpenXmlFormat
         }
     }
 
-    private sealed class WordRevisionWriter(PackageWriter package, TextDocument document)
+    private sealed class WordRevisionWriter(PackageWriter package, TextDocument document, ImmutableArray<PhysicalParagraphMark> marks)
     {
         private readonly PackageWriter _package = package;
         private readonly ILookup<Guid, TextRevision> _items = document.Revisions.ToLookup(item => item.ParagraphId);
@@ -280,9 +318,11 @@ internal static partial class OpenXmlFormat
             .OfType<TextParagraphFormatRevision>().ToDictionary(item => item.ParagraphId);
         private readonly ILookup<Guid, TextTableRowRevision> _rows = document.StructureRevisions
             .OfType<TextTableRowRevision>().ToLookup(item => item.TableId);
+        private readonly Dictionary<Guid, PhysicalParagraphMark> _marks = marks.ToDictionary(item => item.ParagraphId);
         private int _nextId;
         internal bool HasRevisions(Guid paragraph) => _items.Contains(paragraph);
         internal bool HasParagraphFormat(Guid paragraph) => _formats.ContainsKey(paragraph);
+        internal bool HasParagraphMark(Guid paragraph) => _marks.ContainsKey(paragraph);
         internal ParagraphWriter At(Guid paragraph) => new(this, _items[paragraph]);
 
         internal XElement? ParagraphFormat(Guid paragraph, WordNumberingWriter numbering)
@@ -292,6 +332,18 @@ internal static partial class OpenXmlFormat
             var change = Mark("pPrChange", format.Id, format.Author, format.At);
             change.Add(WriteWordParagraphProperties(prior, numbering.WriteParagraphStyle(prior), numbering.WriteNumbering(prior)));
             return change;
+        }
+
+        internal void WriteParagraphMark(Guid paragraph, XElement properties)
+        {
+            if (!_marks.TryGetValue(paragraph, out var mark)) return;
+            var marker = Child(properties, "rPr");
+            if (marker is null)
+            {
+                marker = new XElement(W + "rPr");
+                properties.Add(marker);
+            }
+            marker.Add(Mark(mark.Removed ? "del" : "ins", mark.Id, mark.Author, mark.At));
         }
 
         internal IEnumerable<TextTableRowRevision> TableRows(Guid table) => _rows[table];

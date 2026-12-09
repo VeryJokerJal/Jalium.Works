@@ -75,6 +75,14 @@ public partial class WordEditor
     private void GuardListInput(object sender, TextCompositionEventArgs e)
     {
         MoveCaretOutOfMarker();
+        if (!e.Handled && CanEdit && _bodyComposition?.IsComposing != true && e.Text is { Length: > 0 } text &&
+            Session?.Snapshot.Document is TextDocument { TrackTextRevisions: true } document &&
+            ReadNavigationSelection(document, includeCells: false) is { } range && range.First.Id != range.Last.Id)
+        {
+            e.Handled = true;
+            ApplyTrackedParagraphReplacement(new(range.First.Id, range.Start), new(range.Last.Id, range.End), text);
+            return;
+        }
         RememberRevisionInput();
     }
 

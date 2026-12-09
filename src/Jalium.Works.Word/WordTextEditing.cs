@@ -178,8 +178,10 @@ internal static class WordTextEditing
     private static Plan ReplaceParagraphs(TextDocument document, Story story, int first, int last,
         TextRangePoint start, TextRangePoint end, string text, TextFormat format, string author, bool markedBreaks)
     {
-        if (document.TrackTextRevisions || document.EditingProtection is { IsActive: true })
-            throw new InvalidOperationException("当前修订或编辑限制允许段内操作，段落拆分与合并需要解除限制。");
+        if (document.TrackTextRevisions)
+            return ReplaceTrackedParagraphs(story.Paragraphs, first, last, start.Offset, end.Offset, text, format, author, markedBreaks);
+        if (document.EditingProtection is { IsActive: true })
+            throw new InvalidOperationException("当前编辑限制保护了段落边界。");
         var affected = story.Paragraphs.Skip(first).Take(last - first + 1).Select(item => item.Id).ToHashSet();
         var removed = story.Paragraphs.Skip(first + 1).Take(last - first).Select(item => item.Id).ToHashSet();
         if (document.Revisions.Any(item => affected.Contains(item.ParagraphId)) ||
@@ -247,6 +249,44 @@ internal static class WordTextEditing
 
         bool Moves(Guid paragraph, int offset) =>
             removed.Contains(paragraph) || paragraph == start.ParagraphId && offset >= start.Offset;
+    }
+
+    private static Plan ReplaceTrackedParagraphs(ImmutableArray<TextParagraph> paragraphs, int first, int last,
+        int start, int end, string value, TextFormat format, string author, bool markedBreaks)
+    {
+        var lines = value.Split('\n');
+        if (lines.Length - 1 + last - first > TextRevisions.Maximum)
+            throw new InvalidDataException("要修改的段落边界超出修订容量。");
+        var edits = ImmutableArray.CreateBuilder<DocumentEdit>();
+        var at = DateTimeOffset.UtcNow;
+        for (int index = first; index <= last; index++)
+        {
+            var paragraph = paragraphs[index];
+            int from = index == first ? start : 0;
+            int to = index == last ? end : paragraph.Text.Length;
+            int length = to - from;
+            if (length > 0) edits.Add(new ReviseText(paragraph.Id, from, length, [], author, at, Guid.NewGuid()) { RespectTracking = true });
+        }
+        for (int index = first; index < last; index++)
+            edits.Add(new DeleteTextParagraphBoundary(paragraphs[index].Id, paragraphs[index + 1].Id, author, at, Guid.NewGuid()));
+
+        var tail = paragraphs[last];
+        int caret = start;
+        for (int index = 0; index < lines.Length; index++)
+        {
+            string line = markedBreaks ? lines[index].Replace('\v', '\n') : lines[index];
+            if (line.Length > 0)
+                edits.Add(new ReviseText(tail.Id, caret, 0, [new TextRun(line, format)], author, at, Guid.NewGuid())
+                    { RespectTracking = true, MergeAdjacentRuns = true });
+            caret += line.Length;
+            if (index + 1 == lines.Length) continue;
+            edits.Add(new InsertTextParagraphBoundary(tail.Id, caret, Guid.NewGuid(), author, at, Guid.NewGuid()));
+            caret = 0;
+        }
+        string lastText = (markedBreaks ? lines[^1].Replace('\v', '\n') : lines[^1]) + tail.Text[end..];
+        if (lines.Length == 1) lastText = paragraphs[first].Text[..start] + lastText;
+        var point = new TextRangePoint(tail.Id, Snap(lastText, caret, forward: true));
+        return new(new EditBatch(edits.ToImmutable()), point);
     }
 
     private static Story? FindStory(TextDocument document, Guid paragraph)

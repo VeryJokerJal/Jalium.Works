@@ -150,6 +150,56 @@ public partial class WordEditor
 
     private string CurrentRevisionAuthor => _revisions?.Author ?? "本机用户";
 
+    private bool HandleTrackedParagraphKey(KeyEventArgs args, bool inCell = false)
+    {
+        if (args.Key is not (Key.Enter or Key.Back or Key.Delete) || Keyboard.Modifiers != ModifierKeys.None || !CanEdit ||
+            Session?.Snapshot.Document is not TextDocument { TrackTextRevisions: true } document ||
+            ReadNavigationSelection(document, includeCells: inCell) is not { } range) return false;
+        var start = new TextRangePoint(range.First.Id, range.Start);
+        var end = new TextRangePoint(range.Last.Id, range.End);
+        if (args.Key != Key.Enter && start == end)
+        {
+            bool forward = args.Key == Key.Delete;
+            if (forward ? start.Offset != range.First.Text.Length : start.Offset != 0) return false;
+            if (inCell && _inlineCellDraft is { } draft)
+            {
+                int index = DocumentValidation.FindIndex(draft.Paragraphs, item => item.Id == start.ParagraphId);
+                int next = index + (forward ? 1 : -1);
+                if (index < 0 || (uint)next >= (uint)draft.Paragraphs.Length) return false;
+                var adjacent = draft.Paragraphs[next];
+                end = new(adjacent.Id, forward ? 0 : adjacent.Text.Length);
+            }
+            else
+            {
+                if (WordTextEditing.Adjacent(document, end, forward) is not { } other || other.ParagraphId == start.ParagraphId) return false;
+                end = other;
+            }
+        }
+        if (args.Key != Key.Enter && start.ParagraphId == end.ParagraphId) return false;
+        args.Handled = true;
+        ApplyTrackedParagraphReplacement(start, end, args.Key == Key.Enter ? "\n" : "", inCell);
+        return true;
+    }
+
+    private void ApplyTrackedParagraphReplacement(TextRangePoint start, TextRangePoint end, string text, bool inCell = false)
+    {
+        if (inCell && !TryCommitInlineCell() || Session?.Snapshot.Document is not TextDocument document) return;
+        _revisionInput = null;
+        _typingGroup = Guid.Empty;
+        try
+        {
+            var plan = WordTextEditing.Prepare(document, start, end, text, CurrentRevisionAuthor);
+            if (plan.Edit is not { } edit || !Execute(edit)) return;
+            if (inCell && Session?.Snapshot.Document is TextDocument current)
+                RestorePageTextSelection(current, plan.Caret, plan.Caret, plan.Caret, 1);
+            else NavigateTo(plan.Caret, plan.Caret);
+        }
+        catch (Exception error) when (error is not OutOfMemoryException)
+        {
+            Report?.Invoke(error.Message);
+        }
+    }
+
     private void RememberRevisionDelete(KeyEventArgs args)
     {
         _revisionInput = null;

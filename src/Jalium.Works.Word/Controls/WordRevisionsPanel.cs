@@ -109,10 +109,21 @@ public sealed class WordRevisionsPanel : Control
                 }
                 var rows = document.StructureRevisions.Any(item => item is TextTableRowRevision)
                     ? document.Tables.SelectMany(table => table.Rows).ToDictionary(row => row.Id) : null;
+                var archived = TextParagraphBoundaries.ArchivedPositions(document).ToDictionary();
                 foreach (var item in document.StructureRevisions.Where(item => Matches(item.Author)))
                 {
                     if (item is TextParagraphFormatRevision format)
-                        Items.Add(new(item.Id, "段落格式", item.Author, item.At, Excerpt(paragraphs[format.ParagraphId].Text)));
+                    {
+                        (Guid ParagraphId, int Offset) position = archived.GetValueOrDefault(format.ParagraphId, (format.ParagraphId, 0));
+                        Items.Add(new(item.Id, "段落格式", item.Author, item.At, Excerpt(paragraphs[position.ParagraphId].Text[position.Offset..])));
+                    }
+                    else if (item is TextParagraphBoundaryRevision boundary && TextParagraphBoundaries.Anchor(document, boundary) is { } anchor)
+                    {
+                        string text = paragraphs[anchor.ParagraphId].Text;
+                        string trailing = boundary.FollowingParagraphId is { } following ? paragraphs[following].Text : text[anchor.Offset..];
+                        string excerpt = BoundaryExcerpt(text[..anchor.Offset], trailing);
+                        Items.Add(new(item.Id, boundary.IsDeletion ? "合并段落" : "拆分段落", item.Author, item.At, Excerpt(excerpt)));
+                    }
                     else if (item is TextTableRowRevision row)
                     {
                         var content = row.Removed ?? rows![row.RowId];
@@ -137,6 +148,16 @@ public sealed class WordRevisionsPanel : Control
         {
             if (text.Length > 120) text = text[..(char.IsHighSurrogate(text[119]) ? 119 : 120)] + "…";
             return text.ReplaceLineEndings(" ").Replace('\t', ' ');
+        }
+
+        private static string BoundaryExcerpt(string leading, string trailing)
+        {
+            const int limit = 48;
+            int start = Math.Max(0, leading.Length - limit);
+            if (start > 0 && char.IsLowSurrogate(leading[start])) start++;
+            int end = Math.Min(limit, trailing.Length);
+            if (end < trailing.Length && char.IsHighSurrogate(trailing[end - 1])) end--;
+            return (start == 0 ? "" : "…") + leading[start..] + " ¶ " + trailing[..end] + (end == trailing.Length ? "" : "…");
         }
 
         private ImmutableArray<Guid> Ids() => Items.Select(row => row.Id).ToImmutableArray();

@@ -174,6 +174,10 @@ internal static class TextEditingProtectionPolicy
                 if (!protection.RestrictFormatting || IsPlainEdit(document, revise)) return;
             }
         }
+        else if (edit is InsertTextParagraphBoundary or DeleteTextParagraphBoundary)
+        {
+            if (protection.Mode is TextEditingMode.None or TextEditingMode.TrackedChanges && !protection.RestrictFormatting) return;
+        }
         else if (edit is ReplaceParagraphs projection)
         {
             if (protection.Mode is TextEditingMode.None or TextEditingMode.ReadOnly or TextEditingMode.TrackedChanges &&
@@ -203,7 +207,8 @@ internal static class TextEditingProtectionPolicy
         if (ReferenceEquals(before, after)) return after;
         if (edit is ReplaceParagraphs && before.EditingProtection is { IsActive: true } protection)
             CheckProjection(before, after, protection);
-        if (edit is SetTextEditableRanges or RefreshTextTableFormulas || before.EditableRanges.IsEmpty ||
+        if (edit is SetTextEditableRanges or RefreshTextTableFormulas or InsertTextParagraphBoundary or DeleteTextParagraphBoundary ||
+            edit is ReviewTextRevisions && TextParagraphBoundaries.Present(before) || before.EditableRanges.IsEmpty ||
             before.Paragraphs == after.Paragraphs && before.Tables == after.Tables) return after;
 
         var old = ParagraphMap(before);

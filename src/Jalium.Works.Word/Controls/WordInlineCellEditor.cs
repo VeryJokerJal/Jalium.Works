@@ -339,6 +339,7 @@ public partial class WordEditor
     private void InlineCellEditorKey(object sender, KeyEventArgs e)
     {
         if (e.Handled || _inlineCellDraft is not { } draft) return;
+        if (HandleTrackedParagraphKey(e, inCell: true)) return;
         if (e.Key == Key.Escape)
         {
             CloseInlineCellDraft();

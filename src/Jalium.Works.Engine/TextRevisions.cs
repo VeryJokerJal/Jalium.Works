@@ -1,4 +1,5 @@
 using System.Collections.Immutable;
+using System.Text.Json.Serialization;
 using System.Xml;
 
 namespace Jalium.Works.Engine;
@@ -7,7 +8,12 @@ public enum TextRevisionKind { Insertion, Deletion, Formatting, MoveFrom, MoveTo
 
 /// <summary>A pending text change at a UTF-16 range in the final view of a paragraph.</summary>
 public sealed record TextRevision(Guid Id, TextRevisionKind Kind, Guid ParagraphId, int Start, int Length,
-    string Author, DateTimeOffset? At, ImmutableArray<TextRun> PreviousRuns, Guid? MoveId = null);
+    string Author, DateTimeOffset? At, ImmutableArray<TextRun> PreviousRuns, Guid? MoveId = null)
+{
+    /// <summary>The physical paragraph owning hidden text that ends at a pending deleted paragraph mark.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Guid? PartitionId { get; init; }
+}
 
 public sealed record SetTextRevisionTracking(bool Enabled) : DocumentEdit
 {
@@ -54,6 +60,8 @@ public sealed record ReviewTextRevisions(ImmutableArray<Guid> RevisionIds, bool 
         var inlines = text.Revisions.Where(item => requested.Contains(item.Id)).Select(item => item.Id).ToImmutableArray();
         if (inlines.Length + text.StructureRevisions.Count(item => requested.Contains(item.Id)) != requested.Count)
             throw new EditConflictException("所选修订已发生变化，请刷新审阅列表。");
+        if (requested.Count == 0) return text;
+        if (TextParagraphBoundaries.Present(text)) return TextParagraphBoundaries.Review(text, requested, Accept);
         var reviewed = TextRevisions.Review(text, inlines, Accept);
         return TextStructureRevisions.Review(reviewed, requested, Accept);
     }
@@ -133,10 +141,15 @@ internal static class TextRevisions
         int destination = edit.SourceParagraphId == edit.DestinationParagraphId && edit.Destination > edit.Start
             ? edit.Destination - edit.Length : edit.Destination;
         var deleted = Change(document, source, edit.Start, edit.Length, []);
+        deleted = TextParagraphBoundaries.Rebase(deleted, source.Id, edit.Start, edit.Start + edit.Length, edit.Start);
         var remaining = Shift(document.Revisions, source.Id, edit.Start, edit.Start + edit.Length, edit.Start);
-        var origin = new TextRevision(edit.MoveId, TextRevisionKind.MoveFrom, source.Id, edit.Start, 0, edit.Author, edit.At, moved, edit.MoveId);
+        var origin = new TextRevision(edit.MoveId, TextRevisionKind.MoveFrom, source.Id, edit.Start, 0, edit.Author, edit.At, moved, edit.MoveId)
+        {
+            PartitionId = TextParagraphBoundaries.InlinePartition(document, source, edit.Start, edit.Start + edit.Length)
+        };
         var withOrigin = deleted with { Revisions = AddRemoved(document.Revisions, remaining, origin, edit.Start + edit.Length) };
         var inserted = Change(withOrigin, Find(withOrigin, target.Id), destination, 0, moved);
+        inserted = TextParagraphBoundaries.Rebase(inserted, target.Id, destination, destination, destination + edit.Length);
         remaining = Shift(withOrigin.Revisions, target.Id, destination, destination, destination + edit.Length);
         var result = inserted with { Revisions = remaining.Add(new(DerivedId(edit.MoveId), TextRevisionKind.MoveTo, target.Id,
             destination, edit.Length, edit.Author, edit.At, [], edit.MoveId)) };
@@ -165,8 +178,9 @@ internal static class TextRevisions
     internal static TextDocument AfterProjection(TextDocument before, TextDocument after, string? author, DateTimeOffset? at)
     {
         bool tracking = before.TrackTextRevisions && author is not null;
-        if (!tracking && before.Revisions.IsEmpty) return after;
+        if (!tracking && before.Revisions.IsEmpty && !TextParagraphBoundaries.Present(before)) return after;
         var pending = before.Revisions.Select(item => item.ParagraphId).ToHashSet();
+        pending.UnionWith(before.StructureRevisions.OfType<TextParagraphBoundaryRevision>().Select(item => item.ParagraphId));
         var next = TextComments.Paragraphs(after).ToDictionary(paragraph => paragraph.Id);
         var previous = TextComments.Paragraphs(before).ToDictionary(paragraph => paragraph.Id);
         if (pending.Any(id => !next.ContainsKey(id)))
@@ -229,9 +243,11 @@ internal static class TextRevisions
         int start, int oldEnd, int newEnd, string? author, DateTimeOffset? at, Guid id)
     {
         if (old.Text == current.Text) return author is null ? after : CaptureFormatting(after, old, current, author, at, id);
+        Guid? partition = TextParagraphBoundaries.InlinePartition(before, old, start, oldEnd);
         var pendingInsertion = before.Revisions.FirstOrDefault(item => item.ParagraphId == old.Id && item.Kind == TextRevisionKind.Insertion &&
             item.Author == author && item.Start <= start && oldEnd <= item.Start + item.Length &&
-            (start < oldEnd || start < item.Start + item.Length || (at - item.At)?.Duration() <= TimeSpan.FromSeconds(2)));
+            (start < oldEnd || start < item.Start + item.Length || (at - item.At)?.Duration() <= TimeSpan.FromSeconds(2)) &&
+            TextParagraphBoundaries.InlinePartition(before, old, item.Start, item.Start + item.Length) == partition);
         EnsureSafe(before, old, start, oldEnd, pendingInsertion?.Id, author is not null);
         int delta = newEnd - oldEnd;
         var mapped = Shift(before.Revisions, old.Id, start, oldEnd, newEnd);
@@ -244,11 +260,11 @@ internal static class TextRevisions
         else if (author is not null)
         {
             if (oldEnd > start) mapped = AddRemoved(before.Revisions, mapped, new(id, TextRevisionKind.Deletion, old.Id, start, 0, author, at,
-                Slice(old.Runs, start, oldEnd - start)), oldEnd);
+                Slice(old.Runs, start, oldEnd - start)) { PartitionId = partition }, oldEnd);
             if (newEnd > start) mapped = mapped.Add(new(oldEnd == start ? id : DerivedId(id), TextRevisionKind.Insertion,
                 old.Id, start, newEnd - start, author, at, []));
         }
-        var result = after with { Revisions = mapped };
+        var result = TextParagraphBoundaries.Rebase(after with { Revisions = mapped }, old.Id, start, oldEnd, newEnd);
         Validate(result);
         return result;
     }
@@ -286,6 +302,7 @@ internal static class TextRevisions
         bool protectStructure = true)
     {
         bool Overlaps(int at, int length) => at < end && start < at + length;
+        _ = TextParagraphBoundaries.InlinePartition(document, paragraph, start, end);
         if (document.Revisions.Any(item => item.ParagraphId == paragraph.Id && item.Id != except &&
                 (item.Length == 0 ? start < item.Start && item.Start < end : Overlaps(item.Start, item.Length))))
             throw new InvalidOperationException("请先审阅与选区重叠的修订。");

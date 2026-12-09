@@ -13,15 +13,20 @@ internal sealed class WordReviewContent
     private readonly Dictionary<Guid, Guid> _listIds;
     private readonly Dictionary<Guid, Guid> _styleIds;
     private readonly Dictionary<Guid, Guid> _nativeListIds;
+    private readonly TextDocument _display;
+    private readonly Dictionary<Guid, (Guid ParagraphId, int Offset)> _archivedPositions;
 
-    internal WordReviewContent(TextDocument document)
+    internal WordReviewContent(TextDocument document, TextDocument? display = null)
     {
         Document = document;
+        _display = display ?? document;
+        _archivedPositions = display is not null && !ReferenceEquals(document, _display)
+            ? TextParagraphBoundaries.ArchivedPositions(display).ToDictionary() : [];
         _listIds = ReviewIds(document.Lists.Select(item => item.Id), "list");
         _styleIds = ReviewIds(document.ListStyles.Select(item => item.Id), "listStyle");
         _nativeListIds = _listIds.ToDictionary(item => item.Value, item => item.Key);
-        for (int index = 0; index < document.Paragraphs.Length; index++)
-            _locations.Add(document.Paragraphs[index].Id, $"第 {index + 1} 段");
+        for (int index = 0; index < _display.Paragraphs.Length; index++)
+            _locations.Add(_display.Paragraphs[index].Id, $"第 {index + 1} 段");
         if (!document.FieldSpans.IsEmpty)
         {
             var positions = document.Paragraphs.Select((paragraph, index) => (paragraph.Id, index)).ToDictionary(item => item.Id, item => item.index);
@@ -33,9 +38,9 @@ internal sealed class WordReviewContent
                 if (span.End.Offset > 0) _fieldParagraphs.Add(span.End.ParagraphId);
             }
         }
-        for (int index = 0; index < document.Tables.Length; index++)
+        for (int index = 0; index < _display.Tables.Length; index++)
         {
-            var table = document.Tables[index];
+            var table = _display.Tables[index];
             _tables.Add(table.Id, index);
             for (int row = 0; row < table.Rows.Length; row++)
             {
@@ -51,22 +56,25 @@ internal sealed class WordReviewContent
     }
 
     internal TextDocument Document { get; }
-    internal string Location(Guid id) => _locations[id];
+    internal string Location(Guid id) => _locations[_archivedPositions.TryGetValue(id, out var position) ? position.ParagraphId : id];
     internal bool HasSpanningField(Guid id) => _fieldParagraphs.Contains(id);
 
     internal WordReviewFragment Paragraph(TextParagraph paragraph, int? offset = null, int? length = null, string? summary = null) =>
         new(Location(paragraph.Id), summary ?? Excerpt(offset is { } at && length is { } count
             ? paragraph.Text.Substring(at, count) : paragraph.Text),
-            new(paragraph.Id, offset ?? 0), length ?? 0);
+            DisplayPoint(paragraph.Id, offset ?? 0), length ?? 0);
 
     internal WordReviewFragment Table(TextTable table, string? summary = null)
     {
         var paragraph = table.Rows.SelectMany(row => row.Cells).SelectMany(cell => cell.Paragraphs).FirstOrDefault();
-        return new($"表 {_tables[table.Id] + 1}", summary ?? TableSize(table), paragraph is null ? null : new(paragraph.Id, 0));
+        return new($"表 {_tables[table.Id] + 1}", summary ?? TableSize(table), paragraph is null ? null : DisplayPoint(paragraph.Id, 0));
     }
 
-    internal WordReviewFragment DocumentLayout() => new("文档版式", $"{Document.Paragraphs.Length} 段 · {Document.Tables.Length} 张表",
-        Document.Paragraphs.FirstOrDefault() is { } paragraph ? new(paragraph.Id, 0) : null);
+    internal WordReviewFragment DocumentLayout() => new("文档版式", $"{_display.Paragraphs.Length} 段 · {_display.Tables.Length} 张表",
+        _display.Paragraphs.FirstOrDefault() is { } paragraph ? new(paragraph.Id, 0) : null);
+
+    private TextRangePoint DisplayPoint(Guid id, int offset) => _archivedPositions.TryGetValue(id, out var position)
+        ? new(position.ParagraphId, position.Offset + offset) : new(id, offset);
 
     internal static string Excerpt(string text)
     {

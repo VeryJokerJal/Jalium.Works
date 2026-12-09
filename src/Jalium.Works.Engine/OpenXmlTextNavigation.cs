@@ -158,7 +158,8 @@ internal static partial class OpenXmlFormat
             ? new XAttribute(Word14 + "paraId", paragraph.NativeParagraphId.Value.ToString("X8", CultureInfo.InvariantCulture)) : null;
         internal WordRevisionWriter Revisions => revisions;
 
-        internal bool HasAnnotations(Guid paragraph) => comments.HasAnchors(paragraph) || revisions.HasRevisions(paragraph) || revisions.HasParagraphFormat(paragraph) ||
+        internal bool HasAnnotations(Guid paragraph) => comments.HasAnchors(paragraph) || revisions.HasRevisions(paragraph) ||
+            revisions.HasParagraphFormat(paragraph) || revisions.HasParagraphMark(paragraph) ||
             notes.HasNotes(paragraph) || permissions.Cuts(paragraph).Any() || Ending.Contains(paragraph) ||
             _openingFields.Contains(paragraph) || _closingFields.Contains(paragraph);
         internal void EquationIdentity(Guid paragraph, int index, Guid equation) => package.Identity(EquationKey(paragraph, index), equation);

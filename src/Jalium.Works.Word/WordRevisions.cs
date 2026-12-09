@@ -56,9 +56,12 @@ public static partial class WordSdk
     {
         if (document.Revisions.FirstOrDefault(item => item.Id == id) is { } text)
             return (text.ParagraphId, text.Start, text.Length);
-        if (document.StructureRevisions.FirstOrDefault(item => item.Id == id) is { } structure &&
-            TextStructureRevisions.Anchor(document, structure) is { } paragraph)
-            return (paragraph.Id, 0, 0);
+        var structure = document.StructureRevisions.FirstOrDefault(item => item.Id == id);
+        if (structure is TextParagraphBoundaryRevision mark && TextParagraphBoundaries.Anchor(document, mark) is { } anchor)
+            return (anchor.ParagraphId, anchor.Offset, 0);
+        if (structure is TextParagraphFormatRevision format && TextParagraphBoundaries.ParagraphPosition(document, format.ParagraphId) is { } location)
+            return (location.ParagraphId, location.Offset, 0);
+        if (structure is TextTableRowRevision row && TextStructureRevisions.Anchor(document, row) is { } paragraph) return (paragraph.Id, 0, 0);
         return null;
     }
 

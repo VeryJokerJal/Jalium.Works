@@ -4,6 +4,7 @@ using System.Text.Json.Serialization;
 namespace Jalium.Works.Engine;
 
 [JsonDerivedType(typeof(TextParagraphFormatRevision), "paragraphFormat")]
+[JsonDerivedType(typeof(TextParagraphBoundaryRevision), "paragraphBoundary")]
 [JsonDerivedType(typeof(TextTableRowRevision), "tableRow")]
 public abstract record TextStructureRevision(Guid Id, string Author, DateTimeOffset? At);
 
@@ -26,7 +27,7 @@ internal static class TextStructureRevisions
         Runs = [], Links = [], Fields = [], Bookmarks = [], NativeParagraphId = null
     };
 
-    private static TextParagraph Restore(TextParagraph paragraph, TextParagraph previous) => previous with
+    internal static TextParagraph RestoreProperties(TextParagraph paragraph, TextParagraph previous) => previous with
     {
         Runs = paragraph.Runs, Links = paragraph.Links, Fields = paragraph.Fields,
         Bookmarks = paragraph.Bookmarks, NativeParagraphId = paragraph.NativeParagraphId
@@ -88,7 +89,12 @@ internal static class TextStructureRevisions
         {
             var deletedParagraphs = changed.Cells.SelectMany(cell => cell.Paragraphs).Select(paragraph => paragraph.Id).ToHashSet();
             if (existing.Any(item => item.RowId == changed.Id) ||
-                before.StructureRevisions.OfType<TextParagraphFormatRevision>().Any(item => deletedParagraphs.Contains(item.ParagraphId)))
+                before.StructureRevisions.Any(item => item switch
+                {
+                    TextParagraphFormatRevision format => deletedParagraphs.Contains(format.ParagraphId),
+                    TextParagraphBoundaryRevision boundary => deletedParagraphs.Contains(boundary.ParagraphId),
+                    _ => false
+                }))
                 throw ReviewFirst();
         }
         CheckCapacity(after.StructureRevisions.Length);
@@ -191,7 +197,7 @@ internal static class TextStructureRevisions
 
     private static TextDocument RestoreFormatting(TextDocument document, Dictionary<Guid, TextParagraph> properties)
     {
-        TextParagraph Map(TextParagraph paragraph) => properties.TryGetValue(paragraph.Id, out var prior) ? Restore(paragraph, prior) : paragraph;
+        TextParagraph Map(TextParagraph paragraph) => properties.TryGetValue(paragraph.Id, out var prior) ? RestoreProperties(paragraph, prior) : paragraph;
         return document with
         {
             Paragraphs = [.. document.Paragraphs.Select(Map)],
@@ -209,9 +215,10 @@ internal static class TextStructureRevisions
     {
         var revisions = document.StructureRevisions;
         if (revisions.Length > TextRevisions.Maximum) throw Invalid();
+        var physical = TextParagraphBoundaries.ValidatedPhysicalDocument(document);
         if (revisions.IsEmpty) return;
         var ids = document.Revisions.Select(item => item.Id).ToHashSet();
-        var paragraphs = TextComments.Paragraphs(document).ToDictionary(paragraph => paragraph.Id);
+        var paragraphs = TextComments.Paragraphs(physical).ToDictionary(paragraph => paragraph.Id);
         var formatting = new Dictionary<Guid, TextParagraph>();
         foreach (var item in revisions)
         {
@@ -222,9 +229,10 @@ internal static class TextStructureRevisions
                     !paragraphs.ContainsKey(format.ParagraphId) || !formatting.TryAdd(format.ParagraphId, format.Previous))
                     throw Invalid();
             }
-            else if (item is not TextTableRowRevision) throw Invalid();
+            else if (item is not (TextTableRowRevision or TextParagraphBoundaryRevision)) throw Invalid();
         }
-        var restored = formatting.Count == 0 ? document : RestoreFormatting(document, formatting);
+        if (!ReferenceEquals(document, physical)) TextRevisions.Validate(physical);
+        var restored = formatting.Count == 0 ? physical : RestoreFormatting(physical, formatting);
         var tables = restored.Tables.ToBuilder();
         var tableIndices = restored.Tables.Select((table, index) => (table.Id, index)).ToDictionary(item => item.Id, item => item.index);
         foreach (var group in revisions.OfType<TextTableRowRevision>().GroupBy(item => item.TableId))
@@ -261,7 +269,8 @@ internal static class TextStructureRevisions
         if (before.StructureRevisions == after.StructureRevisions)
         {
             if (before.Paragraphs == after.Paragraphs && before.Tables == after.Tables && before.Styles == after.Styles &&
-                before.Lists == after.Lists && before.ListStyles == after.ListStyles) return;
+                before.Lists == after.Lists && before.ListStyles == after.ListStyles && before.Revisions == after.Revisions &&
+                before.CommentThreads == after.CommentThreads && before.FieldSpans == after.FieldSpans) return;
             var paragraphIds = before.StructureRevisions.OfType<TextParagraphFormatRevision>().Select(item => item.ParagraphId).ToHashSet();
             var old = TextComments.Paragraphs(before).Where(item => paragraphIds.Contains(item.Id)).ToDictionary(item => item.Id);
             var updated = TextComments.Paragraphs(after).Where(item => paragraphIds.Contains(item.Id)).ToArray();

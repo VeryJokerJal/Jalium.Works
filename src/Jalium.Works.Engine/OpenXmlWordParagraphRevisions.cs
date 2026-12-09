@@ -7,7 +7,7 @@ internal static partial class OpenXmlFormat
 {
     private static TextParagraph ReadWordParagraphProperties(XElement? properties, Guid id, WordNumberingReader numbering,
         HashSet<string>? styleIds, string part, ImmutableArray<CompatibilityNotice>.Builder notices, out bool unsupported,
-        bool current = false, bool sectionAtParagraph = false)
+        bool current = false, bool sectionAtParagraph = false, bool paragraphMark = false)
     {
         string? nativeStyleId = Attr(Child(properties, "pStyle"), "val");
         string? styleId = nativeStyleId is not null && styleIds?.Contains(nativeStyleId) == true ? nativeStyleId : null;
@@ -31,7 +31,8 @@ internal static partial class OpenXmlFormat
             ("pStyle" or "jc" or "numPr" or "kinsoku" or "autoSpaceDE" or "autoSpaceDN" or "outlineLvl" or "snapToGrid" or "suppressLineNumbers")
             && !IsWordPaginationProperty(item.Name.LocalName)
             && !IsWordParagraphLayout(item.Name.LocalName)
-            && !(item.Name.LocalName == "rPr" && item.Elements().All(property => property.Name.LocalName is "lang" or "noProof"))
+            && !(item.Name.LocalName == "rPr" && item.Elements().All(property => property.Name.LocalName is "lang" or "noProof" ||
+                paragraphMark && property.Name.LocalName is "ins" or "del"))
             && !(current && item.Name.LocalName == "pPrChange")
             && !(sectionAtParagraph && item.Name.LocalName == "sectPr")) == true;
         var typography = new TextTypography(Flag("kinsoku"), Flag("autoSpaceDE"), Flag("autoSpaceDN")) { SnapToGrid = Flag("snapToGrid") };

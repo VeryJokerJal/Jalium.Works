@@ -540,6 +540,7 @@ public partial class WordEditor : DocumentPane
             return;
         if (HandleNumberingShortcut(e))
             return;
+        if (HandleTrackedParagraphKey(e)) return;
         KeepMarkerOnParagraphSplit(e);
         if ((Keyboard.Modifiers & ModifierKeys.Control) == 0 || (Keyboard.Modifiers & ModifierKeys.Shift) != 0)
             return;
@@ -612,6 +613,7 @@ public partial class WordEditor : DocumentPane
                     Numbering = model.Numbering, SuppressStyleNumbering = previous?.SuppressStyleNumbering == true,
                     Typography = previous?.Typography, Pagination = previous?.Pagination, Layout = previous?.Layout,
                     Proofing = previous?.Proofing,
+                    NativeParagraphId = previous?.NativeParagraphId,
                     StyleId = previous?.Role == model.Role ? previous.StyleId : null,
                     ExplicitAlignment = explicitlyLeft,
                     SuppressLineNumbering = previous?.SuppressLineNumbering == true,

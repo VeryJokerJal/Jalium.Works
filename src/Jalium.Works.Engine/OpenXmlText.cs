@@ -185,11 +185,14 @@ internal static partial class OpenXmlFormat
             NativeGlossaryXml = glossary
         };
         document = navigation.Complete(document);
-        return TextReferenceFields.WithLinks(KeepKnownWordCharacterStyles(document with
+        document = KeepKnownWordCharacterStyles(document with
         {
             CommentThreads = comments.Complete(document), Revisions = revisions.Complete(), StructureRevisions = revisions.Structure, Notes = notes.Complete(),
             EditableRanges = permissions.Complete(document)
-        }, notices, part));
+        }, notices, part);
+        document = revisions.ProjectParagraphMarks(document);
+        if (TextParagraphBoundaries.Present(document)) nativeLayout = null;
+        return TextReferenceFields.WithLinks(document);
     }
 
     private static TextSectionLayout ReadTextSection(PackageReader package, string part, XElement? section, PageSetup inherited,
@@ -497,8 +500,9 @@ internal static partial class OpenXmlFormat
         WordFieldSpanReader? fieldSpans = null)
     {
         var properties = Child(paragraph, "pPr");
+        bool paragraphMark = revisions.ReadParagraphMark(paragraph, properties, id);
         var formatting = ReadWordParagraphProperties(properties, id, numbering, styleIds, part, notices, out bool unsupportedLayout,
-            current: true, sectionAtParagraph);
+            current: true, sectionAtParagraph, paragraphMark);
         var changes = Items(properties, "pPrChange").ToArray();
         if (changes.Length == 1 && Child(changes[0], "pPr") is { } previous)
         {
@@ -670,6 +674,7 @@ internal static partial class OpenXmlFormat
 
     private static void WriteText(PackageWriter package, TextDocument document, DocumentFormat format)
     {
+        document = TextParagraphBoundaryProjection.Expand(document, out var paragraphMarks);
         const string part = "word/document.xml";
         var content = new List<XElement>();
         var relationships = new List<(string Id, string Type, string Target)> { ("rId1", "styles", "styles.xml") };
@@ -686,7 +691,7 @@ internal static partial class OpenXmlFormat
                 hyperlinkStyleId = "Hyperlink" + index.ToString(System.Globalization.CultureInfo.InvariantCulture);
         }
         var navigation = new TextNavigationWriter(package, document, new WordCommentWriter(package, document, relationships),
-            new WordRevisionWriter(package, document), notes, new WordPermissionWriter(package, document), hyperlinkStyleId);
+            new WordRevisionWriter(package, document, paragraphMarks), notes, new WordPermissionWriter(package, document), hyperlinkStyleId);
         var pictures = new WordPictureWriter(package, document.Assets);
         var figureWriter = new WordFigureWriter(package, relationships);
         var figureGroups = document.Figures.ToLookup(figure => figure.AnchorParagraphId);
@@ -804,6 +809,7 @@ internal static partial class OpenXmlFormat
     {
         var properties = WriteWordParagraphProperties(paragraph, numbering.WriteParagraphStyle(paragraph),
             numbering.WriteNumbering(paragraph));
+        navigation.Revisions.WriteParagraphMark(paragraph.Id, properties);
         if (navigation.Revisions.ParagraphFormat(paragraph.Id, numbering) is { } format) properties.Add(format);
         var result = new XElement(W + "p", navigation.NativeParagraphIdentity(paragraph), properties.HasElements ? properties : null);
         int pictureIndex = 0, equationIndex = 0, controlIndex = 0;
