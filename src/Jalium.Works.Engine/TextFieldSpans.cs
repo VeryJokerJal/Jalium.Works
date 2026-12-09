@@ -17,7 +17,8 @@ internal static class TextFieldSpans
         var operation = end < 0 ? source : source[..end];
         return operation.Equals("TOC", StringComparison.OrdinalIgnoreCase) ||
             operation.Equals("INDEX", StringComparison.OrdinalIgnoreCase) ||
-            operation.Equals("TOA", StringComparison.OrdinalIgnoreCase);
+            operation.Equals("TOA", StringComparison.OrdinalIgnoreCase) ||
+            operation.Equals("BIBLIOGRAPHY", StringComparison.OrdinalIgnoreCase);
     }
 
     internal static bool ContainsResult(TextField field, int start, int end) =>

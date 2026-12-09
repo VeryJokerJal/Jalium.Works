@@ -9,19 +9,22 @@ internal sealed record WordPackageLayout(ImmutableDictionary<Guid, WordSourcePar
     bool CanPatchFieldSpans = false);
 
 internal readonly record struct WordSourceParagraph(int Position, bool Literal, bool CanRewriteRuns,
-    bool CanPatchDirectoryMarks, bool CanRewriteDirectoryCache);
+    bool CanPatchDirectoryMarks, bool CanRewriteDirectoryCache, bool CanPatchCitations = false);
 internal readonly record struct WordSourceBodyBlock(int ParagraphCount, bool CanRemove, bool FinalSection, bool FieldContainer = false);
 
 internal sealed record WordBodySave(ImmutableArray<WordParagraphTextChange> Paragraphs,
     ImmutableArray<WordParagraphRunChange> RunChanges, ImmutableArray<WordDirectoryParagraphChange> DirectoryChanges,
-    WordBodyStructureSave? Structure, WordFieldSpanSave? Spans)
+    WordBodyStructureSave? Structure, WordFieldSpanSave? Spans, WordBibliographyStoreSave? Bibliography,
+    ImmutableArray<WordCitationParagraphChange> Citations)
 {
     internal static WordBodySave? ForChanges(TextDocument before, TextDocument after, WordPackageLayout layout)
     {
+        if (!WordBibliographyStoreSave.TryChanges(before.CustomXmlItems, after.CustomXmlItems, out var bibliography)) return null;
         // Body edits can rebuild collections while rebasing their anchors, even when the values stay the same.
         if (after with
             {
                 Paragraphs = before.Paragraphs,
+                CustomXmlItems = before.CustomXmlItems,
                 FieldSpans = before.FieldSpans,
                 Tables = before.Tables,
                 Figures = ReuseUnchanged(before.Figures, after.Figures),
@@ -39,6 +42,7 @@ internal sealed record WordBodySave(ImmutableArray<WordParagraphTextChange> Para
         var changes = ImmutableArray.CreateBuilder<WordParagraphTextChange>();
         var runChanges = ImmutableArray.CreateBuilder<WordParagraphRunChange>();
         var directoryChanges = ImmutableArray.CreateBuilder<WordDirectoryParagraphChange>();
+        var citations = ImmutableArray.CreateBuilder<WordCitationParagraphChange>();
         WordBodyStructureSave? structure = null;
         if (before.Paragraphs == after.Paragraphs || (layout.Body.Any(block => block.ParagraphCount != 0) &&
             before.Paragraphs.Select(paragraph => paragraph.Id).SequenceEqual(after.Paragraphs.Select(paragraph => paragraph.Id))))
@@ -53,7 +57,7 @@ internal sealed record WordBodySave(ImmutableArray<WordParagraphTextChange> Para
         }
         if (!CollectTables(before.Tables, after.Tables))
             return null;
-        return new(changes.ToImmutable(), runChanges.ToImmutable(), directoryChanges.ToImmutable(), structure, spans);
+        return new(changes.ToImmutable(), runChanges.ToImmutable(), directoryChanges.ToImmutable(), structure, spans, bibliography, citations.ToImmutable());
 
         bool CollectParagraphs(ImmutableArray<TextParagraph> originals, ImmutableArray<TextParagraph> updates)
         {
@@ -69,8 +73,15 @@ internal sealed record WordBodySave(ImmutableArray<WordParagraphTextChange> Para
             if (current == previous) return true;
             if (spans?.Covers(previous.Id) == true)
                 return layout.TextParagraphs.TryGetValue(previous.Id, out var spanningSource) && spans.Collect(previous, current, spanningSource);
-            if (layout.TextParagraphs.TryGetValue(previous.Id, out var native) && CollectDirectory(previous, current, native))
-                return true;
+            if (layout.TextParagraphs.TryGetValue(previous.Id, out var native))
+            {
+                if (CollectDirectory(previous, current, native)) return true;
+                if ((native.CanPatchCitations || native.Literal && previous.Fields.IsEmpty) && WordCitationParagraphChange.CanPatch(previous, current))
+                {
+                    citations.Add(new(native.Position, previous, current));
+                    return true;
+                }
+            }
             if (current with
                 {
                     Runs = previous.Runs,

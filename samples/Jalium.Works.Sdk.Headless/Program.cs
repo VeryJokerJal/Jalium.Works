@@ -237,6 +237,7 @@ await WordCaptionsExample.VerifyAsync(token);
 await WordDirectoriesExample.VerifyAsync(token);
 await WordSpanningFieldsExample.VerifyAsync(token);
 await WordScopedContentsExample.VerifyAsync(token);
+await WordBibliographyExample.VerifyAsync(token);
 await WordChaptersExample.VerifyAsync(token);
 await WorksheetOutlineExample.VerifyAsync(token);
 await FormulaAuditExample.VerifyAsync(token);

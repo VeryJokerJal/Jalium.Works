@@ -47,6 +47,11 @@ internal static partial class OpenXmlFormat
                     if (revisions) yield return (child, WordInlineEvent.MoveBoundary);
                     continue;
                 }
+                if (revisions && TryWordCitationControl(child, out _))
+                {
+                    scopes.Push((child.Element(ns + "sdtContent")!.Elements().GetEnumerator(), null));
+                    continue;
+                }
                 if (child.Name.LocalName is "r" or "bookmarkStart" or "bookmarkEnd" or "commentRangeStart" or "commentRangeEnd" or "permStart" or "permEnd" ||
                     revisions && child.Name.LocalName == "sdt")
                 {

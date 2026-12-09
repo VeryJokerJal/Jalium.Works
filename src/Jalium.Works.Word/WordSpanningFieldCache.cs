@@ -5,7 +5,7 @@ namespace Jalium.Works.Word;
 
 public static partial class WordSdk
 {
-    private sealed record FieldResultRow(string Text, ImmutableArray<ParagraphLink> Links);
+    private sealed record FieldResultRow(string Text, ImmutableArray<ParagraphLink> Links, WordBibliographyRow? Bibliography = null);
     private sealed record FieldResultSlot(int Index, int From, int To, bool Keep);
 
     private static ILookup<Guid, (int Start, int End)> SpanningFieldSlices(TextDocument document)
@@ -55,9 +55,9 @@ public static partial class WordSdk
             int from = index == first ? span.Start.Offset : 0, to = index == last ? span.End.Offset : text.Length;
             bool section = boundaries.Contains(paragraph.Id);
             bool keep = index == first || index == last || section;
-            bool newContentsOpening = index == first && span.Definition.Dirty && !section && text.Length == 0 &&
-                WordFieldCode.Parse(span.Definition)?.Kind == WordFieldKind.Contents;
-            if (keep && !newContentsOpening && text.AsSpan(from, to - from).Trim().IsEmpty) continue;
+            bool newResultOpening = index == first && span.Definition.Dirty && !section && text.Length == 0 &&
+                WordFieldCode.Parse(span.Definition)?.Kind is WordFieldKind.Contents or WordFieldKind.Bibliography;
+            if (keep && !newResultOpening && text.AsSpan(from, to - from).Trim().IsEmpty) continue;
             if (TextFields.OverlapsInlineObject(paragraph, new(span.Id, from, to - from, span.Definition))) return document;
             slots.Add(new(index, from, to, keep));
         }
@@ -102,7 +102,7 @@ public static partial class WordSdk
         {
             var paragraph = paragraphs[position.Index];
             string old = paragraph.Text[position.From..position.To];
-            row = PreserveRowIndent(paragraph, old, row);
+            if (row.Bibliography is null) row = PreserveRowIndent(paragraph, old, row);
             var links = paragraph.Links.Where(link => link.Start + link.Length <= position.From || link.Start >= position.To)
                 .Concat(row.Links.Select(link => link with { Start = position.From + link.Start })).OrderBy(link => link.Start).ToImmutableArray();
             var next = paragraph;
@@ -120,6 +120,7 @@ public static partial class WordSdk
                 changes.Add(paragraph.Id, [new(start, end - from, replacement.Length)]);
             }
             if (!next.Links.SequenceEqual(links)) next = next with { Links = links };
+            if (row.Bibliography is { } bibliography) next = FormatBibliographyRow(next, position.From, bibliography);
             // Word rebuilds the nested fields of a generated directory along with its result.
             int endOffset = position.From + row.Text.Length;
             if (next.Fields.Any(field => TextFieldSpans.ContainsResult(field, position.From, endOffset)))
@@ -131,22 +132,42 @@ public static partial class WordSdk
         {
             // New rows inherit a directory paragraph's layout, never its anchors or list instance.
             var exemplar = slots.LastOrDefault(slot => !slot.Keep) is { } example ? paragraphs[example.Index] : null;
-            return TextParagraph.Create(row.Text) with
+            var result = TextParagraph.Create(row.Text) with
             {
                 StyleId = exemplar?.StyleId,
                 Alignment = exemplar?.Alignment ?? ParagraphAlignment.Left,
                 ExplicitAlignment = exemplar?.ExplicitAlignment ?? false,
-                Layout = exemplar?.Layout,
+                Layout = exemplar?.Layout ?? (row.Bibliography is not null ? paragraphs[first].Layout : null),
                 Typography = exemplar?.Typography,
                 Links = row.Links
             };
+            return row.Bibliography is { } bibliography ? FormatBibliographyRow(result, 0, bibliography) : result;
         }
+    }
+
+    private static TextParagraph FormatBibliographyRow(TextParagraph paragraph, int offset, WordBibliographyRow row)
+    {
+        if (row.Text.Length == 0) return paragraph;
+        int end = offset + row.Text.Length;
+        int startItalic = offset + row.ItalicStart, endItalic = startItalic + row.ItalicLength;
+        var runs = TextNavigation.Segments(paragraph, [offset, startItalic, endItalic, end]).Select(segment =>
+        {
+            var (at, run, _) = segment;
+            if (at < offset || at >= end || run.Picture is not null) return run;
+            bool italic = at >= startItalic && at < endItalic;
+            return run.Format.Italic == italic ? run : run with
+            {
+                Format = run.Format with { Italic = italic, ExplicitOverrides = run.Format.ExplicitOverrides | TextFormatOverride.Italic }
+            };
+        }).ToImmutableArray();
+        return paragraph.Runs.SequenceEqual(runs) ? paragraph : paragraph with { Runs = runs };
     }
 
     private static readonly FieldResultRow Empty = new("", []);
 
     private static ImmutableArray<FieldResultRow> ResultRows(CachedValue cache)
     {
+        if (!cache.BibliographyRows.IsDefault) return [.. cache.BibliographyRows.Select(row => new FieldResultRow(row.Text, [], row))];
         if (cache.Text.Length == 0) return [];
         var lines = ImmutableArray.CreateBuilder<FieldResultRow>();
         int start = 0, nextLink = 0;

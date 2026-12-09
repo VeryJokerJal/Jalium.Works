@@ -274,6 +274,14 @@ internal static partial class OpenXmlFormat
             }
         }
 
+        private int _nextCitationControlId = -1;
+
+        internal void WrapCitations(XElement paragraph) => WrapWordCitations(paragraph, () =>
+        {
+            while (!_ids.Add(_nextCitationControlId)) _nextCitationControlId--;
+            return _nextCitationControlId--;
+        });
+
         internal void WriteParts()
         {
             int index = 0;

@@ -818,6 +818,8 @@ internal static partial class OpenXmlFormat
             result.Add(paragraph.Runs.Select(WriteContent));
         else
             navigation.Append(result, paragraph, WriteContent);
+        if (paragraph.Fields.Any(field => TextBibliography.IsCitation(field.Definition.Code)))
+            controls.WrapCitations(result);
         return result;
 
         XElement WriteContent(TextRun run)

@@ -194,7 +194,8 @@ internal static partial class OpenXmlFormat
     }
 
     private static XElement? WordFieldContainer(XElement block, XNamespace ns) =>
-        block.Name == ns + "sdt" && Child(Child(block, "sdtPr"), "docPartObj") is not null &&
+        block.Name == ns + "sdt" && Child(block, "sdtPr") is { } properties &&
+        (Child(properties, "docPartObj") is not null || Child(properties, "bibliography") is not null) &&
         Attr(Child(Child(block, "sdtPr"), "lock"), "val") is not ("contentLocked" or "sdtContentLocked") &&
         Child(block, "sdtContent") is { } content && content.Elements().All(element =>
             element.Name == ns + "p" && Child(Child(element, "pPr"), "sectPr") is null) ? content : null;

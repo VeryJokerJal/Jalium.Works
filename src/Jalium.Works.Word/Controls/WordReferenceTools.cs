@@ -94,14 +94,16 @@ public partial class WordEditor
         var selection = ReadNavigationRange(document);
         var fixedSelection = IsPageViewOpen ? _pageView?.TextSelection(snapshot) : null;
         Guid? directoryAfter = IsPageViewOpen ? fixedSelection?.End.ParagraphId : selection?.ParagraphId;
-        if (action.Kind == WordReferenceActionKind.InsertDirectory &&
+        if (action.Kind is WordReferenceActionKind.InsertDirectory or WordReferenceActionKind.InsertBibliography &&
             (directoryAfter is not { } target || !document.Paragraphs.Any(paragraph => paragraph.Id == target)))
         {
-            panel.Status = "请先将光标放在目录前的正文段落。";
+            panel.Status = "请先在要插入位置之前的正文段落放置光标。";
             return;
         }
         if (action.Kind is WordReferenceActionKind.InsertReference or WordReferenceActionKind.InsertHeadingReference or WordReferenceActionKind.MoveCaption &&
-            selection is not { Length: 0 })
+            selection is not { Length: 0 } ||
+            action.Kind == WordReferenceActionKind.InsertBibliographyCitation && !(IsPageViewOpen
+                ? fixedSelection?.Start == fixedSelection?.End && fixedSelection is not null : selection is { Length: 0 }))
         {
             panel.Status = "请先在目标正文段落放置光标。";
             return;
@@ -118,6 +120,9 @@ public partial class WordEditor
                 WordReferenceActionKind.SaveDirectoryMark or WordReferenceActionKind.DeleteDirectoryMark => (PrepareDirectoryMark(), (Guid?)null, 0),
                 WordReferenceActionKind.InsertDirectory => await WordSdk.PrepareDirectoryCommandAsync(snapshot, action.DirectoryKind,
                     directoryAfter!.Value, request.Token).ConfigureAwait(false),
+                WordReferenceActionKind.SaveBibliographySource or WordReferenceActionKind.RemoveBibliographySource or
+                WordReferenceActionKind.SetBibliographyStyle or WordReferenceActionKind.InsertBibliographyCitation or
+                WordReferenceActionKind.InsertBibliography => await PrepareBibliographyAsync(request.Token).ConfigureAwait(false),
                 _ => await WordSdk.PrepareStructureEditAsync(snapshot, Prepare, request.Token).ConfigureAwait(false)
             };
             await UiState.PublishAsync(Dispatcher, request, () =>
@@ -127,11 +132,12 @@ public partial class WordEditor
                     session.Execute(new EditCommand(Guid.NewGuid(), document.Id, snapshot.Revision, "Word", planned.Edit, "Desktop"));
                 if (planned.FocusParagraph is { } focus)
                 {
-                    if (action.Kind != WordReferenceActionKind.InsertDirectory) panel.FocusCaption(focus);
+                    if (action.Kind is not (WordReferenceActionKind.InsertDirectory or WordReferenceActionKind.InsertBibliography)) panel.FocusCaption(focus);
                     NavigateTo(focus, 0, 0);
                 }
                 if (action.Kind is WordReferenceActionKind.SaveDirectoryMark or WordReferenceActionKind.DeleteDirectoryMark)
                     panel.FinishDirectoryMark();
+                if (action.Kind == WordReferenceActionKind.SaveBibliographySource) panel.FinishBibliographySource();
                 panel.Status = action.Kind switch
                 {
                     WordReferenceActionKind.AddCaption => "已插入题注。",
@@ -141,6 +147,11 @@ public partial class WordEditor
                     WordReferenceActionKind.SaveDirectoryMark => "已保存标记，可更新目录。",
                     WordReferenceActionKind.DeleteDirectoryMark => "已移除标记，可更新目录。",
                     WordReferenceActionKind.InsertDirectory => action.DirectoryKind == WordDirectoryKind.Index ? "已插入索引。" : "已插入引文目录。",
+                    WordReferenceActionKind.SaveBibliographySource => "已保存文献来源。",
+                    WordReferenceActionKind.RemoveBibliographySource => "已移除文献来源。",
+                    WordReferenceActionKind.SetBibliographyStyle => "已应用文献样式。",
+                    WordReferenceActionKind.InsertBibliographyCitation => "已插入引文。",
+                    WordReferenceActionKind.InsertBibliography => "已生成参考文献表。",
                     _ => planned.Changed == 0 ? "域结果已是最新。" : $"已更新 {planned.Changed} 个域。"
                 };
             }).ConfigureAwait(false);
@@ -183,6 +194,23 @@ public partial class WordEditor
                 : action.Citation is { } citation ? WordDirectoryCode.CitationInstruction(citation) : null;
             return WordSdk.PrepareDirectoryMark(document, position, instruction,
                 action.IndexEntry?.PageRangeBookmark ?? action.Citation?.PageRangeBookmark, mark?.Id);
+        }
+
+        async Task<(DocumentEdit? Edit, Guid? FocusParagraph, int Changed)> PrepareBibliographyAsync(CancellationToken token)
+        {
+            var prepared = await (action.Kind switch
+            {
+                WordReferenceActionKind.SaveBibliographySource => WordSdk.PrepareBibliographyStoreAsync(snapshot,
+                    store => store.Upsert(action.BibliographySource!), token),
+                WordReferenceActionKind.SetBibliographyStyle => WordSdk.PrepareBibliographyStoreAsync(snapshot,
+                    store => store.SetStyle(action.BibliographyStyle!.Value), token),
+                WordReferenceActionKind.RemoveBibliographySource => WordSdk.PrepareRemoveBibliographySourceAsync(snapshot, action.Text!, token),
+                WordReferenceActionKind.InsertBibliographyCitation => WordSdk.PrepareCitationAsync(snapshot,
+                    IsPageViewOpen ? fixedSelection!.Value.Start : new(selection!.Value.ParagraphId, selection.Value.Start),
+                    [action.BibliographyCitation!], null, token),
+                _ => WordSdk.PrepareBibliographyAsync(snapshot, directoryAfter!.Value, "参考文献", [], token)
+            }).ConfigureAwait(false);
+            return (prepared.Edit, prepared.Focus, prepared.Changed);
         }
 
         async Task<(DocumentEdit? Edit, Guid? FocusParagraph, int Changed)> PrepareRefreshAsync()

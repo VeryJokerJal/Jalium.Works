@@ -681,6 +681,18 @@
       </StackPanel>
     </Grid>
   </DataTemplate>
+  <DataTemplate x:Key="Works.WordBibliographySourceRow">
+    <Grid Margin="2,3">
+      <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+      <StackPanel>
+        <TextBlock Text="{Binding Title}" Style="{StaticResource Works.BodyText}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+        <TextBlock Text="{Binding Byline}" Style="{StaticResource Works.SecondaryText}" TextTrimming="CharacterEllipsis" Margin="0,3,0,0" />
+      </StackPanel>
+      <TextBlock Grid.Column="1" Text="{Binding Tag}" Style="{StaticResource Works.SecondaryText}" MaxWidth="75"
+                 TextTrimming="CharacterEllipsis" Margin="8,2,0,0" VerticalAlignment="Top" />
+    </Grid>
+  </DataTemplate>
+
   <Style TargetType="{x:Type works:WordReferencesPanel}">
     <Setter Property="Template">
       <ControlTemplate TargetType="{x:Type works:WordReferencesPanel}">
@@ -697,9 +709,6 @@
               <TextBlock Text="引用" Style="{StaticResource Works.SectionTitle}" FontSize="18" VerticalAlignment="Center" />
             </DockPanel>
             <StackPanel Grid.Row="1" Margin="0,11,0,10">
-              <DockPanel>
-              <sdk:WorkButton DockPanel.Dock="Right" Content="新建题注" Icon="&#xE710;" Command="{Binding New}"
-                              Visibility="{Binding CaptionsVisibility}" Height="30" Padding="8,0" />
               <Border CornerRadius="6" Background="{DynamicResource Works.Rail}" Padding="2" HorizontalAlignment="Left">
                 <StackPanel Orientation="Horizontal">
                   <sdk:WorkButton Content="题注" Command="{Binding Switch}" CommandParameter="Captions"
@@ -708,11 +717,14 @@
                                   IsCurrent="{Binding HeadingsActive}" Height="27" Padding="8,0" />
                   <sdk:WorkButton Content="目录" Command="{Binding Switch}" CommandParameter="Directories"
                                   IsCurrent="{Binding DirectoriesActive}" Height="27" Padding="7,0" />
+                  <sdk:WorkButton Content="文献" Command="{Binding Switch}" CommandParameter="Bibliography"
+                                  IsCurrent="{Binding BibliographyActive}" Height="27" Padding="7,0" />
                   <sdk:WorkButton Content="{Binding IssueTab}" Command="{Binding Switch}" CommandParameter="Issues"
                                   IsCurrent="{Binding IssuesActive}" Height="27" Padding="7,0" />
                 </StackPanel>
               </Border>
-              </DockPanel>
+              <sdk:WorkButton Content="新建题注" Icon="&#xE710;" Command="{Binding New}" HorizontalAlignment="Right"
+                              Visibility="{Binding CaptionsVisibility}" Height="30" Padding="8,0" Margin="0,8,0,0" />
               <UniformGrid Columns="2" Visibility="{Binding DirectoriesVisibility}" Margin="0,9,0,0">
                 <sdk:WorkButton Content="主题索引" Command="{Binding Directory.Switch}" CommandParameter="Index"
                                 IsCurrent="{Binding Directory.IsIndex}" Height="30" Margin="0,0,3,0" />
@@ -722,12 +734,117 @@
             </StackPanel>
             <Grid Grid.Row="2">
               <ListBox x:Name="PART_ReferenceRows" ItemsSource="{Binding Rows}" SelectedItem="{Binding Selected, Mode=TwoWay}"
+                       Visibility="{Binding ReferenceRowsVisibility}"
                        ItemContainerStyle="{StaticResource Works.TextNavigationItem}" ItemTemplate="{StaticResource Works.WordReferenceRow}"
                        BorderThickness="0" Background="Transparent" automation:AutomationProperties.Name="交叉引用列表">
                 <ListBox.ItemsPanel><ItemsPanelTemplate><VirtualizingStackPanel /></ItemsPanelTemplate></ListBox.ItemsPanel>
               </ListBox>
               <TextBlock Text="{Binding EmptyText}" Visibility="{Binding EmptyVisibility}" Style="{StaticResource Works.SecondaryText}"
                          Margin="5,8,0,0" VerticalAlignment="Top" IsHitTestVisible="False" TextWrapping="Wrap" />
+              <Grid Visibility="{Binding BibliographyVisibility}">
+                <Grid Visibility="{Binding Bibliography.LibraryVisibility}">
+                  <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" /><RowDefinition Height="*" /><RowDefinition Height="Auto" />
+                  </Grid.RowDefinitions>
+                  <StackPanel Margin="0,0,0,9">
+                    <DockPanel LastChildFill="True">
+                      <sdk:WorkButton DockPanel.Dock="Right" Content="新建来源" Icon="&#xE710;" Command="{Binding Bibliography.New}"
+                                      Height="32" Margin="7,0,0,0" Padding="8,0" />
+                      <ComboBox ItemsSource="{Binding Bibliography.Styles}" SelectedIndex="{Binding Bibliography.StyleIndex, Mode=TwoWay}"
+                                Style="{StaticResource Works.PictureSelect}" Height="32" IsEnabled="{Binding CanModify}"
+                                automation:AutomationProperties.Name="引文样式" />
+                    </DockPanel>
+                    <TextBlock Text="此文件的外部样式和已保存结果会保留。" Visibility="{Binding Bibliography.ExternalStyleVisibility}"
+                               Style="{StaticResource Works.SecondaryText}" TextWrapping="Wrap" Margin="2,7,0,0" />
+                  </StackPanel>
+                  <ListBox Grid.Row="1" ItemsSource="{Binding Bibliography.Sources}" SelectedItem="{Binding Bibliography.Selected, Mode=TwoWay}"
+                           ItemContainerStyle="{StaticResource Works.TextNavigationItem}" ItemTemplate="{StaticResource Works.WordBibliographySourceRow}"
+                           Background="Transparent" BorderThickness="0" automation:AutomationProperties.Name="文献来源">
+                    <ListBox.ItemsPanel><ItemsPanelTemplate><VirtualizingStackPanel /></ItemsPanelTemplate></ListBox.ItemsPanel>
+                  </ListBox>
+                  <TextBlock Grid.Row="1" Text="添加文献来源，即可在正文复用这条引文。" Visibility="{Binding Bibliography.EmptyVisibility}"
+                             Style="{StaticResource Works.SecondaryText}" Margin="5,8,0,0" IsHitTestVisible="False" TextWrapping="Wrap" />
+                  <Border Grid.Row="2" CornerRadius="8" Background="{DynamicResource Works.Rail}" Padding="10" Margin="0,8,0,1">
+                    <Grid>
+                      <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /></Grid.RowDefinitions>
+                      <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                      <TextBox Text="{Binding Bibliography.CitationPages, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                               Style="{StaticResource Works.Field}" PlaceholderText="引用页码（选填）" Height="33" MaxLength="64"
+                               IsEnabled="{Binding CanModify}" automation:AutomationProperties.Name="引用页码" />
+                      <sdk:WorkButton Grid.Column="1" Content="插入引文" Command="{Binding Bibliography.Insert}" Style="{StaticResource Works.Primary}"
+                                      Height="33" Margin="7,0,0,0" Padding="9,0" />
+                      <StackPanel Grid.Row="1" Orientation="Horizontal" Margin="0,7,0,0">
+                        <sdk:WorkButton Content="编辑" Command="{Binding Bibliography.Edit}" Height="31" Padding="6,0" />
+                        <sdk:WorkButton Content="移除" Command="{Binding Bibliography.Remove}" Height="31" Margin="4,0,0,0" Padding="6,0" />
+                      </StackPanel>
+                      <sdk:WorkButton Grid.Row="1" Grid.Column="1" Content="生成文献表" Command="{Binding Bibliography.Generate}"
+                                      Height="31" HorizontalAlignment="Right" Margin="6,7,0,0" Padding="6,0" />
+                    </Grid>
+                  </Border>
+                </Grid>
+                <Border Visibility="{Binding Bibliography.DraftVisibility}" CornerRadius="8" Background="{DynamicResource Works.Rail}" Padding="11">
+                  <Grid>
+                    <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="*" /><RowDefinition Height="Auto" /></Grid.RowDefinitions>
+                    <TextBlock Text="{Binding Bibliography.DraftTitle}" Style="{StaticResource Works.BodyText}" FontWeight="SemiBold" Margin="0,1,0,8" />
+                    <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                      <StackPanel Margin="0,0,5,0">
+                        <TextBlock Text="来源类型" Style="{StaticResource Works.GroupLabel}" />
+                        <ComboBox ItemsSource="{Binding Bibliography.Types}" SelectedIndex="{Binding Bibliography.TypeIndex, Mode=TwoWay}"
+                                  Style="{StaticResource Works.PictureSelect}" Height="32" Margin="0,3,0,8"
+                                  automation:AutomationProperties.Name="来源类型" />
+                        <TextBlock Text="文献标题" Style="{StaticResource Works.GroupLabel}" />
+                        <TextBox Text="{Binding Bibliography.Title, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource Works.Field}"
+                                 Height="33" MaxLength="4096" Margin="0,3,0,8" automation:AutomationProperties.Name="文献标题" />
+                        <DockPanel>
+                          <CheckBox DockPanel.Dock="Right" Content="机构作者" IsChecked="{Binding Bibliography.Organization, Mode=TwoWay}" />
+                          <TextBlock Text="作者" Style="{StaticResource Works.GroupLabel}" VerticalAlignment="Center" />
+                        </DockPanel>
+                        <TextBox Text="{Binding Bibliography.Author, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource Works.Field}"
+                                 PlaceholderText="姓, 名；另一位作者" Height="33" MaxLength="4096" Margin="0,3,0,8"
+                                 automation:AutomationProperties.Name="文献作者" />
+                        <Grid>
+                          <Grid.ColumnDefinitions><ColumnDefinition Width="1.4*" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                          <StackPanel Margin="0,0,7,0">
+                            <TextBlock Text="引用标识" Style="{StaticResource Works.GroupLabel}" />
+                            <TextBox Text="{Binding Bibliography.Tag, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource Works.Field}"
+                                     IsEnabled="{Binding Bibliography.CanEditTag}" Height="33" MaxLength="64" Margin="0,3,0,8"
+                                     PlaceholderText="自动生成" automation:AutomationProperties.Name="引用标识" />
+                          </StackPanel>
+                          <StackPanel Grid.Column="1">
+                            <TextBlock Text="年份" Style="{StaticResource Works.GroupLabel}" />
+                            <TextBox Text="{Binding Bibliography.Year, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource Works.Field}"
+                                     Height="33" MaxLength="32" Margin="0,3,0,8" automation:AutomationProperties.Name="出版年份" />
+                          </StackPanel>
+                        </Grid>
+                        <TextBlock Text="{Binding Bibliography.ContainerLabel}" Style="{StaticResource Works.GroupLabel}" />
+                        <TextBox Text="{Binding Bibliography.Container, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource Works.Field}"
+                                 Height="33" MaxLength="4096" Margin="0,3,0,8" automation:AutomationProperties.Name="{Binding Bibliography.ContainerLabel}" />
+                        <Grid>
+                          <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                          <StackPanel Margin="0,0,7,0">
+                            <TextBlock Text="出版城市" Style="{StaticResource Works.GroupLabel}" />
+                            <TextBox Text="{Binding Bibliography.Location, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource Works.Field}"
+                                     Height="33" MaxLength="128" Margin="0,3,0,8" automation:AutomationProperties.Name="出版城市" />
+                          </StackPanel>
+                          <StackPanel Grid.Column="1">
+                            <TextBlock Text="文献页码" Style="{StaticResource Works.GroupLabel}" />
+                            <TextBox Text="{Binding Bibliography.Pages, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource Works.Field}"
+                                     Height="33" MaxLength="64" Margin="0,3,0,8" automation:AutomationProperties.Name="文献页码" />
+                          </StackPanel>
+                        </Grid>
+                        <TextBlock Text="来源网址" Style="{StaticResource Works.GroupLabel}" />
+                        <TextBox Text="{Binding Bibliography.Url, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource Works.Field}"
+                                 Height="33" MaxLength="4096" Margin="0,3,0,7" automation:AutomationProperties.Name="来源网址" />
+                      </StackPanel>
+                    </ScrollViewer>
+                    <StackPanel Grid.Row="2" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,8,0,0">
+                      <sdk:WorkButton Content="取消" Command="{Binding Bibliography.Cancel}" Height="32" Padding="9,0" Margin="0,0,5,0" />
+                      <sdk:WorkButton Content="保存来源" Command="{Binding Bibliography.Save}" Style="{StaticResource Works.Primary}"
+                                      Height="32" Padding="9,0" />
+                    </StackPanel>
+                  </Grid>
+                </Border>
+              </Grid>
             </Grid>
             <StackPanel Grid.Row="3">
               <TextBlock Text="{Binding Status}" Style="{StaticResource Works.SecondaryText}" Visibility="{Binding StatusVisibility}"

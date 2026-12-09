@@ -1744,6 +1744,25 @@ await WordSdk.InsertTableOfContentsAsync(session,
     });
 ```
 
+## Word 文献与参考文献表
+
+`GetBibliographySources` 读取文档内的原生来源库。用 `SetBibliographySourceAsync` 按标识新增或更新来源，并在同一事务刷新已有引文和文献表。个人作者、机构作者、出版信息和文献网址随来源保存。可在任意受支持的正文或单元格位置复用来源，`WordCitationSource` 可携带页码、卷号、前后缀和省略项。组合引文按传入顺序写入多个来源标识。 [Word 文献来源和字段](https://learn.microsoft.com/en-us/office/vba/word/concepts/working-with-word/working-with-bibliographies) · [CITATION 域开关](https://learn.microsoft.com/en-us/openspecs/office_standards/ms-oi29500/70651763-1bd2-4fa2-ae94-420b4a980998)
+
+`SetBibliographyStyleAsync` 选择 APA 第 6 版或 IEEE。内置计算覆盖书籍、期刊、网页、报告和会议论文的常用英文格式。未知样式的标识、来源 XML 和现有结果会随 DOCX、JWORK 保留。锁定域、当前格式无法计算的来源或未知域选项沿用已有结果。Microsoft Word 可以通过原生来源部件和域重新生成结果。 [BIBLIOGRAPHY 域开关](https://learn.microsoft.com/en-us/openspecs/office_standards/ms-oi29500/1aed887d-2615-4119-b901-ce3ec798cccf)
+
+```csharp
+var source = new WordBibliographySource("Chen2025", "Page layout in practice")
+{
+    Authors = [new("Chen", "Wei")],
+    Metadata = ImmutableDictionary<string, string>.Empty.Add("Year", "2025").Add("Publisher", "North Press")
+};
+await WordSdk.SetBibliographySourceAsync(session, source);
+await WordSdk.SetCitationAsync(session, new(paragraphId, utf16Offset), [new(source.Tag) { Pages = "22–25" }]);
+await WordSdk.InsertBibliographyAsync(session, bibliographyAnchorId, "参考文献");
+```
+
+`InsertBibliographyAsync` 默认列出当前文档的来源库，可以用 `tags` 指定来源。引文和参考文献表分别保存为 `CITATION` 和 `BIBLIOGRAPHY`，兼容的源 DOCX 可在原包更新文献库及已存在的字段。 [NativeAOT SDK 示例](../samples/Jalium.Works.Sdk.Headless/WordBibliographyExample.cs)
+
 ## Word 索引与引文目录
 
 `WordSdk.SetIndexEntry` 在段落或表格单元格的 UTF-16 位置写入隐藏的 `XE` 标记。它支持主项、多级子项、参见文字以及基于书签的页码范围。`SetAuthorityCitation` 写入 `TA` 标记，支持长引文、简称和 16 个类别。省略长引文与类别时，可以沿用同一简称对应的长引文及其类别。`GetDirectoryMarks` 返回可定位的标记。传入已有标记 ID 可更新标记，也可用 `RemoveDirectoryMark` 删除标记。

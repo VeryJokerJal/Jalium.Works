@@ -30,7 +30,8 @@ internal static partial class OpenXmlFormat
                     bool rewritable = paragraph.Parent == body && CanRewriteWordRuns(paragraph);
                     bool directoryCache = !literal && !rewritable && paragraph.Parent == body && CanRewriteWordDirectoryCache(paragraph);
                     bool directoryMarks = literal || rewritable || !directoryCache && ReadNativeDirectoryMarks(paragraph) is not null;
-                    positions.Add(id, new(position, literal, rewritable, directoryMarks, directoryCache));
+                    bool citations = !literal && !rewritable && CanPatchWordCitations(paragraph);
+                    positions.Add(id, new(position, literal, rewritable, directoryMarks, directoryCache, citations));
                 }
                 else positions.Add(id, new(position, false, false, false, false));
             }
@@ -147,7 +148,10 @@ internal static partial class OpenXmlFormat
     internal static (byte[] Bytes, WordPackageLayout? Layout) PatchWordBody(byte[] bytes, WordBodySave edit,
         WordPackageLayout layout, DocumentFormat format, CancellationToken token)
     {
-        if (edit is { Paragraphs.IsEmpty: true, RunChanges.IsEmpty: true, DirectoryChanges.IsEmpty: true, Structure: null } && edit.Spans is null) return (bytes, null);
+        bool bodyChanged = !edit.Paragraphs.IsEmpty || !edit.RunChanges.IsEmpty || !edit.DirectoryChanges.IsEmpty ||
+            !edit.Citations.IsEmpty || edit.Structure is not null || edit.Spans is { } spanPlan &&
+                (spanPlan.Paragraphs.Count > 0 || !spanPlan.Before.SequenceEqual(spanPlan.After));
+        if (!bodyChanged && edit.Bibliography is null) return (bytes, null);
         using var package = new PackageReader(bytes, token);
         if (package.HasPackageSignatures || package.IdentityPart is not null && !package.IdentityIsReadable)
             throw new InvalidDataException("原生 Word 包的签名或标识无法在正文编辑后保留。");
@@ -175,22 +179,31 @@ internal static partial class OpenXmlFormat
             paragraph.Elements().Where(child => child.Name == ns + "r" || child.Name == ns + "proofErr").Remove();
             paragraph.Add(change.Paragraph.Runs.Select(run => InWordNamespace(WriteProofedRun(run, change.Paragraph.Proofing), ns)));
         }
-        var parts = new Dictionary<string, XElement>(StringComparer.OrdinalIgnoreCase) { [part] = root };
+        var parts = new Dictionary<string, XElement>(StringComparer.OrdinalIgnoreCase);
+        if (bodyChanged) parts.Add(part, root);
+        if (edit.Bibliography is { } bibliography) PatchWordBibliographyStore(package, part, root.Name.Namespace, parts, bibliography);
         string identities = PreservePackageIdentityScope(package, parts, "jalium/word-identities");
         var identityMap = PackageXml(package, parts, identities);
         Dictionary<string, XElement>? keys = null;
-        HashSet<int>? usedBookmarks = null;
-        int nextBookmark = 0;
+        HashSet<int>? usedBookmarks = null, usedControls = null;
+        int nextBookmark = 0, nextControl = -1;
         foreach (var change in edit.DirectoryChanges)
         {
             token.ThrowIfCancellationRequested();
             if ((uint)change.Position >= paragraphs.Length) throw InvalidParagraph();
             PatchWordDirectoryParagraph(paragraphs[change.Position], change, Identify, BookmarkNumber, token);
         }
+        foreach (var change in edit.Citations)
+        {
+            token.ThrowIfCancellationRequested();
+            if ((uint)change.Position >= paragraphs.Length) throw InvalidParagraph();
+            PatchWordCitations(paragraphs[change.Position], change, Identify, ControlNumber);
+        }
         if (edit.Spans is { } spans)
             PatchWordFieldSpans(body, paragraphs, spans, Identify, BookmarkNumber, token);
         WordPackageLayout? saved = null;
-        if (edit.Structure is not null || !edit.RunChanges.IsEmpty || !edit.DirectoryChanges.IsEmpty || edit.Spans?.Paragraphs.Count > 0)
+        if (edit.Structure is not null || !edit.RunChanges.IsEmpty || !edit.DirectoryChanges.IsEmpty ||
+            !edit.Citations.IsEmpty || edit.Spans?.Paragraphs.Count > 0)
         {
             var editable = new Dictionary<XElement, Guid>(layout.TextParagraphs.Count, ReferenceEqualityComparer.Instance);
             foreach (var (id, source) in layout.TextParagraphs) editable.Add(paragraphs[source.Position], id);
@@ -227,6 +240,14 @@ internal static partial class OpenXmlFormat
                 identityMap.Add(entry);
                 keys.Add(key, entry);
             }
+        }
+
+        int ControlNumber()
+        {
+            var ns = body.Name.Namespace;
+            usedControls ??= body.Descendants(ns + "sdtPr").Select(node => Integer(Attr(node.Element(ns + "id"), "val"), 0)).ToHashSet();
+            while (!usedControls.Add(nextControl)) nextControl--;
+            return nextControl--;
         }
 
         int BookmarkNumber()

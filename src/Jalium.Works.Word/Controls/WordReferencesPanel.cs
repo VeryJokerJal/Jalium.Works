@@ -9,7 +9,8 @@ namespace Jalium.Works.Word;
 public enum WordReferenceActionKind
 {
     AddCaption, Locate, InsertReference, MoveCaption, DeleteCaption, UpdateFields, InsertHeadingReference,
-    SaveDirectoryMark, DeleteDirectoryMark, InsertDirectory
+    SaveDirectoryMark, DeleteDirectoryMark, InsertDirectory, SaveBibliographySource, RemoveBibliographySource,
+    SetBibliographyStyle, InsertBibliographyCitation, InsertBibliography
 }
 
 public sealed record WordReferenceAction(WordReferenceActionKind Kind, Guid? ObjectId = null, Guid? CaptionId = null,
@@ -21,6 +22,9 @@ public sealed record WordReferenceAction(WordReferenceActionKind Kind, Guid? Obj
     public WordDirectoryMark? DirectoryMark { get; init; }
     public WordIndexEntry? IndexEntry { get; init; }
     public WordAuthorityCitation? Citation { get; init; }
+    public WordBibliographySource? BibliographySource { get; init; }
+    public WordBibliographyStyle? BibliographyStyle { get; init; }
+    public WordCitationSource? BibliographyCitation { get; init; }
 }
 
 /// <summary>A lookless command and navigation pane for native Word captions and cross-references.</summary>
@@ -34,6 +38,8 @@ public sealed partial class WordReferencesPanel : Control
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(ReferenceModel))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(ReferenceRow))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(DirectoryState))]
+    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(BibliographyState))]
+    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(SourceRow))]
     public WordReferencesPanel() => _model = new(this);
 
     public static readonly DependencyProperty DocumentProperty = DependencyProperty.Register(nameof(Document), typeof(TextDocument),
@@ -60,6 +66,7 @@ public sealed partial class WordReferencesPanel : Control
     }
     internal void Reset() => _model.Reset();
     internal void FinishDirectoryMark() => _model.Directory.EndDraft();
+    internal void FinishBibliographySource() => _model.Bibliography.EndDraft();
 
     private sealed record ReferenceRow(string Badge, string Title, string Detail, WordCaptionInfo? Caption = null,
         WordReferenceIssue? Issue = null, WordHeadingReferenceTarget? Heading = null, WordDirectoryMark? Mark = null)
@@ -67,7 +74,7 @@ public sealed partial class WordReferencesPanel : Control
         public Guid Id => Heading?.ParagraphId ?? Caption?.Id ?? Mark?.Id ?? Issue!.FieldId;
     }
 
-    private enum ReferenceTab { Captions, Headings, Directories, Issues }
+    private enum ReferenceTab { Captions, Headings, Directories, Bibliography, Issues }
 
     private sealed class ReferenceModel : Bindable
     {
@@ -84,6 +91,7 @@ public sealed partial class WordReferencesPanel : Control
         {
             _owner = owner;
             Directory = new(this);
+            Bibliography = new(this);
             Close = new(() => owner.Dismissed?.Invoke(owner, EventArgs.Empty));
             Switch = new(value =>
             {
@@ -91,6 +99,7 @@ public sealed partial class WordReferencesPanel : Control
                 _tab = choice;
                 EndDraft();
                 Directory.EndDraft();
+                Bibliography.EndDraft();
                 Refresh();
             });
             New = new(() =>
@@ -133,6 +142,7 @@ public sealed partial class WordReferencesPanel : Control
         }
 
         public DirectoryState Directory { get; }
+        public BibliographyState Bibliography { get; }
         public WorksCommand Close { get; }
         public WorksCommand Switch { get; }
         public WorksCommand New { get; }
@@ -154,6 +164,9 @@ public sealed partial class WordReferencesPanel : Control
         public bool IssuesActive => _tab == ReferenceTab.Issues;
         public bool DirectoriesActive => _tab == ReferenceTab.Directories;
         public Visibility DirectoriesVisibility => UiState.Visible(DirectoriesActive);
+        public bool BibliographyActive => _tab == ReferenceTab.Bibliography;
+        public Visibility BibliographyVisibility => UiState.Visible(BibliographyActive);
+        public Visibility ReferenceRowsVisibility => UiState.Visible(!BibliographyActive);
         public Visibility CaptionsVisibility => UiState.Visible(CaptionsActive);
         public string IssueTab => _issueCount == 0 ? "引用问题" : $"引用问题 ({_issueCount})";
         public string EmptyText => _tab switch
@@ -163,7 +176,7 @@ public sealed partial class WordReferencesPanel : Control
             ReferenceTab.Directories => Directory.IsIndex ? "此文档还没有索引标记。" : "此文档还没有引文标记。",
             _ => "此文档还没有图片或表格题注。"
         };
-        public Visibility EmptyVisibility => UiState.Visible(Rows.Count == 0);
+        public Visibility EmptyVisibility => UiState.Visible(!BibliographyActive && Rows.Count == 0);
         public Visibility DraftVisibility => UiState.Visible(_draftOpen);
         public Visibility SelectedCaptionVisibility => UiState.Visible(!_draftOpen && Selected?.Caption is not null);
         public Visibility SelectedHeadingVisibility => UiState.Visible(Selected?.Heading is not null);
@@ -203,6 +216,7 @@ public sealed partial class WordReferencesPanel : Control
             {
                 Rows.Clear();
                 var document = _owner.Document;
+                Bibliography.Refresh(document);
                 var captions = document is null ? [] : WordSdk.Captions(document);
                 var issues = document is null ? [] : WordSdk.ReferenceIssues(document);
                 _issueCount = issues.Length;
@@ -226,7 +240,7 @@ public sealed partial class WordReferencesPanel : Control
                 {
                     foreach (var row in Directory.Read(document)) Rows.Add(row);
                 }
-                else if (document is not null)
+                else if (HeadingsActive && document is not null)
                 {
                     foreach (var heading in WordSdk.HeadingReferenceTargets(document))
                         Rows.Add(new("标题", heading.Number is { } number ? $"{number}  {heading.Title}" : heading.Title,
@@ -240,6 +254,7 @@ public sealed partial class WordReferencesPanel : Control
             Notify(nameof(ObjectNames)); Notify(nameof(Selected)); Notify(nameof(EmptyVisibility)); Notify(nameof(EmptyText));
             Notify(nameof(CaptionsActive)); Notify(nameof(HeadingsActive)); Notify(nameof(IssuesActive)); Notify(nameof(CaptionsVisibility)); Notify(nameof(IssueTab));
             Notify(nameof(DirectoriesActive)); Notify(nameof(DirectoriesVisibility));
+            Notify(nameof(BibliographyActive)); Notify(nameof(BibliographyVisibility)); Notify(nameof(ReferenceRowsVisibility));
             Requery();
         }
 
@@ -247,6 +262,7 @@ public sealed partial class WordReferencesPanel : Control
         {
             _tab = ReferenceTab.Captions;
             Directory.EndDraft();
+            Bibliography.EndDraft();
             SetHeadingKind(WordHeadingReferenceKind.Text);
             EndDraft();
             Refresh();
@@ -264,6 +280,7 @@ public sealed partial class WordReferencesPanel : Control
             New.Requery(); Add.Requery(); Insert.Requery(); ChooseHeadingKind.Requery(); InsertHeading.Requery();
             Move.Requery(); Delete.Requery(); Locate.Requery(); Update.Requery();
             Directory.Requery();
+            Bibliography.Requery();
             Notify(nameof(CanModify)); Notify(nameof(DraftVisibility)); Notify(nameof(SelectedCaptionVisibility));
             Notify(nameof(SelectedHeadingVisibility)); Notify(nameof(SelectedIssueVisibility));
         }

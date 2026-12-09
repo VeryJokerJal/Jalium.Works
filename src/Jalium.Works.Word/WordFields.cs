@@ -121,7 +121,7 @@ public static partial class WordSdk
     }
 
     private static async Task<FieldCalculation> RecalculateFieldsAsync(DocumentSnapshot source, DateTimeOffset time, CancellationToken token,
-        bool referencesOnly = false)
+        bool referencesOnly = false, bool bibliographyOnly = false)
     {
         if (source.Document is not TextDocument current)
             throw new ArgumentException("仅文字文档支持域更新。", nameof(source));
@@ -129,8 +129,11 @@ public static partial class WordSdk
         for (int pass = 0; pass < 8; pass++)
         {
             token.ThrowIfCancellationRequested();
-            current = RefreshCaptionBookmarks(current);
-            current = TextHeadingReferences.Refresh(current, token, changed);
+            if (!bibliographyOnly)
+            {
+                current = RefreshCaptionBookmarks(current);
+                current = TextHeadingReferences.Refresh(current, token, changed);
+            }
             var paragraphs = ParagraphsInReadingOrder(current).ToArray();
             var spanning = current.FieldSpans.ToLookup(span => span.Start.ParagraphId);
             var generated = current.FieldSpans.IsEmpty ? null : SpanningFieldSlices(current);
@@ -140,6 +143,7 @@ public static partial class WordSdk
                 .Where(item => !item.Field.Definition.Locked)
                 .Select(item => (item.Paragraph, item.Field, item.Span, Code: WordFieldCode.Parse(item.Field.Definition)))
                 .Where(item => item.Code is { Kind: not WordFieldKind.ContentsMark } code &&
+                    (!bibliographyOnly || code.Kind is WordFieldKind.Citation or WordFieldKind.Bibliography) &&
                     (!referencesOnly || code.Kind is WordFieldKind.Sequence or WordFieldKind.Reference or WordFieldKind.PageReference or WordFieldKind.NumberReference) &&
                     !(code.Kind is WordFieldKind.Reference or WordFieldKind.NumberReference && TextHeadingReferences.IsHeadingBookmark(code.Target!)) &&
                     (item.Span is not null || !TextFields.OverlapsInlineObject(item.Paragraph, item.Field) &&
@@ -155,6 +159,7 @@ public static partial class WordSdk
             bool paginate = false;
             var anchored = current;
             DirectoryLayout? directory = null;
+            WordBibliographyLayout? bibliography = null;
             foreach (var (paragraph, field, span, parsed) in candidates)
             {
                 var code = parsed!;
@@ -220,6 +225,10 @@ public static partial class WordSdk
                     WordFieldKind.Time => new(time.ToString("HH:mm", CultureInfo.InvariantCulture), []),
                     WordFieldKind.Contents => MakeContentsCache(field, contents[field.Id], layout, pageLinks: span is not null && !code.Hyperlinks),
                     WordFieldKind.Directory => directory!.Cache(field, code.Directory!, layout),
+                    WordFieldKind.Citation => (bibliography ??= new(WordBibliographyStore.Read(current), paragraphs)).Citation(code.Citation!) is { } citation
+                        ? new(citation, []) : null,
+                    WordFieldKind.Bibliography => (bibliography ??= new(WordBibliographyStore.Read(current), paragraphs)).Bibliography(code.Bibliography!) is { } rows
+                        ? new(string.Join('\n', rows.Select(row => row.Text)), [], ReplaceLinks: true) { BibliographyRows = rows } : null,
                     _ => null
                 };
                 if (value is null) continue;
@@ -268,6 +277,15 @@ public static partial class WordSdk
                 {
                     var field = paragraph.Fields.Single(item => item.Id == id);
                     var next = TextFields.ApplyCache(paragraph, field, value.Text, value.Links, value.ReplaceLinks, value.ReferenceLink);
+                    if (!value.BibliographyRows.IsDefault)
+                    {
+                        int offset = field.Start;
+                        foreach (var row in value.BibliographyRows)
+                        {
+                            next = FormatBibliographyRow(next, offset, row);
+                            offset += row.Text.Length + 1;
+                        }
+                    }
                     if (!ReferenceEquals(next, paragraph))
                     {
                         changed.Add(id);
@@ -382,5 +400,8 @@ public static partial class WordSdk
     }
 
     private sealed record FieldCalculation(TextDocument Document, int ChangedFields);
-    private sealed record CachedValue(string Text, ImmutableArray<ParagraphLink> Links, bool ReplaceLinks = false, bool ReferenceLink = false);
+    private sealed record CachedValue(string Text, ImmutableArray<ParagraphLink> Links, bool ReplaceLinks = false, bool ReferenceLink = false)
+    {
+        internal ImmutableArray<WordBibliographyRow> BibliographyRows { get; init; }
+    }
 }
