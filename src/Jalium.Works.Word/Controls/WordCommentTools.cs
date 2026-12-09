@@ -62,7 +62,7 @@ public partial class WordEditor
     {
         if (CommentVisibility != Visibility.Visible || _comments is not { } panel) return;
         panel.Threads = document.CommentThreads;
-        panel.CanModify = Session is { IsReadOnly: false } && !_showingMergePreview;
+        panel.CanModify = Session is { IsReadOnly: false } && !(IsPageViewOpen && _showingMergePreview);
     }
 
     private void CommentsDismissed(object? sender, EventArgs args) => CloseComments();
