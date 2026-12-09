@@ -176,6 +176,8 @@ if (!preview.RequiresConfirmation && !preview.RequiresNewDestination)
 
 用 `WordSdk.OpenAsync` 打开 ODT，也可通过 `WordSdk.OpenAsync(Stream, WorksOpenOptions)` 按包媒体类型识别。使用同一套段落、查找替换、编号和表格命令编辑。可通过 `.odt` 保存路径写回，或向 `SaveCopyAsync` 传入 `DocumentFormat.Odt`。本格式保留段落与字符样式、合并和嵌套表格、包内 PNG 与 JPEG、文字链接以及页眉页脚。正文浮动图片可保留段落或字符锚点、绝对偏移和对齐、四边间距、包围及层次、裁剪和旋转。锁定位置与 LibreOffice 的重叠设置随图像保存。使用 `PreviewSave` 查看固定物理页锚点、复杂轮廓、修订及扩展内容涉及的限制。未编辑的原包可逐字节复制。写出的文档采用 ODF 1.3。 [OpenDocument 包规范](https://docs.oasis-open.org/office/OpenDocument/v1.3/os/part2-packages/OpenDocument-v1.3-os-part2-packages.html) · [OpenDocument 文档结构](https://docs.oasis-open.org/office/OpenDocument/v1.3/os/part3-schema/OpenDocument-v1.3-os-part3-schema.html)
 
+ODT 使用主页面样式、正文分区和分栏属性保存多节纸张、页边距、分栏、页码重启及各节页眉页脚。奇偶页分节用节首使用的左页或右页样式表示，后续页使用常规页样式。Works 重开时根据节起点记录恢复链接前节及独立的空白页带，且优先读取外部应用对原生样式的内容修改。Microsoft Word 16 打开与重存验证保留了纸张、分栏、页码重启和不同首页内容。该版本重存时会将奇偶页起始转为普通换页。 [分节 SDK 示例](../samples/Jalium.Works.Sdk.Headless/WordPageBandExample.cs) · [ODF 页样式](https://docs.oasis-open.org/office/OpenDocument/v1.3/os/part3-schema/OpenDocument-v1.3-os-part3-schema.html)
+
 ## RTF 文字文档
 
 使用 `WordSdk.OpenAsync` 打开路径或流。SDK 按 RTF 文件头识别内容，读取 Unicode、常用旧代码页、段落与字符样式、编号、链接、书签、页眉页脚、行内图片及表格。目标扩展名为 `.rtf` 时，`SaveAsync` 写入原生 RTF。写入流时使用 `SaveCopyAsync(output, DocumentFormat.Rtf)`。
@@ -1149,7 +1151,7 @@ WordSdk.SetPageBandLink(session, anchor, header: true, TextPageVariant.First, li
 
 `SetPageHeaderFooter` 修改第一节的页眉页脚，后续节可用 `SetTextSectionBreak` 指定局部内容。`RunningPageText` 使用 `{PAGE}` 表示页码，`{NUMPAGES}` 表示总页数。双花括号表示字面花括号。DOCX 保留原生字段与跨节引用。预览、打印、PDF 和 PNG 用同一规则处理奇偶页分节及启用「奇偶页不同」时的页码重启。实际插入的补位页计入总页数。 [Word 分节类型](https://support.microsoft.com/en-us/word/use-section-breaks-to-change-the-layout-or-formatting-in-one-section-of-your-document)
 
-`RunningPageText.FromParagraphs` 可定义多个 `RunningTextParagraph`，包含段落样式、缩进、间距、制表位和带格式的文字及字段。`SetPageBand` 以一次可撤销的编辑写入指定节和页面类别，可传入期望修订。桌面富文本编辑器支持选区格式化，并在光标处插入字段。高页带会占用相应的正文空间，固定页重新分页后使用实际总页数。RTF 使用原生段落、样式、直接格式、制表位与页码域保存各节的常规、首页和偶数页页眉页脚，并保存各页带的继承关系。ODT 使用首节版式保存同类内容。使用 `PreviewSave` 检查 ODT 分节和两种格式的高级字符格式差异。 [可运行 SDK 示例](../samples/Jalium.Works.Sdk.Headless/WordPageBandExample.cs) · [Word 制表位](https://learn.microsoft.com/en-us/office/vba/api/word.tabstops)
+`RunningPageText.FromParagraphs` 可定义多个 `RunningTextParagraph`，包含段落样式、缩进、间距、制表位和带格式的文字及字段。`SetPageBand` 以一次可撤销的编辑写入指定节和页面类别，可传入期望修订。桌面富文本编辑器支持选区格式化，并在光标处插入字段。高页带会占用相应的正文空间，固定页重新分页后使用实际总页数。RTF 和 ODT 使用原生段落、样式、直接格式、制表位与页码域保存各节的常规、首页和偶数页页眉页脚。Works 可重开这两种格式的页带继承关系。使用 `PreviewSave` 检查同页切换版式及高级字符格式的转换差异。 [可运行 SDK 示例](../samples/Jalium.Works.Sdk.Headless/WordPageBandExample.cs) · [Word 制表位](https://learn.microsoft.com/en-us/office/vba/api/word.tabstops)
 
 `WordEditor` 的 `PART_PageHeaderText` 和 `PART_PageFooterText` 是可替换模板里的富文本部件。分页视图按纸张尺寸显示制表位、页带高度和动态字段的实际位置。
 

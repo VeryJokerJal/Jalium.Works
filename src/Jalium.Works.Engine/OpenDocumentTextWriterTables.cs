@@ -10,7 +10,7 @@ internal static partial class OpenDocumentText
         {
             var width = table.PreferredWidth;
             var absolute = width is { Unit: TextTableWidthUnit.Points, Value: > 0 } ? width.Value : table.ColumnWidths.Sum();
-            var format = _bodyStyles.RegisterWithMaster("table", null, InitialMaster(), new XElement(Style + "table-properties",
+            var format = RegisterBlock("table", null, table.Id, new XElement(Style + "table-properties",
                 LengthAttribute(Style + "width", absolute),
                 width is { Unit: TextTableWidthUnit.Percent, Value: > 0 } ? Attribute(Style + "rel-width", Percent(width.Value)) : null,
                 Attribute(Table + "align", "left")));

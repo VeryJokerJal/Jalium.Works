@@ -49,19 +49,19 @@ internal static partial class OpenDocumentText
         {
             var sheet = ReadStyles();
             _styleResolver = new(sheet);
-            var (page, bands) = ReadPage(body);
-            _page = page;
+            XElement? metadata = package.Xml("meta.xml")?.Element(Office + "meta");
+            ReadMasterCatalog(metadata?.Parent);
             var paragraphs = ImmutableArray.CreateBuilder<TextParagraph>();
             ReadBlocks(body, paragraphs, null, 0);
+            var (first, sections, binding, background) = FinishSections();
 
             if (Attr(content, Office + "version") is not (null or "1.0" or "1.1" or "1.2" or OpenDocumentPackage.Version))
                 Loss("ODT-VERSION", "ODT", "另存使用 ODF 1.3。源文件的其他版本扩展可能无法往返。");
             if (content.Element(Office + "scripts") is { HasElements: true })
                 Loss("ODT-SCRIPTS", "ODT", "源文件包含脚本或事件绑定，写出的文档仅包含可编辑文字内容。");
-            XElement? metadata = package.Xml("meta.xml")?.Element(Office + "meta");
             if (metadata?.Elements().Any(item => !string.IsNullOrWhiteSpace(item.Value) &&
                     (item.Name.LocalName is "title" or "subject" or "description" or "keyword" ||
-                        item.Name == Meta + "user-defined" && Attr(item, Meta + "name") != DocumentIdName)) == true)
+                        item.Name == Meta + "user-defined" && !InternalMetadata(Attr(item, Meta + "name")))) == true)
                 Loss("ODT-METADATA", "文档属性", "文档属性中的标题、主题、关键词或自定义属性可在 ODT 中保留。");
             package.MarkRead("settings.xml");
             package.MarkRead("Thumbnails/thumbnail.png");
@@ -73,9 +73,11 @@ internal static partial class OpenDocumentText
             string? storedId = metadata?.Elements(Meta + "user-defined").FirstOrDefault(item => Attr(item, Meta + "name") == DocumentIdName)?.Value;
             Guid documentId = Guid.TryParseExact(storedId, "N", out var parsedId) && parsedId != Guid.Empty && !_identities.Contains(parsedId)
                 ? parsedId : StableIds.From(identity, "odt-document");
-            return new TextDocument(documentId, paragraphs.Count == 0 ? [EmptyParagraph("empty-body")] : paragraphs.ToImmutable(), page)
+            return new TextDocument(documentId, paragraphs.Count == 0 ? [EmptyParagraph("empty-body")] : paragraphs.ToImmutable(), first.Page!)
             {
-                HeaderFooter = bands, Styles = sheet, Tables = _tables.ToImmutable(), Assets = _assets.ToImmutable(),
+                HeaderFooter = first.HeaderFooter, SectionBreaks = sections, FirstPageNumber = first.PageNumberStart,
+                Columns = first.Columns, PageBinding = binding, PageBackgroundColor = background,
+                Styles = sheet, Tables = _tables.ToImmutable(), Assets = _assets.ToImmutable(),
                 PagePictures = _pagePictures.ToImmutable(),
                 ListStyles = [.. _listStyles.Values], Lists = [.. _listInstances.Values],
                 DefaultTabWidth = ValidLength(_styles.Get("paragraph", null)[Style + "tab-stop-distance"], TextParagraphLayout.ValidDefaultTab)
@@ -89,31 +91,38 @@ internal static partial class OpenDocumentText
             {
                 token.ThrowIfCancellationRequested();
                 if (block.Name == Text + "p" || block.Name == Text + "h")
-                    paragraphs.Add(ReadParagraph(block, allowFloatingPictures: cell is null));
+                    ReadBodyParagraph(block, paragraphs, cell);
                 else if (depth == 0 && block.Name == Draw + "frame" && ReadPagePicture(block))
                     continue;
                 else if (block.Name == Table + "table")
-                    ReadTable(block, paragraphs.Count == 0 ? null : paragraphs[^1].Id, cell, depth + 1);
+                    ReadBodyTable(block, paragraphs, cell, depth + 1);
                 else if (block.Name == Text + "list")
                     ReadList(block, paragraphs, cell, depth + 1);
                 else if (block.Name == Text + "section")
-                {
-                    Loss("ODT-SECTION", Attr(block, Text + "name") ?? "正文", "分区中的内容可编辑，分区的条件、保护或独立版式会随原件保留。");
-                    ReadBlocks(block, paragraphs, cell, depth + 1);
-                }
+                    ReadSectionScope(block, paragraphs, cell, depth + 1);
                 else if (block.Name != Text + "sequence-decls" && block.Name != Text + "soft-page-break")
                     Loss("ODT-BLOCK", block.Name.LocalName, "此正文对象需要原件保留其原生属性。");
             }
         }
 
-        private TextParagraph ReadParagraph(XElement paragraph, TextListAssignment? numbering = null, bool allowFloatingPictures = true)
+        private void ReadBodyParagraph(XElement paragraph, ImmutableArray<TextParagraph>.Builder paragraphs, Guid? cell,
+            TextListAssignment? numbering = null)
         {
+            var placement = cell is null ? BeginBlock(paragraph, paragraphs, table: false) : default;
+            if (placement.Carrier) return;
             CountParagraph();
-            var (format, style) = ReadParagraphFormatting(paragraph, Id(paragraph, $"paragraph:{_paragraphId++}"), numbering);
-            return ReadInlines(paragraph, format, style, allowFloatingPictures);
+            var (format, style) = ReadParagraphFormatting(paragraph, Id(paragraph, $"paragraph:{_paragraphId++}"), numbering, placement);
+            paragraphs.Add(ReadInlines(paragraph, format, style, allowFloatingPictures: cell is null));
         }
 
-        private (TextParagraph Format, Properties Style) ReadParagraphFormatting(XElement paragraph, Guid id, TextListAssignment? numbering = null)
+        private void ReadBodyTable(XElement table, ImmutableArray<TextParagraph>.Builder paragraphs, Guid? cell, int depth)
+        {
+            if (cell is null) BeginBlock(table, paragraphs, table: true);
+            ReadTable(table, paragraphs.Count == 0 ? null : paragraphs[^1].Id, cell, depth);
+        }
+
+        private (TextParagraph Format, Properties Style) ReadParagraphFormatting(XElement paragraph, Guid id, TextListAssignment? numbering = null,
+            BlockPlacement placement = default)
         {
             string? nativeStyle = Attr(paragraph, Text + "style-name");
             string? named = NamedAncestor("paragraph", nativeStyle);
@@ -122,14 +131,21 @@ internal static partial class OpenDocumentText
             var effective = _styles.Get("paragraph", nativeStyle);
             var direct = Difference(effective, inherited);
             int? level = paragraph.Name == Text + "h" ? Math.Clamp(Integer(Attr(paragraph, Text + "outline-level"), 1), 1, 9) : null;
-            if (effective[Fo + "break-after"] is "page" or "column" || effective[Fo + "break-before"] == "column")
+            if (!placement.Body && (effective[Fo + "break-after"] is "page" or "column" || effective[Fo + "break-before"] == "column"))
                 Loss("ODT-BREAK", "正文", "段后分页或分栏符需要原件保留其位置。");
+            var pagination = ReadPagination(direct);
+            if (placement.ConsumesBreak)
+            {
+                bool? original = placement.PageBreak ?? (inherited[Fo + "break-before"] == "page" ? false : null);
+                pagination = (pagination ?? TextParagraphPagination.Empty) with { PageBreakBefore = original };
+                if (pagination == TextParagraphPagination.Empty) pagination = null;
+            }
             var format = new TextParagraph(id, [],
                 level is null ? TextStyleResolver.RoleFor(named) : level == 1 ? ParagraphRole.Heading : ParagraphRole.Subheading,
                 Align(direct[Fo + "text-align"]) ?? ParagraphAlignment.Left)
             {
                 StyleId = named, ExplicitAlignment = Align(direct[Fo + "text-align"]) == ParagraphAlignment.Left,
-                OutlineLevel = level, Layout = ReadLayout(direct, nativeStyle, inheritedName), Pagination = ReadPagination(direct),
+                OutlineLevel = level, Layout = ReadLayout(direct, nativeStyle, inheritedName), Pagination = pagination,
                 Numbering = numbering
             };
             return (format, effective);

@@ -8,15 +8,28 @@ internal static partial class OpenDocumentText
     {
         if (!document.NumberingStyles.IsEmpty || document.Styles?.ParagraphStyles.Any(style => style.NumberingListId.HasValue) == true)
             Loss("EXPORT-ODT-NUMBERING-STYLE", "编号", "ODT 副本将命名模板和段落样式中的编号绑定展开为列表格式。");
-        if (!document.SectionBreaks.IsEmpty || document.PageBinding != TextPageBinding.Standard || document.Page.Gutter > 0 ||
-            document.Columns is not null || document.FirstPageNumber is not null || document.PageDecorations is not null ||
-            document.DocumentGrid is not null || document.LineNumbering is not null)
-            Loss("EXPORT-ODT-PAGE-LAYOUT", "版面", "ODT 导出采用首节的页幅、边距和页眉页脚。独立分节、栏和页面装饰会简化。");
-        if (document.HeaderFooter?.Bands().SelectMany(band => band.ParagraphsForEditing()).Any(paragraph =>
+        var layouts = document.GetSectionLayouts();
+        if (layouts.Any(layout => layout.Decorations is not null || layout.DocumentGrid is not null || layout.LineNumbering is not null))
+            Loss("EXPORT-ODT-PAGE-LAYOUT", "版面", "页面装饰、文字网格和行号随原件保留。");
+        if (layouts.Any(layout => layout.Page.Gutter > 0))
+            Loss("EXPORT-ODT-GUTTER", "版面", "ODT 将装订线折算为生效的页面边距。");
+        if (layouts.Zip(layouts.Skip(1)).Any(pair =>
+            pair.Second.Start is TextSectionStart.Continuous or TextSectionStart.NextColumn &&
+            pair.First.Page == pair.Second.Page &&
+            (pair.Second.Start == TextSectionStart.Continuous || SameColumns(pair.First.Columns, pair.Second.Columns)) &&
+            NeedsPageStyle(pair.First, pair.Second)))
+            Loss("EXPORT-ODT-INPAGE-STYLE", "分节", "同页或同栏分节同时更换页眉页脚或重启页码时，ODT 使用换页连接对应的页样式。Works 中会恢复原分节方式。");
+        var declaredBands = document.SectionBreaks.Select(section => section.HeaderFooter).Prepend(document.HeaderFooter);
+        if (declaredBands.Any(bands => bands is not null &&
+            (!bands.DifferentFirstPage && (bands.FirstHeader is not null || bands.FirstFooter is not null) ||
+             !bands.DifferentEvenPages && (bands.EvenHeader is not null || bands.EvenFooter is not null))))
+            Loss("EXPORT-ODT-INACTIVE-BANDS", "页眉页脚", "当前停用的备用首页和偶数页内容随原件保留。");
+        if (declaredBands.SelectMany(bands => bands?.Bands() ?? [])
+            .SelectMany(band => band.ParagraphsForEditing()).Any(paragraph =>
             paragraph.Layout?.Tabs.Any(tab => tab.Alignment is TextTabAlignment.Clear or TextTabAlignment.Number or TextTabAlignment.Bar) == true ||
             paragraph.Parts.Any(part => part.Format is { } format &&
                 (format.SnapToGrid is not null || format.Highlight is not null || format.CharacterSpacing is not null ||
-                    format.Baseline is not null || format.Hidden is not null))) == true)
+                    format.Baseline is not null || format.Hidden is not null))))
             Loss("EXPORT-ODT-BAND-FORMAT", "页眉页脚", "ODT 副本会简化部分制表位、字符间距、突出显示、基线偏移、隐藏和网格对齐。");
         if (document.EditingProtection is { IsActive: true } || !document.EditableRanges.IsEmpty || document.TrackTextRevisions ||
             !document.Revisions.IsEmpty || !document.StructureRevisions.IsEmpty || !document.CommentThreads.IsEmpty)

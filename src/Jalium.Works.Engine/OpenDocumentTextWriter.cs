@@ -11,8 +11,6 @@ internal static partial class OpenDocumentText
 
     private sealed partial class Writer(TextDocument document, CancellationToken token)
     {
-        private const string PageLayoutName = "WorksPageLayout";
-        private const string MasterName = "WorksMasterPage";
         private const string PictureStyleName = "WorksBodyPicture";
         private readonly TextStyleSheet _sheet = document.Styles ?? TextStyleResolver.BuiltIn;
         private readonly TextStyleResolver _resolver = new(document.Styles ?? TextStyleResolver.BuiltIn);
@@ -20,7 +18,6 @@ internal static partial class OpenDocumentText
         private readonly SortedDictionary<string, (string Media, ImmutableArray<byte> Bytes)> _resources = new(StringComparer.Ordinal);
         private readonly AutomaticStyles _bodyStyles = new("WorksContent", document.Styles ?? TextStyleResolver.BuiltIn);
         private readonly AutomaticStyles _bandStyles = new("WorksBand", document.Styles ?? TextStyleResolver.BuiltIn);
-        private bool _pageStyleAssigned;
 
         internal byte[] Write(XElement? metadata)
         {
@@ -30,28 +27,20 @@ internal static partial class OpenDocumentText
                 token.ThrowIfCancellationRequested();
                 body.Add(Picture(placement.Picture, placement.PageNumber));
             }
-            body.Add(Flow(document.Paragraphs, null));
+            WriteSections(body);
             var content = Root("document-content", _bodyStyles.Content(ListStyles()), new XElement(Office + "body", body));
-            var bands = document.HeaderFooter;
-            var master = new XElement(Style + "master-page", Attribute(Style + "name", MasterName),
-                Attribute(Style + "page-layout-name", PageLayoutName),
-                Band("header", bands?.Header),
-                bands?.DifferentEvenPages == true ? Band("header-left", bands.EvenHeader, separate: true) : null,
-                bands?.DifferentFirstPage == true ? Band("header-first", bands.FirstHeader, separate: true) : null,
-                Band("footer", bands?.Footer),
-                bands?.DifferentEvenPages == true ? Band("footer-left", bands.EvenFooter, separate: true) : null,
-                bands?.DifferentFirstPage == true ? Band("footer-first", bands.FirstFooter, separate: true) : null);
             var pictureStyle = new XElement(Style + "style", Attribute(Style + "name", PictureStyleName),
                 Attribute(Style + "family", "graphic"), new XElement(Style + "graphic-properties", Attribute(Draw + "fill", "none")));
             var styles = Root("document-styles", new XElement(Office + "styles", NamedStyles(), pictureStyle),
-                _bandStyles.Content([PageLayout()]), new XElement(Office + "master-styles", master));
+                _bandStyles.Content(_pageLayouts), new XElement(Office + "master-styles", _masterPages));
             return OpenDocumentPackage.Write(MediaType, content, styles, Metadata(metadata), _resources, token,
                 metadataGraph: TextPackageDescription());
         }
 
-        private IEnumerable<XElement> Flow(ImmutableArray<TextParagraph> paragraphs, Guid? owner)
+        private IEnumerable<XElement> Flow(ImmutableArray<TextParagraph> paragraphs, Guid? owner, Guid? preceding = null,
+            bool endOfSection = false)
         {
-            foreach (var table in _tables.At(owner, null)) yield return WriteTable(table);
+            foreach (var table in _tables.At(owner, preceding)) yield return WriteTable(table);
             var pending = new List<TextParagraph>();
             foreach (var paragraph in paragraphs)
             {
@@ -63,7 +52,7 @@ internal static partial class OpenDocumentText
                 }
                 if (paragraph.Numbering is not null) pending.Add(paragraph);
                 else yield return Paragraph(paragraph);
-                var tables = _tables.At(owner, paragraph.Id);
+                IEnumerable<TextTable> tables = endOfSection && paragraph.Id == paragraphs[^1].Id ? [] : _tables.At(owner, paragraph.Id);
                 if (tables.Any() && pending.Count != 0)
                 {
                     yield return WriteList(pending);
@@ -77,10 +66,10 @@ internal static partial class OpenDocumentText
         private XElement Paragraph(TextParagraph paragraph)
         {
             var inherited = _resolver.ForParagraph(paragraph);
-            string? style = _bodyStyles.RegisterWithMaster("paragraph", _resolver.StyleFor(paragraph), InitialMaster(),
+            string? style = RegisterBlock("paragraph", _resolver.StyleFor(paragraph), paragraph.Id,
                 ParagraphProperties(paragraph.Layout,
                     paragraph.ExplicitAlignment || paragraph.Alignment != ParagraphAlignment.Left ? paragraph.Alignment : null,
-                    paragraph.Pagination));
+                    paragraph.Pagination), paragraph.Pagination?.PageBreakBefore);
             int? outline = paragraph.OutlineLevel ?? inherited.OutlineLevel ?? (paragraph.Role switch
             {
                 ParagraphRole.Heading => 1, ParagraphRole.Subheading => 2, _ => null
@@ -88,13 +77,6 @@ internal static partial class OpenDocumentText
             bool heading = outline > 0;
             return new XElement(Text + (heading ? "h" : "p"), XmlId(paragraph.Id), Attribute(Text + "style-name", style),
                 heading ? Attribute(Text + "outline-level", outline) : null, Inline(paragraph, inherited));
-        }
-
-        private string? InitialMaster()
-        {
-            if (_pageStyleAssigned) return null;
-            _pageStyleAssigned = true;
-            return MasterName;
         }
 
         private IEnumerable<XElement> NamedStyles()
@@ -120,21 +102,23 @@ internal static partial class OpenDocumentText
                 };
         }
 
-        private XElement PageLayout()
+        private XElement PageLayout(string name, TextSectionLayout section, string usage)
         {
-            var original = document.Page;
-            var bands = document.HeaderFooter;
+            var original = section.ResolvePage(usage == "left" ? 2 : 1);
+            var bands = section.HeaderFooter;
             double top = bands is not null && (bands.Header is not null || bands.FirstHeader is not null || bands.EvenHeader is not null)
                 ? Math.Min(original.Top, bands.HeaderDistance) : original.Top;
             double bottom = bands is not null && (bands.Footer is not null || bands.FirstFooter is not null || bands.EvenFooter is not null)
                 ? Math.Min(original.Bottom, bands.FooterDistance) : original.Bottom;
-            return new XElement(Style + "page-layout", Attribute(Style + "name", PageLayoutName),
+            return new XElement(Style + "page-layout", Attribute(Style + "name", name),
+                Attribute(Style + "page-usage", usage == "all" ? null : usage),
                 new XElement(Style + "page-layout-properties", Attribute(Fo + "page-width", Point(original.Width)),
                     Attribute(Fo + "page-height", Point(original.Height)),
                     Attribute(Style + "print-orientation", original.Width > original.Height ? "landscape" : "portrait"),
                     Attribute(Fo + "margin-left", Point(original.Left)), Attribute(Fo + "margin-right", Point(original.Right)),
                     Attribute(Fo + "margin-top", Point(top)), Attribute(Fo + "margin-bottom", Point(bottom)),
-                    Attribute(Fo + "background-color", document.PageBackgroundColor)),
+                    Attribute(Fo + "background-color", document.PageBackgroundColor),
+                    section.Columns.Count > 1 ? WriteColumns(section.Columns, original) : null),
                 BandHeight("header-style", original.Top - top), BandHeight("footer-style", original.Bottom - bottom));
 
             static XElement? BandHeight(string name, double height) => height <= 0 ? null :
@@ -174,10 +158,13 @@ internal static partial class OpenDocumentText
             root.SetAttributeValue(Office + "version", OpenDocumentPackage.Version);
             var values = root.Element(Office + "meta");
             if (values is null) root.Add(values = new XElement(Office + "meta"));
-            values.Elements(Meta + "user-defined").Where(item => Attr(item, Meta + "name") == DocumentIdName).Remove();
+            values.Elements(Meta + "user-defined").Where(item => InternalMetadata(Attr(item, Meta + "name"))).Remove();
             values.Elements(Meta + "document-statistic").Remove();
             values.Add(new XElement(Meta + "user-defined", Attribute(Meta + "name", DocumentIdName),
                 Attribute(Meta + "value-type", "string"), document.Id.ToString("N")));
+            if (_sectionMarks.Count != 0)
+                values.Add(new XElement(Meta + "user-defined", Attribute(Meta + "name", SectionMetadataName),
+                    Attribute(Meta + "value-type", "string"), "1\n" + string.Join('\n', _sectionMarks)));
             return root;
         }
     }

@@ -136,10 +136,17 @@ public sealed class WordFormattedPageBandTests
             var styles = XElement.Load(entry);
             XNamespace style = "urn:oasis:names:tc:opendocument:xmlns:style:1.0";
             XNamespace text = "urn:oasis:names:tc:opendocument:xmlns:text:1.0";
-            var native = Assert.Single(styles.Descendants(style + "header"));
+            var masters = styles.Descendants(style + "master-page").ToArray();
+            var opening = Assert.Single(masters, item => item.Attribute(style + "next-style-name") is not null);
+            Assert.Null(opening.Element(style + "header"));
+            var openingFooter = opening.Element(style + "footer")!;
+            Assert.Equal("Firstfooter", openingFooter.Value);
+            Assert.Single(openingFooter.Descendants(text + "s"));
+            var continuing = Assert.Single(masters, item => (string?)item.Attribute(style + "name") ==
+                (string?)opening.Attribute(style + "next-style-name"));
+            var native = continuing.Element(style + "header")!;
             Assert.Equal(3, native.Elements(text + "p").Count());
             Assert.Contains(native.Descendants(text + "span"), span => span.Element(text + "page-count") is not null);
-            Assert.Equal("false", (string?)Assert.Single(styles.Descendants(style + "header-first")).Attribute(style + "display"));
         }
         else
         {
