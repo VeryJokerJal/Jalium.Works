@@ -61,10 +61,14 @@ internal sealed class MailLoopbackServer : IAsyncDisposable
     public async ValueTask DisposeAsync()
     {
         await _lifetime.CancelAsync();
-        _incoming.Stop();
-        _outgoing.Stop();
         try { await Task.WhenAll(_imap, _smtp); }
-        finally { _certificate.Dispose(); _lifetime.Dispose(); }
+        finally
+        {
+            _incoming.Stop();
+            _outgoing.Stop();
+            _certificate.Dispose();
+            _lifetime.Dispose();
+        }
     }
 
     private async Task ListenAsync(TcpListener listener, Func<Stream, CancellationToken, Task> handle)
