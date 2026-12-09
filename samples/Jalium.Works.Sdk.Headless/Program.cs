@@ -14,6 +14,8 @@ if (args is ["--word-columns-sample", var columnsOutput])
     return await WordColumnsExample.RunAsync(columnsOutput, token);
 if (args is ["--word-page-typography-sample", var wordTypographyOutput])
     return await WordPageTypographyExample.RunAsync(wordTypographyOutput, token);
+if (args is ["--word-document-fonts-sample", var wordFontsOutput])
+    return await WordDocumentFontsExample.RunAsync(wordFontsOutput, token);
 if (args is ["--word-equations-sample", var wordEquationsOutput])
     return await WordEquationsExample.RunAsync(wordEquationsOutput, token);
 if (args is ["--word-content-controls-sample", var wordContentOutput])
@@ -205,6 +207,7 @@ await WordRevisionsExample.VerifyAsync(token);
 await WordWatermarkExample.VerifyAsync(token);
 await WordPageBandExample.VerifyAsync(token);
 await WordNotesExample.VerifyAsync(token);
+await WordDocumentFontsExample.RunAsync(null, token);
 await ExcelChartExample.VerifyAsync(token);
 await ExcelChartPrintExample.VerifyAsync(token);
 await ExcelNotesExample.VerifyAsync(token);

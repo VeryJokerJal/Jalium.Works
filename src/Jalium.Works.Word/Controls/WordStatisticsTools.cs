@@ -18,6 +18,15 @@ public partial class WordEditor
     {
         base.OnPreviewKeyDown(e);
         if (e.Handled) return;
+        if (_tools.Fonts.IsOpen)
+        {
+            if (e.Key == Key.Escape && !HasInputComposition)
+            {
+                _tools.Fonts.Dismiss.Execute(null);
+                e.Handled = true;
+            }
+            return;
+        }
         if (!HasInputComposition && e.KeyboardModifiers == ModifierKeys.Control && e.Key is Key.F or Key.H)
         {
             OpenSearch(replace: e.Key == Key.H);

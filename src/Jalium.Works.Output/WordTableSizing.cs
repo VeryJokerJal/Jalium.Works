@@ -55,7 +55,7 @@ public static partial class DocumentOutput
         {
             if (ancestry.Count == 0 && table.Layout == TextTableLayout.Fixed) return ResolveFixedTableColumns(table, available);
             var context = new WordParagraphContext(document, TextNotes.Resolve(document).ToLookup(entry => entry.Note.ParagraphId));
-            if (ManagedWordFonts.TryCreate(token, FontAssets, out _managedWordFonts, culture: culture))
+            if (document.FontTable is null && ManagedWordFonts.TryCreate(token, FontAssets, out _managedWordFonts, culture: culture))
             {
                 try { return Measure(); }
                 catch (ManagedWordFontUnavailableException)

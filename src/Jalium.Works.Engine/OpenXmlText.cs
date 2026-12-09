@@ -166,6 +166,7 @@ internal static partial class OpenXmlFormat
             FieldSpans = fieldSpans.Complete(() => notices.Add(Loss("DOC-FIELD", part, "部分正文多段域的边界随原文件保留。"))),
             Proofing = ReadWordDefaultProofing(package, part),
             Styles = styles,
+            FontTable = ReadWordFontTable(package, part, notices),
             DefaultTabWidth = ReadWordDefaultTabWidth(settings, part, notices),
             IgnoreHangingIndentForNumberingTab = StyleFlag(Child(settings, "compat"), "doNotUseIndentAsNumberingTabStop") == true,
             KeepFloatingTablesOnPage = StyleFlag(Child(settings, "compat"), "doNotBreakWrappedTables") == true,
@@ -715,6 +716,7 @@ internal static partial class OpenXmlFormat
         const string part = "word/document.xml";
         var content = new List<XElement>();
         var relationships = new List<(string Id, string Type, string Target)> { ("rId1", "styles", "styles.xml") };
+        WriteWordFontTable(package, document, relationships);
         if (format.AllowsWordVba() && document.VbaProject is { } project) WriteWordVba(package, project, relationships);
         var notes = new WordNoteWriter(package, document, relationships);
         var knownHyperlinkStyle = TextStyleResolver.HyperlinkStyleId(document.Styles);
@@ -751,7 +753,8 @@ internal static partial class OpenXmlFormat
         WriteTextSettings(package, relationships, layouts[0].HeaderFooter?.DifferentEvenPages == true, document.PageBinding, document.PunctuationCompression,
             document.TrackTextRevisions, document.PageBackgroundColor is not null, document.EditingProtection,
             notes.Properties(TextNoteKind.Footnote, document.NoteSettings), notes.Properties(TextNoteKind.Endnote, document.NoteSettings),
-            theme, document.DefaultTabWidth, document.IgnoreHangingIndentForNumberingTab, document.KeepFloatingTablesOnPage);
+            theme, document.DefaultTabWidth, document.IgnoreHangingIndentForNumberingTab, document.KeepFloatingTablesOnPage,
+            document.FontTable?.Families.Any(font => !font.Faces.IsEmpty) == true);
         int sectionIndex = 0;
         int tableIndex = 0;
         foreach (var table in tableGroups.At(null, null))

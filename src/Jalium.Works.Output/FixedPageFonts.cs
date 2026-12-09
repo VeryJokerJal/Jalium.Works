@@ -1,11 +1,15 @@
 using System.Collections.Immutable;
+using Jalium.Works.Engine;
 
 namespace Jalium.Works.Output;
 
 [Flags]
-public enum FixedPageFontIssue { None = 0, RequestedFamilyMissing = 1, StyleSubstituted = 2, GlyphFallback = 4, MissingGlyph = 8 }
+public enum FixedPageFontIssue
+{
+    None = 0, RequestedFamilyMissing = 1, StyleSubstituted = 2, GlyphFallback = 4, MissingGlyph = 8, ConfiguredSubstitution = 16
+}
 
-public enum FixedPageFontSource { Installed, PlatformDefault, RegisteredAsset }
+public enum FixedPageFontSource { Installed, PlatformDefault, RegisteredAsset, EmbeddedDocument }
 public enum FixedPageFontFingerprintKind { FontFile, FaceTables }
 
 public sealed record FixedPageFontFingerprint(string Sha256, int? CollectionIndex, FixedPageFontFingerprintKind Kind);
@@ -97,7 +101,8 @@ public static partial class DocumentOutput
             if (!FontAssets.IsDefaultOrEmpty) FixedPageFonts.RegisterFontAssets();
         }
 
-        private FixedPageFontResolver FixedPageFonts => _fixedPageFonts ??= new(token, FontAssets, culture);
+        private FixedPageFontResolver FixedPageFonts => _fixedPageFonts ??=
+            new(token, FontAssets, culture, (snapshot.Document as TextDocument)?.FontTable);
 
         private readonly record struct FontRequest(string? Family, bool Bold, bool Italic);
     }

@@ -1348,6 +1348,8 @@
                   <StackPanel Style="{StaticResource Works.ToolbarGroup}">
                     <sdk:WorkButton Content="页眉页脚" Command="{Binding PageBands.ToggleCommand}" IsCurrent="{Binding PageBands.IsOpen}" Height="30" Padding="8,0" />
                     <sdk:WorkButton Content="页面装饰" Command="{Binding ToggleDecorationsCommand}" Height="30" Padding="8,0" />
+                    <sdk:WorkButton x:Name="PART_FontOpen" Content="文档字体" Icon="&#xE8D2;" Command="{Binding Fonts.Open}"
+                                    IsCurrent="{Binding Fonts.IsOpen}" Height="30" Padding="8,0" AccessibleName="文档字体" />
                     <sdk:WorkButton Content="表格窗格" Command="{Binding ToggleTablesCommand}" IsCurrent="{Binding TablesVisible}" Height="30" Padding="8,0" />
                   </StackPanel>
                 </WrapPanel>
@@ -2950,6 +2952,115 @@
                 </Border>
               </StackPanel>
             </ScrollViewer>
+          </Border>
+          <Border Grid.RowSpan="4" Grid.ColumnSpan="3" Background="#73192E25" Visibility="{Binding Fonts.Visibility}">
+            <Border MaxWidth="710" MaxHeight="650" Margin="24" VerticalAlignment="Center"
+                    Background="{DynamicResource Works.Surface}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="1"
+                    CornerRadius="15" KeyboardNavigation.TabNavigation="Cycle"
+                    automation:AutomationProperties.Name="文档字体">
+              <Grid>
+                <Grid.RowDefinitions>
+                  <RowDefinition Height="Auto" /><RowDefinition Height="*" /><RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
+                <Border Background="{DynamicResource Works.Paper}" CornerRadius="14,14,0,0"
+                        BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,0,0,1" Padding="22,15">
+                  <DockPanel LastChildFill="True">
+                    <sdk:WorkButton x:Name="PART_FontDismiss" DockPanel.Dock="Right" Style="{StaticResource Works.IconButton}"
+                                    Icon="&#xE711;" Command="{Binding Fonts.Dismiss}" Width="34" Height="34"
+                                    AccessibleName="关闭文档字体" ToolTip="关闭文档字体（Esc）" />
+                    <Border DockPanel.Dock="Left" Width="36" Height="36" CornerRadius="10" Margin="0,0,11,0"
+                            Background="{DynamicResource Works.Selection}">
+                      <sdk:WorkGlyph Text="&#xE8D2;" FontSize="17" Foreground="{DynamicResource Works.Accent}"
+                                     HorizontalAlignment="Center" VerticalAlignment="Center" />
+                    </Border>
+                    <TextBlock Style="{StaticResource Works.SectionTitle}" Text="文档字体" FontSize="21" VerticalAlignment="Center" />
+                  </DockPanel>
+                </Border>
+                <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                  <StackPanel Margin="22,18,22,16">
+                    <TextBlock Style="{StaticResource Works.SectionTitle}" Text="字体资源" FontSize="15" Margin="0,0,0,9" />
+                    <Grid>
+                      <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                      <ComboBox ItemsSource="{Binding Fonts.FamilyLabels}" MinHeight="35" PlaceholderText="选择字体或替换规则"
+                                Background="{DynamicResource Works.Rail}" BorderBrush="{DynamicResource Works.Line}"
+                                SelectedIndex="{Binding Fonts.Selection, Mode=TwoWay}" Visibility="{Binding Fonts.HasFonts}"
+                                automation:AutomationProperties.Name="已嵌入字体与替换规则" />
+                      <Border Visibility="{Binding Fonts.NoFonts}" Background="{DynamicResource Works.Rail}" CornerRadius="7" MinHeight="35" Padding="10,7">
+                        <TextBlock Style="{StaticResource Works.SecondaryText}" Text="没有嵌入字体或替换规则" VerticalAlignment="Center" />
+                      </Border>
+                      <StackPanel Grid.Column="1" Orientation="Horizontal" Margin="8,0,0,0">
+                        <sdk:WorkButton Style="{StaticResource Works.Outline}" Icon="&#xE710;" Content="嵌入字体文件" Height="35"
+                                        Command="{Binding Fonts.Embed}" ToolTip="选择允许可编辑嵌入的静态 TrueType 字体" />
+                        <sdk:WorkButton Style="{StaticResource Works.IconButton}" Icon="&#xE74D;" Width="35" Height="35"
+                                        Command="{Binding Fonts.Remove}" Margin="4,0,0,0" AccessibleName="移除嵌入字体"
+                                        ToolTip="移除所选字体的全部嵌入字形" />
+                      </StackPanel>
+                    </Grid>
+                    <Grid Margin="0,13,0,0">
+                      <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                      <StackPanel Margin="0,0,8,0">
+                        <TextBlock Style="{StaticResource Works.GroupLabel}" Text="文档请求的字体" Margin="0,0,0,4" />
+                        <TextBox Style="{StaticResource Works.Field}" Text="{Binding Fonts.Family, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                 IsEnabled="{Binding Fonts.CanModify}" Height="34" MaxLength="128" PlaceholderText="原字体名称"
+                                 automation:AutomationProperties.Name="文档请求的字体" />
+                      </StackPanel>
+                      <StackPanel Grid.Column="1" Margin="0,0,8,0">
+                        <TextBlock Style="{StaticResource Works.GroupLabel}" Text="缺失时使用" Margin="0,0,0,4" />
+                        <TextBox Style="{StaticResource Works.Field}" Text="{Binding Fonts.Alternate, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                 IsEnabled="{Binding Fonts.CanModify}" Height="34" MaxLength="128" PlaceholderText="替换字体名称"
+                                 automation:AutomationProperties.Name="缺失时使用的字体" />
+                      </StackPanel>
+                      <sdk:WorkButton Grid.Column="2" Content="应用替换规则" Style="{StaticResource Works.Outline}" Height="34"
+                                      VerticalAlignment="Bottom" Command="{Binding Fonts.SaveRule}"
+                                      ToolTip="清空替换字体后应用即可移除规则" />
+                    </Grid>
+                    <Border BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,1,0,0" Padding="0,13,0,0" Margin="0,17,0,0">
+                      <StackPanel>
+                        <DockPanel LastChildFill="True" Margin="0,0,0,8">
+                          <sdk:WorkButton DockPanel.Dock="Right" Style="{StaticResource Works.Outline}" Content="{Binding Fonts.CompareLabel}"
+                                          Command="{Binding Fonts.Inspect}" Height="32" MinWidth="91" />
+                          <TextBlock Style="{StaticResource Works.SectionTitle}" Text="分页对照" FontSize="15" VerticalAlignment="Center" />
+                        </DockPanel>
+                        <StackPanel Visibility="{Binding Fonts.ResultVisibility}">
+                          <UniformGrid Columns="2">
+                            <Border Background="{DynamicResource Works.Rail}" CornerRadius="9" Padding="13,8" Margin="0,0,4,0">
+                              <StackPanel>
+                                <TextBlock Style="{StaticResource Works.GroupLabel}" Text="仅系统字体 · 页" />
+                                <TextBlock Style="{StaticResource Works.SectionTitle}" FontSize="23" Text="{Binding Fonts.SystemPages}" />
+                              </StackPanel>
+                            </Border>
+                            <Border Background="{DynamicResource Works.Selection}" CornerRadius="9" Padding="13,8" Margin="4,0,0,0">
+                              <StackPanel>
+                                <TextBlock Style="{StaticResource Works.GroupLabel}" Text="应用文档字体 · 页" />
+                                <TextBlock Style="{StaticResource Works.SectionTitle}" FontSize="23" Text="{Binding Fonts.DocumentPages}" />
+                              </StackPanel>
+                            </Border>
+                          </UniformGrid>
+                          <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Fonts.Changes}" Margin="0,7,0,11" TextWrapping="Wrap" />
+                          <TextBlock Style="{StaticResource Works.GroupLabel}" Text="{Binding Fonts.DiagnosticSummary}" />
+                          <Border Visibility="{Binding Fonts.DiagnosticsVisibility}" Margin="0,6,0,0" Padding="12,9"
+                                  Background="{DynamicResource Works.Rail}" CornerRadius="7">
+                            <TextBlock Style="{StaticResource Works.BodyText}" Text="{Binding Fonts.Diagnostics}"
+                                       TextWrapping="Wrap" LineHeight="22" automation:AutomationProperties.Name="字体与字形诊断结果" />
+                          </Border>
+                        </StackPanel>
+                      </StackPanel>
+                    </Border>
+                    <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Fonts.Status}" Foreground="{DynamicResource Works.Accent}"
+                               Visibility="{Binding Fonts.StatusVisibility}" TextWrapping="Wrap" Margin="0,10,0,0" />
+                  </StackPanel>
+                </ScrollViewer>
+                <Border Grid.Row="2" Background="{DynamicResource Works.Paper}" CornerRadius="0,0,14,14"
+                        BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,1,0,0" Padding="22,10">
+                  <DockPanel LastChildFill="True">
+                    <sdk:WorkButton DockPanel.Dock="Right" Style="{StaticResource Works.Primary}" Content="在页面视图查看"
+                                    Icon="&#xE8A5;" Height="35" Command="{Binding Fonts.ShowPage}" Margin="10,0,0,0" />
+                    <TextBlock Style="{StaticResource Works.SecondaryText}" Text="页面视图、打印和固定页面导出使用文档字体。"
+                               TextWrapping="Wrap" VerticalAlignment="Center" />
+                  </DockPanel>
+                </Border>
+              </Grid>
+            </Border>
           </Border>
         </Grid>
         <ControlTemplate.Triggers>

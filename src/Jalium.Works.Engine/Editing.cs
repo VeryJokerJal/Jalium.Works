@@ -52,6 +52,7 @@ public sealed class EditConflictException(string message) : InvalidOperationExce
 [JsonDerivedType(typeof(SetTextNote), "setTextNote")]
 [JsonDerivedType(typeof(DeleteTextNote), "deleteTextNote")]
 [JsonDerivedType(typeof(SetTextNoteSettings), "setTextNoteSettings")]
+[JsonDerivedType(typeof(SetTextFontTable), "setTextFontTable")]
 [JsonDerivedType(typeof(SetTextRevisionTracking), "setTextRevisionTracking")]
 [JsonDerivedType(typeof(ReviseText), "reviseText")]
 [JsonDerivedType(typeof(MoveTextWithRevision), "moveTextWithRevision")]
@@ -855,6 +856,7 @@ internal static class DocumentValidation
                 TextFigures.Validate(text);
                 TextProofing.Validate(text.Proofing);
                 TextNotes.Validate(text);
+                text.FontTable?.Validate();
                 TextRevisions.Validate(text);
                 TextStructureRevisions.Validate(text);
                 TextEditingProtectionPolicy.Validate(text);

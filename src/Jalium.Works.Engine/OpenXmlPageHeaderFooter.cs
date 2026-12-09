@@ -201,15 +201,17 @@ internal static partial class OpenXmlFormat
     private static void WriteTextSettings(PackageWriter package, List<(string Id, string Type, string Target)> relationships,
         bool evenPages, TextPageBinding binding, TextPunctuationCompression? compression, bool trackRevisions, bool displayBackground,
         TextEditingProtection? protection, XElement? footnotes, XElement? endnotes, TextTheme? theme, double? defaultTabWidth,
-        bool ignoreHangingIndentForNumberingTab, bool keepFloatingTablesOnPage)
+        bool ignoreHangingIndentForNumberingTab, bool keepFloatingTablesOnPage, bool embedFonts)
     {
         var themeSettings = WriteWordThemeSettings(theme).ToArray();
         if (!evenPages && binding == TextPageBinding.Standard && compression is null && !trackRevisions && !displayBackground && protection is null && footnotes is null &&
             endnotes is null && themeSettings.Length == 0 && defaultTabWidth is null && !ignoreHangingIndentForNumberingTab &&
-            !keepFloatingTablesOnPage) return;
+            !keepFloatingTablesOnPage && !embedFonts) return;
         relationships.Add(("rIdSettings", "settings", "settings.xml"));
         package.Add("word/settings.xml", new XElement(W + "settings",
             displayBackground ? new XElement(W + "displayBackgroundShape") : null,
+            embedFonts ? new XElement(W + "embedTrueTypeFonts") : null,
+            embedFonts ? new XElement(W + "embedSystemFonts") : null,
             binding == TextPageBinding.Mirrored ? new XElement(W + "mirrorMargins") : null,
             binding == TextPageBinding.Top ? new XElement(W + "gutterAtTop") : null,
             trackRevisions ? new XElement(W + "trackRevisions") : null,

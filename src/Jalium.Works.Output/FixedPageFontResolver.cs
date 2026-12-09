@@ -2,6 +2,7 @@ using System.Collections.Immutable;
 using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
+using Jalium.Works.Engine;
 
 namespace Jalium.Works.Output;
 
@@ -9,7 +10,8 @@ public static partial class DocumentOutput
 {
     private sealed partial class PageRenderer
     {
-        private sealed class FixedPageFontResolver(CancellationToken token, ImmutableArray<FixedPageFontAsset> assets, CultureInfo? culture)
+        private sealed class FixedPageFontResolver(CancellationToken token, ImmutableArray<FixedPageFontAsset> assets,
+            CultureInfo? culture, TextFontTable? fontTable)
         {
             private const int MaximumFaces = 64;
             private const long MaximumFontBytes = 128L * 1024 * 1024;
@@ -20,6 +22,9 @@ public static partial class DocumentOutput
             private readonly Dictionary<(FontRequest Request, string Element), FontChoice> _glyphs = [];
             private readonly Dictionary<InstalledOpenTypeFont, SelectedFace?> _installed = [];
             private readonly Dictionary<(SelectedFace Face, float Points), PageTextFont> _sizes = [];
+            private readonly Dictionary<string, TextDocumentFont>? _documentFonts =
+                fontTable?.Families.ToDictionary(font => font.Family, StringComparer.OrdinalIgnoreCase);
+            private readonly Dictionary<TextEmbeddedFont, SelectedFace?> _embedded = [];
             private Dictionary<string, List<SelectedFace>>? _registered;
             private long _sourceBytes;
 
@@ -86,6 +91,9 @@ public static partial class DocumentOutput
                 string family = request.Family ?? DefaultFontFamily;
                 if (Match(family, request) is { } match) return new(match, FixedPageFontIssue.None, []);
                 var issues = request.Family is null ? FixedPageFontIssue.None : FixedPageFontIssue.RequestedFamilyMissing;
+                if (_documentFonts?.GetValueOrDefault(family)?.AlternateName is { } alternate &&
+                    Match(alternate, request) is { } replacement)
+                    return new(replacement, issues | FixedPageFontIssue.ConfiguredSubstitution, []);
                 if (request.Family is not null && Match(DefaultFontFamily, request) is { } defaultFamily)
                     return new(defaultFamily, issues, []);
                 var fallback = Open(_catalog.Match(null, request.Bold, request.Italic)?.Font) ??
@@ -138,7 +146,32 @@ public static partial class DocumentOutput
                 if (_registered?.TryGetValue(family, out var faces) == true)
                     return faces.MinBy(font => (font.Face.Italic != request.Italic, Math.Abs(font.Face.Width - 5),
                         Math.Abs(font.Face.Weight - (request.Bold ? 700 : 400))));
+                if (_documentFonts?.GetValueOrDefault(family) is { } declared)
+                    foreach (var font in declared.Faces.OrderBy(font => Score(font.Style, request)))
+                        if (OpenEmbedded(font) is { } selected) return selected;
                 return Open(_catalog.Match(family, request.Bold, request.Italic)?.Font);
+            }
+
+            private static int Score(TextFontFaceStyle style, FontRequest request)
+            {
+                bool italic = style is TextFontFaceStyle.Italic or TextFontFaceStyle.BoldItalic;
+                bool bold = style is TextFontFaceStyle.Bold or TextFontFaceStyle.BoldItalic;
+                return (italic == request.Italic ? 0 : 2) + (bold == request.Bold ? 0 : 1);
+            }
+
+            private SelectedFace? OpenEmbedded(TextEmbeddedFont font)
+            {
+                if (_embedded.TryGetValue(font, out var cached)) return cached;
+                token.ThrowIfCancellationRequested();
+                SelectedFace? chosen = null;
+                if (ManagedOpenTypeFace.TryOpen(font.Bytes.AsMemory(), 0, out var face) && CanUse(face))
+                {
+                    var fingerprint = new FixedPageFontFingerprint(Convert.ToHexString(SHA256.HashData(font.Bytes.AsSpan())),
+                        0, FixedPageFontFingerprintKind.FontFile);
+                    chosen = new(face, fingerprint, FixedPageFontSource.EmbeddedDocument);
+                }
+                _embedded.Add(font, chosen);
+                return chosen;
             }
 
             private SelectedFace? Open(InstalledOpenTypeFont? candidate)
@@ -155,14 +188,6 @@ public static partial class DocumentOutput
                 }
                 _installed.Add(candidate, selected);
                 return selected;
-            }
-
-            private static bool CanUse(ManagedOpenTypeFace face)
-            {
-                if (string.IsNullOrWhiteSpace(face.FamilyName) || !ManagedOpenTypeFont.TryCreateForFixedPage(face, 12, null, out _))
-                    return false;
-                try { _ = new NativePdfFont(face); return true; }
-                catch (NotSupportedException) { return false; }
             }
 
             private static ImmutableArray<int> Missing(ManagedOpenTypeFace face, string element)
@@ -212,5 +237,13 @@ public static partial class DocumentOutput
                     OperatingSystem.IsLinux() && ManagedOpenTypeFace.GridFitMetrics.TryCreate(Face, out var fit) ? fit : null;
             }
         }
+    }
+
+    private static bool CanUse(ManagedOpenTypeFace face)
+    {
+        if (string.IsNullOrWhiteSpace(face.FamilyName) || !ManagedOpenTypeFont.TryCreateForFixedPage(face, 12, null, out _))
+            return false;
+        try { _ = new NativePdfFont(face); return true; }
+        catch (NotSupportedException) { return false; }
     }
 }

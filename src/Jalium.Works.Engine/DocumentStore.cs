@@ -703,6 +703,9 @@ public static partial class DocumentStore
             floatingTables.Tables.Any(table => table.FloatingPosition is not null))
             notices.Add(new("EXPORT-FLOATING-TABLE-POSITION", "表格", CompatibilityImpact.PotentialLoss,
                 "此格式会把浮动表格保存为正文表格。DOCX 和 JWORK 保留浮动位置和环绕。"));
+        if (document is TextDocument { FontTable: not null } && format is DocumentFormat.Odt or DocumentFormat.Rtf or DocumentFormat.Text)
+            notices.Add(new("EXPORT-WORD-FONT-TABLE", "文档字体", CompatibilityImpact.PotentialLoss,
+                "此格式会省略文档嵌入字体和替换规则。DOCX 和 JWORK 可保留字体清单。"));
         if (document is TextDocument rtf && format == DocumentFormat.Rtf)
             RichTextFormat.Preview(rtf, notices);
         if (document is WorkbookDocument ods && format == DocumentFormat.Ods)

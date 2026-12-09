@@ -92,6 +92,20 @@ Exchange、Microsoft Graph、OAuth2 授权及令牌刷新流程、服务器文�
 
 `ExcelSdk.InspectExternalLinksAsync` 枚举链接、缓存状态和引用位置。以 XLSX 导入的数据可离线计算并显示缓存的可信范围。宿主可调用 `ChangeExternalLinkTarget` 迁移地址，或使用 `RefreshExternalLinkAsync` 显式提供解析回调。回调返回由 `CaptureExternalLinkSnapshot` 生成的快照及来源版本。宿主负责授予读取范围，计算引擎按快照计算。`BreakExternalLink` 按一次事务将受支持的依赖替换为当前值，并支持撤销。[外部链接样例](../samples/Jalium.Works.Sdk.Headless/ExcelExternalLinkExample.cs)
 
+## Word 文档字体
+
+在「页面 → 文档字体」中选取字体文件，或记录找不到指定字体时的替换规则。「分页对照」显示分别仅使用系统字体和应用文档字体时的页数、段落起止页变化、实际字体及未覆盖字符的 Unicode 码位。页面视图、打印、PDF 和 PNG 使用文档字体。连续编辑使用系统字体。
+
+```csharp
+WordSdk.EmbedFont(word, await File.ReadAllBytesAsync("Editorial-Regular.ttf"));
+WordSdk.SetFontSubstitution(word, "Editorial Display", "Editorial");
+var fontTable = WordSdk.GetDocumentFonts(word);
+var comparison = await WordSdk.CompareFontLayoutsAsync(word);
+Console.WriteLine($"{comparison.SystemFonts.PageCount} → {comparison.DocumentFonts.PageCount}");
+```
+
+`EmbedFont` 读取允许可编辑嵌入的静态 TrueType 字形，同一字体族和样式可用新文件更新。字体留在文档内。DOCX 使用 WordprocessingML 字体清单及嵌入关系，JWORK 保留同一份字体资源。可调用 `RemoveEmbeddedFont` 移除选定样式或整个字体族的嵌入资源，向 `SetFontSubstitution` 传入 `null` 可清除规则。保存为 ODT、RTF 或纯文本时，`PreviewSave` 报告将省略字体资源和规则。[SDK 样例](../samples/Jalium.Works.Sdk.Headless/WordDocumentFontsExample.cs) · [WordprocessingML 字体部件](https://learn.microsoft.com/en-us/openspecs/office_standards/ms-oi29500/ea097c57-5794-4624-b08e-017b47051b1d)
+
 ## 文档图形
 
 `WordSdk.GetChart` 和 `WordSdk.SetChart` 读写正文图表，更新也可作为 `SetTextChart` 提交。图表是 `TextFigureKind.Chart` 的 `TextFigureNode`，通过 `Chart` 保存系列和分类。DOCX 使用图表部件、缓存和随文档嵌入的 XLSX，固定页面与桌面使用同一图表几何。缺失的数据源使用可用的缓存并产生兼容性诊断。[Word 图表样例](../samples/Jalium.Works.Sdk.Headless/WordChartExample.cs)

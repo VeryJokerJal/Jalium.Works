@@ -198,6 +198,7 @@ public partial class WordEditor : DocumentPane
         _pendingBookmark = null;
         _tools.Search.Close(restoreFocus: false);
         _tools.Statistics.Reset();
+        _tools.Fonts.Close();
         _tools.PageBands.ChangeSession();
         SwitchInlineCellSession();
         CloseComments();
@@ -232,6 +233,7 @@ public partial class WordEditor : DocumentPane
     private void RefreshDocument(DocumentSnapshot snapshot, TextDocument document)
     {
         _tools.Search.Refresh(snapshot.Revision);
+        _tools.Fonts.Refresh(snapshot);
         RefreshChapterState(document);
         UpdateOutline(snapshot);
         RefreshComments(document);
@@ -1012,6 +1014,7 @@ public partial class WordEditor : DocumentPane
         _tools.Search.Dispose();
         _searchLocation.Dispose();
         _tools.Statistics.Dispose();
+        _tools.Fonts.Dispose();
         _statisticsPane = null;
         if (_pageView is not null)
         {
@@ -1037,6 +1040,7 @@ public partial class WordEditor : DocumentPane
             _owner = owner;
             Search = new(owner);
             Statistics = new(owner);
+            Fonts = new(owner);
             SearchCommand = new(owner.Find, () => owner.Session is not null);
             ToolbarTabCommand = new(value =>
             {
@@ -1119,6 +1123,7 @@ public partial class WordEditor : DocumentPane
         public Visibility ListToolsVisibility => UiState.Visible(ListToolsVisible && HomeCurrent && !_owner.IsPageViewOpen);
         public SearchTools Search { get; }
         public StatisticsTools Statistics { get; }
+        public DocumentFontTools Fonts { get; }
         public WorksCommand SearchCommand { get; }
         public WorksCommand ToolbarTabCommand { get; }
         public bool HomeCurrent => _toolbarTab == "Home";
@@ -1178,6 +1183,7 @@ public partial class WordEditor : DocumentPane
             SearchCommand.Requery();
             Search.Requery();
             Statistics.ToggleCommand.Requery();
+            Fonts.Requery();
             OpenPageViewCommand.Requery();
             ToggleOutlineCommand.Requery();
             ToggleCommentsCommand.Requery();

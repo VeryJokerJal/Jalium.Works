@@ -71,7 +71,7 @@ public static partial class DocumentOutput
         {
             sections = default;
             remainingCharacters = 0;
-            if (!document.Notes.IsEmpty || !document.Figures.IsEmpty ||
+            if (document.FontTable is not null || !document.Notes.IsEmpty || !document.Figures.IsEmpty ||
                 !managed && (!document.PagePictures.IsEmpty || !document.Tables.IsEmpty || !document.Assets.IsEmpty))
                 return false;
             int characterCount = 0;
