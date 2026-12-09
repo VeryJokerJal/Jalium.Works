@@ -79,10 +79,7 @@ internal static partial class OpenXmlFormat
             if (end > 0 && char.IsHighSurrogate(template[end - 1])) end--;
             return new(template[..end]);
         }
-        if (model is [{ StyleId: null, Layout: null } single] && single.Alignment != ParagraphAlignment.Justify &&
-            single.Parts.All(part => part.Format is null))
-            return new(template, single.Alignment ?? ParagraphAlignment.Left);
-        return RunningPageText.FromParagraphs(model);
+        return RunningPageText.FromNativeParagraphs(model);
 
         bool HasContent(XElement node) => watermark is null || !node.Descendants().Contains(watermark) ||
             node.Elements().Any(item => item.Name.LocalName is not ("pPr" or "r") || Items(item, "t").Any() ||
@@ -163,16 +160,8 @@ internal static partial class OpenXmlFormat
             int copied = 0;
             foreach (var field in fields.Complete())
             {
-                var tokens = TextFields.InstructionTokens(field.Definition.Code);
-                var kind = tokens.FirstOrDefault()?.ToUpperInvariant() switch
-                {
-                    "PAGE" => RunningField.PageNumber,
-                    "NUMPAGES" => RunningField.PageCount,
-                    _ => RunningField.Text
-                };
-                if (kind == RunningField.Text || field.Definition.Locked || !field.Definition.Arguments.IsEmpty ||
-                    !field.ResultFields.IsEmpty || !(tokens.Count == 1 || tokens.Count == 3 && tokens[1] == @"\*" &&
-                        tokens[2].Equals("MERGEFORMAT", StringComparison.OrdinalIgnoreCase)))
+                if (RunningPageText.NativeNumberField(field.Definition.Code) is not { } kind || field.Definition.Locked ||
+                    !field.Definition.Arguments.IsEmpty || !field.ResultFields.IsEmpty)
                 {
                     unsupported = true;
                     continue;

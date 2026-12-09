@@ -680,11 +680,6 @@ public static partial class DocumentStore
             OpenDocumentPresentation.Preview(odp, notices);
         if (document is TextDocument odt && format == DocumentFormat.Odt)
             OpenDocumentText.Preview(odt, notices);
-        if (document is TextDocument running && format is DocumentFormat.Odt or DocumentFormat.Rtf &&
-            running.GetSectionLayouts().Any(section => section.HeaderFooter?.Bands().Any(band => band.HasFormattedParagraphs) == true))
-            notices.Add(new("EXPORT-RUNNING-TEXT-FORMAT", "页眉页脚", CompatibilityImpact.PotentialLoss,
-                "当前格式会把页眉页脚的多段格式简化为文字与页码字段。DOCX 和 JWORK 保留段落与字符格式。"));
-
         static bool HasCurvedWrap(TextPictureAnchor? anchor) => anchor is { UsesContour: true, Contour: { } contour } &&
             contour.DrawingPath()?.Any(segment => segment.Verb == FixedPathVerb.Cubic) == true;
         if (document is TextDocument { PagePictures.IsEmpty: false } && format is not (DocumentFormat.Odt or DocumentFormat.Works))

@@ -161,16 +161,24 @@ internal static partial class OpenDocumentText
                 bottom = Length(Attr(page, Fo + "margin-bottom") ?? common, fallback.Bottom);
             var header = ReadBand(master?.Element(Style + "header"));
             var footer = ReadBand(master?.Element(Style + "footer"));
-            var firstHeader = ReadBand(master?.Element(Style + "header-first"));
-            var firstFooter = ReadBand(master?.Element(Style + "footer-first"));
-            var evenHeader = ReadBand(master?.Element(Style + "header-left"));
-            var evenFooter = ReadBand(master?.Element(Style + "footer-left"));
+            var firstHeaderElement = master?.Element(Style + "header-first");
+            var firstFooterElement = master?.Element(Style + "footer-first");
+            var evenHeaderElement = master?.Element(Style + "header-left");
+            var evenFooterElement = master?.Element(Style + "footer-left");
+            var firstHeader = firstHeaderElement is null ? header : ReadBand(firstHeaderElement);
+            var firstFooter = firstFooterElement is null ? footer : ReadBand(firstFooterElement);
+            var evenHeader = evenHeaderElement is null ? header : ReadBand(evenHeaderElement);
+            var evenFooter = evenFooterElement is null ? footer : ReadBand(evenFooterElement);
+            bool differentFirst = firstHeaderElement is not null || firstFooterElement is not null;
+            bool differentEven = evenHeaderElement is not null || evenFooterElement is not null;
+            if (!differentFirst) firstHeader = firstFooter = null;
+            if (!differentEven) evenHeader = evenFooter = null;
             var bands = new PageHeaderFooter(header, footer, firstHeader, firstFooter, evenHeader, evenFooter,
-                firstHeader is not null || firstFooter is not null, evenHeader is not null || evenFooter is not null, top, bottom);
+                differentFirst, differentEven, top, bottom);
             var geometry = new PageSetup(width, height, left, top + BandHeight("header", "margin-bottom", true),
                 right, bottom + BandHeight("footer", "margin-top", false));
             DocumentValidation.Page(geometry);
-            return (geometry, bands.Bands().Any() ? bands : null);
+            return (geometry, bands.Bands().Any() || differentFirst || differentEven ? bands : null);
 
             double BandHeight(string name, string spacing, bool isHeader)
             {
@@ -184,37 +192,24 @@ internal static partial class OpenDocumentText
 
         private RunningPageText? ReadBand(XElement? band)
         {
-            if (band is null || Attr(band, Style + "display") == "false") return null;
-            var paragraphs = band.Elements(Text + "p").ToArray();
-            if (paragraphs.Length == 0) return null;
-            if (paragraphs.Length > 1 || band.Elements().Any(item => item.Name != Text + "p"))
-                Loss("ODT-PAGE-BAND", "页眉页脚", "复杂页眉页脚将保留可读文字和页码字段。");
-            var text = string.Join("\n", paragraphs.Select(ReadRunningText));
-            if (text.Length > RunningPageText.MaximumLength)
-                throw new InvalidDataException("ODT 页眉页脚超出文字预算。");
-            return new(text, Align(_styles.Get("paragraph", Attr(paragraphs[0], Text + "style-name"))[Fo + "text-align"]) ?? ParagraphAlignment.Left);
-        }
-
-        private string ReadRunningText(XElement parent, int depth = 0)
-        {
-            if (depth > 32) throw new InvalidDataException("ODT 页眉页脚超出文字嵌套预算。");
-            var text = new System.Text.StringBuilder();
-            foreach (var node in parent.Nodes())
+            if (band is null || Attr(band, Style + "display") is "false" or "0") return null;
+            if (band.Elements().Any(item => item.Name != Text + "p" && item.Name != Text + "h"))
+                Loss("ODT-PAGE-BAND", "页眉页脚", "页眉页脚中的表格、区域和其他复杂对象需要原文件保留。");
+            var paragraphs = ImmutableArray.CreateBuilder<RunningTextParagraph>();
+            int length = -1;
+            foreach (var paragraph in band.Elements().Where(item => item.Name == Text + "p" || item.Name == Text + "h"))
             {
-                if (node is XText raw) text.Append(RunningPageText.Escape(raw.Value));
-                else if (node is XElement span)
-                {
-                    if (span.Name == Text + "page-number") text.Append("{PAGE}");
-                    else if (span.Name == Text + "page-count") text.Append("{NUMPAGES}");
-                    else if (span.Name == Text + "s") text.Append(' ', Repeat(span, Text + "c", RunningPageText.MaximumLength));
-                    else if (span.Name == Text + "line-break") text.Append('\n');
-                    else if (span.Name == Text + "tab") text.Append('\t');
-                    else if (span.Name == Text + "span") text.Append(ReadRunningText(span, depth + 1));
-                    else Loss("ODT-PAGE-BAND", "页眉页脚", "页眉页脚中的非文字对象需要原件保留。");
-                }
-                if (text.Length > RunningPageText.MaximumLength) throw new InvalidDataException("ODT 页眉页脚超出文字预算。");
+                token.ThrowIfCancellationRequested();
+                var (format, properties) = ReadParagraphFormatting(paragraph, Guid.Empty);
+                var parts = ImmutableArray.CreateBuilder<RunningTextPart>();
+                ReadInlines(paragraph, format, properties, allowFloatingPictures: false, parts);
+                length += 1 + parts.Sum(part => RunningPageText.PartTemplate(part).Length);
+                if (length > RunningPageText.MaximumLength) throw new InvalidDataException("ODT 页眉页脚超出文字预算。");
+                paragraphs.Add(new(parts.ToImmutable(), format.ExplicitAlignment || format.Alignment != ParagraphAlignment.Left
+                    ? format.Alignment : null, format.StyleId, format.Layout));
             }
-            return text.ToString();
+            if (paragraphs.Count == 0) return new RunningPageText("");
+            return RunningPageText.FromNativeParagraphs(paragraphs.ToImmutable());
         }
     }
 

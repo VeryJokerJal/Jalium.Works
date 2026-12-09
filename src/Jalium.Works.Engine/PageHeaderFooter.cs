@@ -35,6 +35,26 @@ public sealed record RunningPageText(string Template, ParagraphAlignment Alignme
         };
     }
 
+    internal static RunningPageText FromNativeParagraphs(ImmutableArray<RunningTextParagraph> paragraphs)
+    {
+        var content = FromParagraphs(paragraphs);
+        return paragraphs is [{ StyleId: null, Layout: null } single] && single.Alignment != ParagraphAlignment.Justify &&
+            single.Parts.All(part => part.Format is null) ? new(content.Template, content.Alignment) : content;
+    }
+
+    internal static RunningField? NativeNumberField(string code)
+    {
+        var tokens = TextFields.InstructionTokens(code);
+        if (!(tokens.Count == 1 || tokens.Count == 3 && tokens[1] == @"\*" &&
+                tokens[2].Equals("MERGEFORMAT", StringComparison.OrdinalIgnoreCase))) return null;
+        return tokens[0].ToUpperInvariant() switch
+        {
+            "PAGE" => RunningField.PageNumber,
+            "NUMPAGES" => RunningField.PageCount,
+            _ => null
+        };
+    }
+
     internal ImmutableArray<RunningTextParagraph> ParagraphsForEditing()
     {
         if (!HasFormattedParagraphs) return [new(GetParts(), Alignment)];

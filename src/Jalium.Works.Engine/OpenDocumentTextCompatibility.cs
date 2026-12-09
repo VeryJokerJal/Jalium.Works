@@ -12,6 +12,12 @@ internal static partial class OpenDocumentText
             document.Columns is not null || document.FirstPageNumber is not null || document.PageDecorations is not null ||
             document.DocumentGrid is not null || document.LineNumbering is not null)
             Loss("EXPORT-ODT-PAGE-LAYOUT", "版面", "ODT 导出采用首节的页幅、边距和页眉页脚。独立分节、栏和页面装饰会简化。");
+        if (document.HeaderFooter?.Bands().SelectMany(band => band.ParagraphsForEditing()).Any(paragraph =>
+            paragraph.Layout?.Tabs.Any(tab => tab.Alignment is TextTabAlignment.Clear or TextTabAlignment.Number or TextTabAlignment.Bar) == true ||
+            paragraph.Parts.Any(part => part.Format is { } format &&
+                (format.SnapToGrid is not null || format.Highlight is not null || format.CharacterSpacing is not null ||
+                    format.Baseline is not null || format.Hidden is not null))) == true)
+            Loss("EXPORT-ODT-BAND-FORMAT", "页眉页脚", "ODT 副本会简化部分制表位、字符间距、突出显示、基线偏移、隐藏和网格对齐。");
         if (document.EditingProtection is { IsActive: true } || !document.EditableRanges.IsEmpty || document.TrackTextRevisions ||
             !document.Revisions.IsEmpty || !document.StructureRevisions.IsEmpty || !document.CommentThreads.IsEmpty)
             Loss("EXPORT-ODT-REVIEW", "审阅", "修订、批注和编辑权限会随源文件保留，ODT 副本写入可编辑文字。");

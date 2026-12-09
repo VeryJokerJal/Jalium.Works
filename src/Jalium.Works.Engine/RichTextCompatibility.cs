@@ -11,6 +11,12 @@ internal static partial class RichTextFormat
         if (!document.SectionBreaks.IsEmpty || document.Columns is not null || document.PageDecorations is not null ||
             document.DocumentGrid is not null || document.LineNumbering is not null || document.PageBackgroundColor is not null)
             Loss("EXPORT-RTF-PAGE", "版面", "RTF 副本使用首节的页幅和页眉页脚。独立分节、分栏、网格与页面装饰会简化。");
+        if (document.HeaderFooter?.Bands().SelectMany(band => band.ParagraphsForEditing()).Any(paragraph =>
+            paragraph.Layout?.Tabs.Any(tab => tab.Alignment == TextTabAlignment.Clear) == true ||
+            paragraph.Parts.Any(part => part.Format is { } format &&
+                (format.Fonts is not null || format.SnapToGrid is not null || format.Highlight is not null ||
+                    format.CharacterSpacing is not null || format.Baseline is not null))) == true)
+            Loss("EXPORT-RTF-BAND-FORMAT", "页眉页脚", "RTF 副本会简化清除制表位、分文字系统字体、字符间距、突出显示、基线偏移与网格对齐。");
         if (document.EditingProtection is { IsActive: true } || !document.EditableRanges.IsEmpty || document.TrackTextRevisions ||
             !document.Revisions.IsEmpty || !document.StructureRevisions.IsEmpty || !document.CommentThreads.IsEmpty)
             Loss("EXPORT-RTF-REVIEW", "审阅", "RTF 副本写入可编辑文字。修订记录、批注与编辑权限随源文件保留。");

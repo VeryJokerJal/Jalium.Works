@@ -35,10 +35,12 @@ internal static partial class OpenDocumentText
             var bands = document.HeaderFooter;
             var master = new XElement(Style + "master-page", Attribute(Style + "name", MasterName),
                 Attribute(Style + "page-layout-name", PageLayoutName),
-                Band("header", bands?.Header), Band("header-left", bands?.DifferentEvenPages == true ? bands.EvenHeader : null),
-                Band("header-first", bands?.DifferentFirstPage == true ? bands.FirstHeader : null),
-                Band("footer", bands?.Footer), Band("footer-left", bands?.DifferentEvenPages == true ? bands.EvenFooter : null),
-                Band("footer-first", bands?.DifferentFirstPage == true ? bands.FirstFooter : null));
+                Band("header", bands?.Header),
+                bands?.DifferentEvenPages == true ? Band("header-left", bands.EvenHeader, separate: true) : null,
+                bands?.DifferentFirstPage == true ? Band("header-first", bands.FirstHeader, separate: true) : null,
+                Band("footer", bands?.Footer),
+                bands?.DifferentEvenPages == true ? Band("footer-left", bands.EvenFooter, separate: true) : null,
+                bands?.DifferentFirstPage == true ? Band("footer-first", bands.FirstFooter, separate: true) : null);
             var pictureStyle = new XElement(Style + "style", Attribute(Style + "name", PictureStyleName),
                 Attribute(Style + "family", "graphic"), new XElement(Style + "graphic-properties", Attribute(Draw + "fill", "none")));
             var styles = Root("document-styles", new XElement(Office + "styles", NamedStyles(), pictureStyle),
@@ -139,17 +141,31 @@ internal static partial class OpenDocumentText
                 new XElement(Style + name, new XElement(Style + "header-footer-properties", Attribute(Fo + "min-height", Point(height))));
         }
 
-        private XElement? Band(string name, RunningPageText? band)
+        private XElement? Band(string name, RunningPageText? band, bool separate = false)
         {
-            if (band is null) return null;
-            string? format = _bandStyles.Register("paragraph", null, ParagraphProperties(null, band.Alignment, null));
-            return new XElement(Style + name, new XElement(Text + "p", Attribute(Text + "style-name", format),
-                band.GetParts().SelectMany(part => part.Kind switch
+            if (band is null) return separate
+                ? new XElement(Style + name, Attribute(Style + "display", "false"), new XElement(Text + "p")) : null;
+            return new XElement(Style + name, band.ParagraphsForEditing().Select(BandParagraph));
+        }
+
+        private XElement BandParagraph(RunningTextParagraph paragraph)
+        {
+            var inherited = _resolver.ForParagraph(new TextParagraph(Guid.Empty, []) { StyleId = paragraph.StyleId });
+            string? format = _bandStyles.Register("paragraph", paragraph.StyleId,
+                ParagraphProperties(paragraph.Layout, paragraph.Alignment, null));
+            return new XElement(Text + "p", Attribute(Text + "style-name", format), paragraph.Parts.SelectMany(BandPart));
+
+            IEnumerable<object> BandPart(RunningTextPart part)
+            {
+                IEnumerable<object> nodes = part.Kind switch
                 {
                     RunningField.PageNumber => [new XElement(Text + "page-number", Attribute(Text + "select-page", "current"), "1")],
                     RunningField.PageCount => [new XElement(Text + "page-count", "1")],
                     _ => WhiteText(part.Literal ?? "")
-                })));
+                };
+                string? style = part.Format is { } direct ? InlineStyle(direct, inherited, _bandStyles) : null;
+                return style is null ? nodes : [new XElement(Text + "span", Attribute(Text + "style-name", style), nodes)];
+            }
         }
 
         private XElement Metadata(XElement? metadata)

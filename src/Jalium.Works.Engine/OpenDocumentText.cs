@@ -109,6 +109,12 @@ internal static partial class OpenDocumentText
         private TextParagraph ReadParagraph(XElement paragraph, TextListAssignment? numbering = null, bool allowFloatingPictures = true)
         {
             CountParagraph();
+            var (format, style) = ReadParagraphFormatting(paragraph, Id(paragraph, $"paragraph:{_paragraphId++}"), numbering);
+            return ReadInlines(paragraph, format, style, allowFloatingPictures);
+        }
+
+        private (TextParagraph Format, Properties Style) ReadParagraphFormatting(XElement paragraph, Guid id, TextListAssignment? numbering = null)
+        {
             string? nativeStyle = Attr(paragraph, Text + "style-name");
             string? named = NamedAncestor("paragraph", nativeStyle);
             string? inheritedName = NativeNamed("paragraph", nativeStyle);
@@ -118,7 +124,7 @@ internal static partial class OpenDocumentText
             int? level = paragraph.Name == Text + "h" ? Math.Clamp(Integer(Attr(paragraph, Text + "outline-level"), 1), 1, 9) : null;
             if (effective[Fo + "break-after"] is "page" or "column" || effective[Fo + "break-before"] == "column")
                 Loss("ODT-BREAK", "正文", "段后分页或分栏符需要原件保留其位置。");
-            var format = new TextParagraph(Id(paragraph, $"paragraph:{_paragraphId++}"), [],
+            var format = new TextParagraph(id, [],
                 level is null ? TextStyleResolver.RoleFor(named) : level == 1 ? ParagraphRole.Heading : ParagraphRole.Subheading,
                 Align(direct[Fo + "text-align"]) ?? ParagraphAlignment.Left)
             {
@@ -126,7 +132,7 @@ internal static partial class OpenDocumentText
                 OutlineLevel = level, Layout = ReadLayout(direct, nativeStyle, inheritedName), Pagination = ReadPagination(direct),
                 Numbering = numbering
             };
-            return ReadInlines(paragraph, format, effective, allowFloatingPictures);
+            return (format, effective);
         }
 
         private TextParagraph EmptyParagraph(string key, XElement? persisted = null)

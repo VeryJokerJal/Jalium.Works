@@ -63,6 +63,9 @@ internal static partial class RichTextFormat
             WriteLists();
             var definitions = _output;
             _output = new();
+            WritePage();
+            var page = _output;
+            _output = new();
             _output.Append(@"{\rtf1\ansi\ansicpg1252\deff0\uc1").AppendLine();
             WriteFontsAndColors();
             _output.Append(definitions);
@@ -72,9 +75,8 @@ internal static partial class RichTextFormat
                 source.WriteSourceProperties(_output);
             }
             _output.Append(@"{\*\" + IdentityDestination + " ").Append(_identities).Append('}').AppendLine();
-            WritePage();
-            if ((long)_output.Length + body.Length + 1 > OutputLimit) throw Invalid("输出文件大小");
-            _output.Append(body).Append('}');
+            if ((long)_output.Length + page.Length + body.Length + 1 > OutputLimit) throw Invalid("输出文件大小");
+            _output.Append(page).Append(body).Append('}');
             return Encoding.ASCII.GetBytes(_output.ToString());
         }
 
@@ -330,19 +332,37 @@ internal static partial class RichTextFormat
             if (text is null) return;
             _output.Append('{');
             Word(_output, destination);
-            Word(_output, "pard");
-            Word(_output, "plain");
-            Word(_output, AlignmentCode(text.Alignment));
-            foreach (var part in text.GetParts())
+            foreach (var paragraph in text.ParagraphsForEditing())
             {
-                if (part.Kind == RunningField.Text) Text(_output, part.Literal ?? "");
-                else
+                _token.ThrowIfCancellationRequested();
+                Word(_output, "pard");
+                Word(_output, "plain");
+                if (paragraph.StyleId is { } name && _paragraphStyles.TryGetValue(name, out int style))
+                    Word(_output, "s", style);
+                if (paragraph.Alignment is { } alignment) Word(_output, AlignmentCode(alignment));
+                WriteLayout(paragraph.Layout, null);
+                var inherited = _resolver.ForParagraph(new TextParagraph(Guid.Empty, []) { StyleId = paragraph.StyleId });
+                foreach (var part in paragraph.Parts)
                 {
-                    BeginField(part.Kind == RunningField.PageNumber ? "PAGE" : "NUMPAGES");
-                    _output.Append("1}}");
+                    bool field = part.Kind != RunningField.Text;
+                    if (field) BeginField(part.Kind == RunningField.PageNumber ? "PAGE" : "NUMPAGES", dirty: true);
+                    _output.Append('{');
+                    if (part.Format is { } format)
+                    {
+                        if (format.ThemeColor is not null || format.Fonts is not null)
+                        {
+                            var resolved = _resolver.EffectiveRun(format, inherited);
+                            format = format with { Color = format.Color ?? resolved.Color, Font = format.Font ?? resolved.Font };
+                        }
+                        WriteFormat(format);
+                        Flag("v", format.Hidden);
+                    }
+                    Text(_output, field ? "1" : part.Literal ?? "");
+                    _output.Append('}');
+                    if (field) _output.Append("}}");
                 }
+                Word(_output, "par");
             }
-            Word(_output, "par");
             _output.AppendLine("}");
         }
 

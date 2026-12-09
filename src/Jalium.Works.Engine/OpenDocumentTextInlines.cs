@@ -14,7 +14,8 @@ internal static partial class OpenDocumentText
         private readonly HashSet<string> _bookmarkNames = new(StringComparer.Ordinal);
         private long _assetBytes;
 
-        private TextParagraph ReadInlines(XElement source, TextParagraph paragraph, Properties basis, bool allowFloatingPictures)
+        private TextParagraph ReadInlines(XElement source, TextParagraph paragraph, Properties basis, bool allowFloatingPictures,
+            ImmutableArray<RunningTextPart>.Builder? band = null)
         {
             var runs = ImmutableArray.CreateBuilder<TextRun>();
             var links = ImmutableArray.CreateBuilder<ParagraphLink>();
@@ -54,7 +55,8 @@ internal static partial class OpenDocumentText
                     if (child.Name == Text + "s")
                     {
                         Space();
-                        Emit(new string(' ', Repeat(child, Text + "c", DocumentValidation.MaximumParagraphCharacters - length)), format);
+                        Emit(new string(' ', Repeat(child, Text + "c",
+                            (band is null ? DocumentValidation.MaximumParagraphCharacters : RunningPageText.MaximumLength) - length)), format);
                     }
                     else if (child.Name == Text + "tab")
                     {
@@ -67,16 +69,36 @@ internal static partial class OpenDocumentText
                         Emit("\n", format);
                         emitted = false;
                     }
+                    else if (band is not null && (child.Name == Text + "page-number" || child.Name == Text + "page-count"))
+                    {
+                        if (Attr(child, Text + "select-page") is not (null or "current") ||
+                            Attr(child, Text + "page-adjust") is not (null or "0") ||
+                            Attr(child, Style + "num-format") is not (null or "1"))
+                        {
+                            Loss("ODT-PAGE-BAND-FIELD", "页眉页脚", "使用特殊偏移或编号格式的页码域按缓存结果读取。");
+                            ReadLiteral(child.Value, format);
+                            continue;
+                        }
+                        Space();
+                        Flush();
+                        var field = child.Name.LocalName == "page-number" ? RunningField.PageNumber : RunningField.PageCount;
+                        band.Add(new(field) { Format = format == new TextFormat() ? null : format });
+                        length += field == RunningField.PageNumber ? 6 : 10;
+                        if (length > RunningPageText.MaximumLength) throw new InvalidDataException("ODT 页眉页脚超出文字预算。");
+                        emitted = true;
+                    }
                     else if (child.Name == Text + "span" || child.Name == Text + "a")
                     {
                         string? native = Attr(child, Text + "style-name");
                         string? named = NamedAncestor("text", native) ?? characterStyle;
                         var inline = _styles.Get("text", native, defaults: false).Over(properties);
                         bool link = child.Name == Text + "a" && !linked;
+                        if (link && band is not null)
+                            Loss("ODT-PAGE-BAND", "页眉页脚", "页眉页脚中的链接保留其显示文字。");
                         if (link) Space();
                         int start = length;
                         Walk(child, inline, named, linked || link, depth + 1);
-                        if (link && length > start)
+                        if (link && band is null && length > start)
                         {
                             string? address = Attr(child, Link + "href");
                             TextLinkKind kind = address?.StartsWith('#') == true ? TextLinkKind.Bookmark : TextLinkKind.External;
@@ -86,6 +108,12 @@ internal static partial class OpenDocumentText
                                 links.Add(new(StableIds.From(paragraph.Id.ToString("N"), $"link:{links.Count}"), start, length - start, kind, target, tip));
                             else Loss("ODT-LINK", "正文链接", "部分链接目标无法安全地映射到可编辑链接。");
                         }
+                    }
+                    else if (band is not null)
+                    {
+                        Loss("ODT-PAGE-BAND", "页眉页脚", "部分页眉页脚对象需要原文件保留。");
+                        if (child.Name.Namespace == Text && child.Name.LocalName is not ("note" or "ruby" or "change" or "change-start" or "change-end"))
+                            ReadLiteral(child.Value, format);
                     }
                     else if (child.Name == Draw + "frame")
                     {
@@ -180,6 +208,8 @@ internal static partial class OpenDocumentText
                 length += text.Length;
                 if (_characters > DocumentValidation.MaximumParagraphCharacters)
                     throw new InvalidDataException("ODT 超出正文文字预算。");
+                if (band is not null && length > RunningPageText.MaximumLength)
+                    throw new InvalidDataException("ODT 页眉页脚超出文字预算。");
                 if (bufferFormat != format) Flush();
                 bufferFormat = format;
                 buffer.Append(text);
@@ -189,7 +219,11 @@ internal static partial class OpenDocumentText
             void Flush()
             {
                 if (buffer.Length == 0) return;
-                runs.Add(new(buffer.ToString(), bufferFormat!));
+                if (band is null) runs.Add(new(buffer.ToString(), bufferFormat!));
+                else band.Add(new(RunningField.Text, buffer.ToString())
+                {
+                    Format = bufferFormat == new TextFormat() ? null : bufferFormat
+                });
                 buffer.Clear();
             }
         }

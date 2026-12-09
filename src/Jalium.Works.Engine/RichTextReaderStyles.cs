@@ -172,7 +172,9 @@ internal static partial class RichTextFormat
                     yes &= item.Word == "ul";
                     character = character with { Format = format with { Underline = yes, ExplicitOverrides = Flag(TextFormatOverride.Underline, yes) } };
                     break;
-                case "v": character = character with { Hidden = yes }; break;
+                case "v":
+                    character = character with { Hidden = yes, Format = _runningBand is null ? format : format with { Hidden = yes } };
+                    break;
                 default: return false;
             }
             state = state with { Character = character };
@@ -260,7 +262,7 @@ internal static partial class RichTextFormat
             }
         }
 
-        private string Plain(Group group, CharacterState initial, bool pageFields = false, int limit = MaximumControlText,
+        private string Plain(Group group, CharacterState initial, int limit = MaximumControlText,
             int? unicodeFallback = null)
         {
             var text = new StringBuilder();
@@ -297,18 +299,7 @@ internal static partial class RichTextFormat
                     {
                         skip = 0;
                         var child = item.Child!;
-                        if (pageFields && child.Destination == "field")
-                        {
-                            string name = child.Find("fldinst") is { } code ? Plain(code, format).Trim() : "";
-                            if (name.StartsWith("PAGE", StringComparison.OrdinalIgnoreCase)) text.Append("{PAGE}");
-                            else if (name.StartsWith("NUMPAGES", StringComparison.OrdinalIgnoreCase)) text.Append("{NUMPAGES}");
-                            else if (child.Find("fldrslt") is { } result)
-                            {
-                                Loss("RTF-BAND", "页眉页脚", "未识别的域按源文件的显示文字读取。");
-                                Walk(result, format, uc);
-                            }
-                        }
-                        else if (child.Destination == "upr" && (child.Find("ud") ?? child.Groups.FirstOrDefault()) is { } unicode)
+                        if (child.Destination == "upr" && (child.Find("ud") ?? child.Groups.FirstOrDefault()) is { } unicode)
                             Walk(unicode, format, uc);
                         else if (!child.IsIgnorable) Walk(child, format, uc);
                         skip = 0;
@@ -324,7 +315,6 @@ internal static partial class RichTextFormat
                     else if (item.Word == "f") format = format with { Font = item.Number };
                     else if (item.Word == "cpg") format = format with { CodePage = item.Number };
                     else if (item.Word == "par") Add("\n");
-                    else if (pageFields && item.Word == "chpgn") text.Append("{PAGE}");
                     else if (Character(item.Word) is { } literal) Add(literal);
                 }
                 Flush(format);
@@ -339,7 +329,7 @@ internal static partial class RichTextFormat
 
             void Add(string value)
             {
-                text.Append(pageFields ? RunningPageText.Escape(value) : value);
+                text.Append(value);
                 if (text.Length > limit) throw Invalid("目标文字");
             }
         }

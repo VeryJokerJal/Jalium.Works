@@ -55,7 +55,7 @@ internal static partial class RichTextFormat
             };
         }
 
-        private void Visit(Group group, State state, int descriptorDepth = 1, int start = 0)
+        private State Visit(Group group, State state, int descriptorDepth = 1, int start = 0)
         {
             for (int index = start; index < group.Entries.Count; index++)
             {
@@ -92,11 +92,13 @@ internal static partial class RichTextFormat
                         break;
                     case TokenKind.Binary:
                         if (_fallback > 0) _fallback--;
+                        else if (_runningBand is not null) BandObjectLoss();
                         else Loss("RTF-OBJECT", "正文", "无法映射的二进制对象需要原件保留。");
                         break;
                 }
             }
             FlushBytes(state);
+            return state;
         }
 
         private void ReadWord(Token item, ref State state, int descriptorDepth)
@@ -120,18 +122,24 @@ internal static partial class RichTextFormat
                 state = state with { UnicodeFallback = item.Number.Value };
             }
             else if (word == "par") CompleteParagraph(state, force: true);
+            else if (_runningBand is { } band && word is ("chpgn" or "sect" or "page" or "column" or
+                "trowd" or "cell" or "row" or "nestcell" or "nestrow" or "intbl" or "itap" or "ls" or "ilvl"))
+            {
+                if (word == "chpgn") band.PageNumber(state.Character.Format);
+                else BandObjectLoss();
+            }
             else if (word == "sect")
             {
                 if (_current.HasContent) CompleteParagraph(state, force: false);
                 Loss("RTF-SECTION", "版面", "独立分节属性需要原件保留。");
             }
             else if (Character(word) is { } literal) Append(literal, state);
-            else if (TableControl(item, state, descriptorDepth)) { }
+            else if (_runningBand is null && TableControl(item, state, descriptorDepth)) { }
             else if (CharacterControl(item, ref state)) { }
             else if (ParagraphControl(item, ref state)) { }
             else if (word is "strike" or "striked" or "super" or "sub" or "caps" or "scaps" or "uldb" or "ulwave" or "highlight" or "expndtw")
             {
-                if (Enabled(item)) Loss("RTF-CHARACTER", "正文", "部分字符装饰需要原件保留。");
+                if (Enabled(item)) Loss("RTF-CHARACTER", _runningBand is null ? "正文" : "页眉页脚", "部分字符装饰需要原件保留。");
             }
             else if (word is "deleted" or "revised")
                 Loss("RTF-REVISIONS", "审阅", "修订状态与作者需要原件保留。");
@@ -143,6 +151,15 @@ internal static partial class RichTextFormat
         {
             if (_sourceProperties.Contains(group)) return;
             string? destination = group.Destination;
+            if (_runningBand is not null && destination is
+                ("listtext" or "pntext" or "pict" or "shppict" or "nonshppict" or "nesttableprops" or "bkmkstart" or "bkmkend" or
+                "object" or "shp" or "do" or "dptxbxtext" or "background" or "datafield" or "datastore" or "xmlopen" or
+                "annotation" or "footnote" or "atnauthor" or "atnid" or "atnref" or
+                "ftnsep" or "ftnsepc" or "aftnsep" or "aftnsepc" or "m" or "mmath" or "phantom" or "formfield"))
+            {
+                BandObjectLoss();
+                return;
+            }
             switch (destination)
             {
                 case "fonttbl" or "colortbl" or "stylesheet" or "listtable" or "listoverridetable" or IdentityDestination or
@@ -154,7 +171,8 @@ internal static partial class RichTextFormat
                     _current.FallbackMarker = Plain(group, state.Character, limit: 512).TrimEnd();
                     return;
                 case "field":
-                    ReadField(group, state, descriptorDepth);
+                    if (_runningBand is { } band) ReadBandField(group, state, descriptorDepth, band);
+                    else ReadField(group, state, descriptorDepth);
                     return;
                 case "pict":
                     _shapePicture = AppendPicture(group, state);
@@ -224,6 +242,11 @@ internal static partial class RichTextFormat
         private void Append(string text, State state)
         {
             if (text.Length == 0) return;
+            if (_runningBand is { } band)
+            {
+                band.Add(text, state.Character.Format);
+                return;
+            }
             if (state.Character.Hidden)
             {
                 Loss("RTF-HIDDEN", "正文", "隐藏文字需要原件保留。");
@@ -245,6 +268,14 @@ internal static partial class RichTextFormat
 
         private void CompleteParagraph(State state, bool force)
         {
+            if (_runningBand is { } band)
+            {
+                var properties = state.Paragraph;
+                if (properties.Pagination?.PageBreakBefore == true) BandObjectLoss();
+                var style = properties.Style is { } id ? _paragraphStyles.GetValueOrDefault(id)?.Id : null;
+                band.Complete(properties, style);
+                return;
+            }
             if (!force && !_current.HasContent) return;
             EnsureTableDepth(state.Paragraph.Depth);
             var paragraph = BuildParagraph(state.Paragraph);

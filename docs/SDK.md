@@ -1149,7 +1149,7 @@ WordSdk.SetPageBandLink(session, anchor, header: true, TextPageVariant.First, li
 
 `SetPageHeaderFooter` 修改第一节的页眉页脚，后续节可用 `SetTextSectionBreak` 指定局部内容。`RunningPageText` 使用 `{PAGE}` 表示页码，`{NUMPAGES}` 表示总页数。双花括号表示字面花括号。DOCX 保留原生字段与跨节引用。预览、打印、PDF 和 PNG 用同一规则处理奇偶页分节及启用「奇偶页不同」时的页码重启。实际插入的补位页计入总页数。 [Word 分节类型](https://support.microsoft.com/en-us/word/use-section-breaks-to-change-the-layout-or-formatting-in-one-section-of-your-document)
 
-`RunningPageText.FromParagraphs` 可定义多个 `RunningTextParagraph`，包含段落样式、缩进、间距、制表位和带格式的文字及字段。`SetPageBand` 以一次可撤销的编辑写入指定节和页面类别，可传入期望修订。桌面富文本编辑器支持选区格式化，并在光标处插入字段。高页带会占用相应的正文空间，固定页重新分页后使用实际总页数。ODT 和 RTF 继续使用文字与字段投影，保存预览会报告格式差异。 [可运行 SDK 示例](../samples/Jalium.Works.Sdk.Headless/WordPageBandExample.cs) · [Word 制表位](https://learn.microsoft.com/en-us/office/vba/api/word.tabstops)
+`RunningPageText.FromParagraphs` 可定义多个 `RunningTextParagraph`，包含段落样式、缩进、间距、制表位和带格式的文字及字段。`SetPageBand` 以一次可撤销的编辑写入指定节和页面类别，可传入期望修订。桌面富文本编辑器支持选区格式化，并在光标处插入字段。高页带会占用相应的正文空间，固定页重新分页后使用实际总页数。ODT 和 RTF 使用原生段落、样式、直接格式、制表位与页码域保存首节的常规、首页和偶数页页眉页脚。使用 `PreviewSave` 检查独立分节和高级字符格式的转换差异。 [可运行 SDK 示例](../samples/Jalium.Works.Sdk.Headless/WordPageBandExample.cs) · [Word 制表位](https://learn.microsoft.com/en-us/office/vba/api/word.tabstops)
 
 `WordEditor` 的 `PART_PageHeaderText` 和 `PART_PageFooterText` 是可替换模板里的富文本部件。分页视图按纸张尺寸显示制表位、页带高度和动态字段的实际位置。
 

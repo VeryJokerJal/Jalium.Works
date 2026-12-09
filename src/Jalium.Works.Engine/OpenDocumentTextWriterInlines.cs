@@ -74,7 +74,7 @@ internal static partial class OpenDocumentText
                 new(Text + element, Attribute(Text + "name", bookmark.Name));
         }
 
-        private string? InlineStyle(TextFormat format, TextStyleProperties inherited)
+        private string? InlineStyle(TextFormat format, TextStyleProperties inherited, AutomaticStyles? registry = null)
         {
             var effective = _resolver.EffectiveRun(format, inherited);
             var properties = new TextStyleProperties(format.Font ?? (format.Fonts is null ? null : effective.Font),
@@ -84,7 +84,7 @@ internal static partial class OpenDocumentText
             {
                 Fonts = format.Fonts is null ? null : effective.Fonts
             };
-            return _bodyStyles.Register("text", format.CharacterStyleId, CharacterProperties(properties));
+            return (registry ?? _bodyStyles).Register("text", format.CharacterStyleId, CharacterProperties(properties));
 
             bool? Flag(bool enabled, TextFormatOverride flag) => enabled ? true : format.ExplicitOverrides.HasFlag(flag) ? false : null;
         }
