@@ -49,6 +49,8 @@ internal static partial class OpenDocumentPresentation
             if (objects.Any(item => item.ClickAction is { Zoom: null } action && (action.ScreenTip is not null ||
                 action.Kind != SlideActionKind.Slide && NavigationAction(action.Kind) is null && !action.TryBrowserTarget(out _))))
                 Loss("EXPORT-ODP-ACTION", location, "部分跳转动作、链接地址或屏幕提示无法写入。");
+            if (objects.Any(item => item.Hidden && item.Group is not null))
+                Loss("EXPORT-ODP-HIDDEN-GROUP", location, "ODP 将组合的隐藏状态应用到各成员的图层。");
             if (objects.Any(item => item.IsDecorative || item.MorphKey is not null))
                 Loss("EXPORT-ODP-OBJECT-METADATA", location, "装饰对象标记或平滑切换配对名称将省略。");
             if (objects.Any(item => item.TextBox is { } box && (box.FontScale != 1 || box.LineSpaceReduction != 0 ||

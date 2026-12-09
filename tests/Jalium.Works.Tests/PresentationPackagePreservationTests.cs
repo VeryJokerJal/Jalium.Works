@@ -71,6 +71,34 @@ public sealed class PresentationPackagePreservationTests : IDisposable
     }
 
     [Fact]
+    public async Task RenamingAndHidingObjectsPatchesNativePropertiesAndKeepsForeignParts()
+    {
+        string path = await Fixture();
+        var original = Parts(path);
+        await using var session = await PowerPointSdk.OpenAsync(path);
+        var slide = PowerPointSdk.GetDocument(session).Slides[0];
+        var shape = slide.Objects[0];
+        PowerPointSdk.SetObjectProperties(session, slide.Id, shape.Id, name: "Regional revenue", hidden: true);
+        var preview = session.PreviewSave(path);
+        Assert.False(preview.RequiresConfirmation);
+        Assert.Contains(preview.Notices, notice => notice.Code == "PPT-PACKAGE-PRESERVED");
+        Assert.True((await session.SaveAsync(path)).SourceCommitted);
+        var actual = Parts(path);
+        AssertUnchanged(original, actual, "[Content_Types].xml", "_rels/.rels", "ppt/slides/slide1.xml");
+        var xml = Parse(actual["ppt/slides/slide1.xml"]);
+        var properties = xml.Descendants(P + "sp").First().Descendants(P + "cNvPr").Single();
+        Assert.Equal("Regional revenue", (string?)properties.Attribute("name"));
+        Assert.Equal("1", (string?)properties.Attribute("hidden"));
+        Assert.Equal("preserve slide extension", xml.Descendants(Vendor + "record").Single().Value);
+        await using var reopened = await PowerPointSdk.OpenAsync(path);
+        var changed = PowerPointSdk.GetDocument(reopened).Slides[0].Objects[0];
+        Assert.Equal(shape.Id, changed.Id);
+        Assert.True(changed.Hidden);
+        Assert.Equal("Regional revenue", changed.Name);
+        Assert.Equal(shape.Text, changed.Text);
+    }
+
+    [Fact]
     public async Task AddingAndEditingNativeHandoutFieldsKeepsTheSourceSlidesAndNotes()
     {
         string path = await Fixture();

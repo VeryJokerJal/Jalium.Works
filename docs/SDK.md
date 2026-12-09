@@ -629,6 +629,12 @@ PowerPointSdk.SetRichTextWithPictures(session, slideId, shapeId,
 
 `PowerPointSdk.GetViewSettings` 与 `SetViewSettings` 读取和设置标尺、网格、参考线与吸附偏好。`MoveObjects`、`NudgeObjects` 和 `ArrangeObjects` 支持按选区或幻灯片对齐和分布。桌面拖动与方向键移动共用坐标计算。参考线和受支持的视图设置可随 PPTX 或 JWORK 保存。[演示辅助布局示例](../samples/Jalium.Works.Sdk.Headless/SlideLayoutExample.cs)
 
+### 演示文稿选择窗格
+
+「布局 → 对象」按绘制层级列出对象。展开组合后，可以单独重命名、显隐和调整其成员顺序。名称编辑按 Enter 提交，按 Esc 取消。以 `!!` 开头的有效名称也是 PowerPoint 的平滑切换配对键。隐藏组合会暂时隐藏全部成员，重新显示组合后恢复成员各自的显示状态。
+
+`PowerPointSdk.GetSelectionObjects` 按从前到后的顺序返回对象、父级、名称、深度及自身和继承的隐藏状态。`SetObjectProperties` 可同时更新名称、隐藏状态和同层顺序，`layerIndex` 从底层的零号位置计数。改动可一次撤销。PPTX 和 JWORK 保存对象名称及显隐状态，ODP 通过图层表达隐藏。 [对象层级 SDK 示例](../samples/Jalium.Works.Sdk.Headless/SlideSelectionExample.cs)
+
 在桌面选中表格单元格后可打开「编辑富文本」，修改所选字符或当前段落。SDK 的 `PowerPointSdk.GetTableCellRichText` 和 `SetTableCellRichText` 使用从零开始的行列坐标，合并区域指向左上角。设置操作接受可选的预期修订，并作为一次编辑提交。PPTX、ODP 和 JWORK 保留受支持的混合样式、软换行及段落对齐。`SlideTableCell.WithText` 可编辑文字并沿用现有格式。 [表格富文本往返用例](../tests/Jalium.Works.Tests/SlideTableRichTextTests.cs)
 
 ### PowerPoint 文件格式与模板

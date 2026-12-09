@@ -158,6 +158,12 @@ internal static partial class OpenXmlFormat
                     if (shape.Position is { } position) PatchPresentationTransform(element, position);
                     if (shape.AlternativeText is { } description)
                         (SlideNonVisualProperties(element) ?? throw InvalidPresentationPatch()).SetAttributeValue("descr", description);
+                    if (shape.Name is not null || shape.Hidden is not null)
+                    {
+                        var properties = SlideNonVisualProperties(element) ?? throw InvalidPresentationPatch();
+                        if (shape.Name is { } name) WriteShapeName(properties, name, replaceDefault: true);
+                        if (shape.Hidden is { } hidden) properties.SetAttributeValue("hidden", hidden ? "1" : null);
+                    }
                     if (shape.CustomShowAction is { } action)
                         PatchCustomShowAction(element, action.Action, showNumbers ?? throw InvalidPresentationPatch());
                 }

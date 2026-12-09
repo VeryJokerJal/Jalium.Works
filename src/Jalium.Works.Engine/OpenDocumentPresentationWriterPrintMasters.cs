@@ -63,6 +63,9 @@ internal static partial class OpenDocumentPresentation
                         MasterFieldFrames(master, paper, _masterStyles)));
             }
             masters.Add(_masters);
+            if (_hasHiddenObjectLayer)
+                masters.AddFirst(new XElement(Draw + "layer-set", new XElement(Draw + "layer",
+                    new XAttribute(Draw + "name", HiddenObjectLayer), new XAttribute(Draw + "display", "none"))));
             return Root("document-styles", common, _masterStyles.Content(layouts.ToArray()), masters);
         }
 

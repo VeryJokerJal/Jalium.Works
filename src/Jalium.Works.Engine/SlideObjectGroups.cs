@@ -45,6 +45,7 @@ public sealed record UngroupSlideObject(Guid SlideId, Guid GroupId) : DocumentEd
         var members = group.Group!.Children.Select(child =>
         {
             var member = SlideObjectTree.Place(group, child);
+            if (group.Hidden && !member.Hidden) member = member with { Hidden = true };
             if (member.Table is not { } table || (table.Width == member.Bounds.Width && table.Height == member.Bounds.Height))
                 return member;
             double width = member.Bounds.Width / table.Width, height = member.Bounds.Height / table.Height;
@@ -121,19 +122,20 @@ internal static class SlideObjectTree
         items.Max(item => item.Bounds.X + item.Bounds.Width) - items.Min(item => item.Bounds.X),
         items.Max(item => item.Bounds.Y + item.Bounds.Height) - items.Min(item => item.Bounds.Y));
 
-    internal static IEnumerable<SlideObject> Project(ImmutableArray<SlideObject> objects, bool includeGroups = false)
+    internal static IEnumerable<SlideObject> Project(ImmutableArray<SlideObject> objects, bool includeGroups = false, bool includeHidden = true)
     {
         foreach (var item in objects)
-            foreach (var leaf in Project(item, includeGroups))
+            foreach (var leaf in Project(item, includeGroups, includeHidden))
                 yield return leaf;
     }
 
-    internal static IEnumerable<SlideObject> Project(SlideObject item, bool includeGroups = false)
+    internal static IEnumerable<SlideObject> Project(SlideObject item, bool includeGroups = false, bool includeHidden = true)
     {
+        if (!includeHidden && item.Hidden) yield break;
         if (item.Group is not { } group) { yield return item; yield break; }
         if (includeGroups) yield return item;
         foreach (var member in group.Children)
-            foreach (var leaf in Project(Place(item, member), includeGroups))
+            foreach (var leaf in Project(Place(item, member), includeGroups, includeHidden))
                 yield return leaf;
     }
 

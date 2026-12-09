@@ -153,6 +153,8 @@ internal static class PresentationReconciliation
             TextBox = Pick(basis.TextBox, draft.TextBox, head.TextBox, $"{location} 的文本框设置", Same),
             Design = MergeObjectDesign(basis.Design, draft.Design, head.Design, location),
             AlternateText = Pick(basis.AlternateText, draft.AlternateText, head.AlternateText, $"{location} 的替代文字"),
+            Name = Pick(basis.Name, draft.Name, head.Name, $"{location} 的对象名称"),
+            Hidden = Pick(basis.Hidden, draft.Hidden, head.Hidden, $"{location} 的显示状态"),
             ClickAction = Pick(basis.ClickAction, draft.ClickAction, head.ClickAction, $"{location} 的点击操作"),
             IsDecorative = Pick(basis.IsDecorative, draft.IsDecorative, head.IsDecorative, $"{location} 的装饰标记"),
             MorphKey = Pick(basis.MorphKey, draft.MorphKey, head.MorphKey, $"{location} 的变形配对"),

@@ -518,7 +518,7 @@ internal sealed partial class SlideShowSession : IDisposable
     private void PlayFirstMedia()
     {
         var frame = _timeline.Frame(_playbackClock.ElapsedMilliseconds, WorksAppearance.GetReduceMotion(_owner));
-        var media = Current.Slide.Objects.FirstOrDefault(item => item.Media is not null && frame.Opacities.GetValueOrDefault(item.Id, 1) > 0)?.Media;
+        var media = Current.Slide.Objects.FirstOrDefault(item => !item.Hidden && item.Media is not null && frame.Opacities.GetValueOrDefault(item.Id, 1) > 0)?.Media;
         if (media is not null) PlayMedia(null, media);
     }
 

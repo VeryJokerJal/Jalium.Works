@@ -10,6 +10,8 @@ internal static partial class OpenXmlFormat
     private static readonly XNamespace DecorativeNamespace = "http://schemas.microsoft.com/office/drawing/2017/decorative";
     private const string ReadingOrderExtensionUri = "{ED4C1B9D-571C-4E52-9AE9-0C9F60C88CDD}";
     private const string DecorativeExtensionUri = "{C183D7F6-B498-43B3-948B-1728B52AA6E4}";
+    private const string ObjectNameExtensionUri = "urn:jalium-works:slide-object-name:1";
+    private static readonly XNamespace ObjectNameXml = ObjectNameExtensionUri;
 
     private static XElement? SlideNonVisualProperties(XElement element) =>
         Child(element.Elements().FirstOrDefault(item => item.Name.LocalName.StartsWith("nv", StringComparison.Ordinal)), "cNvPr");
@@ -22,22 +24,72 @@ internal static partial class OpenXmlFormat
         bool decorative = Items(Child(properties, "extLst"), "ext").Any(extension =>
             string.Equals(Attr(extension, "uri"), DecorativeExtensionUri, StringComparison.OrdinalIgnoreCase) &&
             Attr(extension.Element(DecorativeNamespace + "decorative"), "val") is "1" or "true");
-        string? name = Attr(properties, "name");
-        string? key = name is { Length: > 2 } && name.StartsWith("!!", StringComparison.Ordinal) && SlideMorphKeys.IsValid(name[2..]) ? name[2..] : null;
-        return shape with { AlternateText = alt, IsDecorative = decorative, MorphKey = key };
+        string? native = Attr(properties, "name");
+        string? key = SlideObjectSelection.MorphKey(native);
+        var marker = Items(Child(properties, "extLst"), "ext").FirstOrDefault(item => Attr(item, "uri") == ObjectNameExtensionUri)
+            ?.Element(ObjectNameXml + "name");
+        string? name = marker is not null && Attr(marker, "visible") == native ? Attr(marker, "model") :
+            key is null ? native : null;
+        if (name is { Length: > 255 }) name = name[..(char.IsHighSurrogate(name[254]) ? 254 : 255)];
+        if (!SlideObjectTree.ValidName(name)) name = null;
+        return shape with
+        {
+            AlternateText = alt, IsDecorative = decorative, MorphKey = key, Hidden = Attr(properties, "hidden") is "1" or "true",
+            Name = shape.Group is null ? name : null,
+            Group = shape.Group is { } group
+                ? group with { Name = name ?? (key is not null ? "组合 " + (Attr(properties, "id") ?? "") : group.Name) }
+                : null
+        };
     }
 
     private static XElement WriteShapeAccessibility(XElement element, SlideObject item)
     {
         if (SlideNonVisualProperties(element) is not { } properties) return element;
         properties.SetAttributeValue("descr", item.AlternateText.Length == 0 ? null : item.AlternateText);
-        if (item.MorphKey is { } key) properties.SetAttributeValue("name", "!!" + key);
+        WriteShapeName(properties, item);
+        properties.SetAttributeValue("hidden", item.Hidden ? "1" : null);
         if (item.IsDecorative)
-            properties.Add(new XElement(A + "extLst",
-                new XElement(A + "ext", new XAttribute("uri", DecorativeExtensionUri),
-                    new XElement(DecorativeNamespace + "decorative",
-                        new XAttribute(XNamespace.Xmlns + "adec", DecorativeNamespace), new XAttribute("val", "1")))));
+            SetShapeExtension(properties, DecorativeExtensionUri, new XElement(DecorativeNamespace + "decorative",
+                new XAttribute(XNamespace.Xmlns + "adec", DecorativeNamespace), new XAttribute("val", "1")));
         return element;
+    }
+
+    private static void WriteShapeName(XElement properties, SlideObject item, bool replaceDefault = false)
+    {
+        string native = SlideObjectSelection.NativeName(item) ?? (replaceDefault
+            ? $"{item.Kind} {Attr(properties, "id")}" : Attr(properties, "name") ?? item.Kind.ToString());
+        properties.SetAttributeValue("name", native);
+        string? model = SlideObjectSelection.ExplicitName(item);
+        // Retain the logical name when a generated label or a Morph key occupies PowerPoint's name field.
+        SetShapeExtension(properties, ObjectNameExtensionUri, native == model ? null :
+            new XElement(ObjectNameXml + "name", new XAttribute("visible", native),
+                model is null ? null : new XAttribute("model", model)));
+    }
+
+    private static void SetShapeExtension(XElement properties, string uri, XElement? payload)
+    {
+        var extensions = Child(properties, "extLst");
+        var existing = Items(extensions, "ext").FirstOrDefault(item => Attr(item, "uri") == uri);
+        if (payload is null)
+        {
+            if (existing is null) return;
+            existing.Remove();
+            if (!extensions!.HasElements) extensions.Remove();
+            return;
+        }
+        if (existing is not null)
+        {
+            existing.ReplaceNodes(payload);
+            return;
+        }
+        if (extensions is null)
+        {
+            XNamespace drawing = properties.Name.NamespaceName.StartsWith("http://purl.oclc.org/ooxml/", StringComparison.Ordinal)
+                ? "http://purl.oclc.org/ooxml/drawingml/main" : A;
+            extensions = new XElement(drawing + "extLst");
+            properties.Add(extensions);
+        }
+        extensions.Add(new XElement(extensions.Name.Namespace + "ext", new XAttribute("uri", uri), payload));
     }
 
     private static ImmutableArray<Guid> ReadSlideReadingOrder(XElement slide, Dictionary<uint, Guid> nativeIds,

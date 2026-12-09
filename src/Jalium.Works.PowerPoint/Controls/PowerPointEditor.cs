@@ -110,7 +110,7 @@ public partial class PowerPointEditor : DocumentPane
         _equationPane?.SetTemplateState(_tools.Equations);
         if (_equationPane is null) _tools.Equations.Close();
         _layoutPane = GetTemplateChild("PART_SlideLayout") as SlideLayoutPane;
-        _layoutPane?.SetTemplateState(_tools.Layout, _tools.Layout.Design);
+        _layoutPane?.SetTemplateState(_tools.Layout, _tools.Layout.Design, _tools.Layout.ObjectNameInput);
         if (_layoutPane is null) _tools.Layout.Close();
         _accessibilityPane = GetTemplateChild("PART_SlideAccessibility") as SlideAccessibilityPane;
         _accessibilityPane?.SetTemplateState(_tools.ReadingOrder);
@@ -199,19 +199,16 @@ public partial class PowerPointEditor : DocumentPane
     private bool CanEdit => Session is { IsReadOnly: false };
     private Slide? CurrentSlide => _document is { } document && _index >= 0 && _index < document.Slides.Length
         ? document.Slides[_index] : null;
-    private SlideObject? SelectedObject => _picked is { } id ? CurrentSlide?.Objects.FirstOrDefault(shape => shape.Id == id) : null;
+    private SlideObject? SelectedObject => _picked is { } id ? CurrentSlide?.Objects.FirstOrDefault(shape => shape.Id == id && !shape.Hidden) : null;
 
     private void UpdateStage(bool refreshThumbnails)
     {
         if (_document is not { } document || CurrentSlide is not { } slide)
             return;
+        _selection = _selection.Intersect(slide.Objects.Where(item => !item.Hidden).Select(item => item.Id));
         if (SelectedObject is null)
-        {
-            _picked = null;
-            _selection = ImmutableHashSet<Guid>.Empty;
-        }
+            _picked = slide.Objects.LastOrDefault(item => _selection.Contains(item.Id))?.Id;
         else if (!_selection.Contains(_picked!.Value)) _selection = ImmutableHashSet.Create(_picked.Value);
-        else _selection = _selection.Intersect(slide.Objects.Select(item => item.Id));
         NormalizeTablePosition();
         _stage?.SetScene(slide, document.Width, document.Height, _picked, _selection, _tableSelection, _tableFocus, !CanEdit, _images,
             document.ViewSettings ?? SlideViewSettings.Default, document.VisualAssets);
@@ -368,6 +365,7 @@ public partial class PowerPointEditor : DocumentPane
     {
         if (!TryCommitInput())
             return;
+        _tools.Layout.ClearLayerFocus();
         Guid? previous = _picked;
         if (pick.Id is not { } id) _selection = ImmutableHashSet<Guid>.Empty;
         else _selection = pick.Mode switch

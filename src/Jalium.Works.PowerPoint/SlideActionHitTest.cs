@@ -27,7 +27,7 @@ internal static class SlideActionHitTest
 
         Hit? Visit(SlideObject root, SlideObject item, double localX, double localY, Matrix3x2 toSlide)
         {
-            if (isVisible?.Invoke(item.Id) == false) return null;
+            if (item.Hidden || isVisible?.Invoke(item.Id) == false) return null;
             var fitted = DocumentOutput.FitSlideTextFrame(item);
             if (transforms?.TryGetValue(item.Id, out var pose) == true && pose != SlideAnimationTransform.Identity)
             {

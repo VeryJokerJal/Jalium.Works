@@ -747,6 +747,11 @@ public sealed record SlideObject(
     string? Stroke = null, double Rotation = 0, ParagraphAlignment Alignment = ParagraphAlignment.Left,
     Guid? AssetId = null, ImageCrop? Crop = null, string AlternateText = "")
 {
+    /// <summary>The explicit object name. Groups use the name in their group record.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Name { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool Hidden { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public SlideTable? Table { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
@@ -815,7 +820,8 @@ public sealed record Slide(Guid Id, string? Background, ImmutableArray<SlideObje
     /// <summary>Resolved master and layout graphics, painted beneath editable slide objects.</summary>
     [JsonIgnore]
     public ImmutableArray<SlideObject> InheritedArtwork { get; internal init; } = [];
-    internal IEnumerable<SlideObject> DrawingObjects => InheritedArtwork.Concat(SlideObjectTree.Project(Objects));
+    internal IEnumerable<SlideObject> DrawingObjects => InheritedArtwork.Where(item => !item.Hidden)
+        .Concat(SlideObjectTree.Project(Objects, includeHidden: false));
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public SlideTransition? Transition { get; init; }
     public ImmutableArray<SlideAnimation> Animations { get; init; } = [];

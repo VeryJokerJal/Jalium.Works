@@ -30,7 +30,7 @@ public partial class SlideStage
     private bool NavigateReadingOrder(int delta)
     {
         if (_slide is not { } slide) return false;
-        var order = SlideReadingOrder.Resolve(slide).Where(item => !item.IsDecorative).ToArray();
+        var order = SlideReadingOrder.Resolve(slide).Where(item => !item.Hidden && !item.IsDecorative).ToArray();
         if (order.Length == 0) return false;
         int current = Array.FindIndex(order, item => item.Id == _selected);
         int target = current < 0 ? delta < 0 ? order.Length - 1 : 0 : Math.Clamp(current + delta, 0, order.Length - 1);
@@ -65,7 +65,7 @@ public partial class SlideStage
 
         internal void SetSlide(Slide? slide)
         {
-            var next = slide is null ? [] : SlideReadingOrder.Resolve(slide).Where(item => !item.IsDecorative).ToArray();
+            var next = slide is null ? [] : SlideReadingOrder.Resolve(slide).Where(item => !item.Hidden && !item.IsDecorative).ToArray();
             var active = next.Select(item => item.Id).ToHashSet();
             foreach (Guid absent in _objects.Keys.Where(id => !active.Contains(id)).ToArray()) _objects.Remove(absent);
             _order = next.Select(item => item.Id).ToArray();

@@ -93,7 +93,8 @@ public sealed class SlideMorphPlan
             double b = to is null ? 0 : Opacity(nextOpacity, to);
             var pose = source is not null ? previousTransforms?.GetValueOrDefault(source.Id, SlideAnimationTransform.Identity) ??
                 SlideAnimationTransform.Identity : SlideAnimationTransform.Identity;
-            if (source is null || to is null || layer.Treatment == SlideMorphTreatment.Fade || pose.ScaleX != 1 || pose.ScaleY != 1 ||
+            if (source is null || to is null || source.Hidden || to.Hidden || layer.Treatment == SlideMorphTreatment.Fade ||
+                pose.ScaleX != 1 || pose.ScaleY != 1 ||
                 previousParts?.ContainsKey(source.Id) == true || nextParts?.ContainsKey(to.Id) == true)
             {
                 if (source is not null) Add(source, a * (1 - time), animations: previousTransforms, parts: previousParts);
@@ -150,7 +151,8 @@ public sealed class SlideMorphPlan
             { AnimationTransforms = animations, AnimationParts = parts })
             .Where(layer => layer.Opacity > 0).ToImmutableArray());
 
-    private static double Opacity(IReadOnlyDictionary<Guid, double>? opacities, SlideObject item) => opacities?.GetValueOrDefault(item.Id, 1) ?? 1;
+    private static double Opacity(IReadOnlyDictionary<Guid, double>? opacities, SlideObject item) =>
+        item.Hidden ? 0 : opacities?.GetValueOrDefault(item.Id, 1) ?? 1;
 
     private static IEnumerable<string> RepeatedKeys(Slide slide) => slide.Objects.Select(item => item.MorphKey).OfType<string>()
         .GroupBy(key => key, StringComparer.Ordinal).Where(group => group.Skip(1).Any()).Select(group => group.Key);

@@ -312,7 +312,7 @@ public partial class PowerPointEditor
 
         private static string Caption(SlideObject item)
         {
-            string text = item.Chart?.Title ?? (item.Text.Length > 0 ? item.Text : item.AlternateText);
+            string text = SlideObjectSelection.NativeName(item) ?? item.Chart?.Title ?? (item.Text.Length > 0 ? item.Text : item.AlternateText);
             if (text.Length > 0)
             {
                 int end = text.AsSpan().IndexOfAny('\r', '\n');

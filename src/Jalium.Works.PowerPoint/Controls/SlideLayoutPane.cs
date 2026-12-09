@@ -3,6 +3,7 @@ using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using Jalium.UI;
 using Jalium.UI.Controls;
+using Jalium.UI.Input;
 using Jalium.Works.Engine;
 
 namespace Jalium.Works.PowerPoint;
@@ -10,6 +11,7 @@ namespace Jalium.Works.PowerPoint;
 /// <summary>A replaceable editor template for selection, reference lines and alignment commands.</summary>
 [TemplatePart(Name = "PART_LayoutSurface", Type = typeof(FrameworkElement))]
 [TemplatePart(Name = "PART_DesignSurface", Type = typeof(FrameworkElement))]
+[TemplatePart(Name = "PART_ObjectName", Type = typeof(TextBox))]
 public sealed class SlideLayoutPane : Control
 {
     private static readonly DependencyPropertyKey TemplateStateKey = DependencyProperty.RegisterReadOnly(
@@ -18,6 +20,8 @@ public sealed class SlideLayoutPane : Control
     public object? TemplateState => GetValue(TemplateStateProperty);
     private FrameworkElement? _surface;
     private FrameworkElement? _designSurface;
+    private TextBox? _objectName;
+    private Action<KeyEventArgs>? _objectNameInput;
     private object? _designState;
 
     static SlideLayoutPane() => DefaultStyleKeyProperty.OverrideMetadata(typeof(SlideLayoutPane),
@@ -27,20 +31,33 @@ public sealed class SlideLayoutPane : Control
     {
         _surface?.ClearValue(DataContextProperty);
         _designSurface?.ClearValue(DataContextProperty);
+        if (_objectName is not null) _objectName.KeyDown -= ObjectNameKeyDown;
         base.OnApplyTemplate();
         _surface = GetTemplateChild("PART_LayoutSurface") as FrameworkElement;
         _designSurface = GetTemplateChild("PART_DesignSurface") as FrameworkElement;
+        _objectName = GetTemplateChild("PART_ObjectName") as TextBox;
+        if (_objectName is not null) _objectName.KeyDown += ObjectNameKeyDown;
         if (_surface is not null) _surface.DataContext = TemplateState;
         if (_designSurface is not null) _designSurface.DataContext = _designState;
     }
 
-    internal void SetTemplateState(object? state, object? designState = null)
+    internal void SetTemplateState(object? state, object? designState = null, Action<KeyEventArgs>? objectNameInput = null)
     {
         SetValue(TemplateStateKey, state);
+        _objectNameInput = objectNameInput;
         _designState = designState;
         if (_surface is not null) _surface.DataContext = state;
         if (_designSurface is not null) _designSurface.DataContext = designState;
     }
+
+    internal void FocusObjectName()
+    {
+        if (_objectName is null) return;
+        _objectName.Focus();
+        _objectName.SelectAll();
+    }
+
+    private void ObjectNameKeyDown(object sender, KeyEventArgs args) => _objectNameInput?.Invoke(args);
 }
 
 public partial class PowerPointEditor
@@ -70,7 +87,7 @@ public partial class PowerPointEditor
         _tools.Layout.Open(tab);
     }
 
-    private sealed class LayoutTools : Bindable
+    private sealed partial class LayoutTools : Bindable
     {
         private const int PageSize = 26;
         private readonly PowerPointEditor _owner;
@@ -95,13 +112,16 @@ public partial class PowerPointEditor
             Previous = new(() => { _page--; Refresh(); }, () => _page > 0);
             Next = new(() => { _page++; Refresh(); }, () => (_page + 1) * PageSize < Count);
             SelectAll = new(ChooseAll, () => Count > 0);
-            Deselect = new(() => owner.Picked(null, new SlidePick(null)), () => !owner._selection.IsEmpty);
+            Deselect = new(() => owner.Picked(null, new SlidePick(null)), () => _focusedObject.HasValue || !owner._selection.IsEmpty);
             Group = new(GroupSelection, CanGroup);
             Ungroup = new(UngroupSelection, () => CanEdit && owner._selection.Count == 1 && owner.SelectedObject?.Group is not null);
             FlipHorizontal = new(() => Flip(horizontal: true), CanFlip);
             FlipVertical = new(() => Flip(horizontal: false), CanFlip);
             BringForward = new(() => MoveLayer(1), () => CanMoveLayer(1));
             SendBackward = new(() => MoveLayer(-1), () => CanMoveLayer(-1));
+            RenameObject = new(BeginObjectRename, () => CanEdit && ActiveLayer is not null);
+            SaveObjectName = new(ApplyObjectName, () => CanEdit && _renamingObject is not null && SlideObjectTree.ValidName(ObjectName.Trim()));
+            CancelObjectName = new(EndObjectRename);
             Arrange = new(value => { if (Operation(value, out var kind)) ApplyArrangement(kind); }, value =>
                 CanEdit && Operation(value, out var operation) && owner._selection.Count >=
                 (SlideObjectLayout.IsDistribution(operation) ? 3 : Target == 1 ? 1 : 2));
@@ -131,7 +151,7 @@ public partial class PowerPointEditor
         public Visibility PagesVisibility => UiState.Visible(Count > PageSize);
         public Visibility EmptyVisibility => UiState.Visible(Count == 0);
         public Visibility ObjectActionsVisibility => UiState.Visible(Count > 0);
-        public string Summary => $"已选 {_owner._selection.Count} 项 · 共 {Count} 项";
+        public string Summary => $"已选 {(_focusedObject.HasValue ? 1 : _owner._selection.Count)} 项 · 共 {_allLayers.Length} 项";
         public string PageLabel => $"{_page + 1} / {Math.Max(1, (Count + PageSize - 1) / PageSize)}";
         public int Target { get => _target; set { if (Set(ref _target, value)) Arrange.Requery(); } }
         public bool Grid => View.ShowGrid;
@@ -172,7 +192,7 @@ public partial class PowerPointEditor
         public WorksCommand AddCenter { get; }
         public WorksCommand NewGuide { get; }
 
-        private int Count => _owner.CurrentSlide?.Objects.Length ?? 0;
+        private int Count => _visibleLayers.Length;
         private SlideViewSettings View => _owner._document?.ViewSettings ?? SlideViewSettings.Default;
 
         internal void Open(LayoutTab tab)
@@ -194,6 +214,7 @@ public partial class PowerPointEditor
             Design.Clear();
             _slideId = null;
             _view = null;
+            ResetObjectLayers();
             ResetGuide();
             Notify(nameof(Visibility));
             Notify(nameof(LayoutOpen));
@@ -209,12 +230,13 @@ public partial class PowerPointEditor
                 Design.Refresh();
                 return;
             }
-            if (_slideId != slide.Id) { _slideId = slide.Id; _page = 0; }
-            _page = Math.Clamp(_page, 0, Math.Max(0, (Count - 1) / PageSize));
-            var next = slide.Objects.Reverse().Skip(_page * PageSize).Take(PageSize).ToArray();
-            if (!Objects.Select(row => row.Id).SequenceEqual(next.Select(item => item.Id)))
-                Objects = next.Select(item => new ObjectEntry(_owner, item)).ToArray();
-            for (int i = 0; i < Objects.Length; i++) Objects[i].Update(next[i], _owner._selection.Contains(next[i].Id));
+            if (_slideId != slide.Id)
+            {
+                _slideId = slide.Id;
+                _page = 0;
+                ResetObjectLayers();
+            }
+            RefreshObjectLayers(slide);
             if (_view != View)
             {
                 if (_view is null || _view.GridWidth != View.GridWidth) GridWidth = Number(View.GridWidth);
@@ -240,6 +262,7 @@ public partial class PowerPointEditor
         {
             if (_tab == tab) return;
             _tab = tab;
+            if (tab != LayoutTab.Objects) ClearLayerFocus();
             Status = "";
             foreach (string property in new[] { nameof(Heading), nameof(IsObjectsTab), nameof(IsGuidesTab), nameof(IsDesignTab),
                 nameof(LayoutOpen), nameof(DesignOpen), nameof(ObjectsVisibility), nameof(GuidesVisibility), nameof(DesignVisibility), nameof(SummaryVisibility) })
@@ -250,8 +273,9 @@ public partial class PowerPointEditor
         private void ChooseAll()
         {
             if (!_owner.TryCommitInput() || _owner.CurrentSlide is not { } slide) return;
-            _owner._selection = slide.Objects.Select(item => item.Id).ToImmutableHashSet();
-            _owner._picked = slide.Objects.LastOrDefault()?.Id;
+            ClearLayerFocus();
+            _owner._selection = slide.Objects.Where(item => !item.Hidden).Select(item => item.Id).ToImmutableHashSet();
+            _owner._picked = slide.Objects.LastOrDefault(item => !item.Hidden)?.Id;
             _owner._tableSelection = _owner._tableFocus = _owner._tableAnchor = null;
             _owner.UpdateStage(refreshThumbnails: false);
         }
@@ -276,8 +300,8 @@ public partial class PowerPointEditor
             if (!_owner.TryCommitInput() || _owner.CurrentSlide is not { } slide || _owner.SelectedObject is not { Group: { } group } item)
                 return;
             if (!_owner.Execute(new UngroupSlideObject(slide.Id, item.Id))) return;
-            _owner._selection = group.Children.Select(child => child.Id).ToImmutableHashSet();
-            _owner._picked = group.Children[^1].Id;
+            _owner._selection = group.Children.Where(child => !child.Hidden).Select(child => child.Id).ToImmutableHashSet();
+            _owner._picked = group.Children.LastOrDefault(child => !child.Hidden)?.Id;
             _owner.UpdateStage(refreshThumbnails: false);
             Status = "已取消组合。";
         }
@@ -298,17 +322,21 @@ public partial class PowerPointEditor
                 Status = horizontal ? "已水平翻转。" : "已垂直翻转。";
         }
 
-        private bool CanMoveLayer(int movement) => CanEdit && _owner._selection.Count == 1 &&
-            _owner.CurrentSlide is { } slide && _owner.SelectedObject is { } item &&
-            (uint)(slide.Objects.IndexOf(item) + movement) < (uint)slide.Objects.Length;
+        private bool CanMoveLayer(int movement) => CanEdit && ActiveLayer is { } layer &&
+            (uint)(layer.Index + movement) < (uint)layer.SiblingCount;
 
         private void MoveLayer(int movement)
         {
-            if (!_owner.TryCommitInput() || !CanMoveLayer(movement) || _owner.CurrentSlide is not { } slide || _owner.SelectedObject is not { } item)
+            if (!_owner.TryCommitInput() || !CanMoveLayer(movement) || _owner.CurrentSlide is not { } slide || ActiveLayer is not { } layer)
                 return;
-            int index = slide.Objects.IndexOf(item);
-            if (_owner.ChangeSlide(slide with { Objects = slide.Objects.RemoveAt(index).Insert(index + movement, item) }))
-                Status = movement > 0 ? "已上移一层。" : "已下移一层。";
+            if (!_owner.Execute(new SetSlideObjectProperties(slide.Id, layer.Object.Id, LayerIndex: layer.Index + movement))) return;
+            int row = Array.FindIndex(_visibleLayers, item => item.Object.Id == layer.Object.Id);
+            if (row >= 0 && row / PageSize != _page)
+            {
+                _page = row / PageSize;
+                Refresh();
+            }
+            Status = movement > 0 ? "已上移一层。" : "已下移一层。";
         }
 
         private void ApplyArrangement(SlideArrangeKind kind)
@@ -409,29 +437,6 @@ public partial class PowerPointEditor
             public WorksCommand Remove { get; }
         }
 
-        public sealed class ObjectEntry : Bindable
-        {
-            private string _label = "";
-            private bool _isSelected;
-            internal ObjectEntry(PowerPointEditor owner, SlideObject item)
-            {
-                Id = item.Id;
-                Activate = new(() => owner.Picked(null, new SlidePick(Id)));
-                Toggle = new(() => owner.Picked(null, new SlidePick(Id, Mode: SlidePickMode.Toggle)));
-            }
-            public Guid Id { get; }
-            public string Label { get => _label; private set => Set(ref _label, value); }
-            public bool IsSelected { get => _isSelected; private set { if (Set(ref _isSelected, value)) Notify(nameof(ToggleLabel)); } }
-            public string ToggleLabel => IsSelected ? "移出选区" : "加入选区";
-            public WorksCommand Activate { get; }
-            public WorksCommand Toggle { get; }
 
-            internal void Update(SlideObject item, bool selected)
-            {
-                Label = item.Group is { } group ? $"{group.Name} · {group.Children.Length} 项" :
-                    SlideReadingOrder.GetName(item).ReplaceLineEndings(" ");
-                IsSelected = selected;
-            }
-        }
     }
 }

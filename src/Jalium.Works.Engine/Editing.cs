@@ -170,6 +170,7 @@ public sealed class EditConflictException(string message) : InvalidOperationExce
 [JsonDerivedType(typeof(SetPresentationDesign), "setPresentationDesign")]
 [JsonDerivedType(typeof(SetPresentationArtwork), "setPresentationArtwork")]
 [JsonDerivedType(typeof(GroupSlideObjects), "groupSlideObjects")]
+[JsonDerivedType(typeof(SetSlideObjectProperties), "setSlideObjectProperties")]
 [JsonDerivedType(typeof(UngroupSlideObject), "ungroupSlideObject")]
 [JsonDerivedType(typeof(SetPresentationSlideLayout), "setPresentationSlideLayout")]
 [JsonDerivedType(typeof(SetPresentationView), "setPresentationView")]
@@ -1181,6 +1182,7 @@ internal static class DocumentValidation
                     (item.Kind == SlideObjectKind.Group ? !SlideObjectTree.ValidFrame(bounds) : !Dimension(bounds.Width) || !Dimension(bounds.Height))
                     || !double.IsFinite(item.Rotation) || item.AlternateText is null
                     || item.AlternateText.Length > 4096 || item.MorphKey is { } morphKey && !SlideMorphKeys.IsValid(morphKey) ||
+                    (item.Name is { } name && (item.Group is not null || !SlideObjectTree.ValidName(name))) ||
                     (item.Kind == SlideObjectKind.Table) != (item.Table is not null) ||
                     (item.Kind == SlideObjectKind.Chart) != (item.Chart is not null) ||
                     (item.Kind == SlideObjectKind.Media) != (item.Media is not null) ||

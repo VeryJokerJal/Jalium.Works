@@ -12,6 +12,11 @@ internal static partial class OpenDocumentPresentation
             bool skipPlaceholders = false, XElement? master = null, Func<XElement, bool>? skipShape = null)
         {
             int sequence = 0;
+            var layerDisplay = new Dictionary<string, string>(StringComparer.Ordinal);
+            foreach (var scope in new[] { styles?.Element(Office + "master-styles"), master, root })
+                foreach (var layer in scope?.Elements(Draw + "layer-set").Elements(Draw + "layer") ?? [])
+                    if (Value(layer, Draw + "name") is { } name)
+                        layerDisplay[name] = Value(layer, Draw + "display") ?? "always";
             return ReadLayer(root, 0);
 
             ImmutableArray<SlideObject> ReadLayer(XElement container, int depth)
@@ -56,7 +61,16 @@ internal static partial class OpenDocumentPresentation
                     if (item is null) continue;
                     if (entry != shape && entry.Elements().Skip(1).Any()) ShapeLoss(location);
                     var action = ReadAction(shape, entry == shape ? null : entry, location);
-                    result.Add(action is null ? item : item with { ClickAction = action });
+                    string? label = Value(shape, Draw + "name");
+                    string? display = Value(shape, Draw + "layer") is { } layer ? layerDisplay.GetValueOrDefault(layer) : null;
+                    if (display is "screen" or "printer")
+                        Loss("ODP-LAYER-DISPLAY", location, "仅屏幕或仅打印的图层显示设置已按其屏幕状态应用。");
+                    result.Add(item with
+                    {
+                        ClickAction = action ?? item.ClickAction,
+                        Name = item.Group is null && SlideObjectTree.ValidName(label) && label != item.Media?.Name ? label : null,
+                        Hidden = display is "none" or "printer"
+                    });
                 }
                 return result.ToImmutable();
             }

@@ -160,7 +160,7 @@ internal sealed class SlideDesignProjection
         if (_artwork.TryGetValue(layoutId, out var resolved))
             return resolved == previous || resolved.SequenceEqual(previous) ? previous : resolved;
 
-        resolved = [.. SlideObjectTree.Project(ResolveArtworkTree(layoutId))];
+        resolved = [.. SlideObjectTree.Project(ResolveArtworkTree(layoutId), includeHidden: false)];
         if (resolved.SequenceEqual(previous)) resolved = previous;
         _artwork.Add(layoutId, resolved);
         return resolved;

@@ -25,7 +25,7 @@ public partial class SlideStage : Control
     private Slide? _slide;
     private double _width = 960, _height = 540, _zoom = 1;
     private bool _readOnly;
-    private Guid? _selected;
+    private Guid? _selected, _focusedLayer;
     private ImmutableHashSet<Guid> _selection = ImmutableHashSet<Guid>.Empty;
     private SlideViewSettings _view = SlideViewSettings.Default;
     private SlideTableRange? _cell;
@@ -127,6 +127,14 @@ public partial class SlideStage : Control
         DrawScene();
     }
 
+    internal void FocusObjectLayer(Guid? objectId)
+    {
+        _focusedLayer = objectId;
+        if (_artwork is null || _artwork.FocusedLayer == objectId) return;
+        _artwork.FocusedLayer = objectId;
+        _artwork.InvalidateVisual();
+    }
+
     internal void SetScene(Slide slide, double width, double height, Guid? selected, ImmutableHashSet<Guid> selection,
         SlideTableRange? cell, SlideTableRange? focus, bool readOnly, RasterImageStore images, SlideViewSettings view,
         IReadOnlyDictionary<Guid, SlideVisualAsset>? visualAssets = null)
@@ -138,6 +146,7 @@ public partial class SlideStage : Control
             StopAnimationPreview();
             CancelAnimationPathInput();
         }
+        if (previousSlide?.Id != slide.Id) _focusedLayer = null;
         var previousSelection = _selected;
         var previousSet = _selection;
         if (!ReferenceEquals(_slide, slide) || !_selection.SetEquals(selection) || readOnly || _width != width || _height != height || _view != view)
@@ -163,6 +172,7 @@ public partial class SlideStage : Control
             return;
         var scene = _objectPreview?.Slide ?? _slide;
         _artwork.Scene = scene;
+        _artwork.FocusedLayer = _focusedLayer;
         if (!string.Equals(_readingBackground, scene?.Background, StringComparison.OrdinalIgnoreCase))
         {
             _readingBackground = scene?.Background;
@@ -553,6 +563,7 @@ public sealed partial class SlideArtwork : FrameworkElement
     public RasterImageStore? Images { get => (RasterImageStore?)GetValue(ImagesProperty); set => SetValue(ImagesProperty, value); }
     public Brush SelectionBrush { get => (Brush)GetValue(SelectionBrushProperty)!; set => SetValue(SelectionBrushProperty, value); }
     internal Guid? SelectedObject { get; set; }
+    internal Guid? FocusedLayer { get; set; }
     internal ImmutableHashSet<Guid> SelectedObjects { get; set; } = ImmutableHashSet<Guid>.Empty;
     internal SlideTableRange? SelectedCells { get; set; }
     internal SlideViewSettings? EditingView { get; set; }
@@ -861,7 +872,8 @@ public sealed partial class SlideArtwork : FrameworkElement
         ImmutableDictionary<Guid, SlideAnimationTransform>? transforms = null,
         ImmutableDictionary<Guid, ImmutableDictionary<SlideAnimationPart, SlideAnimationPartFrame>>? parts = null)
     {
-        if (opacity <= 0) return;
+        if (item.Hidden || opacity <= 0) return;
+        selected |= EditingView is not null && FocusedLayer == item.Id;
         item = DocumentOutput.FitSlideTextFrame(item);
         var pose = transforms?.GetValueOrDefault(item.Id, SlideAnimationTransform.Identity) ?? SlideAnimationTransform.Identity;
         bool animated = pose != SlideAnimationTransform.Identity;

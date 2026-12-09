@@ -34,6 +34,8 @@ internal static partial class OpenDocumentPresentation
             .ToDictionary(entry => entry.Id, entry => entry.Name);
 
         private readonly Dictionary<Guid, Guid> _sectionStarts = PresentationZooms.SectionStarts(document);
+        private const string HiddenObjectLayer = "JaliumWorksHiddenObjects";
+        private bool _hasHiddenObjectLayer;
 
         internal void Write()
         {
@@ -129,14 +131,15 @@ internal static partial class OpenDocumentPresentation
                 timeline, NotesPage(slide.Notes, number));
         }
 
-        private XElement? Shape(SlideObject item, StyleWriter styles, bool includeIdentity = true)
+        private XElement? Shape(SlideObject item, StyleWriter styles, bool includeIdentity = true, bool hiddenByAncestor = false)
         {
             token.ThrowIfCancellationRequested();
             string? id = includeIdentity ? "works-object-" + item.Id.ToString("N") : null;
             XElement drawing;
+            bool hidden = item.Hidden || hiddenByAncestor;
             if (item.Group is { } group)
                 drawing = new XElement(Draw + "g", new XAttribute(Draw + "name", group.Name),
-                    group.Children.Select(child => Shape(SlideObjectTree.Place(item, child), styles, includeIdentity)));
+                    group.Children.Select(child => Shape(SlideObjectTree.Place(item, child), styles, includeIdentity, hidden)));
             else if (item.Kind == SlideObjectKind.Line)
                 drawing = Line(item, styles);
             else
@@ -159,6 +162,12 @@ internal static partial class OpenDocumentPresentation
                 if (item.Media?.Name is { } name) drawing.SetAttributeValue(Draw + "name", name);
                 if (item.Kind is SlideObjectKind.Image or SlideObjectKind.Media && !drawing.HasElements) return null;
             }
+            if (hidden && item.Group is null)
+            {
+                _hasHiddenObjectLayer = true;
+                drawing.SetAttributeValue(Draw + "layer", HiddenObjectLayer);
+            }
+            if (item.Name is { } objectName) drawing.SetAttributeValue(Draw + "name", objectName);
             if (id is not null) drawing.SetAttributeValue(XNamespace.Xml + "id", id);
             if (item.AlternateText.Length > 0) drawing.Add(new XElement(Svg + "desc", item.AlternateText));
             return WriteAction(drawing, PresentationZooms.LinkFallback(item.ClickAction, _sectionStarts));

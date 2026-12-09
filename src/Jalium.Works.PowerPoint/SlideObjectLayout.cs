@@ -31,7 +31,7 @@ internal sealed class SlideSnapLayout
         if (view.SnapToObjects)
             foreach (var item in slide.Objects)
             {
-                if (selected.Contains(item.Id)) continue;
+                if (item.Hidden || selected.Contains(item.Id)) continue;
                 var outline = SlideObjectLayout.Outline(item);
                 AddAnchors(vertical, outline.X, outline.Width);
                 AddAnchors(horizontal, outline.Y, outline.Height);

@@ -46,7 +46,7 @@ internal sealed record PresentationCustomShowActionEdit(SlideAction? Action);
 
 internal sealed record PresentationShapeEdit(uint NativeId, PresentationTextEdit? Text,
     ImmutableArray<PresentationCellEdit> Cells, PresentationShapeTransform? Position, string? AlternativeText,
-    PresentationCustomShowActionEdit? CustomShowAction);
+    PresentationCustomShowActionEdit? CustomShowAction, SlideObject? Name, bool? Hidden);
 
 internal sealed record PresentationSlideEdit(string Part, string? NotesPart, PresentationTextEdit? Notes,
     bool? Hidden, ImmutableArray<PresentationShapeEdit> Shapes);
@@ -155,10 +155,11 @@ internal sealed record PresentationPackageEdit(ImmutableArray<PresentationSlideE
     {
         edit = null;
         var group = after.Group is { } updatedGroup && before.Group is { } originalGroup
-            ? updatedGroup with { Children = originalGroup.Children } : after.Group;
+            ? updatedGroup with { Children = originalGroup.Children, Name = originalGroup.Name } : after.Group;
         if (after with { Text = before.Text, RichText = before.RichText, Table = before.Table, Group = group,
                 Bounds = before.Bounds, Rotation = before.Rotation, FlipHorizontal = before.FlipHorizontal,
-                FlipVertical = before.FlipVertical, AlternateText = before.AlternateText, ClickAction = before.ClickAction } != before)
+                FlipVertical = before.FlipVertical, AlternateText = before.AlternateText, ClickAction = before.ClickAction,
+                Name = before.Name, MorphKey = before.MorphKey, Hidden = before.Hidden } != before)
             return false;
 
         PresentationTextEdit? text = null;
@@ -185,8 +186,11 @@ internal sealed record PresentationPackageEdit(ImmutableArray<PresentationSlideE
                 after.ClickAction is { Kind: not SlideActionKind.CustomShow }) return false;
             action = new(after.ClickAction);
         }
-        if (text is not null || !cells.IsEmpty || moved || description is not null || action is not null)
-            edit = new(source.NativeId, text, cells, moved ? new(before, after) : null, description, action);
+        var name = SlideObjectSelection.ExplicitName(before) != SlideObjectSelection.ExplicitName(after) ||
+            before.MorphKey != after.MorphKey ? after : null;
+        bool? hidden = before.Hidden != after.Hidden ? after.Hidden : null;
+        if (text is not null || !cells.IsEmpty || moved || description is not null || action is not null || name is not null || hidden is not null)
+            edit = new(source.NativeId, text, cells, moved ? new(before, after) : null, description, action, name, hidden);
         return true;
     }
 

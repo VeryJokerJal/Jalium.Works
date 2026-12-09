@@ -25,6 +25,7 @@ internal sealed class SlideGuideLayout
         if (view.SnapToObjects)
             foreach (var item in slide.Objects)
             {
+                if (item.Hidden) continue;
                 var bounds = SlideObjectLayout.Outline(item);
                 double start = orientation == SlideGuideOrientation.Vertical ? bounds.X : bounds.Y;
                 double size = orientation == SlideGuideOrientation.Vertical ? bounds.Width : bounds.Height;
