@@ -53,6 +53,7 @@ public partial class WordEditor
 
     private void CloseRevisions()
     {
+        CloseVersionReview();
         _revisionLocation.Cancel();
         ClearMove();
         RevisionVisibility = Visibility.Collapsed;

@@ -77,6 +77,9 @@ public sealed record TextParagraph(
     public string? StyleId { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public bool ExplicitAlignment { get; init; }
+    /// <summary>The identity Word uses to correlate this paragraph between saved revisions.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public uint? NativeParagraphId { get; init; }
     public ImmutableArray<ParagraphLink> Links { get; init; } = [];
     public ImmutableArray<ParagraphBookmark> Bookmarks { get; init; } = [];
     public ImmutableArray<TextField> Fields { get; init; } = [];

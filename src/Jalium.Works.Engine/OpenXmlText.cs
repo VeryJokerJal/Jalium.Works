@@ -663,6 +663,9 @@ internal static partial class OpenXmlFormat
         return positions.Apply(new TextParagraph(id, runs.ToImmutable(), role, alignment ?? ParagraphAlignment.Left)
         {
             StyleId = styleId,
+            NativeParagraphId = uint.TryParse((string?)paragraph.Attribute(Word14 + "paraId"), System.Globalization.NumberStyles.AllowHexSpecifier,
+                System.Globalization.CultureInfo.InvariantCulture, out uint nativeParagraphId) && nativeParagraphId is > 0 and <= int.MaxValue
+                ? nativeParagraphId : null,
             ExplicitAlignment = alignment == ParagraphAlignment.Left,
             Numbering = list,
             SuppressStyleNumbering = suppressStyleNumbering,
@@ -812,7 +815,7 @@ internal static partial class OpenXmlFormat
     {
         var properties = WriteWordParagraphProperties(paragraph, numbering.WriteParagraphStyle(paragraph),
             numbering.WriteNumbering(paragraph));
-        var result = new XElement(W + "p", properties.HasElements ? properties : null);
+        var result = new XElement(W + "p", navigation.NativeParagraphIdentity(paragraph), properties.HasElements ? properties : null);
         int pictureIndex = 0, equationIndex = 0, controlIndex = 0;
         if (paragraph.Links.IsEmpty && paragraph.Bookmarks.IsEmpty && paragraph.Fields.IsEmpty && !navigation.HasAnnotations(paragraph.Id))
             result.Add(paragraph.Runs.Select(WriteContent));

@@ -151,7 +151,11 @@ internal static partial class OpenXmlFormat
         private int _nextBookmark;
         private ILookup<Guid, (TextBookmarkRange Range, int Number)> Ending =>
             _ending ??= _spanning.Values.ToLookup(item => item.Range.End.ParagraphId);
+        private readonly HashSet<uint> _paragraphIds = [];
         internal bool HasLinks { get; private set; }
+        internal XAttribute? NativeParagraphIdentity(TextParagraph paragraph) => paragraph.NativeParagraphId is > 0 and <= int.MaxValue &&
+            _paragraphIds.Add(paragraph.NativeParagraphId.Value)
+            ? new XAttribute(Word14 + "paraId", paragraph.NativeParagraphId.Value.ToString("X8", CultureInfo.InvariantCulture)) : null;
         internal bool HasAnnotations(Guid paragraph) => comments.HasAnchors(paragraph) || revisions.HasRevisions(paragraph) ||
             notes.HasNotes(paragraph) || permissions.Cuts(paragraph).Any() || Ending.Contains(paragraph) ||
             _openingFields.Contains(paragraph) || _closingFields.Contains(paragraph);

@@ -1744,6 +1744,23 @@ await WordSdk.InsertTableOfContentsAsync(session,
     });
 ```
 
+## Word 版本审阅与三方合并
+
+`CompareVersions(original, revised)` 返回两份冻结版本、可定位的差异以及独立的审阅文档。能对齐的正文及表格单元格支持生成原生文字增删和直接字符格式修订。段落结构、表格网格与版式变化在差异列表中列出。关系明确的原生 Word 版本可以依据原有段落标识对齐。 [Word 段落标识](https://learn.microsoft.com/en-us/openspecs/office_standards/ms-docx/a0e7d2e2-2246-44c6-96e8-1cf009823615) · [Word 字符格式修订](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.wordprocessing.runpropertieschange?view=openxml-3.0.1)
+
+```csharp
+var comparison = WordSdk.CompareVersions(original, current);
+await using var review = comparison.Review.Open();
+
+var plan = WordSdk.PrepareVersionMerge(original, current, incoming);
+var decisions = plan.Conflicts.ToDictionary(conflict => conflict.Id, _ => WordReviewDecision.KeepBoth);
+var result = plan.Resolve(decisions);
+await using var merged = result.Merged.Open();
+// result.RetainedVersions 包含两份原始审阅稿的快照，可分别打开和保存。
+```
+
+三方合并用共同原稿合并不冲突的正文、直接格式、表格与批注。已有的受支持修订保留审阅作者与时间，批注会重新定位，位置不明确时保留为待核对状态。冲突带有原稿、本方和另一版的段落或单元格位置。 `KeepCurrent` 采用本方，`UseIncoming` 采用另一版，`KeepBoth` 采用本方并在结果中附上两份可独立打开的审阅稿。所有结果都以新会话打开，原文件可继续独立编辑。复杂域、跨段关系及版式变化可能需要整处选择。 [NativeAOT SDK 示例](../samples/Jalium.Works.Sdk.Headless/WordVersionReviewExample.cs)
+
 ## Word 文献与参考文献表
 
 `GetBibliographySources` 读取文档内的原生来源库。用 `SetBibliographySourceAsync` 按标识新增或更新来源，并在同一事务刷新已有引文和文献表。个人作者、机构作者、出版信息和文献网址随来源保存。可在任意受支持的正文或单元格位置复用来源，`WordCitationSource` 可携带页码、卷号、前后缀和省略项。组合引文按传入顺序写入多个来源标识。 [Word 文献来源和字段](https://learn.microsoft.com/en-us/office/vba/word/concepts/working-with-word/working-with-bibliographies) · [CITATION 域开关](https://learn.microsoft.com/en-us/openspecs/office_standards/ms-oi29500/70651763-1bd2-4fa2-ae94-420b4a980998)

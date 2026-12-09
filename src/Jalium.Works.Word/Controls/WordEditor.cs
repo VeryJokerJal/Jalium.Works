@@ -130,6 +130,7 @@ public partial class WordEditor : DocumentPane
         BindProofing();
         BindChartData();
         BindRevisions();
+        BindVersionReview();
         BindDecorations();
         BindNotes();
         BindReferences();
@@ -988,6 +989,7 @@ public partial class WordEditor : DocumentPane
         UnbindProofing();
         UnbindChartData();
         UnbindRevisions();
+        UnbindVersionReview();
         UnbindDecorations();
         UnbindNotes();
         _noteLocation.Dispose();
@@ -1066,6 +1068,7 @@ public partial class WordEditor : DocumentPane
             ToggleCommentsCommand = new(owner.ToggleComments, () => owner._comments is not null && owner.Session is not null);
             ToggleProofingCommand = new(owner.ToggleProofing, () => owner._proofing is not null && owner.Session is not null);
             ToggleRevisionsCommand = new(owner.ToggleRevisions, () => owner._revisions is not null && owner.Session is not null);
+            ToggleVersionReviewCommand = new(owner.ToggleVersionReview, () => owner._versionReview is not null && owner.Session is not null);
             ToggleDecorationsCommand = new(owner.ToggleDecorations, () => owner._decorations is not null && owner.Session is not null);
             ToggleNotesCommand = new(owner.ToggleNotes, () => owner._notes is not null && owner.Session is not null);
             ToggleReferencesCommand = new(owner.ToggleReferences, () => owner._references is not null && owner.Session is not null);
@@ -1088,6 +1091,7 @@ public partial class WordEditor : DocumentPane
         public WorksCommand ToggleCommentsCommand { get; }
         public WorksCommand ToggleProofingCommand { get; }
         public WorksCommand ToggleRevisionsCommand { get; }
+        public WorksCommand ToggleVersionReviewCommand { get; }
         public WorksCommand ToggleDecorationsCommand { get; }
         public WorksCommand ToggleNotesCommand { get; }
         public WorksCommand ToggleReferencesCommand { get; }
@@ -1173,6 +1177,7 @@ public partial class WordEditor : DocumentPane
             ToggleCommentsCommand.Requery();
             ToggleProofingCommand.Requery();
             ToggleRevisionsCommand.Requery();
+            ToggleVersionReviewCommand.Requery();
             ToggleDecorationsCommand.Requery();
             ToggleNotesCommand.Requery();
             ToggleReferencesCommand.Requery();

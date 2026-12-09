@@ -1140,6 +1140,102 @@
       </ControlTemplate>
     </Setter>
   </Style>
+  <DataTemplate x:Key="Works.WordVersionReviewRow">
+    <StackPanel Margin="2,2">
+      <DockPanel>
+        <TextBlock DockPanel.Dock="Right" Text="{Binding Category}" Style="{StaticResource Works.SecondaryText}" Margin="8,0,0,0" />
+        <TextBlock Text="{Binding Location}" Style="{StaticResource Works.BodyText}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+      </DockPanel>
+      <TextBlock Text="{Binding Detail}" Style="{StaticResource Works.SecondaryText}" TextTrimming="CharacterEllipsis" Margin="0,3,0,0" />
+    </StackPanel>
+  </DataTemplate>
+
+  <Style TargetType="{x:Type works:WordVersionReviewPane}">
+    <Setter Property="Template">
+      <ControlTemplate TargetType="{x:Type works:WordVersionReviewPane}">
+        <Border Background="{DynamicResource Works.Surface}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="1,0,0,0">
+          <Grid x:Name="PART_VersionReviewSurface" Margin="15,15,15,12">
+            <Grid.RowDefinitions>
+              <RowDefinition Height="Auto" /><RowDefinition Height="Auto" /><RowDefinition Height="*" /><RowDefinition Height="Auto" />
+            </Grid.RowDefinitions>
+            <DockPanel>
+              <sdk:WorkButton DockPanel.Dock="Right" Style="{StaticResource Works.IconButton}" Icon="&#xE711;" Width="31"
+                              Command="{Binding Close}" AccessibleName="关闭版本审阅" />
+              <TextBlock Text="版本审阅" Style="{StaticResource Works.SectionTitle}" FontSize="18" VerticalAlignment="Center" />
+            </DockPanel>
+            <StackPanel Grid.Row="1" Margin="0,10,0,8">
+              <Border CornerRadius="7" Background="{DynamicResource Works.Rail}" Padding="2" HorizontalAlignment="Left">
+                <StackPanel Orientation="Horizontal">
+                  <sdk:WorkButton Content="比较" Command="{Binding Switch}" CommandParameter="Compare" IsCurrent="{Binding IsCompare}" Height="29" Padding="13,0" />
+                  <sdk:WorkButton Content="三方合并" Command="{Binding Switch}" CommandParameter="Merge" IsCurrent="{Binding IsMerge}" Height="29" Padding="13,0" />
+                </StackPanel>
+              </Border>
+              <Grid Margin="0,8,0,4">
+                <Grid.ColumnDefinitions><ColumnDefinition Width="65" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                <TextBlock Text="{Binding OriginalLabel}" Style="{StaticResource Works.GroupLabel}" VerticalAlignment="Center" />
+                <sdk:WorkButton Grid.Column="1" Content="{Binding OriginalFile}" Icon="&#xE8E5;" Command="{Binding SelectOriginal}"
+                                AccessibleName="选择原稿" Height="33" HorizontalContentAlignment="Left" Padding="8,0" />
+              </Grid>
+              <Grid Visibility="{Binding IncomingVisibility}" Margin="0,0,0,4">
+                <Grid.ColumnDefinitions><ColumnDefinition Width="65" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                <TextBlock Text="另一版" Style="{StaticResource Works.GroupLabel}" VerticalAlignment="Center" />
+                <sdk:WorkButton Grid.Column="1" Content="{Binding IncomingFile}" Icon="&#xE8E5;" Command="{Binding SelectIncoming}"
+                                AccessibleName="选择另一版审阅稿" Height="33" HorizontalContentAlignment="Left" Padding="8,0" />
+              </Grid>
+              <DockPanel Margin="0,3,0,0">
+                <sdk:WorkButton DockPanel.Dock="Right" Content="{Binding ReviewLabel}" Command="{Binding Run}" Height="34" Padding="12,0" />
+                <TextBlock Text="{Binding ReviewBasis}" Style="{StaticResource Works.SecondaryText}" VerticalAlignment="Center" Margin="0,0,8,0" />
+              </DockPanel>
+            </StackPanel>
+            <Grid Grid.Row="2" Visibility="{Binding ResultVisibility}">
+              <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="*" /></Grid.RowDefinitions>
+              <TextBlock Text="{Binding Count}" Style="{StaticResource Works.GroupLabel}" Margin="0,0,0,5" />
+              <ListBox Grid.Row="1" ItemsSource="{Binding Rows}" SelectedItem="{Binding Selected, Mode=TwoWay}"
+                       ItemContainerStyle="{StaticResource Works.TextNavigationItem}" ItemTemplate="{StaticResource Works.WordVersionReviewRow}"
+                       BorderThickness="0" Background="Transparent" automation:AutomationProperties.Name="文档差异和冲突">
+                <ListBox.ItemsPanel><ItemsPanelTemplate><VirtualizingStackPanel /></ItemsPanelTemplate></ListBox.ItemsPanel>
+              </ListBox>
+            </Grid>
+            <StackPanel Grid.Row="3">
+              <TextBlock Text="{Binding Status}" Visibility="{Binding StatusVisibility}" Style="{StaticResource Works.SecondaryText}"
+                         TextWrapping="Wrap" Margin="0,2,0,5" />
+              <StackPanel Visibility="{Binding ResultVisibility}">
+                <Grid Visibility="{Binding DetailVisibility}" Margin="0,6,0,6">
+                  <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                  <Border Background="{DynamicResource Works.Rail}" CornerRadius="7" Padding="8" Margin="0,0,3,0">
+                    <StackPanel>
+                      <TextBlock Text="{Binding CurrentDetailLabel}" Style="{StaticResource Works.GroupLabel}" />
+                      <TextBlock Text="{Binding CurrentDetail}" Style="{StaticResource Works.BodyText}" TextWrapping="Wrap" MaxHeight="71" Margin="0,4,0,0" />
+                    </StackPanel>
+                  </Border>
+                  <Border Grid.Column="1" Background="{DynamicResource Works.Rail}" CornerRadius="7" Padding="8" Margin="3,0,0,0">
+                    <StackPanel>
+                      <TextBlock Text="{Binding IncomingDetailLabel}" Style="{StaticResource Works.GroupLabel}" />
+                      <TextBlock Text="{Binding IncomingDetail}" Style="{StaticResource Works.BodyText}" TextWrapping="Wrap" MaxHeight="71" Margin="0,4,0,0" />
+                    </StackPanel>
+                  </Border>
+                </Grid>
+                <UniformGrid Columns="3" Visibility="{Binding ConflictVisibility}" Margin="0,0,0,6">
+                  <sdk:WorkButton Content="采用本方" Command="{Binding Decide}" CommandParameter="KeepCurrent" IsCurrent="{Binding PreferCurrent}" Height="32" Padding="4,0" />
+                  <sdk:WorkButton Content="采用另一版" Command="{Binding Decide}" CommandParameter="UseIncoming" IsCurrent="{Binding PreferIncoming}" Height="32" Margin="3,0" Padding="4,0" />
+                  <sdk:WorkButton Content="保留两版" Command="{Binding Decide}" CommandParameter="KeepBoth" IsCurrent="{Binding PreserveBoth}" Height="32" Padding="4,0"
+                                  AccessibleName="合并使用本方并保留两份审阅稿" />
+                </UniformGrid>
+                <StackPanel Orientation="Horizontal" Margin="0,0,0,5">
+                  <sdk:WorkButton Content="查看原稿" Command="{Binding OpenOriginal}" Height="30" Padding="7,0" />
+                  <sdk:WorkButton Content="查看本方" Command="{Binding OpenCurrent}" Visibility="{Binding IncomingVisibility}" Height="30" Margin="4,0,0,0" Padding="7,0" />
+                  <sdk:WorkButton Content="{Binding IncomingLabel}" Command="{Binding OpenIncoming}" Height="30" Margin="4,0,0,0" Padding="7,0" />
+                </StackPanel>
+                <sdk:WorkButton Content="{Binding ResultLabel}" Command="{Binding OpenResult}" Style="{StaticResource Works.Primary}"
+                                Height="35" Padding="10,0" />
+              </StackPanel>
+            </StackPanel>
+          </Grid>
+        </Border>
+      </ControlTemplate>
+    </Setter>
+  </Style>
+
   <Style TargetType="{x:Type works:WordEditor}">
     <Setter Property="Template">
       <ControlTemplate TargetType="{x:Type works:WordEditor}">
@@ -1260,6 +1356,7 @@
                     <sdk:WorkButton Content="字数统计" Command="{Binding Statistics.ToggleCommand}" IsCurrent="{Binding Statistics.IsOpen}"
                                     Height="30" Padding="8,0" AccessibleName="字数统计" ToolTip="字数统计（Ctrl+Shift+G）" />
                     <sdk:WorkButton Content="修订" Command="{Binding ToggleRevisionsCommand}" Height="30" Padding="8,0" />
+                    <sdk:WorkButton Content="比较与合并" Command="{Binding ToggleVersionReviewCommand}" Height="30" Padding="8,0" />
                     <sdk:WorkButton Content="编辑限制" Icon="&#xE72E;" Command="{Binding Protection.Toggle}" IsCurrent="{Binding Protection.IsOpen}"
                                     Height="30" Padding="8,0" AccessibleName="编辑限制" />
                   </StackPanel>
@@ -2677,6 +2774,8 @@
           <works:WordCommentsPanel Grid.Row="2" Grid.RowSpan="2" Grid.Column="2" x:Name="PART_Comments" Width="326" Visibility="{TemplateBinding CommentVisibility}" />
           <works:WordProofingPanel Grid.Row="2" Grid.RowSpan="2" Grid.Column="2" x:Name="PART_Proofing" Width="342" Visibility="{TemplateBinding ProofingVisibility}" />
           <works:WordRevisionsPanel Grid.Row="2" Grid.RowSpan="2" Grid.Column="2" x:Name="PART_Revisions" Width="326" Visibility="{TemplateBinding RevisionVisibility}" />
+          <works:WordVersionReviewPane Grid.Row="2" Grid.RowSpan="2" Grid.Column="2" x:Name="PART_VersionReview" Width="354"
+                                       Visibility="{TemplateBinding VersionReviewVisibility}" />
           <works:WordPageDecorationsPanel Grid.Row="2" Grid.RowSpan="2" Grid.Column="2" x:Name="PART_PageDecorations" Width="342" Visibility="{TemplateBinding DecorationVisibility}" />
           <works:WordNotesPanel Grid.Row="2" Grid.RowSpan="2" Grid.Column="2" x:Name="PART_Notes" Width="338" Visibility="{TemplateBinding NotesVisibility}" />
           <works:WordReferencesPanel Grid.Row="2" Grid.RowSpan="2" Grid.Column="2" x:Name="PART_References" Width="342" Visibility="{TemplateBinding ReferencesVisibility}" />

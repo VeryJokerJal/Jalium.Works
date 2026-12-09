@@ -635,6 +635,23 @@ internal sealed partial class WorkspaceModel : Bindable, IDisposable
             tab.Workspace.Inform($"已打开目标文件，未找到书签 {name}。");
     }
 
+    internal void OpenWordReviewVersions(WordReviewOpenEventArgs args)
+    {
+        args.Handled = true;
+        if (_group.Quitting || _group.Restoring || args.Versions.IsEmpty) return;
+        if (Tabs.Count + args.Versions.Length > MaximumTabs)
+        {
+            Inform("标签页空间不足。关闭其他标签后可重新打开这批审阅文档。");
+            return;
+        }
+        int first = Tabs.Count;
+        foreach (var version in args.Versions)
+            AddSession(DocumentSession.FromDocument(version.Document with { Id = Guid.NewGuid() }), version.Name, activate: false);
+        var result = Tabs[first];
+        SelectTab(result);
+        if (result.Editor is WordEditor word) word.ShowReviewPosition(args.Fragment, args.ShowRevisions);
+    }
+
     private void AddSession(DocumentSession session, string title, bool activate = true) =>
         AddSession(new WorkspaceDocument(session, title, Storage.RecoveryPath(Guid.NewGuid())), activate);
 

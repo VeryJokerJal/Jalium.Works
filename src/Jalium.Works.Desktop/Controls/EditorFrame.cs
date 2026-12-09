@@ -61,6 +61,7 @@ internal sealed class DocumentTab : Bindable, IDisposable
             word.PersonalProofingWordAdded += OnProofingWordAdded;
             word.DisplayedZoomChanged += OnZoomChanged;
             word.FileLinkRequested += OpenWordFileLink;
+            word.ReviewOpenRequested += OpenWordReview;
         }
         if (Editor is PdfReader reader)
         {
@@ -309,6 +310,8 @@ internal sealed class DocumentTab : Bindable, IDisposable
 
     private void OpenPdfLink(object? sender, Uri address) => _ = _workspace.Run(() => _workspace.OpenPdfLinkAsync(this, address));
     private void OpenWordFileLink(object? sender, TextFileLinkTarget target) => _ = _workspace.Run(() => _workspace.OpenWordFileLinkAsync(target));
+    private void OpenWordReview(object? sender, WordReviewOpenEventArgs args) => _workspace.OpenWordReviewVersions(args);
+
     private void OnZoomChanged(object? sender, EventArgs e)
     {
         Notify(nameof(ZoomLabel));
@@ -356,6 +359,7 @@ internal sealed class DocumentTab : Bindable, IDisposable
             word.PersonalProofingWordAdded -= OnProofingWordAdded;
             word.DisplayedZoomChanged -= OnZoomChanged;
             word.FileLinkRequested -= OpenWordFileLink;
+            word.ReviewOpenRequested -= OpenWordReview;
         }
         if (Editor is PdfReader reader)
         {
