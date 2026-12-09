@@ -3,13 +3,24 @@ using System.Text.Json.Serialization;
 
 namespace Jalium.Works.Engine;
 
+/// <summary>A structural mark at the end of a paragraph or at a UTF-16 offset in its joined text.</summary>
+public abstract record TextBoundaryRevision(Guid Id, string Author, DateTimeOffset? At, Guid ParagraphId,
+    Guid? FollowingParagraphId, int? RemovedOffset, TextParagraph? RemovedParagraph) : TextStructureRevision(Id, Author, At)
+{
+    [JsonIgnore]
+    public abstract bool IsDeletion { get; }
+    internal Guid PhysicalEnd => RemovedParagraph?.Id ?? ParagraphId;
+    internal abstract TextBoundaryKind Kind { get; }
+}
+
 /// <summary>An inserted paragraph mark between two visible paragraphs, or a removed mark at a UTF-16 offset in the joined paragraph.</summary>
 public sealed record TextParagraphBoundaryRevision(Guid Id, string Author, DateTimeOffset? At, Guid ParagraphId,
     Guid? FollowingParagraphId = null, int? RemovedOffset = null, TextParagraph? RemovedParagraph = null)
-    : TextStructureRevision(Id, Author, At)
+    : TextBoundaryRevision(Id, Author, At, ParagraphId, FollowingParagraphId, RemovedOffset, RemovedParagraph)
 {
     [JsonIgnore]
-    public bool IsDeletion => RemovedParagraph is not null;
+    public override bool IsDeletion => RemovedParagraph is not null;
+    internal override TextBoundaryKind Kind => TextBoundaryKind.Paragraph;
 }
 
 /// <summary>Splits a paragraph under revision tracking. The new prefix receives PrefixId and the suffix retains ParagraphId.</summary>
@@ -32,13 +43,19 @@ public sealed record DeleteTextParagraphBoundary(Guid ParagraphId, Guid Followin
         TextParagraphBoundaries.Delete(document, this);
 }
 
+internal enum TextBoundaryKind { Paragraph, Section, SectionAndParagraph }
+
 internal readonly record struct PhysicalParagraphMark(Guid Id, string Author, DateTimeOffset? At, Guid ParagraphId,
-    bool Removed, bool Pending = true);
+    bool Removed, bool Pending = true, TextBoundaryKind Kind = TextBoundaryKind.Paragraph, bool AdoptFollowingStart = false)
+{
+    internal bool HasParagraph => Kind != TextBoundaryKind.Section;
+    internal bool HasSection => Kind != TextBoundaryKind.Paragraph;
+}
 
 internal static class TextParagraphBoundaries
 {
     internal static bool Present(TextDocument document) =>
-        document.StructureRevisions.Any(item => item is TextParagraphBoundaryRevision);
+        document.StructureRevisions.Any(item => item is TextBoundaryRevision);
 
     internal static TextDocument Insert(OfficeDocument document, InsertTextParagraphBoundary edit)
     {
@@ -47,10 +64,7 @@ internal static class TextParagraphBoundaries
         var target = TextComments.Paragraphs(text).FirstOrDefault(item => item.Id == edit.ParagraphId)
             ?? throw new EditConflictException("要拆分的段落已移除。");
         if (!TextComments.ValidRange(target.Text, edit.Offset, 0)) throw Invalid();
-        var cuts = Cuts(text, target.Id);
-        var at = cuts.Length == 0 ? new TextRangePoint(target.Id, edit.Offset) :
-            TextParagraphBoundaryProjection.Place(new(target.Id, edit.Offset),
-                TextParagraphBoundaryProjection.Extents(target.Id, target.Text.Length, cuts), end: false);
+        var at = PhysicalPoint(text, target, edit.Offset);
         var physical = TextParagraphBoundaryProjection.Expand(text, out var marks);
         var updated = TextParagraphBoundaryProjection.InsertSplit(physical, at.ParagraphId, at.Offset, edit.PrefixId);
         return TextParagraphBoundaryProjection.Collapse(updated, marks.Add(new(edit.RevisionId, edit.Author, edit.At, edit.PrefixId, Removed: false)));
@@ -63,7 +77,10 @@ internal static class TextParagraphBoundaries
         if (!paragraphs.TryGetValue(edit.ParagraphId, out var left) || !paragraphs.TryGetValue(edit.FollowingParagraphId, out var right) ||
             Following(text, left.Id)?.Id != right.Id) throw new EditConflictException("要合并的段落已移除或不再相邻。");
         var physical = TextParagraphBoundaryProjection.Expand(text, out var marks);
-        var inserted = marks.FirstOrDefault(item => item.ParagraphId == left.Id);
+        bool hasSection = physical.SectionBreaks.Any(item => item.AfterParagraphId == left.Id);
+        if (hasSection && marks.Any(item => item.Kind == TextBoundaryKind.Section && item.ParagraphId == left.Id))
+            return TextSectionBreakRevisions.Remove(text, left.Id, edit.Author, edit.At);
+        var inserted = marks.FirstOrDefault(item => item.HasParagraph && item.ParagraphId == left.Id);
         if (inserted.Id != Guid.Empty)
         {
             if (inserted.Removed || inserted.Author != edit.Author) throw TextParagraphBoundaryProjection.CannotChange();
@@ -80,7 +97,8 @@ internal static class TextParagraphBoundaries
                 physical = TextStructureRevisions.TrackFormat(physical, styled, oldTail, edit.Author, edit.At);
             }
         }
-        return TextParagraphBoundaryProjection.Collapse(physical, marks.Add(new(edit.RevisionId, edit.Author, edit.At, left.Id, Removed: true)));
+        var kind = hasSection ? TextBoundaryKind.SectionAndParagraph : TextBoundaryKind.Paragraph;
+        return TextParagraphBoundaryProjection.Collapse(physical, marks.Add(new(edit.RevisionId, edit.Author, edit.At, left.Id, Removed: true, Kind: kind, AdoptFollowingStart: hasSection)));
     }
 
     internal static TextDocument Review(TextDocument document, HashSet<Guid> requested, bool accept)
@@ -118,7 +136,7 @@ internal static class TextParagraphBoundaries
             yield return cell.Paragraphs;
     }
 
-    internal static (Guid ParagraphId, int Offset)? Anchor(TextDocument document, TextParagraphBoundaryRevision mark) =>
+    internal static (Guid ParagraphId, int Offset)? Anchor(TextDocument document, TextBoundaryRevision mark) =>
         mark.RemovedOffset is { } offset ? (mark.ParagraphId, offset) :
             TextComments.Paragraphs(document).FirstOrDefault(item => item.Id == mark.ParagraphId) is { } paragraph
                 ? (paragraph.Id, paragraph.Text.Length) : null;
@@ -132,8 +150,8 @@ internal static class TextParagraphBoundaries
 
     internal static IEnumerable<KeyValuePair<Guid, (Guid ParagraphId, int Offset)>> ArchivedPositions(TextDocument document)
     {
-        foreach (var group in document.StructureRevisions.OfType<TextParagraphBoundaryRevision>()
-            .Where(item => item.IsDeletion).GroupBy(item => item.ParagraphId))
+        foreach (var group in document.StructureRevisions.OfType<TextBoundaryRevision>()
+            .Where(item => item.RemovedParagraph is not null).GroupBy(item => item.ParagraphId))
         {
             int start = 0;
             foreach (var mark in TextParagraphBoundaryProjection.Ordered(group))
@@ -142,6 +160,13 @@ internal static class TextParagraphBoundaries
                 start = mark.RemovedOffset!.Value;
             }
         }
+    }
+
+    internal static TextRangePoint PhysicalPoint(TextDocument document, TextParagraph paragraph, int offset)
+    {
+        var cuts = Cuts(document, paragraph.Id);
+        return cuts.Length == 0 ? new(paragraph.Id, offset) : TextParagraphBoundaryProjection.Place(new(paragraph.Id, offset),
+            TextParagraphBoundaryProjection.Extents(paragraph.Id, paragraph.Text.Length, cuts), end: false);
     }
 
     internal static Guid? InlinePartition(TextDocument document, TextParagraph paragraph, int start, int end)
@@ -162,7 +187,7 @@ internal static class TextParagraphBoundaries
         ImmutableArray<TextStructureRevision>.Builder? result = null;
         for (int index = 0; index < marks.Length; index++)
         {
-            if (marks[index] is not TextParagraphBoundaryRevision mark || mark.ParagraphId != paragraph ||
+            if (marks[index] is not TextBoundaryRevision mark || mark.ParagraphId != paragraph ||
                 mark.RemovedOffset is not { } cut || cut <= start) continue;
             if (cut < end) throw TextParagraphBoundaryProjection.CannotChange();
             result ??= marks.ToBuilder();
@@ -173,7 +198,7 @@ internal static class TextParagraphBoundaries
 
     internal static TextDocument ValidatedPhysicalDocument(TextDocument document)
     {
-        var marks = document.StructureRevisions.OfType<TextParagraphBoundaryRevision>().ToArray();
+        var marks = document.StructureRevisions.OfType<TextBoundaryRevision>().ToArray();
         if (marks.Length == 0)
         {
             if (document.Revisions.Any(item => item.PartitionId.HasValue)) throw Invalid();
@@ -184,11 +209,32 @@ internal static class TextParagraphBoundaries
         var boundaries = new HashSet<Guid>();
         var next = Stories(document).SelectMany(story => story.Zip(story.Skip(1), (first, second) => (first.Id, second)))
             .ToDictionary(item => item.Id, item => item.second.Id);
-        var stopped = document.Tables.Select(table => table.AfterParagraphId)
-            .Concat(document.SectionBreaks.Select(section => (Guid?)section.AfterParagraphId)).ToHashSet();
+        var stopped = document.Tables.Select(table => table.AfterParagraphId).ToHashSet();
+        var body = document.Paragraphs.Select(paragraph => paragraph.Id).ToHashSet();
+        var visibleSections = document.SectionBreaks.Select(item => item.AfterParagraphId).ToHashSet();
+        var sectionBoundaries = new HashSet<Guid>();
+        var logicalSections = marks.OfType<TextSectionBreakRevision>().Where(item => item.Kind == TextBoundaryKind.Section)
+            .Select(item => item.ParagraphId).ToHashSet();
         foreach (var mark in marks)
         {
             if (!paragraphs.TryGetValue(mark.ParagraphId, out var paragraph)) throw Invalid();
+            if (mark is TextSectionBreakRevision section)
+            {
+                if (!body.Contains(mark.ParagraphId) || !sectionBoundaries.Add(section.PhysicalEnd) ||
+                    section.IsDeletion == visibleSections.Contains(section.PhysicalEnd) ||
+                    section.IsDeletion && section.Kind == TextBoundaryKind.SectionAndParagraph && mark.RemovedParagraph is null ||
+                    !section.IsDeletion && mark.RemovedParagraph is not null)
+                    throw TextSectionBreakRevisions.Invalid();
+                if (section.Removed is { } archive &&
+                    (archive.Before is null || archive.After is null || archive.EffectiveAfter is null ||
+                     archive.After.AfterParagraphId != section.PhysicalEnd || archive.EffectiveAfter.AfterParagraphId != section.PhysicalEnd))
+                    throw TextSectionBreakRevisions.Invalid();
+                if (section.Kind == TextBoundaryKind.Section)
+                {
+                    if (section.RemovedOffset is not null) throw TextSectionBreakRevisions.Invalid();
+                    continue;
+                }
+            }
             if (mark.RemovedParagraph is { } prefix)
             {
                 if (prefix.Id == Guid.Empty || !idOwners.Add(prefix.Id) ||
@@ -197,17 +243,24 @@ internal static class TextParagraphBoundaries
                     throw Invalid();
             }
             else if (mark.RemovedOffset is not null || !boundaries.Add(mark.ParagraphId) || stopped.Contains(mark.ParagraphId) ||
+                mark.Kind == TextBoundaryKind.Paragraph && visibleSections.Contains(mark.ParagraphId) && !logicalSections.Contains(mark.ParagraphId) ||
                 mark.FollowingParagraphId is not { } following || !next.TryGetValue(mark.ParagraphId, out Guid actual) || following != actual)
                 throw Invalid();
         }
         var partitions = marks.Where(item => item.RemovedParagraph is not null).ToDictionary(item => item.RemovedParagraph!.Id, item => item.ParagraphId);
         if (document.Revisions.Any(item => item.PartitionId is { } partition && (item.Length != 0 ||
             !partitions.TryGetValue(partition, out Guid owner) || owner != item.ParagraphId))) throw Invalid();
-        return TextParagraphBoundaryProjection.Expand(document, out _);
+        var physical = TextParagraphBoundaryProjection.Expand(document, out _);
+        if (sectionBoundaries.Count != 0)
+        {
+            TextSections.Validate(physical);
+            DocumentValidation.HeaderFooter(physical.HeaderFooter);
+        }
+        return physical;
     }
 
-    private static TextParagraphBoundaryRevision[] Cuts(TextDocument document, Guid paragraph) =>
-        TextParagraphBoundaryProjection.Ordered(document.StructureRevisions.OfType<TextParagraphBoundaryRevision>()
+    private static TextBoundaryRevision[] Cuts(TextDocument document, Guid paragraph) =>
+        TextParagraphBoundaryProjection.Ordered(document.StructureRevisions.OfType<TextBoundaryRevision>()
             .Where(item => item.ParagraphId == paragraph && item.RemovedParagraph is not null));
 
     private static TextDocument RequireTracking(OfficeDocument document, string author, Guid revision)

@@ -5,6 +5,43 @@ namespace Jalium.Works.Word;
 
 internal sealed partial class WordReviewMergePlanner
 {
+    private Func<Branch, Resolution, PhysicalParagraphMark[]> PlanSectionMarks()
+    {
+        if (!WordReviewSections.Aligned(_baseline, _current, _left.AfterToBefore) ||
+            !WordReviewSections.Aligned(_baseline, _incoming, _right.AfterToBefore))
+            return (branch, _) => [.. branch.SectionMarks];
+
+        var changes = new (PhysicalParagraphMark? Current, PhysicalParagraphMark? Incoming, Func<Resolution, bool> ChooseIncoming)[_baseline.SectionBreaks.Length];
+        for (int index = 0; index < changes.Length; index++)
+        {
+            _token.ThrowIfCancellationRequested();
+            Guid baselineId = _baseline.SectionBreaks[index].AfterParagraphId;
+            Guid currentId = _current.SectionBreaks[index].AfterParagraphId;
+            Guid incomingId = _incoming.SectionBreaks[index].AfterParagraphId;
+            var baseline = _originalSectionMarks.TryGetValue(baselineId, out var original) ? original : (PhysicalParagraphMark?)null;
+            var current = _left.SectionMark(currentId);
+            var incoming = _right.SectionMark(incomingId);
+            changes[index] = (current, incoming, Pick(baseline, current, incoming,
+                (left, right) => left?.Kind == right?.Kind && left?.Removed == right?.Removed && left?.AdoptFollowingStart == right?.AdoptFollowingStart,
+                WordReviewPart.SectionStructure,
+                () => Boundary(_baseContent, baselineId), () => Boundary(_currentContent, currentId), () => Boundary(_incomingContent, incomingId)));
+        }
+        return (branch, resolution) =>
+        {
+            var marks = new List<PhysicalParagraphMark>();
+            for (int index = 0; index < changes.Length; index++)
+            {
+                var change = changes[index];
+                if ((change.ChooseIncoming(resolution) ? change.Incoming : change.Current) is { } mark)
+                    marks.Add(mark with { ParagraphId = branch.Document.SectionBreaks[index].AfterParagraphId });
+            }
+            return [.. marks];
+        };
+
+        static WordReviewFragment Boundary(WordReviewContent content, Guid id) =>
+            content.Paragraph(content.Document.Paragraphs.First(item => item.Id == id), summary: "分节符");
+    }
+
     private SectionFormatPlan[]? PlanSectionFormats()
     {
         if (!WordReviewSections.Aligned(_baseline, _current, _left.AfterToBefore) ||

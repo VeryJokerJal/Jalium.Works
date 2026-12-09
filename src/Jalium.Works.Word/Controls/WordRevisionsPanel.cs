@@ -110,6 +110,7 @@ public sealed class WordRevisionsPanel : Control
                 var rows = document.StructureRevisions.Any(item => item is TextTableRowRevision)
                     ? document.Tables.SelectMany(table => table.Rows).ToDictionary(row => row.Id) : null;
                 var archived = TextParagraphBoundaries.ArchivedPositions(document).ToDictionary();
+                var sections = TextSectionBreakRevisions.HasDeletedSections(document) ? TextParagraphBoundaryProjection.Expand(document, out _) : document;
                 foreach (var item in document.StructureRevisions.Where(item => Matches(item.Author)))
                 {
                     if (item is TextParagraphFormatRevision format)
@@ -117,17 +118,23 @@ public sealed class WordRevisionsPanel : Control
                         (Guid ParagraphId, int Offset) position = archived.GetValueOrDefault(format.ParagraphId, (format.ParagraphId, 0));
                         Items.Add(new(item.Id, "段落格式", item.Author, item.At, Excerpt(paragraphs[position.ParagraphId].Text[position.Offset..])));
                     }
-                    else if (item is TextParagraphBoundaryRevision boundary && TextParagraphBoundaries.Anchor(document, boundary) is { } anchor)
+                    else if (item is TextBoundaryRevision boundary && TextParagraphBoundaries.Anchor(document, boundary) is { } anchor)
                     {
                         string text = paragraphs[anchor.ParagraphId].Text;
                         string trailing = boundary.FollowingParagraphId is { } following ? paragraphs[following].Text : text[anchor.Offset..];
-                        string excerpt = BoundaryExcerpt(text[..anchor.Offset], trailing);
-                        Items.Add(new(item.Id, boundary.IsDeletion ? "合并段落" : "拆分段落", item.Author, item.At, Excerpt(excerpt)));
+                        bool sectionBoundary = boundary is TextSectionBreakRevision;
+                        if (sectionBoundary && boundary.Kind == TextBoundaryKind.Section)
+                            trailing = TextParagraphBoundaries.Following(document, boundary.ParagraphId)?.Text ?? "";
+                        string excerpt = BoundaryExcerpt(text[..anchor.Offset], trailing, sectionBoundary ? "§" : "¶");
+                        string kind = sectionBoundary
+                            ? boundary.IsDeletion ? "删除分节符" : "插入分节符"
+                            : boundary.IsDeletion ? "合并段落" : "拆分段落";
+                        Items.Add(new(item.Id, kind, item.Author, item.At, Excerpt(excerpt)));
                     }
                     else if (item is TextSectionFormatRevision section)
                     {
-                        int index = TextSectionFormatRevisions.IndexOf(document, section.AfterParagraphId);
-                        string changes = WordReviewSections.ChangedProperties(section.Previous, TextSectionFormatRevisions.Capture(document, index));
+                        int index = TextSectionFormatRevisions.IndexOf(sections, section.AfterParagraphId);
+                        string changes = WordReviewSections.ChangedProperties(section.Previous, TextSectionFormatRevisions.Capture(sections, index));
                         string summary = changes.Length == 0 ? $"第 {index + 1} 节" : $"第 {index + 1} 节 · {changes}";
                         Items.Add(new(item.Id, "分节版式", item.Author, item.At, summary));
                     }
@@ -157,14 +164,14 @@ public sealed class WordRevisionsPanel : Control
             return text.ReplaceLineEndings(" ").Replace('\t', ' ');
         }
 
-        private static string BoundaryExcerpt(string leading, string trailing)
+        private static string BoundaryExcerpt(string leading, string trailing, string marker)
         {
             const int limit = 48;
             int start = Math.Max(0, leading.Length - limit);
             if (start > 0 && char.IsLowSurrogate(leading[start])) start++;
             int end = Math.Min(limit, trailing.Length);
             if (end < trailing.Length && char.IsHighSurrogate(trailing[end - 1])) end--;
-            return (start == 0 ? "" : "…") + leading[start..] + " ¶ " + trailing[..end] + (end == trailing.Length ? "" : "…");
+            return (start == 0 ? "" : "…") + leading[start..] + $" {marker} " + trailing[..end] + (end == trailing.Length ? "" : "…");
         }
 
         private ImmutableArray<Guid> Ids() => Items.Select(row => row.Id).ToImmutableArray();

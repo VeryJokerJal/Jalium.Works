@@ -3,6 +3,7 @@ using System.Text.Json.Serialization;
 
 namespace Jalium.Works.Engine;
 
+[JsonDerivedType(typeof(TextSectionBreakRevision), "sectionBreak")]
 [JsonDerivedType(typeof(TextSectionFormatRevision), "sectionFormat")]
 [JsonDerivedType(typeof(TextParagraphFormatRevision), "paragraphFormat")]
 [JsonDerivedType(typeof(TextParagraphBoundaryRevision), "paragraphBoundary")]
@@ -230,9 +231,9 @@ internal static class TextStructureRevisions
                     !paragraphs.ContainsKey(format.ParagraphId) || !formatting.TryAdd(format.ParagraphId, format.Previous))
                     throw Invalid();
             }
-            else if (item is not (TextTableRowRevision or TextParagraphBoundaryRevision or TextSectionFormatRevision)) throw Invalid();
+            else if (item is not (TextTableRowRevision or TextBoundaryRevision or TextSectionFormatRevision)) throw Invalid();
         }
-        TextSectionFormatRevisions.Validate(document);
+        TextSectionFormatRevisions.Validate(physical);
         if (!ReferenceEquals(document, physical)) TextRevisions.Validate(physical);
         var restored = formatting.Count == 0 ? physical : RestoreFormatting(physical, formatting);
         var tables = restored.Tables.ToBuilder();

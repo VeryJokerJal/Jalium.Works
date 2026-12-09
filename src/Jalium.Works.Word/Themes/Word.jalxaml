@@ -2037,7 +2037,7 @@
                 <Grid>
                 <ScrollViewer Visibility="{Binding Sections.SectionLayoutVisibility}" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                   <StackPanel>
-                    <sdk:WorkButton Content="在光标段落后分节" Icon="&#xE710;" Style="{StaticResource Works.Primary}"
+                    <sdk:WorkButton Content="在光标处分节" Icon="&#xE710;" Style="{StaticResource Works.Primary}"
                                     Command="{Binding Sections.AddBreak}" Height="32" Padding="8,0" HorizontalAlignment="Left" Margin="0,0,0,13" />
                     <Border Background="{DynamicResource Works.Paper}" BorderBrush="{DynamicResource Works.Line}"
                             BorderThickness="1" CornerRadius="8" Padding="12" Margin="0,0,0,12">

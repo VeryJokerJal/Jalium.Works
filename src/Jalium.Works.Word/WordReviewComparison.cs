@@ -19,8 +19,8 @@ internal static class WordReviewComparison
         var started = options.At ?? DateTimeOffset.UtcNow;
         var rowReview = new WordReviewRows(before, after, options.IncomingAuthor, started, structure, token);
         var paragraphReview = new WordReviewParagraphBoundaries(before, after, options.IncomingAuthor, started, structure);
-        var pendingBreaks = after.Document.StructureRevisions.OfType<TextParagraphBoundaryRevision>()
-            .Where(item => item.IsDeletion).Select(item => item.ParagraphId).ToHashSet();
+        var pendingBreaks = after.Document.StructureRevisions.OfType<TextBoundaryRevision>()
+            .Where(item => item.RemovedParagraph is not null).Select(item => item.ParagraphId).ToHashSet();
         long stored = revisions.Sum(item => (long)TextRevisions.RunText(item.PreviousRuns).Length);
         var paragraphs = WordReviewAlignment.Paragraphs(before.Document.Paragraphs, after.Document.Paragraphs, token);
         CompareParagraphs(before.Document.Paragraphs, after.Document.Paragraphs, paragraphs);
@@ -32,18 +32,26 @@ internal static class WordReviewComparison
         var tables = WordReviewAlignment.Tables(oldTables, newTables, token);
         CompareList(oldTables, newTables, tables, WordReviewPart.TableStructure, item => before.Table(item), item => after.Table(item), CompareTable);
         var oldIds = bodyMap.ToDictionary(item => item.Value, item => item.Key);
-        bool alignedSections = WordReviewSections.Aligned(before.Document, after.Document, oldIds);
+        bool alignedSections = WordReviewSections.Aligned(before.Document, after.Document, oldIds) &&
+            !TextSectionBreakRevisions.HasDeletedSections(after.Document);
+        bool sectionBreaks = !alignedSections &&
+            WordReviewSections.CompareBreaks(before, after, bodyMap, options.IncomingAuthor, started, structure, changes, token);
         if (alignedSections)
             WordReviewSections.Compare(before, after, options.IncomingAuthor, started, structure, changes, token);
-        if (!WordReviewContent.Same(before.Settings(omitSectionFormats: alignedSections),
-                after.Settings(id => oldIds.GetValueOrDefault(id, id), omitSectionFormats: alignedSections)) ||
-            !SameAssets(before.Document, after.Document))
+        var leftSettings = before.Settings(omitSectionFormats: alignedSections || sectionBreaks);
+        var rightSettings = after.Settings(id => oldIds.GetValueOrDefault(id, id), omitSectionFormats: alignedSections || sectionBreaks);
+        if (sectionBreaks)
+            leftSettings = leftSettings with { SectionBreaks = rightSettings.SectionBreaks,
+                HeaderFooter = rightSettings.HeaderFooter, PageDecorations = rightSettings.PageDecorations };
+        if (!WordReviewContent.Same(leftSettings, rightSettings) || !SameAssets(before.Document, after.Document))
             changes.Add(new(WordReviewPart.DocumentLayout, DocumentChangeKind.Modified, before.DocumentLayout(), after.DocumentLayout()));
         if (!before.Document.CommentThreads.SequenceEqual(after.Document.CommentThreads))
             changes.Add(new(WordReviewPart.Comment, DocumentChangeKind.Modified,
                 before.DocumentLayout() with { Summary = $"{before.Document.CommentThreads.Length} 个批注线程" },
                 after.DocumentLayout() with { Summary = $"{after.Document.CommentThreads.Length} 个批注线程" }));
         var copy = after.Document with { Revisions = revisions.ToImmutable(), StructureRevisions = structure.ToImmutable(), TrackTextRevisions = false };
+        if (sectionBreaks)
+            copy = TextPictures.Prune(copy with { Assets = copy.Assets.AddRange(before.Document.Assets.Where(item => !copy.Assets.ContainsKey(item.Key))) });
         TextRevisions.Validate(copy);
         TextStructureRevisions.Validate(copy);
         return new(original, revised, new("比较结果", copy), changes.ToImmutable());

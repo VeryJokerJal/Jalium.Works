@@ -27,8 +27,8 @@ internal static class TextFieldCacheAnchors
                 int end = revision.Length == 0 ? start : Point(revision.ParagraphId, revision.Start + revision.Length, end: true);
                 return revision with { Start = start, Length = Math.Max(0, end - start) };
             }),
-            StructureRevisions = document.StructureRevisions.Any(item => item is TextParagraphBoundaryRevision { RemovedOffset: not null })
-                ? Map(document.StructureRevisions, item => item is TextParagraphBoundaryRevision { RemovedOffset: { } offset } mark
+            StructureRevisions = document.StructureRevisions.Any(item => item is TextBoundaryRevision { RemovedOffset: not null })
+                ? Map(document.StructureRevisions, item => item is TextBoundaryRevision { RemovedOffset: { } offset } mark
                     ? mark with { RemovedOffset = Point(mark.ParagraphId, offset, end: true) } : item)
                 : document.StructureRevisions,
             CommentThreads = Map(document.CommentThreads, thread =>

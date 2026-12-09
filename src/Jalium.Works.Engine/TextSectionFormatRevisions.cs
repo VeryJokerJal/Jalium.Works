@@ -61,23 +61,36 @@ internal static class TextSectionFormatRevisions
     {
         if (!before.TrackTextRevisions || ReferenceEquals(before, after)) return after;
         Guid? anchor = edit.SectionAnchor;
-        int was = IndexOf(before, anchor);
-        int next = IndexOf(after, anchor);
-        if (anchor.HasValue && (was == 0 || next == 0)) return after;
-        var previous = Capture(before, was);
-        var current = Capture(after, next);
-        if (SameAt(before, was, previous, after, next, current)) return after;
-
+        if (anchor.HasValue && (IndexOf(before, anchor) == 0 || IndexOf(after, anchor) == 0)) return after;
+        var time = edit.RevisionTime ?? DateTimeOffset.UtcNow;
         string author = edit.RevisionAuthor ?? "Word SDK";
+        if (!TextSectionBreakRevisions.HasDeletedSections(before)) return TrackAt(before, after, after, anchor, author, time);
+
+        var oldSections = TextParagraphBoundaryProjection.Expand(before, out _);
+        var newSections = TextParagraphBoundaryProjection.Expand(after, out _);
+        var tail = TextSectionBreakRevisions.PhysicalSectionAnchor(before, oldSections, anchor);
+        var start = TextSectionBreakRevisions.PhysicalStartAnchor(before, oldSections, anchor, tail);
+        after = TrackAt(oldSections, newSections, after, start, author, time);
+        return tail == start ? after : TrackAt(oldSections, newSections, after, tail, author, time);
+    }
+
+    private static TextDocument TrackAt(TextDocument before, TextDocument currentDocument, TextDocument after, Guid? anchor,
+        string author, DateTimeOffset time)
+    {
+        int was = IndexOf(before, anchor);
+        int next = IndexOf(currentDocument, anchor);
+        var previous = Capture(before, was);
+        var current = Capture(currentDocument, next);
+        if (SameAt(before, was, previous, currentDocument, next, current)) return after;
+
         if (!TextRevisions.IsAuthor(author)) throw new InvalidDataException("请输入有效的修订作者。");
         var prior = before.StructureRevisions.OfType<TextSectionFormatRevision>().FirstOrDefault(item => item.AfterParagraphId == anchor);
-        var time = edit.RevisionTime ?? DateTimeOffset.UtcNow;
         if (prior is not null)
         {
             if (prior.Author != author) throw ReviewFirst();
             return after with
             {
-                StructureRevisions = SameAt(Restore(before, [prior]), was, prior.Previous, after, next, current)
+                StructureRevisions = SameAt(Restore(before, [prior]), was, prior.Previous, currentDocument, next, current)
                     ? after.StructureRevisions.Remove(prior) : after.StructureRevisions.Replace(prior, prior with { At = time })
             };
         }
@@ -158,6 +171,11 @@ internal static class TextSectionFormatRevisions
             before.DocumentGrid == after.DocumentGrid && BandProperties(before.HeaderFooter) == BandProperties(after.HeaderFooter))
             return;
 
+        if (TextSectionBreakRevisions.HasDeletedSections(before))
+        {
+            before = TextParagraphBoundaryProjection.Expand(before, out _);
+            after = TextParagraphBoundaryProjection.Expand(after, out _);
+        }
         foreach (var item in before.StructureRevisions.OfType<TextSectionFormatRevision>())
         {
             int was = IndexOf(before, item.AfterParagraphId);
@@ -188,6 +206,8 @@ internal static class TextSectionFormatRevisions
     {
         var revisions = document.StructureRevisions.OfType<TextSectionFormatRevision>()
             .Where(item => item.Previous.PageNumberStart is null).Select(item => item.AfterParagraphId).ToHashSet();
+        if (revisions.Count != 0 && TextSectionBreakRevisions.HasDeletedSections(document))
+            document = TextParagraphBoundaryProjection.Expand(document, out _);
         return revisions.Contains(null) && document.FirstPageNumber.HasValue ||
             document.SectionBreaks.Any(section => section.PageNumberStart.HasValue && revisions.Contains(section.AfterParagraphId));
     }

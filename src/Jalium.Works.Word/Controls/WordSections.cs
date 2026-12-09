@@ -272,16 +272,26 @@ public partial class WordEditor
                 _owner.Report?.Invoke("请将光标放在要分节的正文段落中。");
                 return;
             }
+            var paragraph = document.Paragraphs.First(item => item.Id == anchor);
+            int offset = _owner.ReadNavigationRange(document) is { } range && range.ParagraphId == anchor
+                ? range.Start + range.Length : paragraph.Text.Length;
             int existing = IndexOf(document, anchor);
-            if (existing > 0) { Select(existing); return; }
-            if (_owner.Execute(new SetTextSectionBreak(new(anchor))) && _document is { } updated)
-                Select(IndexOf(updated, anchor));
+            if (offset == paragraph.Text.Length && existing > 0) { Select(existing); return; }
+            var edit = new InsertTextSectionBreak(anchor, offset, Guid.NewGuid())
+                { RevisionAuthor = _owner.CurrentRevisionAuthor, RevisionTime = DateTimeOffset.UtcNow };
+            if (_owner.Execute(edit) && _document is { } updated)
+            {
+                var old = document.SectionBreaks.Select(item => item.AfterParagraphId).ToHashSet();
+                var added = updated.SectionBreaks.First(item => !old.Contains(item.AfterParagraphId));
+                Select(IndexOf(updated, added.AfterParagraphId));
+            }
         }
 
         private void Remove()
         {
             int previous = _index - 1;
-            if (_anchor is { } anchor && _owner.Execute(new RemoveTextSectionBreak(anchor))) Select(previous);
+            if (_anchor is { } anchor && _owner.Execute(new RemoveTextSectionBreak(anchor)
+                { RevisionAuthor = _owner.CurrentRevisionAuthor, RevisionTime = DateTimeOffset.UtcNow })) Select(previous);
         }
 
         private void ChangeStart(TextSectionStart start)

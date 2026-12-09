@@ -4,7 +4,7 @@ using Jalium.Works.Sdk;
 
 namespace Jalium.Works.Word;
 
-public enum WordReviewPart { Text, CharacterFormat, ParagraphFormat, ParagraphStructure, TableStructure, TableFormat, Comment, DocumentLayout, SectionFormat }
+public enum WordReviewPart { Text, CharacterFormat, ParagraphFormat, ParagraphStructure, TableStructure, TableFormat, Comment, DocumentLayout, SectionFormat, SectionStructure }
 public enum WordReviewDecision { KeepCurrent, UseIncoming, KeepBoth }
 
 /// <summary>A location in the source version that owns the position.</summary>

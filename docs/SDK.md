@@ -1685,6 +1685,7 @@ Resources.MergedDictionaries.Add(WordSdk.CreateTheme());
 
 ## 文档审阅和页面输出
 
+- `InsertSectionBreak` 在正文 UTF-16 位置插入分节符，`SetSectionBreak` 和 `RemoveSectionBreak` 操作段落之后的分节边界。开启追踪时，`GetStructureRevisions` 返回 `TextSectionBreakRevision`，可单独定位、接受或拒绝。段内的分节符修订包含正文拆分或合并，段间分节符修订保留相邻段落。DOCX 和 JWORK 会保留待审阅的边界及版式。合并起始方式不同的节时，保存预览会提示 Microsoft Word 与 Jalium SDK 的起始方式差异。`WordSdk.CompareVersions` 可为正文位置已匹配的段间分节符差异生成审阅记录。
 - 开启追踪后，`SetPageSetup`、`SetSectionColumns`、`SetSectionTypography` 及既有分节的页码和起始设置会产生 `TextSectionFormatRevision`。命令的 `RevisionAuthor` 和 `RevisionTime` 可指定作者和时间。DOCX 中的原生分节版式修订可在 Microsoft Word 审阅，JWORK 及 Jalium 重新打开的 DOCX 保留继承设置。连续页码改为重新编号时，保存预览会提示 Microsoft Word 的拒绝修订行为。版本比较能为对应的分节产生审阅记录，三方合并能合入不同节的版式，并定位同一节的冲突。 [WordprocessingML 分节版式修订](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.wordprocessing.sectionpropertieschange)
 - `WordSdk.SetRevisionTracking` 控制后续编辑的追踪状态。`ReviseText` 和 `MoveText` 可显式提交带作者和时间的文字修订。开启追踪后，`ReplaceText` 可记录正文或同一单元格中的段落拆分、合并与跨段替换。`SetParagraphLayout`、`InsertTableRow` 和 `DeleteTableRow` 记录段落版式和普通表格行的变化。`GetRevisions` 返回 UTF-16 范围内的文字修订，`GetStructureRevisions` 返回段落标记、段落格式、分节版式和表格行修订，`LocateStructureRevisionAsync` 给出修订在固定页面中的位置。单次 `ReviewRevisions` 可一起接受或拒绝文字、结构与格式修订，操作可撤销。配对移动一起处理。 [Word 修订示例](../samples/Jalium.Works.Sdk.Headless/WordRevisionsExample.cs)
 - Excel 的 `WorksheetChartAnchor` 支持绝对、单单元格和双单元格锚点，偏移和尺寸以 EMU 表示。`SetWorksheetRowHeight` 以磅更新行高，`PrintWithSheet` 控制图表是否进入固定页面。分页按同一图表的实际边界裁切。[Excel 图表打印示例](../samples/Jalium.Works.Sdk.Headless/ExcelChartPrintExample.cs)

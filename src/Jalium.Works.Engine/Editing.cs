@@ -64,6 +64,7 @@ public sealed class EditConflictException(string message) : InvalidOperationExce
 [JsonDerivedType(typeof(SetTextPageSetup), "setTextPageSetup")]
 [JsonDerivedType(typeof(SetPageHeaderFooter), "setPageHeaderFooter")]
 [JsonDerivedType(typeof(SetTextSectionBreak), "setTextSectionBreak")]
+[JsonDerivedType(typeof(InsertTextSectionBreak), "insertTextSectionBreak")]
 [JsonDerivedType(typeof(SetTextSectionColumns), "setTextSectionColumns")]
 [JsonDerivedType(typeof(SetTextSectionTypography), "setTextSectionTypography")]
 [JsonDerivedType(typeof(SetTextParagraphGrid), "setTextParagraphGrid")]
@@ -193,7 +194,8 @@ public abstract record DocumentEdit
         if (this is TextSectionFormatEdit formatting && document is TextDocument original && result is TextDocument formatted)
             result = TextSectionFormatRevisions.Track(original, formatted, formatting);
         if (document is TextDocument prior && result is TextDocument projected &&
-            this is not (EditBatch or InsertTextParagraphBoundary or DeleteTextParagraphBoundary or ReplaceParagraphs { FieldSpans.IsDefault: false }) &&
+            this is not (EditBatch or InsertTextParagraphBoundary or DeleteTextParagraphBoundary or InsertTextSectionBreak or RemoveTextSectionBreak or
+                ReplaceParagraphs { FieldSpans.IsDefault: false }) &&
             !(this is ReviewTextRevisions && TextParagraphBoundaries.Present(prior)) && projected.FieldSpans == prior.FieldSpans)
             result = TextFieldSpans.Remap(prior, projected);
         if (document is TextDocument previous && result is TextDocument current &&
@@ -205,7 +207,7 @@ public abstract record DocumentEdit
             if (this is not (SetTextBookmark or SetParagraphNavigation or RefreshTextTableFormulas or ReviseText or
                 MoveTextWithRevision or ReviewTextRevisions or SetParagraphEquation or DeleteParagraphEquation or
                 SetParagraphContentControl or DeleteParagraphContentControl or ReplaceTextParagraphSpan or InsertTextParagraphBoundary or
-                DeleteTextParagraphBoundary or ReplaceParagraphs { UseSuppliedNavigation: true }))
+                DeleteTextParagraphBoundary or InsertTextSectionBreak or RemoveTextSectionBreak or ReplaceParagraphs { UseSuppliedNavigation: true }))
                 current = TextNavigation.RemapBookmarks(previous, current);
             if (current.Paragraphs != previous.Paragraphs || current.Tables != previous.Tables)
                 TextNavigation.ValidateBookmarkEnds(current);

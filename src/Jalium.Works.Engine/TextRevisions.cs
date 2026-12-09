@@ -180,7 +180,7 @@ internal static class TextRevisions
         bool tracking = before.TrackTextRevisions && author is not null;
         if (!tracking && before.Revisions.IsEmpty && !TextParagraphBoundaries.Present(before)) return after;
         var pending = before.Revisions.Select(item => item.ParagraphId).ToHashSet();
-        pending.UnionWith(before.StructureRevisions.OfType<TextParagraphBoundaryRevision>().Select(item => item.ParagraphId));
+        pending.UnionWith(before.StructureRevisions.OfType<TextBoundaryRevision>().Select(item => item.ParagraphId));
         var next = TextComments.Paragraphs(after).ToDictionary(paragraph => paragraph.Id);
         var previous = TextComments.Paragraphs(before).ToDictionary(paragraph => paragraph.Id);
         if (pending.Any(id => !next.ContainsKey(id)))

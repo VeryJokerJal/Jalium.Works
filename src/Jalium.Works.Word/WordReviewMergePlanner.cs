@@ -13,13 +13,15 @@ internal sealed partial class WordReviewMergePlanner
     private readonly DateTimeOffset _at;
     private readonly Branch _left, _right;
     private readonly Dictionary<Guid, PhysicalParagraphMark> _baselineMarks;
+    private readonly Dictionary<Guid, PhysicalParagraphMark> _originalSectionMarks;
 
     private WordReviewMergePlanner(TextDocument baseline, TextDocument current, TextDocument incoming, WordReviewOptions options, CancellationToken token)
     {
         _baseline = TextParagraphBoundaryProjection.Expand(baseline, out var baselineMarks);
         _current = TextParagraphBoundaryProjection.Expand(current, out var currentMarks);
         _incoming = TextParagraphBoundaryProjection.Expand(incoming, out var incomingMarks);
-        _baselineMarks = baselineMarks.ToDictionary(item => item.ParagraphId);
+        _baselineMarks = baselineMarks.Where(item => !item.HasSection).ToDictionary(item => item.ParagraphId);
+        _originalSectionMarks = baselineMarks.Where(item => item.HasSection).ToDictionary(item => item.ParagraphId);
         _options = options;
         _token = token;
         _at = options.At ?? DateTimeOffset.UtcNow;
@@ -42,6 +44,7 @@ internal sealed partial class WordReviewMergePlanner
     private Func<IReadOnlyDictionary<Guid, WordReviewDecision>, CancellationToken, TextDocument> Prepare()
     {
         var sectionPlans = PlanSectionFormats();
+        var sectionMarks = PlanSectionMarks();
         var skeleton = ChooseDocument(omitSectionFormats: sectionPlans is not null);
         var comments = WordReviewCommentMerge.Prepare(_baseContent, _currentContent, _incomingContent, Conflict);
         var body = new List<BodyParagraph>();
@@ -162,11 +165,14 @@ internal sealed partial class WordReviewMergePlanner
                 .Concat(tableAnnotations.SelectMany(entry => entry.Document.StructureRevisions.OfType<TextParagraphFormatRevision>()
                     .Where(item => entry.Paragraphs.Contains(item.ParagraphId))))
                 .Concat(formats.Values.OfType<TextParagraphFormatRevision>());
+            var selectedSectionMarks = sectionMarks(selected, materialization);
+            var compounds = selectedSectionMarks.Where(item => item.HasParagraph).Select(item => item.ParagraphId).ToHashSet();
             var paragraphMarks = selected.Marks.Where(item => allIds.Contains(item.ParagraphId) &&
                     !boundaries.ContainsKey(item.ParagraphId) && !introduced.Contains(item.ParagraphId))
                 .Concat(tableAnnotations.SelectMany(entry => (ReferenceEquals(entry.Document, _incoming) ? _right : _left)
                     .Marks.Where(item => entry.Paragraphs.Contains(item.ParagraphId))))
-                .Concat(boundaries.Values.OfType<PhysicalParagraphMark>()).DistinctBy(item => item.ParagraphId).ToArray();
+                .Concat(boundaries.Values.OfType<PhysicalParagraphMark>()).DistinctBy(item => item.ParagraphId)
+                .Where(mark => !compounds.Contains(mark.ParagraphId)).Concat(selectedSectionMarks).ToArray();
             var result = document with
             {
                 Paragraphs = source.ToImmutable(),
@@ -589,6 +595,7 @@ internal sealed partial class WordReviewMergePlanner
         private readonly ILookup<Guid, TextRevision> _revisions;
         private readonly Dictionary<Guid, TextParagraphFormatRevision> _formats;
         private readonly Dictionary<Guid, PhysicalParagraphMark> _marks;
+        private readonly Dictionary<Guid, PhysicalParagraphMark> _sectionMarks;
         private readonly HashSet<Guid> _rowTables;
         internal TextDocument Document { get; }
         internal Dictionary<Guid, TextParagraph> BeforeToAfter { get; }
@@ -606,7 +613,8 @@ internal sealed partial class WordReviewMergePlanner
             Tables = WordReviewAlignment.Tables(oldTables, tables, token).ToDictionary(pair => oldTables[pair.Before].Id, pair => tables[pair.After]);
             _revisions = document.Revisions.ToLookup(item => item.ParagraphId);
             _formats = document.StructureRevisions.OfType<TextParagraphFormatRevision>().ToDictionary(item => item.ParagraphId);
-            _marks = marks.ToDictionary(item => item.ParagraphId);
+            _marks = marks.Where(item => !item.HasSection).ToDictionary(item => item.ParagraphId);
+            _sectionMarks = marks.Where(item => item.HasSection).ToDictionary(item => item.ParagraphId);
             _rowTables = document.StructureRevisions.OfType<TextTableRowRevision>().Select(item => item.TableId).ToHashSet();
         }
 
@@ -615,6 +623,8 @@ internal sealed partial class WordReviewMergePlanner
         internal ImmutableArray<TextRevision> Revisions(Guid paragraph) => [.. _revisions[paragraph]];
         internal TextParagraphFormatRevision? Format(Guid paragraph) => _formats.GetValueOrDefault(paragraph);
         internal IEnumerable<PhysicalParagraphMark> Marks => _marks.Values;
+        internal IEnumerable<PhysicalParagraphMark> SectionMarks => _sectionMarks.Values;
+        internal PhysicalParagraphMark? SectionMark(Guid paragraph) => _sectionMarks.TryGetValue(paragraph, out var mark) ? mark : null;
         internal PhysicalParagraphMark? Mark(Guid paragraph) => _marks.TryGetValue(paragraph, out var mark) ? mark : null;
         internal bool HasRowRevisions(Guid table) => _rowTables.Contains(table);
     }

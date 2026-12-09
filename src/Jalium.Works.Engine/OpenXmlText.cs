@@ -45,7 +45,13 @@ internal static partial class OpenXmlFormat
         {
             package.CheckCancellation();
             int firstParagraph = paragraphs.Count;
-            if (element.Name.LocalName == "p")
+            if (element.Name.LocalName == "p" && Child(Child(element, "pPr"), "sectPr") is { } separate &&
+                paragraphs.Count != 0 && (sectionEnds.Count == 0 || sectionEnds[^1].Paragraph != paragraphs[^1].Id) &&
+                revisions.ReadSeparateSectionMark(element, paragraphs[^1].Id))
+            {
+                AddSectionEnd(paragraphs[^1].Id, separate);
+            }
+            else if (element.Name.LocalName == "p")
             {
                 var paragraph = ParseParagraph(element, package.Identity($"paragraph:{paragraphs.Count}"), part, notices, navigation, pictures,
                     numbering, revisions, notes, controls, sectionAtParagraph: true, figures: figures, styleIds: styleIds, fieldSpans: fieldSpans);
@@ -53,11 +59,7 @@ internal static partial class OpenXmlFormat
                 if (element.Name.Namespace == main.Name.Namespace)
                     RememberWordParagraph(editable, element, paragraph.Id);
                 if (Child(Child(element, "pPr"), "sectPr") is { } section)
-                {
-                    if (sectionEnds.Count == TextSections.MaximumBreaks)
-                        throw new InvalidDataException("分节数量超出支持范围。");
-                    sectionEnds.Add((paragraph.Id, section));
-                }
+                    AddSectionEnd(paragraph.Id, section);
             }
             else if (element.Name.LocalName == "sdt")
             {
@@ -202,6 +204,13 @@ internal static partial class OpenXmlFormat
         document = revisions.ProjectParagraphMarks(document);
         if (TextParagraphBoundaries.Present(document)) nativeLayout = null;
         return TextReferenceFields.WithLinks(document);
+
+        void AddSectionEnd(Guid paragraph, XElement properties)
+        {
+            if (sectionEnds.Count == TextSections.MaximumBreaks)
+                throw new InvalidDataException("分节数量超出支持范围。");
+            sectionEnds.Add((paragraph, properties));
+        }
     }
 
     private static TextSectionLayout ReadTextSection(PackageReader package, string part, XElement? section, PageSetup inherited,
@@ -747,7 +756,8 @@ internal static partial class OpenXmlFormat
             var element = !sectionEnd && !navigation.HasAnnotations(paragraph.Id) && paragraph.Runs.Length == 1 && paragraph.Runs[0].ContentControl is { Block: true } block
                 ? controls.Write(block, paragraph.Id, 0, ref pictureIndex, block: true)
                 : WriteParagraph(paragraph, navigation, pictures, numbering, controls);
-            if (sectionEnd)
+            bool separateSection = sectionEnd && navigation.Revisions.HasSeparateSectionMark(paragraph.Id);
+            if (sectionEnd && !separateSection)
             {
                 var properties = Child(element, "pPr");
                 if (properties is null)
@@ -761,6 +771,8 @@ internal static partial class OpenXmlFormat
             }
             if (figureGroups.Contains(paragraph.Id)) element.Add(figureGroups[paragraph.Id].Select(figureWriter.Write));
             content.Add(element);
+            if (separateSection)
+                content.Add(navigation.Revisions.WriteSeparateSectionMark(paragraph.Id, WriteSection(sectionIndex++)));
             foreach (var table in tableGroups.At(null, paragraph.Id))
                 content.Add(WriteTable(package, table, $"table:{tableIndex++}", tableGroups, navigation, pictures, numbering, controls, tableStyles));
         }

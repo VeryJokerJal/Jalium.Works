@@ -8,6 +8,8 @@ internal static partial class OpenXmlFormat
 {
     private static string RevisionKey(string id) => $"word:revision:{id}";
     private static string MoveKey(string name) => $"word:move:{name}";
+    private static readonly Guid RetainedSectionStart = new("78ca8ea3-f965-43a1-bb62-adcae9a74517");
+    private static string RetainedSectionStartKey(string id) => $"word:revision:{id}:retainSectionStart";
 
     private static TextFormat ReadWordRunFormat(XElement? properties)
     {
@@ -180,22 +182,46 @@ internal static partial class OpenXmlFormat
             return true;
         }
 
+        internal bool ReadSeparateSectionMark(XElement paragraph, Guid anchor)
+        {
+            var properties = Child(paragraph, "pPr");
+            if (properties is null || paragraph.Elements().Any(item => item != properties) ||
+                properties.Elements().Any(item => item.Name.LocalName is not ("rPr" or "sectPr")) ||
+                Child(properties, "rPr") is not { } run || run.Elements().ToArray() is not [var change] ||
+                change.Name.LocalName is not ("ins" or "del") || Metadata(change) is not { } meta || !AvailableStructureId(meta.Id))
+                return false;
+
+            var preceding = paragraph.ElementsBeforeSelf().LastOrDefault();
+            if (preceding?.Name != paragraph.Name || Child(Child(Child(preceding, "pPr"), "rPr"), "del") is not null)
+                return false;
+            _boundaries.Add(meta.Id, new(meta.Id, meta.Author, meta.At, anchor, change.Name.LocalName == "del", Kind: TextBoundaryKind.Section,
+                AdoptFollowingStart: AdoptStart(change)));
+            return true;
+        }
+
         internal bool ReadParagraphMark(XElement paragraph, XElement? properties, Guid paragraphId)
         {
             var paragraphMark = Child(properties, "rPr");
             var changes = paragraphMark?.Elements().Where(item => item.Name.LocalName is "ins" or "del" or "moveFrom" or "moveTo").ToArray() ?? [];
             if (changes.Length == 0) return false;
+            bool section = Child(properties, "sectPr") is not null;
             if (changes is not [var change] || change.Name.LocalName is not ("ins" or "del") ||
                 paragraph.Parent?.Name.LocalName is not ("body" or "tc") ||
+                section && paragraph.Parent.Name.LocalName != "body" ||
                 paragraph.ElementsAfterSelf().FirstOrDefault()?.Name != paragraph.Name ||
-                Child(properties, "sectPr") is not null || Metadata(change) is not { } meta || !AvailableStructureId(meta.Id))
+                Metadata(change) is not { } meta || !AvailableStructureId(meta.Id))
             {
                 Loss();
                 return false;
             }
-            _boundaries.Add(meta.Id, new(meta.Id, meta.Author, meta.At, paragraphId, change.Name.LocalName == "del"));
+            var kind = section ? TextBoundaryKind.SectionAndParagraph : TextBoundaryKind.Paragraph;
+            _boundaries.Add(meta.Id, new(meta.Id, meta.Author, meta.At, paragraphId, change.Name.LocalName == "del", Kind: kind,
+                AdoptFollowingStart: section && AdoptStart(change)));
             return true;
         }
+
+        private bool AdoptStart(XElement change) =>
+            Attr(change, "id") is not { } id || package.Identity(RetainedSectionStartKey(id)) != RetainedSectionStart;
 
         private bool AvailableStructureId(Guid id) => !_indices.ContainsKey(id) && !_structure.ContainsKey(id) && !_boundaries.ContainsKey(id) &&
             _structure.Count + _boundaries.Count < TextRevisions.Maximum;
@@ -318,7 +344,8 @@ internal static partial class OpenXmlFormat
             .OfType<TextParagraphFormatRevision>().ToDictionary(item => item.ParagraphId);
         private readonly ILookup<Guid, TextTableRowRevision> _rows = document.StructureRevisions
             .OfType<TextTableRowRevision>().ToLookup(item => item.TableId);
-        private readonly Dictionary<Guid, PhysicalParagraphMark> _marks = marks.ToDictionary(item => item.ParagraphId);
+        private readonly Dictionary<Guid, PhysicalParagraphMark> _marks = marks.Where(item => item.HasParagraph).ToDictionary(item => item.ParagraphId);
+        private readonly Dictionary<Guid, PhysicalParagraphMark> _sectionMarks = marks.Where(item => !item.HasParagraph).ToDictionary(item => item.ParagraphId);
         private int _nextId;
         internal bool HasRevisions(Guid paragraph) => _items.Contains(paragraph);
         internal bool HasParagraphFormat(Guid paragraph) => _formats.ContainsKey(paragraph);
@@ -348,6 +375,15 @@ internal static partial class OpenXmlFormat
                 _package.Identity(InheritedPreviousSectionKey(id, property), inherits ? InheritedSectionProperty : ExplicitSectionProperty);
         }
 
+        internal bool HasSeparateSectionMark(Guid paragraph) => _sectionMarks.ContainsKey(paragraph);
+
+        internal XElement WriteSeparateSectionMark(Guid paragraph, XElement section)
+        {
+            var mark = _sectionMarks[paragraph];
+            return new XElement(W + "p", new XElement(W + "pPr",
+                new XElement(W + "rPr", BoundaryMark(mark)), section));
+        }
+
         internal void WriteParagraphMark(Guid paragraph, XElement properties)
         {
             if (!_marks.TryGetValue(paragraph, out var mark)) return;
@@ -357,7 +393,15 @@ internal static partial class OpenXmlFormat
                 marker = new XElement(W + "rPr");
                 properties.Add(marker);
             }
-            marker.Add(Mark(mark.Removed ? "del" : "ins", mark.Id, mark.Author, mark.At));
+            marker.Add(BoundaryMark(mark));
+        }
+
+        private XElement BoundaryMark(PhysicalParagraphMark mark)
+        {
+            var element = Mark(mark.Removed ? "del" : "ins", mark.Id, mark.Author, mark.At);
+            if (mark.HasSection && !mark.AdoptFollowingStart)
+                _package.Identity(RetainedSectionStartKey(Attr(element, "id")!), RetainedSectionStart);
+            return element;
         }
 
         internal IEnumerable<TextTableRowRevision> TableRows(Guid table) => _rows[table];

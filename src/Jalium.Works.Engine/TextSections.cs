@@ -33,16 +33,23 @@ public sealed record SetTextSectionBreak(TextSectionBreak Section) : TextSection
         var breaks = text.SectionBreaks.RemoveAll(section => section.AfterParagraphId == Section.AfterParagraphId).Add(Section);
         var updated = text with { SectionBreaks = TextSections.InBodyOrder(text.Paragraphs, breaks) };
         TextSections.Validate(updated);
+        if (existing is null)
+            updated = TextSectionBreakRevisions.Insert(text, updated, Section.AfterParagraphId, RevisionAuthor, RevisionTime);
         return TextPictures.Prune(updated);
     }
 }
 
 public sealed record RemoveTextSectionBreak(Guid AfterParagraphId) : DocumentEdit
 {
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? RevisionAuthor { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public DateTimeOffset? RevisionTime { get; init; }
+
     public override ImmutableArray<Guid> Targets => [AfterParagraphId];
 
     internal override OfficeDocument Apply(OfficeDocument document) => document is TextDocument text
-        ? TextSections.Remove(text, AfterParagraphId)
+        ? TextSectionBreakRevisions.Remove(text, AfterParagraphId, RevisionAuthor, RevisionTime)
         : throw new InvalidOperationException("当前文档不支持分节。");
 }
 
@@ -181,7 +188,7 @@ internal static class TextSections
                 var section = breaks[index];
                 if (positions.ContainsKey(section.AfterParagraphId)) remaining.Add(section);
                 else if (remaining.Count == 0) document = WithFirstLayout(document, layouts[index + 1]);
-                else remaining[^1] = WithLayout(remaining[^1], layouts[index + 1]);
+                else remaining[^1] = Materialize(remaining[^1], layouts[index + 1]);
             }
             breaks = remaining.ToImmutable();
         }
@@ -193,20 +200,43 @@ internal static class TextSections
         };
     }
 
-    internal static TextDocument Remove(TextDocument document, Guid anchor)
+    internal static TextDocument WithoutBreaks(TextDocument document, HashSet<Guid> removed, HashSet<Guid> nativeStarts)
     {
-        int index = 0;
-        while (index < document.SectionBreaks.Length && document.SectionBreaks[index].AfterParagraphId != anchor) index++;
-        if (index == document.SectionBreaks.Length) return document;
-
-        // The merged section takes the following section's formatting and keeps its own start boundary.
-        var following = Resolve(document)[index + 1];
-        var remaining = document.SectionBreaks.RemoveAt(index);
-        var updated = index == 0
-            ? WithFirstLayout(document, following) with { SectionBreaks = remaining }
-            : document with { SectionBreaks = remaining.SetItem(index - 1, WithLayout(remaining[index - 1], following)) };
-        return TextPictures.Prune(updated);
+        if (removed.Count == 0) return document;
+        var layouts = Resolve(document);
+        var remaining = ImmutableArray.CreateBuilder<TextSectionBreak>();
+        for (int index = 0; index < document.SectionBreaks.Length; index++)
+        {
+            var section = document.SectionBreaks[index];
+            if (!removed.Contains(section.AfterParagraphId)) remaining.Add(section);
+            else if (remaining.Count == 0) document = WithFirstLayout(document, layouts[index + 1]);
+            else
+            {
+                var following = layouts[index + 1];
+                var start = nativeStarts.Contains(section.AfterParagraphId) ? following.Start : remaining[^1].Start;
+                remaining[^1] = Materialize(remaining[^1], following) with { Start = start };
+            }
+        }
+        return document with { SectionBreaks = remaining.ToImmutable() };
     }
+
+    internal static TextSectionBreak Raw(TextDocument document, int index) => index == 0
+        ? new(Guid.Empty, Page: document.Page, HeaderFooter: document.HeaderFooter, PageNumberStart: document.FirstPageNumber,
+            Decorations: document.PageDecorations)
+        {
+            Columns = document.Columns, LineNumbering = document.LineNumbering, DocumentGrid = document.DocumentGrid
+        }
+        : document.SectionBreaks[index - 1];
+
+    internal static TextDocument WithRaw(TextDocument document, TextSectionBreak first, ImmutableArray<TextSectionBreak> breaks) =>
+        document with
+        {
+            Page = first.Page ?? throw TextSectionBreakRevisions.Invalid(),
+            HeaderFooter = first.HeaderFooter is null && document.HeaderFooter?.DifferentEvenPages != true
+                ? null : (first.HeaderFooter ?? new PageHeaderFooter()) with { DifferentEvenPages = document.HeaderFooter?.DifferentEvenPages == true },
+            FirstPageNumber = first.PageNumberStart, PageDecorations = first.Decorations, Columns = first.Columns,
+            LineNumbering = first.LineNumbering, DocumentGrid = first.DocumentGrid, SectionBreaks = breaks
+        };
 
     private static TextDocument WithFirstLayout(TextDocument document, TextSectionLayout layout) => document with
     {
@@ -214,7 +244,7 @@ internal static class TextSections
         PageDecorations = layout.Decorations, Columns = layout.Columns, LineNumbering = layout.LineNumbering, DocumentGrid = layout.DocumentGrid
     };
 
-    private static TextSectionBreak WithLayout(TextSectionBreak section, TextSectionLayout layout) => section with
+    internal static TextSectionBreak Materialize(TextSectionBreak section, TextSectionLayout layout) => section with
     {
         Page = layout.Page,
         HeaderFooter = layout.HeaderFooter is { } bands ? bands with { DifferentEvenPages = false } : null,

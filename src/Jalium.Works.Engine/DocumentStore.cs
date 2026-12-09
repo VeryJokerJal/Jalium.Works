@@ -635,6 +635,9 @@ public static partial class DocumentStore
                             CompatibilityImpact.PotentialLoss,
                             "此 Excel 副本将保留透视表的单元格结果。JWORK 可继续编辑同一报表中的日期分组与计算项。"));
         }
+        if (document is TextDocument withBreaks && format.IsWordPackage() && TextSectionBreakRevisions.HasStartCompatibilityDifference(withBreaks))
+            notices.Add(new("EXPORT-DOCX-SECTION-START-REVIEW", "分节符修订", CompatibilityImpact.Limited,
+                "Microsoft Word 合并采用不同起始方式的节时，会沿用后节的起始方式。Jalium Word 保留原断点的起始方式。"));
         if (document is TextDocument revisable && format.IsWordPackage() && TextSectionFormatRevisions.RestartsNumbering(revisable))
             notices.Add(new("EXPORT-DOCX-REVISION-PAGE-NUMBER", "分节页码修订", CompatibilityImpact.Limited,
                 "Microsoft Word 拒绝从连续页码改为重新编号的修订时，仍会沿用新的起始值。Jalium Word 可以恢复连续编号。"));

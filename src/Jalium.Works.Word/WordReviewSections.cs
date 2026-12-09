@@ -24,6 +24,63 @@ internal static class WordReviewSections
         bands is not null && (bands.DifferentEvenPages || bands.Bands().Any())
             ? bands with { DifferentFirstPage = false, HeaderDistance = 24, FooterDistance = 24 } : null;
 
+    internal static bool CompareBreaks(WordReviewContent original, WordReviewContent revised, Dictionary<Guid, Guid> beforeToAfter,
+        string author, DateTimeOffset time, ImmutableArray<TextStructureRevision>.Builder revisions,
+        ImmutableArray<WordReviewChange>.Builder changes, CancellationToken token)
+    {
+        var before = original.Document;
+        var after = revised.Document;
+        if (before.StructureRevisions.Any(item => item is TextSectionBreakRevision) ||
+            revisions.Any(item => item is TextBoundaryRevision or TextSectionFormatRevision) ||
+            (before.HeaderFooter?.DifferentEvenPages == true) != (after.HeaderFooter?.DifferentEvenPages == true) ||
+            before.SectionBreaks.Any(item => !beforeToAfter.ContainsKey(item.AfterParagraphId)))
+            return false;
+
+        var remapped = before.SectionBreaks.Select(item => item with { AfterParagraphId = beforeToAfter[item.AfterParagraphId] }).ToArray();
+        var oldAnchors = remapped.Select(item => item.AfterParagraphId).ToHashSet();
+        var newAnchors = after.SectionBreaks.Select(item => item.AfterParagraphId).ToHashSet();
+        var added = after.SectionBreaks.Where(item => !oldAnchors.Contains(item.AfterParagraphId)).ToArray();
+        var removed = remapped.Where(item => !newAnchors.Contains(item.AfterParagraphId)).ToArray();
+        if (added.Length + removed.Length == 0 || revisions.Count + added.Length + removed.Length > TextRevisions.Maximum) return false;
+
+        var physical = TextSections.WithRaw(after with { StructureRevisions = [], Assets = after.Assets
+                .AddRange(before.Assets.Where(item => !after.Assets.ContainsKey(item.Key))) }, TextSections.Raw(before, 0),
+            TextSections.InBodyOrder(after.Paragraphs, [.. remapped, .. added]));
+        var marks = added.Select(item => Mark(item, false)).Concat(removed.Select(item => Mark(item, true))).ToArray();
+        TextDocument visible;
+        try
+        {
+            TextSections.Validate(physical);
+            visible = TextParagraphBoundaryProjection.Collapse(physical, marks);
+            if (!WordReviewContent.Same(TextSections.Raw(visible, 0), TextSections.Raw(after, 0)) ||
+                !visible.SectionBreaks.Zip(after.SectionBreaks).All(pair => WordReviewContent.Same(pair.First, pair.Second)))
+                return false;
+            TextStructureRevisions.Validate(visible);
+        }
+        catch (Exception error) when (error is InvalidDataException or InvalidOperationException)
+        {
+            return false;
+        }
+
+        revisions.AddRange(visible.StructureRevisions);
+        var oldPositions = beforeToAfter.ToDictionary(pair => pair.Value, pair => pair.Key);
+        var oldParagraphs = before.Paragraphs.ToDictionary(item => item.Id);
+        var newParagraphs = after.Paragraphs.ToDictionary(item => item.Id);
+        foreach (var mark in marks)
+        {
+            token.ThrowIfCancellationRequested();
+            var where = revised.Paragraph(newParagraphs[mark.ParagraphId], summary: mark.Removed ? "删除分节符" : "插入分节符");
+            var originalPlace = oldPositions.TryGetValue(mark.ParagraphId, out var prior)
+                ? original.Paragraph(oldParagraphs[prior], summary: "分节位置") : null;
+            changes.Add(new(WordReviewPart.SectionStructure, mark.Removed ? DocumentChangeKind.Removed : DocumentChangeKind.Added,
+                originalPlace, where, HasRevision: true));
+        }
+        return true;
+
+        PhysicalParagraphMark Mark(TextSectionBreak section, bool deleted) =>
+            new(Guid.NewGuid(), author, time, section.AfterParagraphId, deleted, Kind: TextBoundaryKind.Section);
+    }
+
     internal static void Compare(WordReviewContent original, WordReviewContent revised, string author, DateTimeOffset time,
         ImmutableArray<TextStructureRevision>.Builder revisions, ImmutableArray<WordReviewChange>.Builder changes, CancellationToken token)
     {
@@ -56,7 +113,8 @@ internal static class WordReviewSections
         if (revisions.Count == firstRevision) return;
         try
         {
-            TextSectionFormatRevisions.Validate(after with { StructureRevisions = revisions.ToImmutable() });
+            var candidate = after with { StructureRevisions = revisions.ToImmutable() };
+            TextSectionFormatRevisions.Validate(TextParagraphBoundaryProjection.Expand(candidate, out _));
         }
         catch (InvalidDataException)
         {

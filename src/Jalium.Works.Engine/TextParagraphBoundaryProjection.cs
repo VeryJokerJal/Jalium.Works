@@ -9,27 +9,53 @@ internal static class TextParagraphBoundaryProjection
 
     internal static TextDocument Collapse(TextDocument document, IEnumerable<PhysicalParagraphMark> marks, Action? unsupported = null)
     {
-        var byParagraph = marks.ToDictionary(item => item.ParagraphId);
-        if (byParagraph.Count == 0) return document;
-        var result = document.StructureRevisions.ToBuilder();
-        var destinations = new Dictionary<Guid, Destination>();
-        var removedProperties = new HashSet<Guid>();
-        var sectionEnds = document.SectionBreaks.Select(item => item.AfterParagraphId).ToHashSet();
+        var all = marks.ToArray();
+        if (all.Length == 0) return document;
         var figures = document.Figures.Select(item => item.AnchorParagraphId).ToHashSet();
         var tablesAfter = document.Tables.Where(item => item.AfterParagraphId.HasValue)
             .Select(item => item.AfterParagraphId!.Value).ToHashSet();
+        if (unsupported is not null && all.Any(IsSectionJoin))
+        {
+            // A compound mark is indivisible. Keep the separator if its paragraphs cannot join.
+            var eligible = document.Paragraphs.Zip(document.Paragraphs.Skip(1))
+                .Where(pair => !figures.Contains(pair.First.Id) && !tablesAfter.Contains(pair.First.Id) &&
+                    !HasBlockContents(pair.First) && !HasBlockContents(pair.Second))
+                .Select(pair => pair.First.Id).ToHashSet();
+            var supported = all.Where(mark => !IsSectionJoin(mark) || eligible.Contains(mark.ParagraphId)).ToArray();
+            if (supported.Length != all.Length) unsupported();
+            if (supported.Length == 0) return document;
+            all = supported;
+        }
+        document = TextSectionBreakRevisions.Collapse(document, all, out var archivedSections);
+        var byParagraph = all.Where(item => item.HasParagraph).ToDictionary(item => item.ParagraphId);
+        var logicalSections = all.Where(item => !item.HasParagraph && item.Pending).ToDictionary(item => item.ParagraphId);
+        var result = document.StructureRevisions.ToBuilder();
+        foreach (var mark in logicalSections.Values)
+            result.Add(Create(mark, mark.ParagraphId));
+        var destinations = new Dictionary<Guid, Destination>();
+        var removedProperties = new HashSet<Guid>();
+        var sectionEnds = document.SectionBreaks.Select(item => item.AfterParagraphId).ToHashSet();
         var projected = RewriteStories(document, Story);
         if (byParagraph.Count != 0) unsupported?.Invoke();
         for (int index = result.Count - 1; index >= 0; index--)
         {
             if (result[index] is TextParagraphFormatRevision format && removedProperties.Contains(format.ParagraphId))
                 result.RemoveAt(index);
-            else if (result[index] is TextParagraphBoundaryRevision { FollowingParagraphId: { } following } boundary &&
+            else if (result[index] is TextBoundaryRevision { FollowingParagraphId: { } following } boundary &&
                 destinations.TryGetValue(following, out var next))
                 result[index] = boundary with { FollowingParagraphId = next.ParagraphId };
         }
         var view = destinations.Count == 0 ? projected : RewriteAnchors(document, projected, Point, Revision);
-        return view with { StructureRevisions = result.ToImmutable() };
+        view = view with { StructureRevisions = result.ToImmutable() };
+        return all.Any(item => item.HasSection) ? TextPictures.Prune(view) : view;
+
+        static bool IsSectionJoin(PhysicalParagraphMark mark) => mark is { Kind: TextBoundaryKind.SectionAndParagraph, Removed: true };
+
+        TextBoundaryRevision Create(PhysicalParagraphMark mark, Guid owner, Guid? following = null, int? cut = null, TextParagraph? prefix = null) =>
+            mark.HasSection
+                ? new TextSectionBreakRevision(mark.Id, mark.Author, mark.At, owner,
+                    archivedSections.GetValueOrDefault(mark.ParagraphId), following, cut, prefix) { AdoptFollowingStart = mark.AdoptFollowingStart }
+                : new TextParagraphBoundaryRevision(mark.Id, mark.Author, mark.At, owner, following, cut, prefix);
 
         ImmutableArray<TextParagraph> Story(ImmutableArray<TextParagraph> paragraphs)
         {
@@ -41,7 +67,7 @@ internal static class TextParagraphBoundaryProjection
                 while (last + 1 < paragraphs.Length && byParagraph.TryGetValue(paragraphs[last].Id, out var mark) && mark.Removed)
                 {
                     var left = paragraphs[last];
-                    if (sectionEnds.Contains(left.Id) || figures.Contains(left.Id) || tablesAfter.Contains(left.Id) ||
+                    if (sectionEnds.Contains(left.Id) || logicalSections.ContainsKey(left.Id) || figures.Contains(left.Id) || tablesAfter.Contains(left.Id) ||
                         HasBlockContents(left) || HasBlockContents(paragraphs[last + 1]))
                     {
                         if (unsupported is null) throw CannotChange();
@@ -54,9 +80,8 @@ internal static class TextParagraphBoundaryProjection
                 if (byParagraph.Remove(tail.Id, out var remaining))
                 {
                     if (!remaining.Removed && remaining.Pending && last + 1 < paragraphs.Length && !tablesAfter.Contains(tail.Id) &&
-                        !sectionEnds.Contains(tail.Id))
-                        result.Add(new TextParagraphBoundaryRevision(remaining.Id, remaining.Author, remaining.At, tail.Id,
-                            FollowingParagraphId: paragraphs[last + 1].Id));
+                        (remaining.HasSection || !sectionEnds.Contains(tail.Id) || logicalSections.ContainsKey(tail.Id)))
+                        result.Add(Create(remaining, tail.Id, following: paragraphs[last + 1].Id));
                     else if (remaining.Pending) unsupported?.Invoke();
                 }
                 first = last + 1;
@@ -69,7 +94,7 @@ internal static class TextParagraphBoundaryProjection
             var runs = ImmutableArray.CreateBuilder<TextRun>();
             var links = ImmutableArray.CreateBuilder<ParagraphLink>();
             var fields = ImmutableArray.CreateBuilder<TextField>();
-            var archived = new List<TextParagraphBoundaryRevision>();
+            var archived = new List<TextBoundaryRevision>();
             int length = paragraphs.SumLengths();
             Guid ending = tail.Id;
             for (int index = paragraphs.Length - 1; index >= 0; index--)
@@ -81,8 +106,7 @@ internal static class TextParagraphBoundaryProjection
                     if (removed.Pending)
                     {
                         ending = paragraph.Id;
-                        archived.Add(new TextParagraphBoundaryRevision(removed.Id, removed.Author, removed.At, tail.Id,
-                            RemovedOffset: length, RemovedParagraph: BoundaryProperties(paragraph)));
+                        archived.Add(Create(removed, tail.Id, cut: length, prefix: BoundaryProperties(paragraph)));
                     }
                     else removedProperties.Add(paragraph.Id);
                 }
@@ -121,7 +145,7 @@ internal static class TextParagraphBoundaryProjection
 
     internal static TextDocument Expand(TextDocument document, out ImmutableArray<PhysicalParagraphMark> marks)
     {
-        var boundaries = document.StructureRevisions.OfType<TextParagraphBoundaryRevision>().ToArray();
+        var boundaries = document.StructureRevisions.OfType<TextBoundaryRevision>().ToArray();
         if (boundaries.Length == 0)
         {
             marks = [];
@@ -130,15 +154,14 @@ internal static class TextParagraphBoundaryProjection
         var byParagraph = boundaries.Where(item => item.RemovedParagraph is not null).ToLookup(item => item.ParagraphId);
         var physical = ImmutableArray.CreateBuilder<PhysicalParagraphMark>(boundaries.Length);
         foreach (var mark in boundaries)
-            physical.Add(new(mark.Id, mark.Author, mark.At, mark.RemovedParagraph?.Id ?? mark.ParagraphId, mark.RemovedParagraph is not null));
+            physical.Add(new(mark.Id, mark.Author, mark.At, mark.PhysicalEnd, mark.IsDeletion, Kind: mark.Kind,
+                AdoptFollowingStart: mark is TextSectionBreakRevision { AdoptFollowingStart: true }));
         var segments = new Dictionary<Guid, ImmutableArray<Segment>>();
         var projected = RewriteStories(document, Story);
         marks = physical.MoveToImmutable();
         var view = segments.Count == 0 ? projected : RewriteAnchors(document, projected, Point, Revision);
-        return view with
-        {
-            StructureRevisions = [.. document.StructureRevisions.Where(item => item is not TextParagraphBoundaryRevision)]
-        };
+        view = view with { StructureRevisions = [.. document.StructureRevisions.Where(item => item is not TextBoundaryRevision)] };
+        return TextSectionBreakRevisions.Expand(document, view, boundaries.OfType<TextSectionBreakRevision>());
 
         ImmutableArray<TextParagraph> Story(ImmutableArray<TextParagraph> paragraphs)
         {
@@ -193,10 +216,10 @@ internal static class TextParagraphBoundaryProjection
             });
     }
 
-    internal static TextParagraphBoundaryRevision[] Ordered(IEnumerable<TextParagraphBoundaryRevision> marks) =>
+    internal static TextBoundaryRevision[] Ordered(IEnumerable<TextBoundaryRevision> marks) =>
         [.. marks.OrderBy(item => item.RemovedOffset)];
 
-    internal static ImmutableArray<Segment> Extents(Guid paragraph, int length, TextParagraphBoundaryRevision[] ordered)
+    internal static ImmutableArray<Segment> Extents(Guid paragraph, int length, TextBoundaryRevision[] ordered)
     {
         var result = ImmutableArray.CreateBuilder<Segment>(ordered.Length + 1);
         int start = 0;

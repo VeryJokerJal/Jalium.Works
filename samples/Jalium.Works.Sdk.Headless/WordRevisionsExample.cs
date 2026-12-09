@@ -41,6 +41,45 @@ internal static class WordRevisionsExample
         await VerifyStructureAsync(token);
         await VerifyParagraphMarksAsync(token);
         await VerifySectionFormatsAsync(token);
+        await VerifySectionBreaksAsync(token);
+    }
+
+    private static async Task VerifySectionBreaksAsync(CancellationToken token)
+    {
+        var start = TextParagraph.Create("Original chapter.");
+        var next = TextParagraph.Create("Section two.");
+        var paper = new PageSetup(610, 780, 54, 56, 54, 56);
+        var chapter = new TextSectionBreak(start.Id, Page: paper with { Top = 71 }, HeaderFooter: new(Header: new("Chapter two")));
+        var document = new TextDocument(Guid.NewGuid(), [start, next], paper) { SectionBreaks = [chapter] };
+        await using var word = WordSdk.FromDocument(document);
+        WordSdk.SetRevisionTracking(word, true);
+        WordSdk.RemoveSectionBreak(word, start.Id, "Structure reviewer");
+        var deletion = WordSdk.GetStructureRevisions(word).OfType<TextSectionBreakRevision>().Single();
+
+        foreach (var format in new[] { DocumentFormat.Docx, DocumentFormat.Works })
+        {
+            using var output = new MemoryStream();
+            await word.SaveCopyAsync(output, format, cancellationToken: token);
+            output.Position = 0;
+            await using var copy = await WordSdk.OpenAsync(output, new WorksOpenOptions("section-review" + DocumentStore.Extension(format)), token);
+            var pending = WordSdk.GetDocument(copy);
+            if (!pending.SectionBreaks.IsEmpty || pending.Page.Top != 71 || pending.StructureRevisions.Single().Id != deletion.Id)
+                throw new InvalidDataException("The marked section break did not retain the live layout and its review record.");
+            WordSdk.ReviewRevisions(copy, [deletion.Id], accept: false);
+            var restored = WordSdk.GetDocument(copy);
+            if (restored.Page != paper || restored.SectionBreaks.Single() != chapter)
+                throw new InvalidDataException("Rejecting the section break deletion did not restore the two section layouts.");
+        }
+
+        WordSdk.ReviewRevisions(word, [deletion.Id], accept: false);
+        WordSdk.InsertSectionBreak(word, next.Id, 8, TextSectionStart.Continuous, "Structure reviewer");
+        var insertion = WordSdk.GetStructureRevisions(word).OfType<TextSectionBreakRevision>().Single();
+        if (WordSdk.GetDocument(word).Paragraphs.Length != 3 || insertion.FollowingParagraphId != next.Id)
+            throw new InvalidDataException("The section break did not split the text at the caret.");
+        WordSdk.ReviewRevisions(word, [insertion.Id], accept: false);
+        if (!WordSdk.GetDocument(word).Paragraphs.Select(item => item.Text).SequenceEqual(new[] { start.Text, next.Text }))
+            throw new InvalidDataException("Rejecting the inserted section break did not join the text.");
+        Console.WriteLine("Verified native Word section break revisions and their original layouts.");
     }
 
     private static async Task VerifySectionFormatsAsync(CancellationToken token)

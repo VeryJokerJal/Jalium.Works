@@ -283,6 +283,8 @@ internal static class TextPictures
         if (text.PageDecorations is { } first) used.UnionWith(first.AssetIds());
         foreach (var section in text.SectionBreaks)
             if (section.Decorations is { } decorations) used.UnionWith(decorations.AssetIds());
+        foreach (var decorations in TextSectionBreakRevisions.RetainedDecorations(text))
+            used.UnionWith(decorations.AssetIds());
         var assets = text.Assets.RemoveRange(text.Assets.Keys.Where(id => !used.Contains(id)));
         return ReferenceEquals(assets, text.Assets) ? text : text with { Assets = assets };
     }
