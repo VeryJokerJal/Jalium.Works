@@ -6,7 +6,7 @@ namespace Jalium.Works.PowerPoint;
 
 internal static class SlideActionHitTest
 {
-    internal readonly record struct Hit(SlideObject Root, SlideObject Object, SlideObject? Action);
+    internal readonly record struct Hit(SlideObject Root, SlideObject Object, SlideObject? Action, Guid? AnimationTrigger);
 
     internal static SlideObject? ObjectAt(Slide slide, double x, double y, double lineTolerance, Func<Guid, bool>? isVisible = null,
         IReadOnlyDictionary<Guid, SlideAnimationTransform>? transforms = null)
@@ -16,7 +16,7 @@ internal static class SlideActionHitTest
     }
 
     internal static Hit? Find(Slide slide, double x, double y, double lineTolerance, Func<Guid, bool>? isVisible = null,
-        bool boundsForRoot = false, IReadOnlyDictionary<Guid, SlideAnimationTransform>? transforms = null)
+        bool boundsForRoot = false, IReadOnlyDictionary<Guid, SlideAnimationTransform>? transforms = null, Func<Guid, bool>? isAnimationTrigger = null)
     {
         for (int index = slide.Objects.Length - 1; index >= 0; index--)
         {
@@ -43,14 +43,20 @@ internal static class SlideActionHitTest
             {
                 for (int index = group.Children.Length - 1; index >= 0; index--)
                     if (Visit(root, SlideObjectTree.Place(item, group.Children[index]), localX, localY, toSlide) is { } hit)
-                        return hit.Action is null && item.ClickAction is not null
-                            ? hit with { Action = SlideAnimationGeometry.Project(item, toSlide) } : hit;
+                    {
+                        if (hit.Action is null && item.ClickAction is not null)
+                            hit = hit with { Action = SlideAnimationGeometry.Project(item, toSlide) };
+                        if (hit.AnimationTrigger is null && isAnimationTrigger?.Invoke(item.Id) == true)
+                            hit = hit with { AnimationTrigger = item.Id };
+                        return hit;
+                    }
                 return null;
             }
             if (!Contains(fitted, localX, localY, lineTolerance, boundsForRoot && root.Id == item.Id)) return null;
             var displayed = SlideAnimationGeometry.Project(fitted, toSlide);
             return new(root.Id == item.Id ? displayed : root, displayed,
-                displayed.ClickAction is not null || displayed.Media is not null ? displayed : null);
+                displayed.ClickAction is not null || displayed.Media is not null ? displayed : null,
+                isAnimationTrigger?.Invoke(item.Id) == true ? item.Id : null);
         }
     }
 

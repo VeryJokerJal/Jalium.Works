@@ -48,8 +48,12 @@ public sealed record DuplicatePresentationSlide(Guid SourceSlideId, Guid CopyId)
             Objects = SlideObjectTree.Map(slide.Objects, item => item with { Id = ids[item.Id] }),
             Animations = [.. slide.Animations.Select(effect => effect with
             {
-                Id = StableIds.From(scope, $"animation:{effect.Id:N}"), ObjectId = ids[effect.ObjectId]
+                Id = StableIds.From(scope, $"animation:{effect.Id:N}"), ObjectId = ids[effect.ObjectId],
+                TriggerObjectId = effect.TriggerObjectId is { } trigger ? ids[trigger] : null
             })],
+            Rehearsal = slide.Rehearsal is { ObjectClicks.IsDefaultOrEmpty: false } take
+                ? take with { ObjectClicks = [.. take.ObjectClicks.Select(click => click with { ObjectId = ids[click.ObjectId] })] }
+                : slide.Rehearsal,
             ReadingOrder = [.. slide.ReadingOrder.Where(ids.ContainsKey).Select(id => ids[id])]
         };
         var updated = (PresentationDocument)new SetSlides(deck.Slides.Insert(source + 1, copy)).Apply(deck);

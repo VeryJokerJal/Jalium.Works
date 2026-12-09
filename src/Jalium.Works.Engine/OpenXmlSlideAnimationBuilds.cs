@@ -99,17 +99,44 @@ internal static partial class OpenXmlFormat
         return new XElement(P + "tgtEl", new XElement(P + "spTgt", new XAttribute("spid", shape), selector));
     }
 
-    private static XElement? WriteAnimationBuild(SlideObject shape, int number, IEnumerable<SlideAnimation> effects)
+    private static IEnumerable<(Guid ObjectId, int BuildId, List<SlideAnimation> Effects)> AnimationBuilds(IEnumerable<SlideAnimation> effects)
+    {
+        foreach (var shape in effects.GroupBy(effect => effect.ObjectId))
+        {
+            int id = 0;
+            foreach (var sequence in shape.GroupBy(effect => effect.TriggerObjectId).OrderBy(group => group.Key.HasValue))
+            {
+                List<SlideAnimation> build = [];
+                var targets = new HashSet<SlideAnimationPart>();
+                foreach (var effect in sequence)
+                {
+                    // PowerPoint interprets a repeated target with the same build ID as one effect.
+                    bool distinctPart = effect.Part is { } candidate && !targets.Contains(candidate);
+                    if (build.Count != 0 && (!distinctPart || build[0].Part is null))
+                    {
+                        yield return (shape.Key, id++, build);
+                        build = [];
+                        targets.Clear();
+                    }
+                    build.Add(effect);
+                    if (effect.Part is { } part) targets.Add(part);
+                }
+                if (build.Count != 0) yield return (shape.Key, id++, build);
+            }
+        }
+    }
+
+    private static XElement? WriteAnimationBuild(SlideObject shape, int number, int group, IEnumerable<SlideAnimation> effects)
     {
         if (shape.Chart is not null && effects.Any(effect => effect.Part is not null))
-            return new XElement(P + "bldGraphic", new XAttribute("spid", number), new XAttribute("grpId", 0),
+            return new XElement(P + "bldGraphic", new XAttribute("spid", number), new XAttribute("grpId", group),
                 new XElement(P + "bldSub", new XElement(A + "bldChart", new XAttribute("bld", "series"),
                     new XAttribute("animBg", effects.Any(effect => effect.Part?.Kind == SlideAnimationPartKind.ChartBackground) ? 1 : 0))));
         if (!SlideAnimations.HasTextParts(shape)) return null;
         bool byParagraph = effects.Any(effect => effect.Part?.Kind == SlideAnimationPartKind.Paragraph);
         bool background = effects.Any(effect => effect.Part?.Kind == SlideAnimationPartKind.ShapeBackground);
         if (!byParagraph && !background && shape.Kind != SlideObjectKind.Text && shape.Text.Length == 0 && shape.RichText is null) return null;
-        return new XElement(P + "bldP", new XAttribute("spid", number), new XAttribute("grpId", 0),
+        return new XElement(P + "bldP", new XAttribute("spid", number), new XAttribute("grpId", group),
             byParagraph ? new XAttribute("build", "p") : null,
             background ? new XAttribute("animBg", 1) : null);
     }

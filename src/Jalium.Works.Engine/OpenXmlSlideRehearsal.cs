@@ -10,7 +10,7 @@ internal static partial class OpenXmlFormat
     private static readonly XNamespace RehearsalXml = RehearsalExtensionUri;
 
     private static SlideRehearsal? ReadSlideRehearsal(XElement slide, SlideTransition? transition, ImmutableArray<SlideAnimation> animations,
-        string part, ImmutableArray<CompatibilityNotice>.Builder notices)
+        IReadOnlyDictionary<uint, Guid> shapes, string part, ImmutableArray<CompatibilityNotice>.Builder notices)
     {
         var elements = slide.Elements(P + "extLst").Elements(P + "ext")
             .Where(element => (string?)element.Attribute("uri") == RehearsalExtensionUri).Take(2).ToArray();
@@ -22,14 +22,22 @@ internal static partial class OpenXmlFormat
                 !ReadTime(item.Attribute("duration"), out uint duration))
                 throw new InvalidDataException("排练计时部件无效。");
             var clicks = ImmutableArray.CreateBuilder<uint>();
+            var objectClicks = ImmutableArray.CreateBuilder<SlideAnimationObjectClick>();
             foreach (var entry in item.Elements())
             {
-                if (clicks.Count >= SlideAnimations.MaximumEffects || entry.Name != RehearsalXml + "click" ||
-                    !ReadTime(entry.Attribute("at"), out uint click))
-                    throw new InvalidDataException("动画点击提示无效。");
-                clicks.Add(click);
+                if (entry.Name == RehearsalXml + "click" && clicks.Count < SlideAnimations.MaximumEffects &&
+                    ReadTime(entry.Attribute("at"), out uint click))
+                    clicks.Add(click);
+                else if (entry.Name == RehearsalXml + "objectClick" && objectClicks.Count < SlideAnimations.MaximumObjectClicks &&
+                    ReadTime(entry.Attribute("at"), out uint time) && ReadTime(entry.Attribute("spid"), out uint shape) &&
+                    shapes.TryGetValue(shape, out Guid id))
+                    objectClicks.Add(new(id, time));
+                else throw new InvalidDataException("动画点击提示无效。");
             }
-            var take = new SlideRehearsal(duration, clicks.ToImmutable());
+            var take = new SlideRehearsal(duration, clicks.ToImmutable())
+            {
+                ObjectClicks = objectClicks.Count == 0 ? default : objectClicks.ToImmutable()
+            };
             if (take.AdvanceDelay(animations) != transition?.AdvanceAfterMilliseconds)
                 throw new InvalidDataException("本页的自动推进时间或动画已被外部编辑。");
             return take;
@@ -45,9 +53,19 @@ internal static partial class OpenXmlFormat
             uint.TryParse((string?)value, NumberStyles.None, CultureInfo.InvariantCulture, out milliseconds);
     }
 
-    private static XElement? WriteSlideRehearsal(SlideRehearsal? take) => take is null ? null :
-        new XElement(P + "ext", new XAttribute("uri", RehearsalExtensionUri),
-            new XElement(RehearsalXml + "take", new XAttribute("duration", take.DurationMilliseconds),
-                take.AnimationClicks.Select(time => new XElement(RehearsalXml + "click", new XAttribute("at", time)))));
+    private static XElement? WriteSlideRehearsal(Slide slide)
+    {
+        if (slide.Rehearsal is not { } take) return null;
+        var entry = new XElement(RehearsalXml + "take", new XAttribute("duration", take.DurationMilliseconds),
+            take.AnimationClicks.Select(time => new XElement(RehearsalXml + "click", new XAttribute("at", time))));
+        if (!take.ObjectClicks.IsDefaultOrEmpty)
+        {
+            var shapes = SlideObjectTree.All(slide.Objects).Select((shape, index) => (shape.Id, Number: index + 2))
+                .ToDictionary(item => item.Id, item => item.Number);
+            entry.Add(take.ObjectClicks.Select(click => new XElement(RehearsalXml + "objectClick",
+                new XAttribute("spid", shapes[click.ObjectId]), new XAttribute("at", click.ElapsedMilliseconds))));
+        }
+        return new XElement(P + "ext", new XAttribute("uri", RehearsalExtensionUri), entry);
+    }
 
 }

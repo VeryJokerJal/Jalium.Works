@@ -662,6 +662,9 @@
                         automation:AutomationProperties.Name="动画效果" />
               <ComboBox ItemsSource="{Binding StartNames}" SelectedIndex="{Binding Trigger, Mode=TwoWay}" Height="30" Margin="0,5,0,0"
                         automation:AutomationProperties.Name="动画开始方式" />
+              <TextBlock Style="{StaticResource Works.SecondaryText}" Text="触发对象" Margin="1,6,0,4" />
+              <ComboBox ItemsSource="{Binding TriggerObjects}" SelectedIndex="{Binding TriggerObjectIndex, Mode=TwoWay}" Height="30"
+                        automation:AutomationProperties.Name="动画触发对象" />
               <DockPanel Visibility="{Binding DirectionVisibility}" Margin="0,7,0,0">
                 <TextBlock DockPanel.Dock="Left" Style="{StaticResource Works.SecondaryText}" Text="方向" Width="48" VerticalAlignment="Center" />
                 <ComboBox ItemsSource="{Binding DirectionNames}" SelectedIndex="{Binding DirectionIndex, Mode=TwoWay}" Height="29"

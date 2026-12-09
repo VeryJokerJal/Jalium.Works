@@ -20,43 +20,45 @@ internal static partial class OpenXmlFormat
         var targets = timing is null ? null : SlideObjectTree.All(objects).ToDictionary(shape => shape.Id);
         if (timing is not null)
         {
-            var nodes = timing.Descendants(ns + "cTn").ToArray();
-            var main = nodes.Where(item => Attr(item, "nodeType") == "mainSeq").ToArray();
-            limited |= nodes.Any(item => Attr(item, "nodeType") == "interactiveSeq") ||
-                timing.Elements().Any(item => item.Name.LocalName is not ("tnLst" or "bldLst")) ||
+            limited |= timing.Elements().Any(item => item.Name.LocalName is not ("tnLst" or "bldLst")) ||
                 Child(timing, "bldLst")?.Elements().Any(item => !SupportedBuild(item)) == true ||
                 Child(timing, "extLst") is not null;
             var roots = Child(timing, "tnLst")?.Elements().ToArray() ?? [];
             var root = roots.Length == 1 && roots[0].Name.LocalName == "par" ? Child(roots[0], "cTn") : null;
             var rootChildren = Child(root, "childTnLst")?.Elements().Where(item => !IsMediaNode(item)).ToArray();
-            if (main.Length == 0 && Attr(root, "nodeType") == "tmRoot" && rootChildren?.Length == 0)
+            limited |= Attr(root, "nodeType") != "tmRoot" || rootChildren is null;
+            int ordinal = 0;
+            bool sawMain = false;
+            var triggers = new HashSet<Guid>();
+            foreach (var sequence in rootChildren ?? [])
             {
-                // This timing tree only controls recognized media playback.
-            }
-            else if (main.Length != 1 || main[0].Parent?.Name != ns + "seq")
-                limited = true;
-            else
-            {
-                var sequence = main[0].Parent!;
-                limited |= Attr(root, "nodeType") != "tmRoot" || rootChildren?.SequenceEqual([sequence]) != true;
-                int ordinal = 0;
+                var sequenceTime = sequence.Name == ns + "seq" ? Child(sequence, "cTn") : null;
+                Guid? triggerObject = null;
+                string sequenceName = "主序列";
+                if (sequenceTime is not null && Attr(sequenceTime, "nodeType") == "mainSeq" && !sawMain)
+                    sawMain = true;
+                else if (sequenceTime is not null && TryObjectAnimationTrigger(sequence, sequenceTime, out uint number) &&
+                    shapes.TryGetValue(number, out Guid id) && targets!.ContainsKey(id) && triggers.Add(id))
+                {
+                    triggerObject = id;
+                    sequenceName = $"触发对象 {number}";
+                }
+                else
+                {
+                    Unsupported(sequence, $"时间线 {Attr(sequenceTime, "id") ?? "?"}");
+                    continue;
+                }
+
                 int groupIndex = 0;
-                foreach (var group in Child(main[0], "childTnLst")?.Elements() ?? [])
+                foreach (var group in Child(sequenceTime, "childTnLst")?.Elements() ?? [])
                 {
                     package.CheckCancellation();
-                    var batch = Group(group, groupIndex++ == 0, Attr(main[0], "id"), ref ordinal);
+                    var batch = Group(group, groupIndex++ == 0, Attr(sequenceTime, "id"), triggerObject, ref ordinal);
                     int segments = batch.IsDefaultOrEmpty ? 0 : batch.Sum(item => item.Path?.Segments.Length ?? 0);
                     if (batch.IsDefaultOrEmpty || supported.Count + batch.Length > SlideAnimations.MaximumEffects ||
                         pathSegments + segments > SlideAnimations.MaximumPathSegmentsPerSlide)
                     {
-                        limited = true;
-                        if (unsupportedGroups.Count < 12)
-                        {
-                            var targetIds = group.Descendants(ns + "spTgt").Select(target => Attr(target, "spid"))
-                                .Where(value => uint.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out _)).Distinct().Take(6);
-                            string ids = string.Join("、", targetIds);
-                            unsupportedGroups.Add(ids.Length == 0 ? $"第 {groupIndex} 组" : $"第 {groupIndex} 组（对象 {ids}）");
-                        }
+                        Unsupported(group, $"{sequenceName}第 {groupIndex} 组");
                         continue;
                     }
                     pathSegments += segments;
@@ -72,15 +74,25 @@ internal static partial class OpenXmlFormat
         }
         return supported.ToImmutable();
 
+        void Unsupported(XElement element, string label)
+        {
+            limited = true;
+            if (unsupportedGroups.Count >= 12) return;
+            var ids = element.Descendants(ns + "spTgt").Select(target => Attr(target, "spid"))
+                .Where(value => uint.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out _)).Distinct().Take(6);
+            string list = string.Join("、", ids);
+            unsupportedGroups.Add(list.Length == 0 ? label : $"{label}（对象 {list}）");
+        }
+
         bool IsMediaNode(XElement element) => element.Name.LocalName is "audio" or "video" &&
             uint.TryParse(Attr(Child(Child(Child(element, "cMediaNode"), "tgtEl"), "spTgt"), "spid"),
                 NumberStyles.None, CultureInfo.InvariantCulture, out uint shape) && mediaIds.Contains(shape);
 
-        ImmutableArray<SlideAnimation> Group(XElement group, bool firstGroup, string? sequenceId, ref int ordinal)
+        ImmutableArray<SlideAnimation> Group(XElement group, bool firstGroup, string? sequenceId, Guid? triggerObject, ref int ordinal)
         {
             var node = group.Name == ns + "par" ? Child(group, "cTn") : null;
             if (node is null || !PlainContainer(node) || !TryAnimationGroupDelay(node, sequenceId, firstGroup, out long groupDelay) ||
-                (groupDelay >= 0 && !firstGroup))
+                (groupDelay >= 0 && !firstGroup) || (triggerObject.HasValue && firstGroup && groupDelay != 0))
                 return default;
             var result = ImmutableArray.CreateBuilder<SlideAnimation>();
             long previousStart = 0, previousEnd = 0;
@@ -100,14 +112,17 @@ internal static partial class OpenXmlFormat
                         "afterEffect" => SlideAnimationTrigger.AfterPrevious,
                         _ => (SlideAnimationTrigger?)null
                     };
-                    if (trigger is null || (trigger == SlideAnimationTrigger.OnClick) != (groupDelay < 0 && result.Count == 0))
+                    bool requiredClick = groupDelay < 0 && result.Count == 0;
+                    bool acceptsClick = requiredClick || triggerObject.HasValue && firstGroup && result.Count == 0;
+                    if (trigger is null || trigger == SlideAnimationTrigger.OnClick && !acceptsClick ||
+                        trigger != SlideAnimationTrigger.OnClick && requiredClick)
                         return default;
                     long start = Math.Max(groupDelay, 0) + layerDelay + rowDelay;
                     long delay = start - (trigger == SlideAnimationTrigger.AfterPrevious ? previousEnd : previousStart);
                     if (start > int.MaxValue || delay < 0 || delay > SlideAnimations.MaximumDelay || !ReadEffect(effectNode, trigger.Value, (uint)delay,
                             package.Identity($"slide:{slideIndex}:animation:{ordinal++}"), out var effect))
                         return default;
-                    result.Add(effect);
+                    result.Add(triggerObject is null ? effect : effect with { TriggerObjectId = triggerObject });
                     previousStart = start;
                     previousEnd = start + SlideAnimations.TotalDuration(effect);
                 }
@@ -229,7 +244,36 @@ internal static partial class OpenXmlFormat
         if (slide.Animations.IsEmpty && media.Length == 0) return null;
         var shapes = objects.ToDictionary(entry => entry.item.Id);
         int id = 2, ordinal = 0;
-        var groups = SlideAnimations.Schedule(slide.Animations).GroupBy(step => step.ClickGroup).Select(group =>
+        var builds = AnimationBuilds(slide.Animations).ToArray();
+        var buildIds = builds.SelectMany(build => build.Effects.Select(effect => (effect.Id, build.BuildId)))
+            .ToDictionary(item => item.Id, item => item.BuildId);
+        var sequences = SlideAnimations.Sequences(slide.Animations).Select(Sequence).ToArray();
+        var affected = builds.Select(build =>
+        {
+            var entry = shapes[build.ObjectId];
+            return WriteAnimationBuild(entry.item, entry.Number, build.BuildId, build.Effects);
+        }).OfType<XElement>().ToArray();
+        return new XElement(P + "timing", new XElement(P + "tnLst", Parallel(new XElement(P + "cTn",
+            new XAttribute("id", 1), new XAttribute("dur", "indefinite"), new XAttribute("restart", "never"),
+            new XAttribute("nodeType", "tmRoot"), new XElement(P + "childTnLst", sequences,
+                media.Select(item => WriteSlideMediaTiming(item.Media!, item.Shape, ++id)))))),
+            affected.Length == 0 ? null : new XElement(P + "bldLst", affected));
+
+        XElement Sequence(SlideAnimationSequence sequence)
+        {
+            bool interactive = sequence.TriggerObjectId.HasValue;
+            int sequenceId = interactive ? ++id : 2;
+            var groups = sequence.Steps.GroupBy(step => step.ClickGroup)
+                .Select(group => Group(group, interactive && group.Key == 1)).ToArray();
+            if (sequence.TriggerObjectId is { } trigger)
+                return WriteObjectAnimationSequence(sequenceId, shapes[trigger].Number, groups);
+            return new XElement(P + "seq", new XAttribute("concurrent", 1), new XAttribute("nextAc", "seek"),
+                new XElement(P + "cTn", new XAttribute("id", sequenceId), new XAttribute("dur", "indefinite"),
+                    new XAttribute("nodeType", "mainSeq"), new XElement(P + "childTnLst", groups)),
+                Navigate("prevCondLst", "onPrev"), Navigate("nextCondLst", "onNext"));
+        }
+
+        XElement Group(IGrouping<int, SlideAnimationStep> group, bool onTrigger)
         {
             int groupId = ++id;
             var layers = new List<XElement>();
@@ -249,23 +293,9 @@ internal static partial class OpenXmlFormat
                 layerRows.Add(Effect(step, step.Start - layerStart));
             }
             return Parallel(new XElement(P + "cTn", new XAttribute("id", groupId), new XAttribute("fill", "hold"),
-                WriteAnimationGroupStart(group.Key == 0),
+                onTrigger ? Condition(0) : WriteAnimationGroupStart(group.Key == 0),
                 new XElement(P + "childTnLst", layers)));
-        }).ToArray();
-        var affected = slide.Animations.GroupBy(item => item.ObjectId).Select(group =>
-        {
-            var entry = shapes[group.Key];
-            return WriteAnimationBuild(entry.item, entry.Number, group);
-        }).OfType<XElement>().ToArray();
-        var sequence = slide.Animations.IsEmpty ? null : new XElement(P + "seq", new XAttribute("concurrent", 1), new XAttribute("nextAc", "seek"),
-            new XElement(P + "cTn", new XAttribute("id", 2), new XAttribute("dur", "indefinite"),
-                new XAttribute("nodeType", "mainSeq"), new XElement(P + "childTnLst", groups)),
-            Navigate("prevCondLst", "onPrev"), Navigate("nextCondLst", "onNext"));
-        return new XElement(P + "timing", new XElement(P + "tnLst", Parallel(new XElement(P + "cTn",
-            new XAttribute("id", 1), new XAttribute("dur", "indefinite"), new XAttribute("restart", "never"),
-            new XAttribute("nodeType", "tmRoot"), new XElement(P + "childTnLst", sequence,
-                media.Select(item => WriteSlideMediaTiming(item.Media!, item.Shape, ++id)))))),
-            affected.Length == 0 ? null : new XElement(P + "bldLst", affected));
+        }
 
         XElement Effect(SlideAnimationStep step, long delay)
         {
@@ -294,7 +324,8 @@ internal static partial class OpenXmlFormat
                 animation.Easing is { } easeOut ? new XAttribute("decel", AnimationPercentage(easeOut.Decelerate)) : null,
                 repeatOnEffect && animation.RepeatCount > 1 ? new XAttribute("repeatCount", animation.RepeatCount * 1000) : null,
                 repeatOnEffect && animation.AutoReverse ? new XAttribute("autoRev", 1) : null,
-                new XAttribute("fill", "hold"), new XAttribute("grpId", 0), new XAttribute("nodeType", trigger), Condition(delay), behaviors));
+                new XAttribute("fill", "hold"), new XAttribute("grpId", buildIds[animation.Id]),
+                new XAttribute("nodeType", trigger), Condition(delay), behaviors));
         }
 
         XElement Visibility(int shape, SlideAnimationPart? part, bool visible, long delay) =>

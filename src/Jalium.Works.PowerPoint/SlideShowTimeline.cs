@@ -1,4 +1,5 @@
 using System.Collections.Immutable;
+using System.Runtime.InteropServices;
 using Jalium.Works.Engine;
 
 namespace Jalium.Works.PowerPoint;
@@ -10,6 +11,9 @@ internal sealed class SlideShowTimeline
     private readonly bool _rehearsing;
     private readonly double _width, _height;
     private readonly long[] _clicks = new long[SlideAnimations.MaximumEffects];
+    private readonly List<SlideObjectAnimationCue> _objectCues = [];
+    private readonly Dictionary<Guid, SlideObjectAnimationCue> _lastObjectCues = [];
+    private int _recordedObjectIndex;
     private SlideAnimationPlan _animations;
     private int _clickCount;
     internal int Outgoing { get; private set; } = -1;
@@ -40,7 +44,7 @@ internal sealed class SlideShowTimeline
     internal SlideTransition Settings { get; private set; }
     private long EffectEndsAt => _enteredAt + _effectDuration;
     internal long? AdvanceAt => !_rehearsing && Settings.AdvanceAfterMilliseconds is { } delay && Navigation.Next >= 0 &&
-        _animations.CompletionTime(Clicks) is { } duration ? EffectEndsAt + duration + delay : null;
+        RecordedObjectClickAt is null && _animations.CompletionTime(Clicks, ObjectCues) is { } duration ? EffectEndsAt + duration + delay : null;
     internal bool IsAnimating(long now) => Outgoing >= 0 && (_zoom is not null || Settings.Kind != SlideTransitionKind.Cut) && now < EffectEndsAt;
     internal double Progress(long now) => IsAnimating(now) ? Math.Clamp((double)(now - _enteredAt) / _effectDuration, 0, 1) : 1;
 
@@ -54,17 +58,24 @@ internal sealed class SlideShowTimeline
     }
 
     private ReadOnlySpan<long> Clicks => _clicks.AsSpan(0, _clickCount);
+    private ReadOnlySpan<SlideObjectAnimationCue> ObjectCues => CollectionsMarshal.AsSpan(_objectCues);
     internal SlideAnimationFrame Frame(long now, bool reduceMotion = false) =>
-        _animations.Evaluate(now < EffectEndsAt ? -1 : now - EffectEndsAt, Clicks, reduceMotion);
+        _animations.Evaluate(now < EffectEndsAt ? -1 : now - EffectEndsAt, Clicks, reduceMotion, ObjectCues);
     internal long? NextFrameAt(SlideAnimationFrame frame)
     {
         long? scheduled = frame.NextChangeAt is { } relative ? EffectEndsAt + relative : null;
-        return RecordedClickAt is { } recorded ? scheduled is { } next ? Math.Min(recorded, next) : recorded : scheduled;
+        if (RecordedClickAt is { } recorded) scheduled = Math.Min(recorded, scheduled ?? recorded);
+        if (RecordedObjectClickAt is { } trigger) scheduled = Math.Min(trigger, scheduled ?? trigger);
+        return scheduled;
     }
 
     private long? RecordedClickAt => !_rehearsing && _slides[Navigation.Current].Rehearsal is { } take &&
         _clickCount < take.AnimationClicks.Length ? EffectEndsAt + Math.Max(take.AnimationClicks[_clickCount],
             _animations.NextClickAt(Clicks)) : null;
+
+    private SlideAnimationObjectClick? RecordedObjectClick => !_rehearsing && _slides[Navigation.Current].Rehearsal is { } take &&
+        !take.ObjectClicks.IsDefaultOrEmpty && _recordedObjectIndex < take.ObjectClicks.Length ? take.ObjectClicks[_recordedObjectIndex] : null;
+    private long? RecordedObjectClickAt => RecordedObjectClick is { } click ? EffectEndsAt + click.ElapsedMilliseconds : null;
 
     internal long RehearsalElapsed(long now) => Math.Max(0, now - EffectEndsAt);
 
@@ -76,7 +87,10 @@ internal sealed class SlideShowTimeline
         var captured = ImmutableArray.CreateBuilder<uint>(_clickCount);
         foreach (var click in Clicks)
             captured.Add((uint)click);
-        var take = new SlideRehearsal((uint)elapsed, captured.MoveToImmutable());
+        var take = new SlideRehearsal((uint)elapsed, captured.MoveToImmutable())
+        {
+            ObjectClicks = _objectCues.Count == 0 ? default : [.. _objectCues.Select(cue => cue.Click)]
+        };
         _ = take.AdvanceDelay(_slides[Navigation.Current].Animations);
         return take;
     }
@@ -89,6 +103,18 @@ internal sealed class SlideShowTimeline
         return true;
     }
 
+    internal bool HasObjectAnimationTrigger(Guid id) => _animations.HasObjectTrigger(id);
+
+    internal bool TryObjectAnimation(Guid id, long now) => AcceptObjectClick(new(id, now - EffectEndsAt));
+
+    private bool AcceptObjectClick(SlideAnimationObjectClick click)
+    {
+        if (_objectCues.Count >= SlideAnimations.MaximumObjectClicks ||
+            !_animations.TryObjectClick(click, _lastObjectCues, out var cue)) return false;
+        _objectCues.Add(cue);
+        return true;
+    }
+
     internal void Replay(long now)
     {
         Outgoing = -1;
@@ -98,7 +124,7 @@ internal sealed class SlideShowTimeline
         _enteredAt = now;
         _effectDuration = 0;
         _zoom = null;
-        _clickCount = 0;
+        ResetAnimationClicks();
     }
 
     internal bool Click(long now) => Settings.AdvanceOnClick && !IsAnimating(now) && Next(now);
@@ -140,6 +166,11 @@ internal sealed class SlideShowTimeline
         {
             while (RecordedClickAt is { } cue && cue <= now)
                 _clicks[_clickCount++] = cue - EffectEndsAt;
+            while (RecordedObjectClick is { } trigger && EffectEndsAt + trigger.ElapsedMilliseconds <= now)
+            {
+                _recordedObjectIndex++;
+                AcceptObjectClick(trigger);
+            }
             if (AdvanceAt is not { } deadline || deadline > now || !Next(deadline))
                 return moved;
             moved = true;
@@ -157,7 +188,7 @@ internal sealed class SlideShowTimeline
         bool reverses = IsAnimating(now) && Outgoing == Navigation.Current;
         Outgoing = previous;
         _enteredAt = now;
-        _clickCount = 0;
+        ResetAnimationClicks();
         var current = _slides[Navigation.Current];
         Settings = current.Transition ?? Default;
         _effectDuration = Settings.DurationMilliseconds;
@@ -173,5 +204,12 @@ internal sealed class SlideShowTimeline
         }
         _animations = new(current, _width, _height);
         return true;
+    }
+
+    private void ResetAnimationClicks()
+    {
+        _clickCount = _recordedObjectIndex = 0;
+        _objectCues.Clear();
+        _lastObjectCues.Clear();
     }
 }

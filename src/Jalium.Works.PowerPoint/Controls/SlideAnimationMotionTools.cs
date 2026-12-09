@@ -130,7 +130,8 @@ public partial class PowerPointEditor
                 Scale = size,
                 Path = kind == SlideAnimationKind.MotionPath ? _path : null,
                 Easing = ease,
-                Part = SelectedPart.Part
+                Part = SelectedPart.Part,
+                TriggerObjectId = SelectedTrigger
             };
             return SlideAnimations.IsValid(effect) || Report("时长须为 1 至 120 000 毫秒，延迟不超过 24 小时，重复为 1 至 20 次。");
         }
@@ -156,6 +157,7 @@ public partial class PowerPointEditor
                 Animations = [.. draft.Select(item => item with
                 {
                     Trigger = item.Trigger == SlideAnimationTrigger.WithPrevious ? item.Trigger : SlideAnimationTrigger.AfterPrevious,
+                    TriggerObjectId = null,
                     DelayMilliseconds = draft.Length > 1 ? item.DelayMilliseconds : 0
                 })]
             };

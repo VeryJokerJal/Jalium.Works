@@ -560,6 +560,8 @@ public sealed partial class SlideArtwork : FrameworkElement
     internal SlideObject? CropSource { get; set; }
     internal SlideObject? CropDraft { get; set; }
     internal (Guid Picture, double Opacity)? PictureOpacityPreview { get; set; }
+    internal Func<Guid, bool>? IsAnimationTrigger { get; set; }
+    internal event EventHandler<Guid>? AnimationTriggered;
     internal event EventHandler<SlideActionInvocation>? ActionInvoked;
     internal event EventHandler<SlideMedia>? MediaInvoked;
     internal event EventHandler? AdvanceInvoked;
@@ -586,23 +588,23 @@ public sealed partial class SlideArtwork : FrameworkElement
     protected override void OnMouseLeftButtonDown(MouseButtonEventArgs args)
     {
         base.OnMouseLeftButtonDown(args);
-        if (args.Handled || (ActionInvoked is null && MediaInvoked is null && AdvanceInvoked is null) || _motion is not null ||
+        if (args.Handled || (AnimationTriggered is null && ActionInvoked is null && MediaInvoked is null && AdvanceInvoked is null) || _motion is not null ||
             Scene is not { } slide || args.ClickCount > 1) return;
         var point = args.GetPosition(this);
         if (!Frame().Bounds.Contains(point) || !CaptureMouse()) return;
-        var target = ActionAt(point);
-        _pressedAction = (slide.Id, CanInvoke(target) ? target!.Id : null, point);
+        var target = InteractionAt(point);
+        _pressedAction = (slide.Id, InvokableId(target), point);
         args.Handled = true;
     }
 
     protected override void OnMouseMove(MouseEventArgs args)
     {
         base.OnMouseMove(args);
-        if ((ActionInvoked is null && MediaInvoked is null) || _motion is not null) return;
+        if ((AnimationTriggered is null && ActionInvoked is null && MediaInvoked is null) || _motion is not null) return;
         var point = args.GetPosition(this);
         if (_pressedAction is { } press && (Math.Abs(press.Point.X - point.X) > 5 || Math.Abs(press.Point.Y - point.Y) > 5))
             CancelActionPress();
-        Cursor = CanInvoke(ActionAt(point)) ? Cursors.Hand : null;
+        Cursor = InvokableId(InteractionAt(point)) is not null ? Cursors.Hand : null;
     }
 
     protected override void OnMouseLeftButtonUp(MouseButtonEventArgs args)
@@ -614,13 +616,21 @@ public sealed partial class SlideArtwork : FrameworkElement
         if (!args.Handled && _motion is null && Scene?.Id == press.Slide && Frame().Bounds.Contains(point) &&
             Math.Abs(press.Point.X - point.X) <= 5 && Math.Abs(press.Point.Y - point.Y) <= 5)
         {
-            var item = ActionAt(point);
-            if (item is { ClickAction: { } action } && item.Id == press.Object)
-                ActionInvoked?.Invoke(this, new(action, item.Bounds, item.Rotation));
-            else if (item is { Media: { } media } && item.Id == press.Object)
-                MediaInvoked?.Invoke(this, media);
-            else if (!CanInvoke(item) && press.Object is null)
-                AdvanceInvoked?.Invoke(this, EventArgs.Empty);
+            var target = InteractionAt(point);
+            if (target?.AnimationTrigger is { } trigger && AnimationTriggered is not null)
+            {
+                if (trigger == press.Object) AnimationTriggered.Invoke(this, trigger);
+            }
+            else if (InvokableId(target) == press.Object)
+            {
+                var item = target?.Action ?? target?.Object;
+                if (item is { ClickAction: { } action } && ActionInvoked is not null)
+                    ActionInvoked.Invoke(this, new(action, item.Bounds, item.Rotation));
+                else if (item?.Media is { } media && MediaInvoked is not null)
+                    MediaInvoked.Invoke(this, media);
+                else if (press.Object is null)
+                    AdvanceInvoked?.Invoke(this, EventArgs.Empty);
+            }
         }
         args.Handled = true;
     }
@@ -638,18 +648,23 @@ public sealed partial class SlideArtwork : FrameworkElement
         if (IsMouseCaptured) ReleaseMouseCapture();
     }
 
-    private SlideObject? ActionAt(Point point)
+    private SlideActionHitTest.Hit? InteractionAt(Point point)
     {
         if (Scene is not { } scene || Frame() is not { Scale: > 0 } frame || !frame.Bounds.Contains(point)) return null;
         var local = frame.DocumentPoint(point);
         if (_objects is { } objects && objects.SlideId == scene.Id)
-            return SlideActionHitTest.ObjectAt(scene, local.X, local.Y, 5 / frame.Scale,
-                id => objects.Opacities.GetValueOrDefault(id, 1) > 0, objects.Transforms);
-        return SlideActionHitTest.ObjectAt(scene, local.X, local.Y, 5 / frame.Scale);
+            return SlideActionHitTest.Find(scene, local.X, local.Y, 5 / frame.Scale,
+                id => objects.Opacities.GetValueOrDefault(id, 1) > 0, transforms: objects.Transforms, isAnimationTrigger: IsAnimationTrigger);
+        return SlideActionHitTest.Find(scene, local.X, local.Y, 5 / frame.Scale, isAnimationTrigger: IsAnimationTrigger);
     }
 
-    private bool CanInvoke(SlideObject? item) => item?.ClickAction is not null && ActionInvoked is not null ||
-        item?.Media is not null && MediaInvoked is not null;
+    private Guid? InvokableId(SlideActionHitTest.Hit? hit)
+    {
+        if (hit?.AnimationTrigger is { } trigger && AnimationTriggered is not null) return trigger;
+        var item = hit?.Action ?? hit?.Object;
+        return item?.ClickAction is not null && ActionInvoked is not null || item?.Media is not null && MediaInvoked is not null
+            ? item.Id : null;
+    }
 
     internal (Rect Bounds, double Scale) Frame()
     {

@@ -31,17 +31,18 @@ internal static class SlideAnimationTargets
         var seriesMaps = new Dictionary<Guid, int[]>();
         var revised = ImmutableArray.CreateBuilder<SlideAnimation>(slide.Animations.Length);
         bool changed = false;
-        bool lostClick = false;
+        var lostClicks = new HashSet<Guid?>();
         foreach (var effect in slide.Animations)
         {
             if (effect is null || !previousEffects.TryGetValue(effect.Id, out var previous) || previous != effect)
             {
                 // Explicit edits are validated by the caller.
-                lostClick = false;
+                if (effect is not null) lostClicks.Remove(effect.TriggerObjectId);
                 revised.Add(effect!);
                 continue;
             }
-            if (!remaining.TryGetValue(effect.ObjectId, out var target))
+            if (effect.TriggerObjectId is { } trigger && !remaining.ContainsKey(trigger) ||
+                !remaining.TryGetValue(effect.ObjectId, out var target))
             {
                 Remove(effect);
                 continue;
@@ -85,14 +86,13 @@ internal static class SlideAnimationTargets
         void Remove(SlideAnimation effect)
         {
             changed = true;
-            lostClick |= effect.Trigger == SlideAnimationTrigger.OnClick;
+            if (effect.Trigger == SlideAnimationTrigger.OnClick) lostClicks.Add(effect.TriggerObjectId);
         }
 
         void Keep(SlideAnimation effect)
         {
-            if (lostClick && effect.Trigger != SlideAnimationTrigger.OnClick)
+            if (lostClicks.Remove(effect.TriggerObjectId) && effect.Trigger != SlideAnimationTrigger.OnClick)
                 effect = effect with { Trigger = SlideAnimationTrigger.OnClick };
-            lostClick = false;
             revised.Add(effect);
         }
     }

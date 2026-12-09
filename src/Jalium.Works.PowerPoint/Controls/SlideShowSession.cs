@@ -25,6 +25,8 @@ public sealed class SlidePlayer : Control
     static SlidePlayer() => DefaultStyleKeyProperty.OverrideMetadata(typeof(SlidePlayer), new FrameworkPropertyMetadata(typeof(SlidePlayer)));
     internal SlideShowInteraction? Interaction { get; init; }
     internal bool AllowControls { get; init; }
+    internal Func<Guid, bool>? IsAnimationTrigger { get; init; }
+    internal event EventHandler<Guid>? AnimationRequested;
     internal event EventHandler<SlideActionInvocation>? ActionRequested;
     internal event EventHandler<SlideMedia>? MediaRequested;
     internal event EventHandler? AdvanceRequested;
@@ -39,6 +41,8 @@ public sealed class SlidePlayer : Control
         _controls = GetTemplateChild("PART_ShowControls") as FrameworkElement;
         if (_artwork is not null)
         {
+            _artwork.IsAnimationTrigger = IsAnimationTrigger;
+            _artwork.AnimationTriggered += ForwardAnimation;
             _artwork.ActionInvoked += ForwardAction;
             _artwork.MediaInvoked += ForwardMedia;
             _artwork.AdvanceInvoked += ForwardAdvance;
@@ -58,6 +62,8 @@ public sealed class SlidePlayer : Control
         _controls = null;
         if (_artwork is null) return;
         _artwork.CancelActionPress();
+        _artwork.IsAnimationTrigger = null;
+        _artwork.AnimationTriggered -= ForwardAnimation;
         _artwork.ActionInvoked -= ForwardAction;
         _artwork.MediaInvoked -= ForwardMedia;
         _artwork.AdvanceInvoked -= ForwardAdvance;
@@ -120,6 +126,7 @@ public sealed class SlidePlayer : Control
         if (!args.Handled && Interaction?.Resume() == true) args.Handled = true;
     }
 
+    private void ForwardAnimation(object? sender, Guid id) => AnimationRequested?.Invoke(this, id);
     private void ForwardAction(object? sender, SlideActionInvocation action) => ActionRequested?.Invoke(this, action);
     private void ForwardMedia(object? sender, SlideMedia media) => MediaRequested?.Invoke(this, media);
     private void ForwardAdvance(object? sender, EventArgs args) => AdvanceRequested?.Invoke(this, EventArgs.Empty);
@@ -137,6 +144,8 @@ public sealed class SlidePresenter : Control
 
     static SlidePresenter() => DefaultStyleKeyProperty.OverrideMetadata(typeof(SlidePresenter), new FrameworkPropertyMetadata(typeof(SlidePresenter)));
     internal SlideShowInteraction? Interaction { get; init; }
+    internal Func<Guid, bool>? IsAnimationTrigger { get; init; }
+    internal event EventHandler<Guid>? AnimationRequested;
     internal event EventHandler<SlideActionInvocation>? ActionRequested;
     internal event EventHandler<SlideMedia>? MediaRequested;
     internal event EventHandler? AdvanceRequested;
@@ -152,6 +161,8 @@ public sealed class SlidePresenter : Control
         _marks = GetTemplateChild("PART_ShowMarkup") as SlideShowMarkupLayer;
         if (_artwork is not null)
         {
+            _artwork.IsAnimationTrigger = IsAnimationTrigger;
+            _artwork.AnimationTriggered += ForwardAnimation;
             _artwork.ActionInvoked += ForwardAction;
             _artwork.MediaInvoked += ForwardMedia;
             _artwork.AdvanceInvoked += ForwardAdvance;
@@ -171,6 +182,8 @@ public sealed class SlidePresenter : Control
         _number = null;
         if (_artwork is null) return;
         _artwork.CancelActionPress();
+        _artwork.IsAnimationTrigger = null;
+        _artwork.AnimationTriggered -= ForwardAnimation;
         _artwork.ActionInvoked -= ForwardAction;
         _artwork.MediaInvoked -= ForwardMedia;
         _artwork.AdvanceInvoked -= ForwardAdvance;
@@ -187,6 +200,7 @@ public sealed class SlidePresenter : Control
         _artwork?.ShowObjects(objects);
     }
 
+    private void ForwardAnimation(object? sender, Guid id) => AnimationRequested?.Invoke(this, id);
     private void ForwardAction(object? sender, SlideActionInvocation action) => ActionRequested?.Invoke(this, action);
     private void ForwardMedia(object? sender, SlideMedia media) => MediaRequested?.Invoke(this, media);
     private void ForwardAdvance(object? sender, EventArgs args) => AdvanceRequested?.Invoke(this, EventArgs.Empty);
@@ -247,7 +261,11 @@ internal sealed partial class SlideShowSession : IDisposable
         Exit = new(Dispose, () => !_closed);
         _audienceModel = new(deck.Width, deck.Height, Images, VisualAssets, Back, Next, Exit, new WorksCommand(PlayFirstMedia),
             _interaction, new WorksCommand(ToggleAudienceWindow));
-        _player = new SlidePlayer { DataContext = _audienceModel, Interaction = _interaction, AllowControls = !split };
+        _player = new SlidePlayer
+        {
+            DataContext = _audienceModel, Interaction = _interaction, AllowControls = !split, IsAnimationTrigger = _timeline.HasObjectAnimationTrigger
+        };
+        _player.AnimationRequested += TriggerAnimation;
         _player.ActionRequested += Follow;
         _player.MediaRequested += PlayMedia;
         _player.AdvanceRequested += Click;
@@ -276,7 +294,11 @@ internal sealed partial class SlideShowSession : IDisposable
         if (split)
         {
             _presenterModel = new PresenterModel(this, deck.Width, deck.Height, owner.Dispatcher);
-            _speaker = new SlidePresenter { DataContext = _presenterModel, Interaction = Rehearsing ? null : _interaction };
+            _speaker = new SlidePresenter
+            {
+                DataContext = _presenterModel, Interaction = Rehearsing ? null : _interaction, IsAnimationTrigger = _timeline.HasObjectAnimationTrigger
+            };
+            _speaker.AnimationRequested += TriggerAnimation;
             _speaker.ActionRequested += Follow;
             _speaker.MediaRequested += PlayMedia;
             _speaker.AdvanceRequested += Click;
@@ -369,6 +391,12 @@ internal sealed partial class SlideShowSession : IDisposable
             if (!_timeline.IsAnimating(now)) NextEntry();
         }
         else if (_timeline.Click(now)) ChangeSlide(now);
+    }
+
+    private void TriggerAnimation(object? sender, Guid id)
+    {
+        long now = _playbackClock.ElapsedMilliseconds;
+        if (!_closed && _playbackClock.IsRunning && _timeline.TryObjectAnimation(id, now)) UpdatePlayback(now);
     }
 
     private void Step()
@@ -691,6 +719,7 @@ internal sealed partial class SlideShowSession : IDisposable
         _audience.StateChanged -= AudienceStateChanged;
         _audience.PreviewKeyDown -= AudienceKey;
         _interaction.ScreenChanged -= ScreenChanged;
+        _player.AnimationRequested -= TriggerAnimation;
         _player.ActionRequested -= Follow;
         _player.MediaRequested -= PlayMedia;
         _player.AdvanceRequested -= Click;
@@ -702,6 +731,7 @@ internal sealed partial class SlideShowSession : IDisposable
             _presenter.PreviewKeyDown -= PresenterKey;
             if (_speaker is not null)
             {
+                _speaker.AnimationRequested -= TriggerAnimation;
                 _speaker.ActionRequested -= Follow;
                 _speaker.MediaRequested -= PlayMedia;
                 _speaker.AdvanceRequested -= Click;

@@ -1,10 +1,14 @@
 using System.Collections.Immutable;
+using System.Text.Json.Serialization;
 
 namespace Jalium.Works.Engine;
 
 /// <summary>Elapsed slide display time and animation clicks relative to completion of its entrance transition.</summary>
 public sealed record SlideRehearsal(uint DurationMilliseconds, ImmutableArray<uint> AnimationClicks)
 {
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public ImmutableArray<SlideAnimationObjectClick> ObjectClicks { get; init; }
+
     /// <summary>Gets the delay after the last animation, suitable for the native PPTX advance field.</summary>
     public uint AdvanceDelay(ImmutableArray<SlideAnimation> animations)
     {
@@ -14,14 +18,14 @@ public sealed record SlideRehearsal(uint DurationMilliseconds, ImmutableArray<ui
             animations.Any(item => item is null || !SlideAnimations.IsValid(item)))
             throw new InvalidDataException("排练计时或动画提示超出支持范围。");
 
-        var sequence = SlideAnimations.Schedule(animations);
-        int expected = sequence.IsEmpty ? 0 : sequence[^1].ClickGroup;
-        if (AnimationClicks.Length != expected)
+        var sequences = SlideAnimations.Sequences(animations).ToArray();
+        var main = sequences.FirstOrDefault(sequence => sequence.TriggerObjectId is null);
+        if (AnimationClicks.Length != main.ClickCount)
             throw new InvalidDataException("请完成本页的全部动画后再保留排练计时。");
 
         long latest = 0, basis = 0;
         int group = 0;
-        foreach (var step in sequence)
+        foreach (var step in main.Steps.AsSpan())
         {
             if (step.ClickGroup != group)
             {
@@ -32,13 +36,19 @@ public sealed record SlideRehearsal(uint DurationMilliseconds, ImmutableArray<ui
             }
             latest = Math.Max(latest, basis + step.End);
         }
+        if (!ObjectClicks.IsDefaultOrEmpty)
+        {
+            var triggers = new SlideObjectAnimationSchedule(sequences);
+            foreach (var cue in triggers.Read(ObjectClicks)) latest = Math.Max(latest, cue.End);
+        }
         if (latest > DurationMilliseconds)
             throw new InvalidDataException("请等待本页的动画播完再保留计时。");
         return (uint)(DurationMilliseconds - latest);
     }
 
     internal bool SameTiming(SlideRehearsal? other) => other is not null &&
-        DurationMilliseconds == other.DurationMilliseconds && AnimationClicks.AsSpan().SequenceEqual(other.AnimationClicks.AsSpan());
+        DurationMilliseconds == other.DurationMilliseconds && AnimationClicks.AsSpan().SequenceEqual(other.AnimationClicks.AsSpan()) &&
+        ObjectClicks.AsSpan().SequenceEqual(other.ObjectClicks.AsSpan());
 
     internal static ImmutableArray<Slide> Reconcile(ImmutableArray<Slide> current, ImmutableArray<Slide> previous)
     {

@@ -43,6 +43,8 @@ public partial class PowerPointEditor
         private ImmutableArray<SlideAnimation> _effects = [];
         private AnimationRow[] _rows = [];
         private string[] _targets = [];
+        private string[] _triggerObjects = ["放映顺序"];
+        private int _triggerObjectIndex;
         private Guid? _slide, _selected;
         private bool _open, _reverse;
         private int _target = -1, _kind = 1, _trigger;
@@ -55,8 +57,8 @@ public partial class PowerPointEditor
             Add = new(() => { _selected = null; Load(null); }, () => owner.CanEdit && !_objects.IsEmpty);
             Apply = new(ApplyDraft, () => owner.CanEdit && _target >= 0 &&
                 (_selected is not null || _effects.Length < SlideAnimations.MaximumEffects));
-            Earlier = new(() => Move(-1), () => owner.CanEdit && Selection > 0);
-            Later = new(() => Move(1), () => owner.CanEdit && Selection >= 0 && Selection + 1 < _effects.Length);
+            Earlier = new(() => Move(-1), () => owner.CanEdit && Neighbor(-1) >= 0);
+            Later = new(() => Move(1), () => owner.CanEdit && Neighbor(1) >= 0);
             Remove = new(() => { int index = Selection; if (index >= 0) ApplyEffects(_effects.RemoveAt(index)); },
                 () => owner.CanEdit && Selection >= 0);
             DrawPath = new(() => { StopPreview(); _owner._stage?.ArmAnimationPath(SmoothPath); }, CanDrawPath);
@@ -71,6 +73,19 @@ public partial class PowerPointEditor
         public string[] EffectNames { get; } = ["出现", "淡入", "消失", "淡出", "飞入", "飞出", "旋转", "放大／缩小", "运动路径"];
         public string[] StartNames { get; } = ["单击时", "与上一动画同时", "上一动画之后"];
         public string[] Targets => _targets;
+        public string[] TriggerObjects => _triggerObjects;
+        public int TriggerObjectIndex
+        {
+            get => _triggerObjectIndex;
+            set
+            {
+                if ((uint)value >= (uint)_triggerObjects.Length || !Set(ref _triggerObjectIndex, value)) return;
+                StopPreview();
+            }
+        }
+        private Guid? SelectedTrigger => _triggerObjectIndex > 0 && _triggerObjectIndex <= _objects.Length
+            ? _objects[_triggerObjectIndex - 1].Id : null;
+
         public AnimationRow[] Rows => _rows;
         public string Summary => _effects.IsEmpty ? "此页没有动画" : $"{_effects.Length} 项动画";
         public string EditorTitle => _selected is null ? "添加效果" : $"编辑第 {Selection + 1} 项";
@@ -146,11 +161,18 @@ public partial class PowerPointEditor
             if (objectsChanged)
             {
                 Guid? previousTarget = (uint)Target < (uint)_objects.Length ? _objects[Target].Id : null;
+                Guid? previousTrigger = SelectedTrigger;
                 _roots = slide.Objects;
                 _objects = [.. SlideObjectTree.All(slide.Objects)];
                 _targets = _objects.Select((item, index) => $"{index + 1} · {Caption(item)}").ToArray();
+                _triggerObjects = ["放映顺序", .. _targets];
                 Notify(nameof(Targets));
-                if (!pageChanged) SelectTarget(previousTarget);
+                Notify(nameof(TriggerObjects));
+                if (!pageChanged)
+                {
+                    SelectTarget(previousTarget);
+                    SelectTrigger(previousTrigger);
+                }
             }
             _effects = slide.Animations;
             if (pageChanged || effectsChanged)
@@ -173,6 +195,7 @@ public partial class PowerPointEditor
         {
             StopPreview();
             SelectTarget(effect?.ObjectId ?? _owner.SelectedObject?.Id);
+            SelectTrigger(effect?.TriggerObjectId);
             Kind = (int)(effect?.Kind ?? SlideAnimationKind.FadeIn);
             Trigger = (int)(effect?.Trigger ?? SlideAnimationTrigger.OnClick);
             Delay = (effect?.DelayMilliseconds ?? 0).ToString(CultureInfo.CurrentCulture);
@@ -206,8 +229,19 @@ public partial class PowerPointEditor
         private void Move(int direction)
         {
             int index = Selection;
-            if ((uint)index >= (uint)_effects.Length || (uint)(index + direction) >= (uint)_effects.Length) return;
-            ApplyEffects(_effects.RemoveAt(index).Insert(index + direction, _effects[index]));
+            int next = Neighbor(direction);
+            if (next < 0) return;
+            ApplyEffects(_effects.SetItem(index, _effects[next]).SetItem(next, _effects[index]));
+        }
+
+        private int Neighbor(int direction)
+        {
+            int index = Selection;
+            if (index < 0) return -1;
+            Guid? trigger = _effects[index].TriggerObjectId;
+            for (int neighbor = index + direction; (uint)neighbor < (uint)_effects.Length; neighbor += direction)
+                if (_effects[neighbor].TriggerObjectId == trigger) return neighbor;
+            return -1;
         }
 
         private bool ApplyEffects(ImmutableArray<SlideAnimation> effects) => _owner.CurrentSlide is { } slide &&
@@ -222,6 +256,8 @@ public partial class PowerPointEditor
                 if (effect.DelayMilliseconds > 0) detail += $" · 延迟 {effect.DelayMilliseconds:N0}";
                 if (effect.RepeatCount > 1) detail += $" · {effect.RepeatCount} 次";
                 if (effect.AutoReverse) detail += " · 自动倒放";
+                if (effect.TriggerObjectId is { } trigger && objects.TryGetValue(trigger, out var source))
+                    detail = $"点选 {Caption(source)} · {detail}";
                 var target = objects.GetValueOrDefault(effect.ObjectId);
                 string caption = target is null ? "" : Caption(target);
                 if (target is not null && effect.Part is { } part)
@@ -249,11 +285,18 @@ public partial class PowerPointEditor
 
         private void SelectTarget(Guid? id)
         {
-            int index = -1;
+            int index = ObjectIndex(id);
+            Target = index >= 0 ? index : _objects.IsEmpty ? -1 : 0;
+        }
+
+        private void SelectTrigger(Guid? id) => TriggerObjectIndex = ObjectIndex(id) + 1;
+
+        private int ObjectIndex(Guid? id)
+        {
             if (id is { } guid)
                 for (int slot = 0; slot < _objects.Length; slot++)
-                    if (_objects[slot].Id == guid) { index = slot; break; }
-            Target = index >= 0 ? index : _objects.IsEmpty ? -1 : 0;
+                    if (_objects[slot].Id == guid) return slot;
+            return -1;
         }
 
         private int IndexOf(Guid? id)
@@ -280,7 +323,8 @@ public partial class PowerPointEditor
             return item.Kind switch
             {
                 SlideObjectKind.Image => "图片", SlideObjectKind.Table => "表格", SlideObjectKind.Line => "线条",
-                SlideObjectKind.Text => "文本框", SlideObjectKind.Chart => "图表", _ => "形状"
+                SlideObjectKind.Text => "文本框", SlideObjectKind.Chart => "图表", SlideObjectKind.Group => "组合",
+                SlideObjectKind.Media => "媒体", _ => "形状"
             };
         }
 

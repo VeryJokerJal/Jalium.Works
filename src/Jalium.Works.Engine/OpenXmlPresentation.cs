@@ -123,7 +123,7 @@ internal static partial class OpenXmlFormat
                 Design = designBinding,
                 Transition = transition,
                 Animations = animations,
-                Rehearsal = ReadSlideRehearsal(slide, transition, animations, slidePart, notices),
+                Rehearsal = ReadSlideRehearsal(slide, transition, animations, nativeShapeIds, slidePart, notices),
                 ReadingOrder = ReadSlideReadingOrder(slide, nativeShapeIds, slidePart, notices)
             });
             comments.Read(slidePart, slideId);
@@ -480,7 +480,7 @@ internal static partial class OpenXmlFormat
                     WriteShapeAccessibility(WriteSlideObject(value, index + 2, action: action, nativeEquations: false, pictures: bulletWriter), value)) : native;
             }
             var orderExtension = WriteSlideReadingOrder(slide);
-            var rehearsalExtension = WriteSlideRehearsal(slide.Rehearsal);
+            var rehearsalExtension = WriteSlideRehearsal(slide);
             bool showInheritedArtwork = slide.Design?.ShowMasterArtwork ?? design is null;
             var slideRoot = new XElement(P + "sld", DeckNamespaces(),
                 slide.Hidden ? new XAttribute("show", 0) : null,

@@ -29,7 +29,7 @@ public sealed record SlideAnimationEasing(double Accelerate, double Decelerate)
     }
 }
 
-/// <summary>One object effect in its slide's main sequence. Durations and delays are in milliseconds.</summary>
+/// <summary>One effect in a slide sequence. Durations and delays are in milliseconds.</summary>
 public sealed record SlideAnimation(Guid Id, Guid ObjectId, SlideAnimationKind Kind, SlideAnimationTrigger Trigger,
     uint DurationMilliseconds = 500, uint DelayMilliseconds = 0, uint RepeatCount = 1, bool AutoReverse = false)
 {
@@ -45,6 +45,9 @@ public sealed record SlideAnimation(Guid Id, Guid ObjectId, SlideAnimationKind K
     public SlideAnimationEasing? Easing { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public SlideAnimationPart? Part { get; init; }
+    /// <summary>The slide object whose click advances this sequence. Null uses the slide's main sequence.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Guid? TriggerObjectId { get; init; }
 }
 
 public sealed record SetSlideAnimations(Guid SlideId, ImmutableArray<SlideAnimation> Animations) : DocumentEdit
@@ -68,7 +71,7 @@ public sealed record SetSlideAnimations(Guid SlideId, ImmutableArray<SlideAnimat
 
 internal static class SlideAnimations
 {
-    internal const int MaximumEffects = 512;
+    internal const int MaximumEffects = 512, MaximumObjectClicks = 4096;
     internal const uint MaximumDuration = 120_000, MaximumDelay = 86_400_000, MaximumRepeats = 20;
 
     internal const int MaximumPathSegmentsPerSlide = 8_192;
@@ -82,7 +85,7 @@ internal static class SlideAnimations
     internal static long TotalDuration(SlideAnimation animation) =>
         (long)animation.DurationMilliseconds * animation.RepeatCount * (animation.AutoReverse ? 2 : 1);
 
-    internal static bool IsValid(SlideAnimation animation) => animation.Id != Guid.Empty && animation.ObjectId != Guid.Empty &&
+    internal static bool IsValid(SlideAnimation animation) => animation.Id != Guid.Empty && animation.ObjectId != Guid.Empty && animation.TriggerObjectId != Guid.Empty &&
         Enum.IsDefined(animation.Kind) && Enum.IsDefined(animation.Trigger) && animation.DurationMilliseconds is >= 1 and <= MaximumDuration &&
         animation.DelayMilliseconds <= MaximumDelay && animation.RepeatCount is >= 1 and <= MaximumRepeats &&
         (IsTimed(animation.Kind) || animation is { DurationMilliseconds: 1, RepeatCount: 1, AutoReverse: false, Easing: null }) &&
@@ -105,11 +108,13 @@ internal static class SlideAnimations
             if (effect is null || !IsValid(effect) || !shapes.TryGetValue(effect.ObjectId, out var shape) ||
                 !SupportsPart(shape, effect.Part) || !ids.Add(effect.Id))
                 throw new InvalidDataException("动画效果、目标部件或时间设置无效。");
+            if (effect.TriggerObjectId is { } trigger && !shapes.ContainsKey(trigger))
+                throw new InvalidDataException("动画触发对象必须在同一张幻灯片上。");
             segments += effect.Path?.Segments.Length ?? 0;
             if (segments > MaximumPathSegmentsPerSlide)
                 throw new InvalidDataException("幻灯片的运动路径节点超出支持数量。");
         }
-        if (Schedule(effects).Any(step => step.Start > int.MaxValue))
+        if (Sequences(effects).Any(sequence => sequence.Steps.Any(step => step.Start > int.MaxValue)))
             throw new InvalidDataException("动画组超出 PPTX 支持的计时范围。");
     }
 
@@ -152,14 +157,18 @@ internal static class SlideAnimations
         return parts.ToImmutable();
     }
 
-    internal static ImmutableArray<SlideAnimationStep> Schedule(ImmutableArray<SlideAnimation> effects)
+    internal static IEnumerable<SlideAnimationSequence> Sequences(ImmutableArray<SlideAnimation> effects) =>
+        effects.GroupBy(effect => effect.TriggerObjectId).OrderBy(lane => lane.Key.HasValue)
+            .Select(lane => new SlideAnimationSequence(lane.Key, Schedule([.. lane], lane.Key.HasValue)));
+
+    internal static ImmutableArray<SlideAnimationStep> Schedule(ImmutableArray<SlideAnimation> effects, bool objectTriggered = false)
     {
-        int group = 0;
+        int group = objectTriggered ? 1 : 0;
         long previousStart = 0, previousEnd = 0;
         var result = ImmutableArray.CreateBuilder<SlideAnimationStep>(effects.Length);
         foreach (var effect in effects)
         {
-            if (effect.Trigger == SlideAnimationTrigger.OnClick)
+            if (effect.Trigger == SlideAnimationTrigger.OnClick && (!objectTriggered || result.Count != 0))
             {
                 group++;
                 previousStart = previousEnd = 0;
@@ -175,3 +184,15 @@ internal static class SlideAnimations
 }
 
 internal readonly record struct SlideAnimationStep(SlideAnimation Effect, int ClickGroup, long Start, long End);
+
+internal readonly record struct SlideAnimationSequence(Guid? TriggerObjectId, ImmutableArray<SlideAnimationStep> Steps)
+{
+    internal int ClickCount => Steps.IsDefaultOrEmpty ? 0 : Steps[^1].ClickGroup;
+
+    internal long[] GroupEnds()
+    {
+        var ends = new long[ClickCount + 1];
+        foreach (var step in Steps.AsSpan()) ends[step.ClickGroup] = Math.Max(ends[step.ClickGroup], step.End);
+        return ends;
+    }
+}

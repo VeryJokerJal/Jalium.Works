@@ -1712,6 +1712,10 @@ PowerPoint 动画面板支持飞入、飞出、旋转、放大缩小及运动路
 
 `EvaluateAnimations` 通过 `SlideAnimationFrame.Parts` 返回各部件的透明度和变换，并保留原有的对象级 `Opacities` 和 `Transforms`。渲染时综合对象和部件的状态，文字沿用原有换行、行距和段落位置，图表沿用全部数据计算出的轴刻度和系列位置。PPTX 使用原生段落和系列目标，JWORK 保存同一组可编辑效果。 [分段和分系列构建示例](../samples/Jalium.Works.Sdk.Headless/SlideAnimationBuildExample.cs)
 
+设置 `SlideAnimation.TriggerObjectId` 可将效果加入由该对象单击驱动的序列。同一个序列内，单击推进下一组，随后播放与上一项同时或在上一项之后的效果。各触发对象独立推进，普通放映单击继续控制主序列。效果目标和触发对象可以相同，也可以是同页不同对象。
+
+`PowerPointSdk.EvaluateAnimationsWithTriggers` 接收按时间排序的 `SlideAnimationObjectClick` 和普通单击时点，返回指定时刻的透明度、变换和部件状态。排练通过 `SlideRehearsal.ObjectClicks` 保存对象点击并在 Works 放映时重播。PPTX 和 JWORK 均保留可编辑的触发对象及各序列内的顺序。复制幻灯片时，触发关系和排练点击会映射到复制后的对象。 [对象触发 SDK 示例](../samples/Jalium.Works.Sdk.Headless/SlideAnimationTriggerExample.cs)
+
 ## Word 样式与主题
 
 `WordSdk.GetParagraphStyles(session, revision)` 读取样式表，`GetCharacterStyles` 列出字符样式，`GetTheme` 返回配色与字体方案。`GetEffectiveRunFormat` 解析指定修订中正文或表格的文字格式。基样式链逐属性合并，随后应用表格、段落和字符样式各层。显式的字符颜色、字体、字号和粗斜体优先。DOCX 读写原生基样式、段落与字符的关联、主题槽及文字引用。

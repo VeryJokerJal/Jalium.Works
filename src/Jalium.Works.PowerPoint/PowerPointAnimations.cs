@@ -66,7 +66,12 @@ public static partial class PowerPointSdk
 
     /// <summary>Evaluates a slide at the given elapsed time using previously accepted click timestamps.</summary>
     public static SlideAnimationFrame EvaluateAnimations(WorksSession session, Guid slideId, long elapsedMilliseconds,
-        ImmutableArray<long> clickTimes = default, long? revision = null)
+        ImmutableArray<long> clickTimes = default, long? revision = null) =>
+        EvaluateAnimationsWithTriggers(session, slideId, elapsedMilliseconds, [], clickTimes, revision);
+
+    /// <summary>Evaluates the main sequence and the independent sequences started by object clicks.</summary>
+    public static SlideAnimationFrame EvaluateAnimationsWithTriggers(WorksSession session, Guid slideId, long elapsedMilliseconds,
+        ImmutableArray<SlideAnimationObjectClick> objectClicks, ImmutableArray<long> clickTimes = default, long? revision = null)
     {
         var deck = GetDocument(session, revision);
         var slide = AnimationSlide(deck, slideId);
@@ -80,7 +85,10 @@ public static partial class PowerPointSdk
                 clickTimes[index] > long.MaxValue - SlideAnimationPlan.MaximumTimelineLength)
                 throw new ArgumentException("单击时间须在上一组结束后，且在时间预算内。", nameof(clickTimes));
         }
-        return plan.Evaluate(elapsedMilliseconds, clickTimes.AsSpan());
+        ImmutableArray<SlideObjectAnimationCue> objectCues;
+        try { objectCues = plan.ReadObjectClicks(objectClicks); }
+        catch (InvalidDataException error) { throw new ArgumentException(error.Message, nameof(objectClicks), error); }
+        return plan.Evaluate(elapsedMilliseconds, clickTimes.AsSpan(), objectCues: objectCues.AsSpan());
     }
 
     private static Slide AnimationSlide(PresentationDocument deck, Guid slideId) =>
@@ -95,6 +103,8 @@ internal sealed class SlideAnimationPlan
 
     private static readonly SlideAnimationFrame EmptyFrame = new(ImmutableDictionary<Guid, double>.Empty, 0, 0, null, false);
     private readonly ImmutableArray<SlideAnimationStep> _steps;
+    private readonly ImmutableArray<SlideAnimationSequence> _objectSequences;
+    private readonly SlideObjectAnimationSchedule _objectSchedule;
     private readonly ImmutableDictionary<Guid, double> _initial;
     private readonly Dictionary<Guid, ImmutableDictionary<SlideAnimationPart, SlideAnimationPartFrame>> _initialParts;
     private readonly Dictionary<Guid, MotionPathPlan> _paths = [];
@@ -103,17 +113,20 @@ internal sealed class SlideAnimationPlan
 
     internal SlideAnimationPlan(Slide slide, double width, double height)
     {
-        _steps = SlideAnimations.Schedule(slide.Animations);
-        var bounds = _steps.Any(step => SlideAnimations.IsFly(step.Effect.Kind))
+        var sequences = SlideAnimations.Sequences(slide.Animations).ToImmutableArray();
+        var main = sequences.FirstOrDefault(sequence => sequence.TriggerObjectId is null);
+        _steps = main.Steps.IsDefault ? [] : main.Steps;
+        _objectSequences = [.. sequences.Where(sequence => sequence.TriggerObjectId.HasValue)];
+        _objectSchedule = new(_objectSequences);
+        var bounds = slide.Animations.Any(effect => SlideAnimations.IsFly(effect.Kind))
             ? SlideObjectTree.Project(PowerPointSdk.FitTextFrames(slide).Objects, includeGroups: true)
                 .ToDictionary(item => item.Id, FlyBounds) : null;
-        ClickCount = _steps.IsEmpty ? 0 : _steps[^1].ClickGroup;
-        _groupEnds = new long[ClickCount + 1];
+        ClickCount = main.ClickCount;
+        _groupEnds = main.GroupEnds();
         var initial = ImmutableDictionary.CreateBuilder<Guid, double>();
         var initialParts = new Dictionary<Guid, ImmutableDictionary<SlideAnimationPart, SlideAnimationPartFrame>.Builder>();
-        foreach (var step in _steps)
+        foreach (var step in sequences.SelectMany(sequence => sequence.Steps))
         {
-            _groupEnds[step.ClickGroup] = Math.Max(_groupEnds[step.ClickGroup], step.End);
             var effect = step.Effect;
             if (effect.Part is { } part)
             {
@@ -135,11 +148,26 @@ internal sealed class SlideAnimationPlan
     internal int ClickCount { get; }
     internal long NextClickAt(ReadOnlySpan<long> clicks) => (clicks.IsEmpty ? 0 : clicks[^1]) + _groupEnds[clicks.Length];
 
-    internal long? CompletionTime(ReadOnlySpan<long> clicks) => clicks.Length == ClickCount ? NextClickAt(clicks) : null;
-
-    internal SlideAnimationFrame Evaluate(long elapsed, ReadOnlySpan<long> clicks, bool reduceMotion = false)
+    internal long? CompletionTime(ReadOnlySpan<long> clicks, ReadOnlySpan<SlideObjectAnimationCue> objectCues = default)
     {
-        if (_steps.IsEmpty) return EmptyFrame;
+        if (clicks.Length != ClickCount) return null;
+        long end = NextClickAt(clicks);
+        foreach (var cue in objectCues) end = Math.Max(end, cue.End);
+        return end;
+    }
+
+    internal bool HasObjectTrigger(Guid id) => _objectSchedule.HasTrigger(id);
+
+    internal bool TryObjectClick(SlideAnimationObjectClick click, Dictionary<Guid, SlideObjectAnimationCue> last,
+        out SlideObjectAnimationCue cue) => _objectSchedule.TryAccept(click, last, out cue);
+
+    internal ImmutableArray<SlideObjectAnimationCue> ReadObjectClicks(ImmutableArray<SlideAnimationObjectClick> clicks) =>
+        _objectSchedule.Read(clicks);
+
+    internal SlideAnimationFrame Evaluate(long elapsed, ReadOnlySpan<long> clicks, bool reduceMotion = false,
+        ReadOnlySpan<SlideObjectAnimationCue> objectCues = default)
+    {
+        if (_steps.IsEmpty && _objectSequences.IsEmpty) return EmptyFrame;
         int activeClicks = 0;
         while (activeClicks < clicks.Length && clicks[activeClicks] <= elapsed) activeClicks++;
         var opacities = _initial.ToBuilder();
@@ -147,16 +175,35 @@ internal sealed class SlideAnimationPlan
         ImmutableDictionary<Guid, SlideAnimationTransform>.Builder? transforms = null;
         long? next = null;
         bool interpolating = false;
+        List<(SlideAnimationStep Step, long Start)>? ordered = objectCues.IsEmpty ? null : new(_steps.Length);
         foreach (var step in _steps)
         {
             if (step.ClickGroup > activeClicks) break;
             long anchor = step.ClickGroup == 0 ? 0 : clicks[step.ClickGroup - 1];
-            long start = anchor + step.Start, end = anchor + step.End;
+            if (ordered is null) Apply(step, anchor + step.Start);
+            else ordered.Add((step, anchor + step.Start));
+        }
+        if (ordered is not null)
+        {
+            next = AddObjectSteps(elapsed, objectCues, ordered, next);
+            foreach (var item in ordered.OrderBy(item => item.Start))
+                Apply(item.Step, item.Start);
+        }
+        if (activeClicks < clicks.Length) next = Minimum(next, clicks[activeClicks]);
+        return new(opacities.ToImmutable(), ClickCount - activeClicks, CompletionTime(clicks, objectCues), next, interpolating)
+        {
+            Transforms = transforms?.ToImmutable() ?? ImmutableDictionary<Guid, SlideAnimationTransform>.Empty,
+            Parts = parts.Where(entry => entry.Value.Count != 0).ToImmutableDictionary(entry => entry.Key, entry => entry.Value.ToImmutable())
+        };
+
+        void Apply(SlideAnimationStep step, long start)
+        {
+            long end = start + (step.End - step.Start);
             var effect = step.Effect;
             if (elapsed < start)
             {
                 next = Minimum(next, start);
-                continue;
+                return;
             }
             bool active = !reduceMotion && SlideAnimations.IsTimed(effect.Kind) && elapsed < end;
             double progress = effect.AutoReverse ? 0 : 1;
@@ -220,12 +267,32 @@ internal sealed class SlideAnimationPlan
             }
             void Move(SlideMotionPoint position) => WriteTransform(Current() with { OffsetX = position.X, OffsetY = position.Y });
         }
-        if (activeClicks < clicks.Length) next = Minimum(next, clicks[activeClicks]);
-        return new(opacities.ToImmutable(), ClickCount - activeClicks, CompletionTime(clicks), next, interpolating)
+    }
+
+    private long? AddObjectSteps(long elapsed, ReadOnlySpan<SlideObjectAnimationCue> cues,
+        List<(SlideAnimationStep Step, long Start)> active, long? next)
+    {
+        var byGroup = new Dictionary<(Guid ObjectId, int Group), List<long>>();
+        foreach (var cue in cues)
         {
-            Transforms = transforms?.ToImmutable() ?? ImmutableDictionary<Guid, SlideAnimationTransform>.Empty,
-            Parts = parts.Where(entry => entry.Value.Count != 0).ToImmutableDictionary(entry => entry.Key, entry => entry.Value.ToImmutable())
-        };
+            var key = (cue.Click.ObjectId, cue.Group);
+            if (!byGroup.TryGetValue(key, out var times)) byGroup.Add(key, times = []);
+            times.Add(cue.Click.ElapsedMilliseconds);
+        }
+        foreach (var sequence in _objectSequences)
+        {
+            var id = sequence.TriggerObjectId!.Value;
+            foreach (var step in sequence.Steps)
+            {
+                if (!byGroup.TryGetValue((id, step.ClickGroup), out var times)) continue;
+                // The latest started instance supersedes this effect's previous held state.
+                int index = times.BinarySearch(elapsed - step.Start);
+                if (index < 0) index = ~index - 1;
+                if (index >= 0) active.Add((step, times[index] + step.Start));
+                if (index + 1 < times.Count) next = Minimum(next, times[index + 1] + step.Start);
+            }
+        }
+        return next;
     }
 
     private static LogicalBounds FlyBounds(SlideObject item)
