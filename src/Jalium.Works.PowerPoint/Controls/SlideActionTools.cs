@@ -83,9 +83,9 @@ public partial class PowerPointEditor
                     _showNames = shows.Select(show => show.Name).ToArray();
                     Notify(nameof(ShowNames));
                 }
-                if (Set(ref _visible, item is not null)) Notify(nameof(Visibility));
                 var action = item?.ClickAction;
-                KindIndex = action is null ? 0 : (int)action.Kind + 1;
+                if (Set(ref _visible, item is not null && action?.Zoom is null && !item.IsZoomSummary)) Notify(nameof(Visibility));
+                KindIndex = action is null || action.Zoom is not null ? 0 : (int)action.Kind + 1;
                 Address = action?.Address ?? "";
                 ScreenTip = action?.ScreenTip ?? "";
                 int destination = -1;

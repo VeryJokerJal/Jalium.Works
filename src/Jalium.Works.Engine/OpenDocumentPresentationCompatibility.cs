@@ -44,7 +44,9 @@ internal static partial class OpenDocumentPresentation
                 Loss("EXPORT-ODP-MEDIA", location, "外部媒体、裁剪、音量、循环或字幕不能等价保存。符合条件的嵌入媒体仍会写入。");
             if (objects.Any(item => item.Crop is not null || item.HasPictureOutline || item.OriginalPictureAssetId is not null))
                 Loss("EXPORT-ODP-PICTURE", location, "图片将按原始画幅写入，裁剪轮廓或附带的压缩前原图仅随源文件保留。");
-            if (objects.Any(item => item.ClickAction is { } action && (action.ScreenTip is not null ||
+            if (objects.Any(item => item.ClickAction?.Zoom is not null))
+                Loss("EXPORT-ODP-ZOOM", location, "缩放对象将保留为缩略图，可用的目标将保存为普通页链接。过渡与返回设置将省略。");
+            if (objects.Any(item => item.ClickAction is { Zoom: null } action && (action.ScreenTip is not null ||
                 action.Kind != SlideActionKind.Slide && NavigationAction(action.Kind) is null && !action.TryBrowserTarget(out _))))
                 Loss("EXPORT-ODP-ACTION", location, "部分跳转动作、链接地址或屏幕提示无法写入。");
             if (objects.Any(item => item.IsDecorative || item.MorphKey is not null))

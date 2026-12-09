@@ -477,11 +477,11 @@ public sealed record SetSlides(ImmutableArray<Slide> Slides,
         if (!ReferenceEquals(visualAssets, presentation.VisualAssets)) SlideVisualAsset.ValidateAssets(visualAssets);
         return presentation.Slides.SequenceEqual(slides) && ReferenceEquals(assets, presentation.Assets) &&
             ReferenceEquals(mediaAssets, presentation.MediaAssets) && ReferenceEquals(visualAssets, presentation.VisualAssets)
-            ? presentation : PresentationCustomShows.AfterSlideEdits(presentation with
+            ? presentation : PresentationZooms.AfterStructureEdit(presentation, PresentationCustomShows.AfterSlideEdits(presentation with
             {
                 Slides = slides, Assets = assets, MediaAssets = mediaAssets, VisualAssets = visualAssets,
                 Sections = PresentationSections.Rebase(presentation, slides)
-            }, presentation.Slides);
+            }, presentation.Slides));
     }
 }
 
@@ -898,6 +898,7 @@ internal static class DocumentValidation
                 SlideVisualAsset.ValidateAssets(presentation.VisualAssets);
                 Slides(presentation.Slides, presentation.Assets, presentation.MediaAssets, presentation.VisualAssets);
                 PresentationSections.Validate(presentation.Sections, presentation.Slides);
+                PresentationZooms.Validate(presentation);
                 PresentationCustomShows.Validate(presentation.CustomShows, presentation.DefaultCustomShowId, presentation.Slides);
                 var showIds = presentation.CustomShows.Select(show => show.Id).ToHashSet();
                 if (presentation.Slides.SelectMany(slide => SlideObjectTree.All(slide.Objects))

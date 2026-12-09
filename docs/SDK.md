@@ -1840,6 +1840,16 @@ Linux 上，系统字体目录和受控静态字体目录可用于托管 PowerPo
 
 `Slide.Transition` 保存进入该页的效果、方向和时长，以及离开该页的单击与自动推进规则。使用 `SetSlides` 对稳定幻灯片 ID 提交变更。PPTX 与 JWORK 保留切换参数，Windows 演讲者和观众窗口共用一条放映时间线。
 
+## 演示缩放导航
+
+PowerPoint 编辑器的「缩放导航」可在当前页插入幻灯片缩放、节缩放或节缩放摘要。选中已有缩放对象可调整目标和返回方式、刷新缩略图，或换用 PNG、JPEG 封面。摘要的各张卡片可分别设置。
+
+`PowerPointSdk.InsertZoomAsync` 以稳定的幻灯片或节 ID 生成可点击的缩略图。`InsertSummaryZoomAsync` 按传入的节顺序排成一组卡片。`UpdateZoomAsync` 更新设置，传入 `refreshCover: true` 可重新生成缩略图。异步操作以固定修订读取内容，并将对象和图片资产一起提交，可一步撤销。
+
+`SlideZoom.ReturnToParent` 使放映从目标路线返回发起位置。节放映从第一个可见页开始，直接指向指定页的缩放可访问隐藏页。`TransitionMilliseconds` 指定从缩略图位置展开和收回的时长，`0` 直接切换，省略时沿用目标页切换。桌面降低动态效果时直接导航到目标。
+
+PPTX 与 JWORK 保存缩放目标、封面、返回和过渡设置。ODP 写入图片及可用目标的普通页链接，保存预览列出过渡和返回设置的损失。 [缩放导航 SDK 示例](../samples/Jalium.Works.Sdk.Headless/SlideZoomExample.cs)
+
 ## 演示图表
 
 `SlideChart` 保存分类、数值系列、系列颜色、标题、数据标签和图例，支持簇状柱形和条形、折线、面积、饼和环。`PowerPointSdk.GetChart` 读取指定修订，`SetChart` 原子更新已有图表并支持撤销。新图表可用含 `SlideChart` 的幻灯片对象加入 `SetSlides`。PPTX 保存可编辑的内嵌 XLSX，另写入同步的图表缓存。外链、组合图和次轴仍待扩展。

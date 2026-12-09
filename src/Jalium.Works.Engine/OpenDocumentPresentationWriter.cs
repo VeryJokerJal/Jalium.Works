@@ -33,6 +33,8 @@ internal static partial class OpenDocumentPresentation
         private readonly Dictionary<Guid, string> _pageNames = document.Slides.Select((slide, index) => (slide.Id, Name: $"Slide {index + 1}"))
             .ToDictionary(entry => entry.Id, entry => entry.Name);
 
+        private readonly Dictionary<Guid, Guid> _sectionStarts = PresentationZooms.SectionStarts(document);
+
         internal void Write()
         {
             var projection = document.Design is { } catalog ? new SlideDesignProjection(catalog) : null;
@@ -159,7 +161,7 @@ internal static partial class OpenDocumentPresentation
             }
             if (id is not null) drawing.SetAttributeValue(XNamespace.Xml + "id", id);
             if (item.AlternateText.Length > 0) drawing.Add(new XElement(Svg + "desc", item.AlternateText));
-            return WriteAction(drawing, item.ClickAction);
+            return WriteAction(drawing, PresentationZooms.LinkFallback(item.ClickAction, _sectionStarts));
         }
 
         private string? Graphic(SlideObject item, StyleWriter styles)

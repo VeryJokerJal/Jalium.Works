@@ -14,13 +14,17 @@ internal sealed class SlideShowTimeline
     internal int Outgoing { get; private set; } = -1;
     internal ImmutableDictionary<Guid, double> OutgoingOpacity { get; private set; } = ImmutableDictionary<Guid, double>.Empty;
     private long _enteredAt;
+    private long _effectDuration;
+    private SlideZoomTravel? _zoom;
+    private double _zoomStart;
 
     internal SlideShowTimeline(ImmutableArray<Slide> slides, int selected, bool rehearsing = false,
-        ImmutableArray<PresentationCustomShow> shows = default, Guid? initialShow = null)
+        ImmutableArray<PresentationCustomShow> shows = default, Guid? initialShow = null,
+        ImmutableArray<PresentationSection> sections = default)
     {
         _slides = slides;
         _rehearsing = rehearsing;
-        Navigation = new(slides, selected, shows, initialShow);
+        Navigation = new(slides, selected, shows, initialShow, sections);
         var current = slides[Navigation.Current];
         Settings = current.Transition ?? Default;
         _animations = new(current.Animations);
@@ -28,11 +32,20 @@ internal sealed class SlideShowTimeline
 
     internal SlideShowNavigation Navigation { get; }
     internal SlideTransition Settings { get; private set; }
-    private long EffectEndsAt => _enteredAt + (Outgoing < 0 ? 0 : Settings.DurationMilliseconds);
+    private long EffectEndsAt => _enteredAt + _effectDuration;
     internal long? AdvanceAt => !_rehearsing && Settings.AdvanceAfterMilliseconds is { } delay && Navigation.Next >= 0 &&
         _animations.CompletionTime(Clicks) is { } duration ? EffectEndsAt + duration + delay : null;
-    internal bool IsAnimating(long now) => Outgoing >= 0 && Settings.Kind != SlideTransitionKind.Cut && now < EffectEndsAt;
-    internal double Progress(long now) => IsAnimating(now) ? Math.Clamp((double)(now - _enteredAt) / Settings.DurationMilliseconds, 0, 1) : 1;
+    internal bool IsAnimating(long now) => Outgoing >= 0 && (_zoom is not null || Settings.Kind != SlideTransitionKind.Cut) && now < EffectEndsAt;
+    internal double Progress(long now) => IsAnimating(now) ? Math.Clamp((double)(now - _enteredAt) / _effectDuration, 0, 1) : 1;
+
+    internal SlideZoomFrame? ZoomFrame(long now)
+    {
+        if (_zoom is not { } travel) return null;
+        double progress = Progress(now);
+        double eased = progress * progress * (3 - 2 * progress);
+        double finish = travel.Returning ? 0 : 1;
+        return new(travel, _zoomStart + (finish - _zoomStart) * eased);
+    }
 
     private ReadOnlySpan<long> Clicks => _clicks.AsSpan(0, _clickCount);
     internal SlideAnimationFrame Frame(long now, bool reduceMotion = false) =>
@@ -75,6 +88,8 @@ internal sealed class SlideShowTimeline
         Outgoing = -1;
         OutgoingOpacity = ImmutableDictionary<Guid, double>.Empty;
         _enteredAt = now;
+        _effectDuration = 0;
+        _zoom = null;
         _clickCount = 0;
     }
 
@@ -104,10 +119,10 @@ internal sealed class SlideShowTimeline
         return Move(Navigation.Back(), previous, now);
     }
 
-    internal bool Follow(SlideAction action, long now)
+    internal bool Follow(SlideAction action, long now, SlideZoomOrigin? origin = null)
     {
         int previous = Navigation.Current;
-        return Move(Navigation.Follow(action), previous, now);
+        return Move(Navigation.Follow(action, origin), previous, now);
     }
 
     internal bool Advance(long now)
@@ -127,11 +142,24 @@ internal sealed class SlideShowTimeline
     {
         if (!moved) return false;
         OutgoingOpacity = Frame(now).Opacities;
+        var previousZoom = ZoomFrame(now);
+        bool reverses = IsAnimating(now) && Outgoing == Navigation.Current;
         Outgoing = previous;
         _enteredAt = now;
         _clickCount = 0;
         var current = _slides[Navigation.Current];
         Settings = current.Transition ?? Default;
+        _effectDuration = Settings.DurationMilliseconds;
+        _zoom = null;
+        if (Navigation.LastZoomTravel is { Origin.Duration: { } duration } travel)
+        {
+            _zoom = travel;
+            _zoomStart = travel.Returning ? 1 : 0;
+            if (reverses && previousZoom is { } running && running.Travel.Origin == travel.Origin &&
+                running.Travel.Returning != travel.Returning)
+                _zoomStart = running.Amount;
+            _effectDuration = (long)Math.Round(duration * (travel.Returning ? _zoomStart : 1 - _zoomStart));
+        }
         _animations = new(current.Animations);
         return true;
     }

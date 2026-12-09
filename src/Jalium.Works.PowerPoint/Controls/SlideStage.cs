@@ -481,7 +481,8 @@ public partial class SlideStage : Control
 }
 
 internal readonly record struct SlideMotion(Slide Outgoing, ImmutableDictionary<Guid, double> OutgoingOpacity, Guid Incoming,
-    SlideTransition Transition, double Progress, SlideMorphFrame? Morph = null);
+    SlideTransition Transition, double Progress, SlideMorphFrame? Morph = null, SlideZoomFrame? Zoom = null);
+internal readonly record struct SlideActionInvocation(SlideAction Action, LogicalBounds Bounds, double Rotation);
 internal readonly record struct SlideObjectFrame(Guid SlideId, ImmutableDictionary<Guid, double> Opacities);
 
 /// <summary>Presentation drawing primitive shared by thumbnails, the edit stage and playback.</summary>
@@ -520,7 +521,7 @@ public sealed partial class SlideArtwork : FrameworkElement
     internal SlideObject? CropSource { get; set; }
     internal SlideObject? CropDraft { get; set; }
     internal (Guid Picture, double Opacity)? PictureOpacityPreview { get; set; }
-    internal event EventHandler<SlideAction>? ActionInvoked;
+    internal event EventHandler<SlideActionInvocation>? ActionInvoked;
     internal event EventHandler<SlideMedia>? MediaInvoked;
     internal event EventHandler? AdvanceInvoked;
 
@@ -576,7 +577,7 @@ public sealed partial class SlideArtwork : FrameworkElement
         {
             var item = ActionAt(point);
             if (item is { ClickAction: { } action } && item.Id == press.Object)
-                ActionInvoked?.Invoke(this, action);
+                ActionInvoked?.Invoke(this, new(action, item.Bounds, item.Rotation));
             else if (item is { Media: { } media } && item.Id == press.Object)
                 MediaInvoked?.Invoke(this, media);
             else if (!CanInvoke(item) && press.Object is null)
@@ -641,6 +642,12 @@ public sealed partial class SlideArtwork : FrameworkElement
 
     private void DrawMotion(DrawingContext context, Slide slide, Rect area, double scale, SlideMotion motion)
     {
+        if (motion.Zoom is { } zoom)
+        {
+            DrawZoomMotion(context, slide, area, scale, motion, zoom);
+            return;
+        }
+
         double progress = motion.Progress;
         switch (motion.Transition.Kind)
         {
@@ -686,6 +693,28 @@ public sealed partial class SlideArtwork : FrameworkElement
                 context.Pop();
                 break;
         }
+    }
+
+    private void DrawZoomMotion(DrawingContext context, Slide slide, Rect area, double scale, SlideMotion motion, SlideZoomFrame frame)
+    {
+        bool returning = frame.Travel.Returning;
+        DrawSlide(context, returning ? slide : motion.Outgoing, area, scale, returning ? null : motion.OutgoingOpacity);
+        var card = frame.Travel.Origin.Bounds;
+        double amount = frame.Amount;
+        double x = area.X + card.X * scale * (1 - amount);
+        double y = area.Y + card.Y * scale * (1 - amount);
+        double width = card.Width * scale * (1 - amount) + area.Width * amount;
+        double height = card.Height * scale * (1 - amount) + area.Height * amount;
+        context.PushOpacity(Math.Min(1, amount * 6));
+        context.PushTransform(new RotateTransform(frame.Travel.Origin.Rotation * (1 - amount), x + width / 2, y + height / 2));
+        context.PushTransform(new TranslateTransform(x, y));
+        context.PushTransform(new ScaleTransform(width / area.Width, height / area.Height));
+        DrawSlide(context, returning ? motion.Outgoing : slide, new Rect(0, 0, area.Width, area.Height), scale,
+            returning ? motion.OutgoingOpacity : null);
+        context.Pop();
+        context.Pop();
+        context.Pop();
+        context.Pop();
     }
 
     private void DrawSlide(DrawingContext context, Slide slide, Rect area, double scale, ImmutableDictionary<Guid, double>? opacities = null)

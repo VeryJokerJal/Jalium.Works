@@ -25,7 +25,7 @@ public sealed class SlidePlayer : Control
     static SlidePlayer() => DefaultStyleKeyProperty.OverrideMetadata(typeof(SlidePlayer), new FrameworkPropertyMetadata(typeof(SlidePlayer)));
     internal SlideShowInteraction? Interaction { get; init; }
     internal bool AllowControls { get; init; }
-    internal event EventHandler<SlideAction>? ActionRequested;
+    internal event EventHandler<SlideActionInvocation>? ActionRequested;
     internal event EventHandler<SlideMedia>? MediaRequested;
     internal event EventHandler? AdvanceRequested;
 
@@ -120,7 +120,7 @@ public sealed class SlidePlayer : Control
         if (!args.Handled && Interaction?.Resume() == true) args.Handled = true;
     }
 
-    private void ForwardAction(object? sender, SlideAction action) => ActionRequested?.Invoke(this, action);
+    private void ForwardAction(object? sender, SlideActionInvocation action) => ActionRequested?.Invoke(this, action);
     private void ForwardMedia(object? sender, SlideMedia media) => MediaRequested?.Invoke(this, media);
     private void ForwardAdvance(object? sender, EventArgs args) => AdvanceRequested?.Invoke(this, EventArgs.Empty);
 }
@@ -137,7 +137,7 @@ public sealed class SlidePresenter : Control
 
     static SlidePresenter() => DefaultStyleKeyProperty.OverrideMetadata(typeof(SlidePresenter), new FrameworkPropertyMetadata(typeof(SlidePresenter)));
     internal SlideShowInteraction? Interaction { get; init; }
-    internal event EventHandler<SlideAction>? ActionRequested;
+    internal event EventHandler<SlideActionInvocation>? ActionRequested;
     internal event EventHandler<SlideMedia>? MediaRequested;
     internal event EventHandler? AdvanceRequested;
 
@@ -187,7 +187,7 @@ public sealed class SlidePresenter : Control
         _artwork?.ShowObjects(objects);
     }
 
-    private void ForwardAction(object? sender, SlideAction action) => ActionRequested?.Invoke(this, action);
+    private void ForwardAction(object? sender, SlideActionInvocation action) => ActionRequested?.Invoke(this, action);
     private void ForwardMedia(object? sender, SlideMedia media) => MediaRequested?.Invoke(this, media);
     private void ForwardAdvance(object? sender, EventArgs args) => AdvanceRequested?.Invoke(this, EventArgs.Empty);
 
@@ -234,7 +234,7 @@ internal sealed partial class SlideShowSession : IDisposable
         _mediaAssets = deck.MediaAssets;
         _rehearsalCommit = commitRehearsal;
         _slides = deck.Slides.Select((slide, index) => new ShowSlide(index + 1, slide)).ToImmutableArray();
-        _timeline = new SlideShowTimeline(deck.Slides, selected, Rehearsing, deck.CustomShows, customShowId);
+        _timeline = new SlideShowTimeline(deck.Slides, selected, Rehearsing, deck.CustomShows, customShowId, deck.Sections);
         _navigation = _timeline.Navigation;
         _report = report;
         _displays = split && !Rehearsing ? PresentationDisplays.List() : [];
@@ -394,9 +394,10 @@ internal sealed partial class SlideShowSession : IDisposable
         UpdatePlayback(_playbackClock.ElapsedMilliseconds);
     }
 
-    private void Follow(object? sender, SlideAction action)
+    private void Follow(object? sender, SlideActionInvocation invocation)
     {
         if (_closed) return;
+        var action = invocation.Action;
         if (action.Kind == SlideActionKind.EndShow && !_navigation.HasCaller)
         {
             if (Rehearsing) FinishTake();
@@ -415,7 +416,10 @@ internal sealed partial class SlideShowSession : IDisposable
             return;
         }
         long now = _playbackClock.ElapsedMilliseconds;
-        MoveWithTake(now, () => _timeline.Follow(action, now));
+        SlideZoomOrigin? origin = action.Zoom is { } zoom
+            ? new(invocation.Bounds, invocation.Rotation, WorksAppearance.GetReduceMotion(_owner) ? 0 : zoom.TransitionMilliseconds)
+            : null;
+        MoveWithTake(now, () => _timeline.Follow(action, now, origin));
     }
 
     private void ChangeSlide(long now)
@@ -440,7 +444,7 @@ internal sealed partial class SlideShowSession : IDisposable
         bool animating = !reduced && _timeline.IsAnimating(now);
         var frame = _timeline.Frame(now, reduced);
         SlideMotion? motion = animating && _outgoing is { } outgoing
-            ? CreateMotion(outgoing, frame, _timeline.Progress(now))
+            ? CreateMotion(outgoing, frame, _timeline.Progress(now), _timeline.ZoomFrame(now))
             : null;
         SlideObjectFrame? objects = frame.Opacities.IsEmpty ? null : new(Current.Slide.Id, frame.Opacities);
         _player.ShowFrame(motion, objects);
@@ -461,9 +465,10 @@ internal sealed partial class SlideShowSession : IDisposable
         if (!_playbackTimer.IsEnabled) _playbackTimer.Start();
     }
 
-    private SlideMotion CreateMotion(Slide outgoing, SlideAnimationFrame incoming, double progress) =>
+    private SlideMotion CreateMotion(Slide outgoing, SlideAnimationFrame incoming, double progress, SlideZoomFrame? zoom) =>
         new(outgoing, _timeline.OutgoingOpacity, Current.Slide.Id, _timeline.Settings, progress,
-            _timeline.Settings.Kind == SlideTransitionKind.Morph ? _morph?.Frame(progress, _timeline.OutgoingOpacity, incoming.Opacities) : null);
+            zoom is null && _timeline.Settings.Kind == SlideTransitionKind.Morph
+                ? _morph?.Frame(progress, _timeline.OutgoingOpacity, incoming.Opacities) : null, zoom);
 
     private void PublishSlide()
     {

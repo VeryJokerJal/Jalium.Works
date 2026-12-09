@@ -10,12 +10,13 @@ internal static partial class OpenXmlFormat
     private static readonly XNamespace SectionNamespace = "http://schemas.microsoft.com/office/powerpoint/2010/main";
 
     private static ImmutableArray<PresentationSection> ReadPresentationSections(PackageReader package, string part, XElement main,
-        IReadOnlyDictionary<uint, Guid> nativeSlideIds, int nativeSlideCount, ImmutableArray<Slide> slides,
+        IReadOnlyDictionary<uint, Guid> nativeSlideIds, Guid[] slideOrder,
         ImmutableArray<CompatibilityNotice>.Builder notices)
     {
         var extensions = Items(Child(main, "extLst"), "ext").Where(item =>
             string.Equals(Attr(item, "uri"), SectionListExtensionUri, StringComparison.OrdinalIgnoreCase)).Take(2).ToArray();
         if (extensions.Length == 0) return [];
+        int nativeSlideCount = slideOrder.Length;
         try
         {
             if (extensions.Length != 1 || extensions[0].Element(SectionNamespace + "sectionLst") is not { } list ||
@@ -44,9 +45,10 @@ internal static partial class OpenXmlFormat
             }
             if (sections.Count == 0) throw new InvalidDataException("节列表为空。");
             if (nativeSlideCount == 0)
-                sections[0] = sections[0] with { SlideIds = [slides[0].Id] };
+                sections[0] = sections[0] with { SlideIds = [package.Identity("slide:0")] };
             var result = sections.ToImmutable();
-            PresentationSections.Validate(result, slides);
+            var order = nativeSlideCount == 0 ? [package.Identity("slide:0")] : slideOrder;
+            PresentationSections.Validate(result, [.. order.Select(id => new Slide(id, null, []))]);
             if (hasAdditionalProperties)
                 notices.Add(Loss("PPT-SECTION-EXTENSIONS", part, "节的其他扩展属性仅随原件保留。"));
             return result;

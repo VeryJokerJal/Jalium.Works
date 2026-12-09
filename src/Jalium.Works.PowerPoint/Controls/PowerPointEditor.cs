@@ -37,6 +37,8 @@ public partial class PowerPointEditor : DocumentPane
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(PageSizeTools))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(SlideTableTools))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(SlideActionTools))]
+    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(ZoomTools))]
+    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(ZoomSectionChoice))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(SlideTransitionTools))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(SlideReviewTools))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(SlideCommentTools))]
@@ -164,6 +166,7 @@ public partial class PowerPointEditor : DocumentPane
         _tools.Sections.Reset();
         _tools.PageSize.Close();
         _tools.CustomShows.Close();
+        _tools.ZoomNavigation.Close();
         _tools.Review.Close();
         _tools.Comments.Close(resetDraft: true);
         _tools.Animations.Close();
@@ -231,6 +234,7 @@ public partial class PowerPointEditor : DocumentPane
         _tools.Layout.Refresh();
         _tools.Picture.Refresh();
         _tools.PageSize.Refresh(document, slide);
+        _tools.ZoomNavigation.Refresh(document, slide, SelectedObject);
         _tools.Requery();
     }
 
@@ -632,6 +636,7 @@ public partial class PowerPointEditor : DocumentPane
     {
         if (_searchPane is not null) _searchPane.PreviewKeyDown -= SearchKeyDown;
         _tools.Search.Dispose();
+        _tools.ZoomNavigation.Close();
         _show?.Dispose();
         _tools.Review.Close();
         _tools.Comments.Close(resetDraft: true);
@@ -665,6 +670,7 @@ public partial class PowerPointEditor : DocumentPane
             Sections = new(owner);
             PageSize = new(owner);
             CustomShows = new(owner);
+            ZoomNavigation = new(owner);
             Search = new(owner);
             NewCommand = new(() => owner.AddSlide(false), () => owner.CanEdit);
             DuplicateCommand = new(() => owner.AddSlide(true), () => owner.CanEdit);
@@ -771,6 +777,7 @@ public partial class PowerPointEditor : DocumentPane
         public SectionTools Sections { get; }
         public PageSizeTools PageSize { get; }
         public CustomShowTools CustomShows { get; }
+        public ZoomTools ZoomNavigation { get; }
         public SlideTableTools Table { get; }
         public SlideActionTools Actions { get; } = new();
         public SlideTransitionTools Transitions { get; }
@@ -821,8 +828,8 @@ public partial class PowerPointEditor : DocumentPane
         public bool IsEditable => _owner.CanEdit;
         public bool InspectorDirty { get; set; }
         private bool OtherInspectorOpen => Review.IsOpen || Comments.IsOpen || Animations.IsOpen || Charts.IsOpen || ReadingOrder.IsOpen || Media.IsOpen || RichText.IsOpen || Layout.IsOpen;
-        public Visibility EditorInspectorVisibility => UiState.Visible(!CustomShows.IsOpen && !OtherInspectorOpen && !Equations.IsOpen);
-        public double InspectorWidth => CustomShows.IsOpen ? 326 : RichText.IsOpen || Layout.IsOpen || Equations.IsOpen ? 336 :
+        public Visibility EditorInspectorVisibility => UiState.Visible(!CustomShows.IsOpen && !ZoomNavigation.IsOpen && !OtherInspectorOpen && !Equations.IsOpen);
+        public double InspectorWidth => CustomShows.IsOpen || ZoomNavigation.IsOpen ? 326 : RichText.IsOpen || Layout.IsOpen || Equations.IsOpen ? 336 :
             ReadingOrder.IsOpen || Media.IsOpen ? 320 : Charts.IsOpen ? 298 : 236;
         public Visibility SelectedChartVisibility => UiState.Visible(_owner.SelectedObject?.Chart is not null);
         public Visibility SelectedMediaVisibility => UiState.Visible(_owner.SelectedObject?.Media is not null);
@@ -888,6 +895,7 @@ public partial class PowerPointEditor : DocumentPane
         internal void NotifyInspectorMode()
         {
             if (CustomShows.IsOpen && (OtherInspectorOpen || Transitions.IsOpen || Equations.IsOpen)) CustomShows.Close();
+            if (ZoomNavigation.IsOpen && (CustomShows.IsOpen || OtherInspectorOpen || Transitions.IsOpen || Equations.IsOpen)) ZoomNavigation.Close();
             if (Equations.IsOpen && (OtherInspectorOpen || Transitions.IsOpen))
             {
                 Equations.Close();
@@ -912,6 +920,7 @@ public partial class PowerPointEditor : DocumentPane
             ToggleReadingOrderCommand.Requery();
             Sections.Requery();
             CustomShows.Requery();
+            ZoomNavigation.Requery();
             Search.Requery();
             foreach (var command in new[] { NewCommand, DuplicateCommand, DeleteCommand, EarlierCommand, LaterCommand, HiddenCommand, ObjectCommand,
                 ImageCommand, ModelCommand, EmbedMediaCommand, LinkMediaCommand, ToggleMediaCommand, ToggleRichTextCommand, InsertEquationCommand, EditEquationCommand,

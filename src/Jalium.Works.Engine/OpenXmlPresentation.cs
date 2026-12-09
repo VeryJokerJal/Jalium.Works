@@ -54,6 +54,8 @@ internal static partial class OpenXmlFormat
         var sharedNotes = notesBySlide.Values.OfType<string>().GroupBy(name => name, StringComparer.OrdinalIgnoreCase)
             .Where(group => group.Count() > 1).Select(group => group.Key).ToHashSet(StringComparer.OrdinalIgnoreCase);
         Guid[] slideOrder = slideParts.Select(entry => entry.Id).ToArray();
+        var sections = ReadPresentationSections(package, part, main, nativeSlideIds, slideOrder, notices);
+        var sectionIds = sections.Select(section => section.Id).ToHashSet();
         var comments = new PresentationCommentReader(package, part, notices);
         var mediaReader = new PresentationMediaReader(package, notices);
         foreach (var (slidePart, slideId) in slideParts)
@@ -131,7 +133,19 @@ internal static partial class OpenXmlFormat
                 var items = ImmutableArray.CreateBuilder<SlideObject>();
                 foreach (var element in container?.Elements() ?? [])
                 {
-                    var shape = NativeMathShape(element) ?? NativeModelShape(element) ?? element;
+                    var zoom = NativeZoom(element);
+                    var nativeZoomItem = zoom?.Elements().FirstOrDefault();
+                    var fallbackZoom = zoom is null ? null : ZoomFallback(element, zoom);
+                    var shape = fallbackZoom ?? NativeMathShape(element) ?? NativeModelShape(element) ?? element;
+                    SlideZoom? zoomSettings = null;
+                    if (zoom is not null && zoom.Name.Namespace != SummaryZoomNamespace && fallbackZoom is not null)
+                    {
+                        zoomSettings = ReadZoomItem(zoom.Element(zoom.Name.Namespace + (zoom.Name.LocalName + "Obj")), nativeSlideIds, sectionIds);
+                        if (zoomSettings is not null && nativeZoomItem is not null)
+                            shape = NativeZoomPicture(fallbackZoom, nativeZoomItem);
+                        else
+                            notices.Add(Loss("PPT-ZOOM-TARGET", slidePart, "无法识别缩放目标或设置，已保留可读取的缩略图。"));
+                    }
                     if (shape.Name.LocalName is "nvGrpSpPr" or "grpSpPr") continue;
                     if (shape.Name.LocalName != "grpSp" && shape.Name.LocalName is not ("sp" or "cxnSp" or "pic") &&
                         SlideTableElement(shape) is null && SlideChartElement(shape) is null && ModelElement(shape) is null)
@@ -158,8 +172,22 @@ internal static partial class OpenXmlFormat
                         var groupTransform = Child(groupProperties, "xfrm");
                         if (groupProperties?.Elements().Any(item => item.Name.LocalName != "xfrm") == true ||
                             Child(shape, "extLst") is not null) limited = true;
+                        bool summary = false;
+                        if (zoom?.Name == SummaryZoomNamespace + "summaryZm")
+                        {
+                            var settings = zoom.Elements(SummaryZoomNamespace + "summaryZmObj")
+                                .Take(children.Length + 1).Select(entry => ReadZoomItem(entry, nativeSlideIds, sectionIds)).ToArray();
+                            summary = settings.Length == children.Length && settings.All(setting => setting is not null) &&
+                                children.All(PresentationZooms.IsPreview);
+                            if (summary)
+                                children = [.. children.Select((child, slot) =>
+                                    child with { ClickAction = ZoomAction(settings[slot]!, child.ClickAction?.ScreenTip) })];
+                            else
+                                notices.Add(Loss("PPT-ZOOM-SUMMARY", slidePart, "摘要缩放的目标或缩略图不完整，已保留可读取的对象。"));
+                        }
                         var grouped = ReadGroup(shape, groupTransform, children, package.Identity(shapeIdentity), index);
-                        AppendShape(items, shape, grouped with { ClickAction = actionReader.Read(shape) }, groupTransform);
+                        AppendShape(items, shape, grouped with
+                            { ClickAction = zoom is null ? actionReader.Read(shape) : null, IsZoomSummary = summary }, groupTransform);
                         continue;
                     }
 
@@ -253,7 +281,9 @@ internal static partial class OpenXmlFormat
                                 PictureOutline = media is null ? pictureOutline : null,
                                 PictureOpacity = media is null ? opacity : null,
                                 OriginalPictureAssetId = original,
-                                ClickAction = media is not null && nativePlayback ? null : actionReader.Read(shape),
+                                ClickAction = media is not null && nativePlayback ? null :
+                                    zoomSettings is not null && media is null && (asset is not null || visual?.Kind == SlideVisualKind.Svg)
+                                        ? ZoomAction(zoomSettings, actionReader.Read(shape)?.ScreenTip) : actionReader.Read(shape),
                                 Design = media is null && designBinding is not null ? PresentationDesignReader.BindPicture(placeholder, localTransform) : null }, transform);
                         continue;
                     }
@@ -359,7 +389,7 @@ internal static partial class OpenXmlFormat
                 CommentThreads = comments.Result(), ViewSettings = view, Design = designs.Design,
                 NotesPaper = ReadNotesPaper(main), NotesMaster = notesMaster, HandoutMaster = handoutMaster,
                 CustomShows = shows, DefaultCustomShowId = defaultShow,
-                Sections = ReadPresentationSections(package, part, main, nativeSlideIds, slideOrder.Length, pages, notices) };
+                Sections = sections };
 
         static XElement? MatchPlaceholder(XElement? candidates, XElement target) => candidates?.Elements().FirstOrDefault(shape =>
             SlideShapePlaceholder(shape) is { } candidate &&
@@ -392,6 +422,7 @@ internal static partial class OpenXmlFormat
         if (design is null) relations.Add(("rIdMaster", "slideMaster", "slideMasters/slideMaster1.xml"));
         var slideNumbers = document.Slides.Select((slide, i) => (slide.Id, Number: i + 1)).ToDictionary(item => item.Id, item => item.Number);
         var slideList = new XElement(P + "sldIdLst");
+        var sectionTargets = PresentationZooms.SectionStarts(document);
         var showNumbers = new Dictionary<Guid, uint>();
         foreach (var show in document.CustomShows)
         {
@@ -415,20 +446,32 @@ internal static partial class OpenXmlFormat
             var external = new List<(string Id, string Type, string Target)>();
             var bulletWriter = new PresentationBulletWriter(package, document.Assets, slideRelations);
             int objectIndex = 0;
-            var objects = slide.Objects.Select(WriteObject);
-            XElement WriteObject(SlideObject value)
+            var objects = slide.Objects.Select(value => WriteObject(value));
+            XElement WriteObject(SlideObject value, bool summaryItem = false)
             {
                 int index = objectIndex++;
                 package.Identity($"slide:{i}:shape:{index}", value.Id);
-                var action = WriteSlideAction(value.ClickAction, index, slideNumbers, showNumbers, slideRelations, external);
+                var fallbackAction = PresentationZooms.LinkFallback(value.ClickAction, sectionTargets);
+                var action = WriteSlideAction(fallbackAction, index, slideNumbers, showNumbers, slideRelations, external);
                 if (value.Group is { } group)
-                    return WriteShapeAccessibility(WriteGroup(value, group, index + 2, action, group.Children.Select(WriteObject)), value);
+                {
+                    var pictureGroup = WriteShapeAccessibility(WriteGroup(value, group, index + 2, action,
+                        group.Children.Select(child => WriteObject(child, value.IsZoomSummary))), value);
+                    return value.IsZoomSummary ? WrapZoomSummary(value, group, pictureGroup) : pictureGroup;
+                }
                 if (value.Media is { } media)
                     return WriteShapeAccessibility(mediaWriter.Write(package, value, media, index + 2, action, slideRelations, external), value);
                 if (value.Visual is { } visual)
-                    return visualWriter.Write(value, visual, index + 2, action, slideRelations);
-                if (value.Kind == SlideObjectKind.Image && value.AssetId is { } assetId)
-                    return WriteRasterPicture(package, value, document.Assets, index + 2, action, slideRelations);
+                {
+                    var artwork = visualWriter.Write(value, visual, index + 2, action, slideRelations);
+                    return !summaryItem && value.ClickAction?.Zoom is { } vectorZoom
+                        ? WrapZoomPicture(value, vectorZoom, artwork, slideNumbers) : artwork;
+                }
+                if (value.Kind == SlideObjectKind.Image && value.AssetId is not null)
+                {
+                    var picture = WriteRasterPicture(package, value, document.Assets, index + 2, action, slideRelations);
+                    return !summaryItem && value.ClickAction?.Zoom is { } zoom ? WrapZoomPicture(value, zoom, picture, slideNumbers) : picture;
+                }
                 var shape = value.Chart is { } chart ? WriteSlideChart(package, value, chart, i + 1, index + 2, action, slideRelations)
                     : value.Table is { } table ? WriteSlideTable(value, table, index + 2, action, bulletWriter)
                     : WriteSlideObject(value, index + 2, action: action, pictures: bulletWriter);

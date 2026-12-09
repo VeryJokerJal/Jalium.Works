@@ -56,7 +56,10 @@ public static partial class PowerPointSdk
 
     internal static SetSlides RasterReplacement(PresentationDocument deck, Slide slide, SlideObject picture, RasterAsset asset)
     {
-        var edit = PictureChange(deck, slide, picture with { AssetId = asset.Id, Visual = null, OriginalPictureAssetId = null });
+        var edit = PictureChange(deck, slide, picture with
+        {
+            AssetId = asset.Id, Visual = null, OriginalPictureAssetId = null, ClickAction = CoverAction(picture.ClickAction)
+        });
         if (deck.Assets.ContainsKey(asset.Id))
         {
             asset.Validate();
@@ -69,9 +72,15 @@ public static partial class PowerPointSdk
     {
         if (svg.Kind != SlideVisualKind.Svg) throw new ArgumentException("请选择 SVG 矢量图片。", nameof(svg));
         var (source, preview) = CreateVisualShape(deck, svg, poster, picture.Bounds, picture.AlternateText);
-        var edit = PictureChange(deck, slide, picture with { AssetId = source.AssetId, Visual = source.Visual, OriginalPictureAssetId = null });
+        var edit = PictureChange(deck, slide, picture with
+        {
+            AssetId = source.AssetId, Visual = source.Visual, OriginalPictureAssetId = null, ClickAction = CoverAction(picture.ClickAction)
+        });
         return edit with { AddAssets = preview is null ? [] : [preview], AddVisualAssets = [svg] };
     }
+
+    private static SlideAction? CoverAction(SlideAction? action) =>
+        action?.Zoom is { } zoom ? action with { Zoom = zoom with { CustomCover = true } } : action;
 
     internal static SetSlides PictureChange(PresentationDocument deck, Slide slide, SlideObject picture)
     {

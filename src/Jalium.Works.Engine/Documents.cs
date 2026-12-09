@@ -800,6 +800,8 @@ public sealed record SlideObject(
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public SlideAction? ClickAction { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool IsZoomSummary { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public bool IsDecorative { get; init; }
     /// <summary>Explicit cross-slide pairing name. PPTX stores it with the native double-exclamation prefix.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]

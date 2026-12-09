@@ -3,7 +3,7 @@ using System.Text.Json.Serialization;
 
 namespace Jalium.Works.Engine;
 
-public enum SlideActionKind { Slide, External, Next, Previous, First, Last, LastViewed, EndShow, CustomShow }
+public enum SlideActionKind { Slide, External, Next, Previous, First, Last, LastViewed, EndShow, CustomShow, Zoom }
 
 /// <summary>Click action associated with the whole object. A slide link uses a stable slide identity.</summary>
 public sealed record SlideAction(SlideActionKind Kind, Guid? TargetSlideId = null, string? Address = null, string? ScreenTip = null)
@@ -14,6 +14,9 @@ public sealed record SlideAction(SlideActionKind Kind, Guid? TargetSlideId = nul
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public bool ReturnToCaller { get; init; }
 
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public SlideZoom? Zoom { get; init; }
+
     /// <summary>Checks whether the address may be opened by an interactive host.</summary>
     public bool TryBrowserTarget(out Uri? target)
     {
@@ -23,10 +26,12 @@ public sealed record SlideAction(SlideActionKind Kind, Guid? TargetSlideId = nul
 
     internal bool IsValid => Enum.IsDefined(Kind) && (ScreenTip is null ||
         ScreenTip.Length <= 255 && !ScreenTip.Any(char.IsControl)) &&
-        (Kind == SlideActionKind.CustomShow || TargetCustomShowId is null && !ReturnToCaller) && (Kind switch
+        (Kind == SlideActionKind.CustomShow || TargetCustomShowId is null && !ReturnToCaller) &&
+        (Kind == SlideActionKind.Zoom || Zoom is null) && (Kind switch
     {
         SlideActionKind.Slide => TargetSlideId is { } target && target != Guid.Empty && Address is null,
         SlideActionKind.CustomShow => TargetSlideId is null && Address is null && TargetCustomShowId is { } show && show != Guid.Empty,
+        SlideActionKind.Zoom => TargetSlideId is null && Address is null && Zoom is { IsValid: true },
         SlideActionKind.External => TargetSlideId is null && Address is { } address && TextNavigation.ValidTarget(TextLinkKind.External, address, null, ScreenTip),
         _ => TargetSlideId is null && Address is null
     });

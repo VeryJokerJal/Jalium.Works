@@ -17,11 +17,14 @@ public sealed record SetPresentationSections(ImmutableArray<PresentationSection>
         if (document is not PresentationDocument deck) throw new InvalidOperationException("当前文档不是演示文稿。");
         PresentationSections.Validate(Sections, deck.Slides, requireOrder: false);
         if (PresentationSections.Equal(Sections, deck.Sections)) return deck;
-        if (Sections.IsEmpty) return deck with { Sections = [] };
         var order = Sections.SelectMany(section => section.SlideIds);
-        if (order.SequenceEqual(deck.Slides.Select(slide => slide.Id))) return deck with { Sections = Sections };
-        var slides = deck.Slides.ToDictionary(slide => slide.Id);
-        return deck with { Sections = Sections, Slides = [.. order.Select(id => slides[id])] };
+        var slides = deck.Slides;
+        if (!Sections.IsEmpty && !order.SequenceEqual(slides.Select(slide => slide.Id)))
+        {
+            var lookup = slides.ToDictionary(slide => slide.Id);
+            slides = [.. order.Select(id => lookup[id])];
+        }
+        return PresentationZooms.AfterStructureEdit(deck, deck with { Slides = slides, Sections = Sections });
     }
 }
 

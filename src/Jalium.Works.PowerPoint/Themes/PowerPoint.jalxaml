@@ -888,6 +888,8 @@
                   <sdk:WorkButton Height="30" Content="椭圆" Command="{Binding ObjectCommand}" CommandParameter="Ellipse" />
                   <sdk:WorkButton Height="30" Content="线条" Command="{Binding ObjectCommand}" CommandParameter="Line" />
                   <sdk:WorkButton Height="30" Content="图片" Command="{Binding ImageCommand}" />
+                  <sdk:WorkButton Height="30" Content="缩放导航" IsCurrent="{Binding ZoomNavigation.IsOpen}"
+                                  Command="{Binding ZoomNavigation.Toggle}" AccessibleName="打开缩放导航" />
                   <sdk:WorkButton Height="30" Content="三维模型" Command="{Binding ModelCommand}" automation:AutomationProperties.Name="插入幻灯片三维模型" />
                   <sdk:WorkButton Height="30" Content="表格" Command="{Binding ObjectCommand}" CommandParameter="Table"
                                   automation:AutomationProperties.Name="插入幻灯片表格" />
@@ -1107,6 +1109,79 @@
             <Border Grid.Column="2" Width="{Binding InspectorWidth}" Background="{DynamicResource Works.Surface}"
                     BorderBrush="{DynamicResource Works.Line}" BorderThickness="1,0,0,0">
               <Grid>
+              <DockPanel Visibility="{Binding ZoomNavigation.Visibility}" Margin="14,13,14,12" LastChildFill="True">
+                <DockPanel DockPanel.Dock="Top" Margin="0,0,0,12" LastChildFill="True">
+                  <sdk:WorkButton DockPanel.Dock="Right" Style="{StaticResource Works.IconButton}" Icon="&#xE711;"
+                                  Width="29" Height="29" Command="{Binding ZoomNavigation.Dismiss}" AccessibleName="关闭缩放导航" />
+                  <TextBlock Style="{StaticResource Works.SectionTitle}" FontSize="18" VerticalAlignment="Center" Text="缩放导航" />
+                </DockPanel>
+                <StackPanel DockPanel.Dock="Bottom" Margin="0,12,0,0">
+                  <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding ZoomNavigation.Status}"
+                             Visibility="{Binding ZoomNavigation.StatusVisibility}" TextWrapping="Wrap" Margin="2,0,2,8" />
+                  <sdk:WorkButton Style="{StaticResource Works.Primary}" Content="{Binding ZoomNavigation.ApplyLabel}"
+                                  Command="{Binding ZoomNavigation.Apply}" Height="36" />
+                  <UniformGrid Columns="2" Margin="0,7,0,0" Visibility="{Binding ZoomNavigation.EditingVisibility}">
+                    <sdk:WorkButton Style="{StaticResource Works.Outline}" Content="刷新缩略图" Command="{Binding ZoomNavigation.RefreshCover}"
+                                    Height="32" Margin="0,0,4,0" />
+                    <sdk:WorkButton Style="{StaticResource Works.Outline}" Content="替换封面…" Command="{Binding ZoomNavigation.ReplaceCover}"
+                                    Height="32" Margin="4,0,0,0" />
+                  </UniformGrid>
+                </StackPanel>
+                <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                  <StackPanel IsEnabled="{Binding ZoomNavigation.CanConfigure}">
+                    <StackPanel Visibility="{Binding ZoomNavigation.CardVisibility}" Margin="0,0,0,12">
+                      <TextBlock Style="{StaticResource Works.GroupLabel}" Text="摘要卡片" Margin="1,0,0,5" />
+                      <ComboBox Height="34" ItemsSource="{Binding ZoomNavigation.CardNames}"
+                                SelectedIndex="{Binding ZoomNavigation.CardIndex, Mode=TwoWay}" automation:AutomationProperties.Name="选择摘要卡片" />
+                    </StackPanel>
+                    <DockPanel LastChildFill="True" Margin="0,0,0,5">
+                      <sdk:WorkButton DockPanel.Dock="Right" Content="+ 新建缩放" Height="27" Command="{Binding ZoomNavigation.New}"
+                                      Visibility="{Binding ZoomNavigation.EditingVisibility}" />
+                      <TextBlock Style="{StaticResource Works.GroupLabel}" Text="类型" Margin="1,0,0,0" VerticalAlignment="Center" />
+                    </DockPanel>
+                    <ComboBox Height="34" ItemsSource="{Binding ZoomNavigation.ModeNames}" SelectedIndex="{Binding ZoomNavigation.ModeIndex, Mode=TwoWay}"
+                              automation:AutomationProperties.Name="缩放导航类型" />
+                    <StackPanel Margin="0,12,0,0" Visibility="{Binding ZoomNavigation.TargetVisibility}">
+                      <TextBlock Style="{StaticResource Works.GroupLabel}" Text="跳转目标" Margin="1,0,0,5" />
+                      <ComboBox Height="34" ItemsSource="{Binding ZoomNavigation.TargetNames}" SelectedIndex="{Binding ZoomNavigation.TargetIndex, Mode=TwoWay}"
+                                automation:AutomationProperties.Name="选择缩放导航目标" />
+                    </StackPanel>
+                    <StackPanel Margin="0,12,0,0" Visibility="{Binding ZoomNavigation.SummaryVisibility}">
+                      <TextBlock Style="{StaticResource Works.GroupLabel}" Text="包含的节" Margin="1,0,0,5" />
+                      <Border Background="{DynamicResource Works.Rail}" BorderBrush="{DynamicResource Works.Line}"
+                              BorderThickness="1" CornerRadius="8" Padding="7,4">
+                        <ScrollViewer MaxHeight="192" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                          <ItemsControl ItemsSource="{Binding ZoomNavigation.Sections}">
+                            <ItemsControl.ItemTemplate>
+                              <DataTemplate>
+                                <CheckBox Height="30" Content="{Binding Caption}" IsChecked="{Binding IsChecked, Mode=TwoWay}" />
+                              </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                          </ItemsControl>
+                        </ScrollViewer>
+                      </Border>
+                    </StackPanel>
+                    <Border Background="{DynamicResource Works.Rail}" BorderBrush="{DynamicResource Works.Line}"
+                            BorderThickness="1" CornerRadius="9" Padding="10,10,10,8" Margin="0,13,0,0">
+                      <StackPanel>
+                        <TextBlock Style="{StaticResource Works.GroupLabel}" Text="放映和外观" Margin="0,0,0,4" />
+                        <CheckBox Content="放映目标后返回发起页" Height="29" IsChecked="{Binding ZoomNavigation.ReturnToParent, Mode=TwoWay}"
+                                  Visibility="{Binding ZoomNavigation.TargetVisibility}" />
+                        <CheckBox Content="缩略图保留目标页背景" Height="29" IsChecked="{Binding ZoomNavigation.ShowBackground, Mode=TwoWay}" />
+                        <CheckBox Content="沿用目标页的切换效果" Height="29" IsChecked="{Binding ZoomNavigation.UsePageTransition, Mode=TwoWay}" />
+                        <DockPanel LastChildFill="True" Margin="0,4,0,0" Visibility="{Binding ZoomNavigation.DurationVisibility}">
+                          <TextBlock DockPanel.Dock="Right" Style="{StaticResource Works.SecondaryText}" Text="毫秒" MinWidth="27"
+                                     VerticalAlignment="Center" Margin="7,0,0,0" />
+                          <TextBox DockPanel.Dock="Right" Style="{StaticResource Works.Field}" Width="83" Height="30" MaxLength="10"
+                                   Text="{Binding ZoomNavigation.Duration, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                   automation:AutomationProperties.Name="缩放过渡时长（毫秒）" />
+                          <TextBlock Style="{StaticResource Works.SecondaryText}" Text="缩放过渡时长" VerticalAlignment="Center" />
+                        </DockPanel>
+                      </StackPanel>
+                    </Border>
+                  </StackPanel>
+                </ScrollViewer>
+              </DockPanel>
               <Grid Visibility="{Binding CustomShows.Visibility}" Margin="14,13,14,12">
                 <Grid.RowDefinitions>
                   <RowDefinition Height="Auto" /><RowDefinition Height="Auto" /><RowDefinition Height="*" /><RowDefinition Height="Auto" />
