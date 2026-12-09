@@ -225,6 +225,7 @@ internal static partial class RichTextFormat
                     paragraph = paragraph with { Pagination = pagination with { WidowControl = yes && item.Word == "widctlpar" } };
                     break;
                 case "pagebb": paragraph = paragraph with { Pagination = pagination with { PageBreakBefore = yes } }; break;
+                case "noline": paragraph = paragraph with { SuppressLineNumbering = yes }; break;
                 case "tqr" or "tqc" or "tqdec" or "jclisttab":
                     paragraph = paragraph with { TabAlignment = item.Word switch
                     {

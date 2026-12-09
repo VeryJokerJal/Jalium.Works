@@ -8,14 +8,20 @@ internal static partial class RichTextFormat
     {
         if (!document.NumberingStyles.IsEmpty || document.Styles?.ParagraphStyles.Any(style => style.NumberingListId.HasValue) == true)
             Loss("EXPORT-RTF-NUMBERING-STYLE", "编号", "RTF 副本将命名模板和段落样式中的编号绑定展开为列表格式。");
-        if (!document.SectionBreaks.IsEmpty || document.Columns is not null || document.PageDecorations is not null ||
-            document.DocumentGrid is not null || document.LineNumbering is not null || document.PageBackgroundColor is not null)
-            Loss("EXPORT-RTF-PAGE", "版面", "RTF 副本使用首节的页幅和页眉页脚。独立分节、分栏、网格与页面装饰会简化。");
-        if (document.HeaderFooter?.Bands().SelectMany(band => band.ParagraphsForEditing()).Any(paragraph =>
+        var sections = document.GetSectionLayouts();
+        if (sections.Any(section => section.Decorations is not null || section.DocumentGrid is not null) ||
+            document.PageBackgroundColor is not null)
+            Loss("EXPORT-RTF-PAGE", "版面", "页面装饰、文字网格与页面底色随原件保留。");
+        if (sections.Any(section => section.Page.GutterOnRight != document.Page.GutterOnRight))
+            Loss("EXPORT-RTF-GUTTER-SIDE", "版面", "RTF 的装订线方向采用首节设置，各节仍可保留各自的装订线宽度。");
+        if (sections.Any(section => section.LineNumbering?.Distance == 0))
+            Loss("EXPORT-RTF-LINE-DISTANCE", "行号", "零距离在 RTF 中使用自动行号间距。");
+        var localBands = document.SectionBreaks.Select(section => section.HeaderFooter).Prepend(document.HeaderFooter);
+        if (localBands.SelectMany(bands => bands?.Bands() ?? []).SelectMany(band => band.ParagraphsForEditing()).Any(paragraph =>
             paragraph.Layout?.Tabs.Any(tab => tab.Alignment == TextTabAlignment.Clear) == true ||
             paragraph.Parts.Any(part => part.Format is { } format &&
                 (format.Fonts is not null || format.SnapToGrid is not null || format.Highlight is not null ||
-                    format.CharacterSpacing is not null || format.Baseline is not null))) == true)
+                    format.CharacterSpacing is not null || format.Baseline is not null))))
             Loss("EXPORT-RTF-BAND-FORMAT", "页眉页脚", "RTF 副本会简化清除制表位、分文字系统字体、字符间距、突出显示、基线偏移与网格对齐。");
         if (document.EditingProtection is { IsActive: true } || !document.EditableRanges.IsEmpty || document.TrackTextRevisions ||
             !document.Revisions.IsEmpty || !document.StructureRevisions.IsEmpty || !document.CommentThreads.IsEmpty)
@@ -39,7 +45,7 @@ internal static partial class RichTextFormat
             if (paragraph.Fields.Any(field => !CanWriteField(field, paragraph.Links)) ||
                 paragraph.Runs.Any(run => run.Equation is not null || run.ContentControl is not null))
                 Loss("EXPORT-RTF-INLINE", "正文", "无法映射的域、公式和内容控件写入可读内容。完整对象保存在源文件。");
-            if (paragraph.Typography is not null || paragraph.SuppressLineNumbering || paragraph.Proofing is not null ||
+            if (paragraph.Typography is not null || paragraph.Proofing is not null ||
                 paragraph.Layout?.Tabs.Any(tab => tab.Alignment == TextTabAlignment.Clear) == true ||
                 paragraph.Runs.Any(run => run.Format.Fonts is not null || run.Format.SnapToGrid is not null))
                 Loss("EXPORT-RTF-PARAGRAPH", "段落", "部分文字系统字体、制表位、校对和排版设置需要随源文件保留。");

@@ -39,17 +39,21 @@ internal static partial class RichTextFormat
             _styleSheet = ReadStyles(root.Find("stylesheet"));
             _styleResolver = _styleSheet is null ? null : new(_styleSheet);
             ReadLists(root.Find("listtable"), root.Find("listoverridetable"));
-            var (page, bands, binding, firstPage) = ReadLayout();
+            ReadPageDefaults();
             ReadSourceProperties();
             var initial = new State(CharacterState.Empty, new());
             _last = initial;
             Visit(root, initial);
             if (_current.HasContent) CompleteParagraph(_last, force: false);
             CloseTables(0);
+            FinishSection();
             SealBookmarks();
-            return new TextDocument(_identities.Get("document"), _body.Count != 0 ? _body.ToImmutable() : [EmptyParagraph()], page)
+            var first = _firstSection!;
+            return new TextDocument(_identities.Get("document"), _body.Count != 0 ? _body.ToImmutable() : [EmptyParagraph()], first.Page)
             {
-                Styles = _styleSheet, PageBinding = binding, FirstPageNumber = firstPage, HeaderFooter = bands,
+                Styles = _styleSheet, PageBinding = _pageBinding, FirstPageNumber = first.PageNumberStart, HeaderFooter = first.HeaderFooter,
+                SectionBreaks = _sectionBreaks.ToImmutable(), Columns = first.Columns == new TextColumnLayout() ? null : first.Columns,
+                LineNumbering = first.LineNumbering,
                 DefaultTabWidth = root.Value("deftab") is { } tab && TextParagraphLayout.ValidDefaultTab(Points(tab)) ? Points(tab) : null,
                 Tables = _tables.ToImmutable(), Assets = _assets.ToImmutable(), ListStyles = ListStyles(), Lists = Lists()
             };
@@ -130,9 +134,9 @@ internal static partial class RichTextFormat
             }
             else if (word == "sect")
             {
-                if (_current.HasContent) CompleteParagraph(state, force: false);
-                Loss("RTF-SECTION", "版面", "独立分节属性需要原件保留。");
+                state = BreakSection(state);
             }
+            else if (_runningBand is null && descriptorDepth == 1 && SectionControl(item)) { }
             else if (Character(word) is { } literal) Append(literal, state);
             else if (_runningBand is null && TableControl(item, state, descriptorDepth)) { }
             else if (CharacterControl(item, ref state)) { }
@@ -162,9 +166,11 @@ internal static partial class RichTextFormat
             }
             switch (destination)
             {
+                case "header" or "headerr" or "headerl" or "headerf" or "footer" or "footerr" or "footerl" or "footerf":
+                    if (_runningBand is null) _sectionBands[destination] = ReadBand(group, state.UnicodeFallback);
+                    return;
                 case "fonttbl" or "colortbl" or "stylesheet" or "listtable" or "listoverridetable" or IdentityDestination or
                     "info" or "generator" or "rsidtbl" or "defchp" or "defpap" or "themedata" or "colorschememapping" or
-                    "header" or "headerr" or "headerl" or "headerf" or "footer" or "footerr" or "footerl" or "footerf" or
                     "latentstyles" or "mmathPr" or "nonesttables" or "filetbl" or "pn":
                     return;
                 case "listtext" or "pntext":
@@ -310,7 +316,7 @@ internal static partial class RichTextFormat
             {
                 StyleId = style, ExplicitAlignment = state.Alignment == ParagraphAlignment.Left, OutlineLevel = state.Outline,
                 Numbering = list, Layout = state.Layout, Pagination = state.Pagination, Links = _current.Links.ToImmutable(),
-                Fields = _current.Fields.ToImmutable()
+                Fields = _current.Fields.ToImmutable(), SuppressLineNumbering = state.SuppressLineNumbering
             };
         }
 

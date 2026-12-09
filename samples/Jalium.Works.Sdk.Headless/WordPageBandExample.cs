@@ -62,5 +62,37 @@ internal static class WordPageBandExample
                 throw new InvalidDataException($"Native {format} page fields did not match the final page layout.");
         }
         Console.WriteLine("Verified native ODT and RTF formatted Word page bands.");
+
+        var chapter = TextParagraph.Create("Chapter");
+        var multiSection = portable with
+        {
+            Paragraphs = [first, chapter, TextParagraph.Create("Appendix")],
+            HeaderFooter = new(Header: header, EvenHeader: new("Even {PAGE} of {NUMPAGES}"), DifferentEvenPages: true),
+            SectionBreaks =
+            [
+                new(first.Id, TextSectionStart.NextPage, new(420, 300, 36, 32, 36, 36),
+                    new(Header: new("Chapter {PAGE} of {NUMPAGES}")), PageNumberStart: 9),
+                new(chapter.Id, TextSectionStart.EvenPage)
+            ]
+        };
+        await using var multiWord = WordSdk.FromDocument(multiSection);
+        using var rtf = new MemoryStream();
+        await multiWord.SaveCopyAsync(rtf, DocumentFormat.Rtf, cancellationToken: token);
+        rtf.Position = 0;
+        await using var native = await WordSdk.OpenAsync(rtf, new WorksOpenOptions("sections.rtf"), token);
+        var document = WordSdk.GetDocument(native);
+        var layout = document.GetSectionLayouts();
+        var inherited = WordSdk.GetPageBand(native, chapter.Id, true, TextPageVariant.Regular);
+        if (layout.Length != 3 || layout[1].Page.Width != 420 || layout[1].PageNumberStart != 9 ||
+            layout[2].Start != TextSectionStart.EvenPage || layout[2].PageNumberStart is not null ||
+            inherited is not { IsLinked: true, SourceSectionNumber: 2 } || document.SectionBreaks[1].Page is not null)
+            throw new InvalidDataException("Native RTF did not preserve editable section layout and links.");
+        var pages = await DocumentOutput.RenderPdfAsync(native.GetSnapshot(), "RTF sections", token);
+        if (pages.PageCount != 4 ||
+            !string.IsNullOrWhiteSpace(await DocumentOutput.ReadPdfTextAsync([.. pages.Bytes], 2, token)) ||
+            !(await DocumentOutput.ReadPdfTextAsync([.. pages.Bytes], 3, token)).Contains("Chapter 9 of 4", StringComparison.Ordinal) ||
+            !(await DocumentOutput.ReadPdfTextAsync([.. pages.Bytes], 4, token)).Contains("Even 10 of 4", StringComparison.Ordinal))
+            throw new InvalidDataException("Native RTF section fields did not match the final page layout.");
+        Console.WriteLine("Verified native RTF section layout, linked bands and live PDF page numbers.");
     }
 }

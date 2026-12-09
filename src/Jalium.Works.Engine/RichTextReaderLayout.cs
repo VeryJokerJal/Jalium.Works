@@ -9,64 +9,22 @@ internal static partial class RichTextFormat
     {
         private RunningBandContent? _runningBand;
 
-        private (PageSetup, PageHeaderFooter?, TextPageBinding, int?) ReadLayout()
+        private RunningPageText ReadBand(Group group, int unicodeFallback)
         {
-            double width = Property("pgwsxn", "paperw", Letter.Width);
-            double height = Property("pghsxn", "paperh", Letter.Height);
-            double left = Property("marglsxn", "margl", Letter.Left);
-            double right = Property("margrsxn", "margr", Letter.Right);
-            double top = Property("margtsxn", "margt", Letter.Top);
-            double bottom = Property("margbsxn", "margb", Letter.Bottom);
-            var binding = root.Has("margmirror") ? TextPageBinding.Mirrored :
-                root.Has("gutterprl") ? TextPageBinding.Top : TextPageBinding.Standard;
-            var page = new PageSetup(width, height, left, top, right, bottom)
+            var content = new RunningBandContent();
+            try
             {
-                Gutter = Property("guttersxn", "gutter", 0), GutterOnRight = root.Has("rtlgutter")
-            };
-            try { DocumentValidation.TextPage(page, binding); }
-            catch (Exception error) when (error is ArgumentException or InvalidOperationException or InvalidDataException)
-            {
-                page = Letter;
-                binding = TextPageBinding.Standard;
-                Loss("RTF-PAGE", "页面设置", "超出支持范围的页幅和页边距需要原件保留。");
+                _runningBand = content;
+                var state = Visit(group, new(CharacterState.Empty, new(), unicodeFallback), start: 1);
+                if (content.HasParts || content.Paragraphs.Count == 0) CompleteParagraph(state, force: true);
+                var result = RunningPageText.FromNativeParagraphs(content.Paragraphs.ToImmutable());
+                if ((_characterCount += result.Template.Length) > MaximumText) throw Invalid("页眉页脚总长度");
+                return result;
             }
-            if (root.Value("cols") is > 1 || root.Value("linemod") is > 0)
-                Loss("RTF-PAGE", "页面设置", "分栏和行号需要原件保留。");
-            bool first = root.Has("titlepg");
-            bool even = root.Has("facingp");
-            var header = Band("header") ?? Band("headerr") ?? (even ? null : Band("headerl"));
-            var footer = Band("footer") ?? Band("footerr") ?? (even ? null : Band("footerl"));
-            var firstHeader = first ? Band("headerf") : null;
-            var firstFooter = first ? Band("footerf") : null;
-            var evenHeader = even ? Band("headerl") : null;
-            var evenFooter = even ? Band("footerl") : null;
-            double head = Math.Clamp(Property("headery", "headery", 24), 0, 1584);
-            double foot = Math.Clamp(Property("footery", "footery", 24), 0, 1584);
-            PageHeaderFooter? bands = header is null && footer is null && firstHeader is null && firstFooter is null &&
-                evenHeader is null && evenFooter is null && !first && !even ? null :
-                new(header, footer, firstHeader, firstFooter, evenHeader, evenFooter, first, even, head, foot);
-            int? firstPage = (root.Value("pgnstarts") ?? root.Value("pgnstart")) is >= 1 and <= 100_000 and var number ? number : null;
-            return (page, bands, binding, firstPage);
-
-            double Property(string section, string general, double fallback) =>
-                (root.Value(section) ?? root.Value(general)) is { } value ? Points(value) : fallback;
-
-            RunningPageText? Band(string destination)
+            finally
             {
-                if (root.Find(destination) is not { } group) return null;
-                var content = new RunningBandContent();
-                try
-                {
-                    _runningBand = content;
-                    var state = Visit(group, new(CharacterState.Empty, new(), Math.Clamp(root.Value("uc") ?? 1, 0, 64)), start: 1);
-                    if (content.HasParts || content.Paragraphs.Count == 0) CompleteParagraph(state, force: true);
-                    return RunningPageText.FromNativeParagraphs(content.Paragraphs.ToImmutable());
-                }
-                finally
-                {
-                    _runningBand = null;
-                    _fallback = 0;
-                }
+                _runningBand = null;
+                _fallback = 0;
             }
         }
 

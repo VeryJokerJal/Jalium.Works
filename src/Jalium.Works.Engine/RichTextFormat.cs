@@ -31,7 +31,8 @@ internal static partial class RichTextFormat
     private readonly record struct ParagraphState(int? Style = null, ParagraphAlignment? Alignment = null, int? Outline = null,
         int Depth = 0, int? List = null, int Level = 0, TextParagraphLayout? Layout = null,
         TextParagraphPagination? Pagination = null, int? Leading = null, bool Multiple = false,
-        TextTabAlignment TabAlignment = TextTabAlignment.Left, TextTabLeader TabLeader = TextTabLeader.None);
+        TextTabAlignment TabAlignment = TextTabAlignment.Left, TextTabLeader TabLeader = TextTabLeader.None,
+        bool SuppressLineNumbering = false);
 
     private readonly record struct State(CharacterState Character, ParagraphState Paragraph, int UnicodeFallback = 1);
 

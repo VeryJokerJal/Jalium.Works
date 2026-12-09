@@ -25,14 +25,16 @@ internal static partial class RichTextFormat
         private readonly Dictionary<Guid, int> _lists;
         private readonly ImmutableDictionary<Guid, TextListMarker> _markers;
         private readonly ILookup<Guid, (int Offset, ParagraphBookmark Bookmark)> _bookmarkEnds;
+        private readonly ImmutableArray<TextSectionLayout> _sections;
         private readonly StringBuilder _identities = new();
         private StringBuilder _output = new();
-        private int _identityCount, _paragraphIndex, _tableIndex, _pictureIndex, _linkIndex, _fieldIndex;
+        private int _identityCount, _paragraphIndex, _tableIndex, _pictureIndex, _linkIndex, _fieldIndex, _sectionIndex;
 
         internal Writer(TextDocument document, CancellationToken token)
         {
             _document = document;
             _token = token;
+            _sections = document.GetSectionLayouts();
             _hierarchy = new(document.Tables);
             _sheet = document.Styles ?? TextStyleResolver.BuiltIn;
             _resolver = new(_sheet);
@@ -56,15 +58,13 @@ internal static partial class RichTextFormat
         internal byte[] Write(byte[]? metadataSource)
         {
             Identity("document", _document.Id);
+            WriteSection(0);
             WriteFlow(_document.Paragraphs, null, depth: 0);
             var body = _output;
             _output = new();
             WriteStyles();
             WriteLists();
             var definitions = _output;
-            _output = new();
-            WritePage();
-            var page = _output;
             _output = new();
             _output.Append(@"{\rtf1\ansi\ansicpg1252\deff0\uc1").AppendLine();
             WriteFontsAndColors();
@@ -75,8 +75,9 @@ internal static partial class RichTextFormat
                 source.WriteSourceProperties(_output);
             }
             _output.Append(@"{\*\" + IdentityDestination + " ").Append(_identities).Append('}').AppendLine();
-            if ((long)_output.Length + page.Length + body.Length + 1 > OutputLimit) throw Invalid("输出文件大小");
-            _output.Append(page).Append(body).Append('}');
+            WritePageDefaults();
+            if ((long)_output.Length + body.Length + 1 > OutputLimit) throw Invalid("输出文件大小");
+            _output.Append(body).Append('}');
             return Encoding.ASCII.GetBytes(_output.ToString());
         }
 
@@ -90,7 +91,14 @@ internal static partial class RichTextFormat
                 var children = _hierarchy.At(cell, paragraph.Id);
                 bool lastInCell = depth > 0 && index == paragraphs.Length - 1 && !children.Any();
                 WriteParagraph(paragraph, depth);
-                if (!lastInCell) Word(_output, "par");
+                bool sectionEnd = depth == 0 && _sectionIndex < _document.SectionBreaks.Length &&
+                    _document.SectionBreaks[_sectionIndex].AfterParagraphId == paragraph.Id;
+                if (sectionEnd)
+                {
+                    Word(_output, "sect");
+                    WriteSection(++_sectionIndex);
+                }
+                else if (!lastInCell) Word(_output, "par");
                 foreach (var table in children) WriteTable(table, depth + 1);
                 CheckSize();
             }
@@ -106,6 +114,7 @@ internal static partial class RichTextFormat
                 Word(_output, "s", style);
             if (paragraph.ExplicitAlignment || paragraph.Alignment != ParagraphAlignment.Left)
                 Word(_output, AlignmentCode(paragraph.Alignment));
+            if (paragraph.SuppressLineNumbering) Word(_output, "noline");
             int? outline = paragraph.OutlineLevel ?? paragraph.Role switch
             {
                 ParagraphRole.Heading => 1, ParagraphRole.Subheading => 2, _ => null
@@ -285,7 +294,7 @@ internal static partial class RichTextFormat
             _output.AppendLine("}");
         }
 
-        private void WritePage()
+        private void WritePageDefaults()
         {
             var page = _document.Page;
             Measure("paperw", page.Width);
@@ -294,37 +303,107 @@ internal static partial class RichTextFormat
             Measure("margr", page.Right);
             Measure("margt", page.Top);
             Measure("margb", page.Bottom);
-            if (page.Width > page.Height) Word(_output, "landscape");
+            if (_sections.All(section => section.Page.Width > section.Page.Height)) Word(_output, "landscape");
             if (page.Gutter > 0) Measure("gutter", page.Gutter);
             if (page.GutterOnRight) Word(_output, "rtlgutter");
             if (_document.PageBinding == TextPageBinding.Mirrored) Word(_output, "margmirror");
             if (_document.PageBinding == TextPageBinding.Top) Word(_output, "gutterprl");
             Measure("deftab", _document.DefaultTabWidth);
-            var bands = _document.HeaderFooter;
-            if (bands?.DifferentEvenPages == true) Word(_output, "facingp");
+            if (_document.HeaderFooter?.DifferentEvenPages == true) Word(_output, "facingp");
             if (_document.FirstPageNumber is { } start) Word(_output, "pgnstart", start);
-            Word(_output, "sectd");
-            if (_document.FirstPageNumber is { } first)
+        }
+
+        private void WriteSection(int index)
+        {
+            var section = _sections[index];
+            var local = index == 0 ? null : _document.SectionBreaks[index - 1];
+            var bands = index == 0 ? _document.HeaderFooter : local!.HeaderFooter;
+            bool landscape = section.Page.Width > section.Page.Height;
+            var previous = index == 0 ? null : _sections[index - 1];
+            // Word carries landscape and individual column widths forward until a section reset.
+            bool reset = previous is null || !landscape && previous.Page.Width > previous.Page.Height ||
+                local?.Columns is { CustomColumns.IsDefaultOrEmpty: true } && !previous.Columns.CustomColumns.IsDefaultOrEmpty;
+            if (reset) Word(_output, "sectd");
+            if (index != 0) Word(_output, section.Start switch
+            {
+                TextSectionStart.Continuous => "sbknone", TextSectionStart.NextColumn => "sbkcol",
+                TextSectionStart.OddPage => "sbkodd", TextSectionStart.EvenPage => "sbkeven", _ => "sbkpage"
+            });
+
+            if (landscape && (reset || local?.Page is not null))
+                Word(_output, "lndscpsxn");
+            if (index != 0 && (reset || local?.Page is not null))
+            {
+                var page = section.Page;
+                Measure("pgwsxn", page.Width);
+                Measure("pghsxn", page.Height);
+                Measure("marglsxn", page.Left);
+                Measure("margrsxn", page.Right);
+                Measure("margtsxn", page.Top);
+                Measure("margbsxn", page.Bottom);
+                Measure("guttersxn", page.Gutter);
+            }
+
+            if (section.PageNumberStart is { } start)
             {
                 Word(_output, "pgnrestart");
-                Word(_output, "pgnstarts", first);
+                Word(_output, "pgnstarts", start);
+            }
+            else if (previous?.PageNumberStart is not null)
+                Word(_output, "pgncont");
+
+            var columnSettings = index == 0 ? _document.Columns : reset ? section.Columns : local!.Columns;
+            if (columnSettings is { } columns)
+                WriteSectionColumns(columns, section.ResolvePage());
+            WriteSectionLineNumbers(section.LineNumbering, previous?.LineNumbering is not null);
+
+            var effective = section.HeaderFooter;
+            if (effective is not null)
+            {
+                Measure("headery", effective.HeaderDistance);
+                Measure("footery", effective.FooterDistance);
+                if (effective.DifferentFirstPage) Word(_output, "titlepg");
+                else if (previous?.HeaderFooter?.DifferentFirstPage == true) Word(_output, "titlepg", 0);
             }
             if (bands is null) return;
-            Measure("headery", bands.HeaderDistance);
-            Measure("footery", bands.FooterDistance);
-            if (bands.DifferentFirstPage) Word(_output, "titlepg");
-            WriteBand(bands.DifferentEvenPages ? "headerr" : "header", bands.Header);
-            WriteBand(bands.DifferentEvenPages ? "footerr" : "footer", bands.Footer);
-            if (bands.DifferentFirstPage)
+            bool even = _document.HeaderFooter?.DifferentEvenPages == true;
+            WriteBand(even || bands.EvenHeader is not null ? "headerr" : "header", bands.Header);
+            WriteBand(even || bands.EvenFooter is not null ? "footerr" : "footer", bands.Footer);
+            WriteBand("headerf", bands.FirstHeader);
+            WriteBand("footerf", bands.FirstFooter);
+            WriteBand("headerl", bands.EvenHeader);
+            WriteBand("footerl", bands.EvenFooter);
+        }
+
+        private void WriteSectionColumns(TextColumnLayout layout, PageSetup page)
+        {
+            Word(_output, "cols", layout.Count);
+            Measure("colsx", layout.Gap);
+            Flag("linebetcol", layout.Separator);
+            if (layout.CustomColumns.IsDefaultOrEmpty) return;
+            var columns = layout.GetColumns(page);
+            for (int index = 0; index < columns.Length; index++)
             {
-                WriteBand("headerf", bands.FirstHeader);
-                WriteBand("footerf", bands.FirstFooter);
+                Word(_output, "colno", index + 1);
+                Measure("colw", columns[index].Width);
+                if (index + 1 < columns.Length) Measure("colsr", columns[index].GapAfter);
             }
-            if (bands.DifferentEvenPages)
+        }
+
+        private void WriteSectionLineNumbers(TextLineNumbering? numbering, bool previouslyEnabled)
+        {
+            if (numbering is null)
             {
-                WriteBand("headerl", bands.EvenHeader);
-                WriteBand("footerl", bands.EvenFooter);
+                if (previouslyEnabled) Word(_output, "linemod", 0);
+                return;
             }
+            Word(_output, "linemod", numbering.CountBy);
+            Word(_output, "linestarts", numbering.Start);
+            Measure("linex", numbering.Distance ?? 0);
+            Word(_output, numbering.Restart switch
+            {
+                TextLineNumberRestart.Continuous => "linecont", TextLineNumberRestart.Section => "linerestart", _ => "lineppage"
+            });
         }
 
         private void WriteBand(string destination, RunningPageText? text)

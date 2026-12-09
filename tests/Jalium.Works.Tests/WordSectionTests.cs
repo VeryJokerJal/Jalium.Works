@@ -13,11 +13,11 @@ namespace Jalium.Works.Tests;
 public sealed class WordSectionTests
 {
     [Fact]
-    public async Task NativeDocxAndWorksKeepSectionBoundariesPropertiesAndInheritedBands()
+    public async Task EditableFormatsKeepSectionBoundariesPropertiesAndInheritedBands()
     {
         var source = CreateDocument();
         await using var session = WordSdk.FromDocument(source);
-        foreach (var format in new[] { EngineFormat.Docx, EngineFormat.Works })
+        foreach (var format in new[] { EngineFormat.Docx, EngineFormat.Works, EngineFormat.Rtf })
         {
             using var stream = new MemoryStream();
             await session.SaveCopyAsync(stream, format);
@@ -160,7 +160,7 @@ public sealed class WordSectionTests
 
         var paragraph = source.Paragraphs[1] with { Runs = [new($"A{TextParagraphPagination.PageBreak}B{TextParagraphPagination.PageBreak}C")] };
         Apply(session, new ReplaceParagraphs(source.Paragraphs.SetItem(1, paragraph)));
-        foreach (var format in new[] { EngineFormat.Docx, EngineFormat.Works })
+        foreach (var format in new[] { EngineFormat.Docx, EngineFormat.Works, EngineFormat.Rtf })
         {
             using var stream = new MemoryStream();
             await session.SaveCopyAsync(stream, format);
