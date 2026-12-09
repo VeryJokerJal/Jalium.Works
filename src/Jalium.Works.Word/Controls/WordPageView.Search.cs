@@ -21,13 +21,18 @@ public sealed partial class WordPageView
         return true;
     }
 
-    internal void ShowSearchRange(DocumentSnapshot snapshot, WordTextRange range, int page)
+    internal void ShowSearchRange(DocumentSnapshot snapshot, WordTextRange range, int page, bool includePoint = false)
     {
         if (!ReferenceEquals(_snapshot, snapshot)) return;
-        _searchRange = new(snapshot, range, page);
+        _searchRange = new(snapshot, range, page, includePoint);
         _scrollSearchRange = true;
         NavigateOutlinePage(page);
         UpdateSearchGeometry();
+    }
+
+    internal void ClearLocatedComment()
+    {
+        if (_searchRange is { IncludePoint: true }) ClearSearchRange();
     }
 
     internal void ClearSearchRange()
@@ -45,7 +50,7 @@ public sealed partial class WordPageView
             _tools.SearchGeometry = null;
             return;
         }
-        var boxes = SearchBounds(layout, hit.Range);
+        var boxes = SearchBounds(layout, hit.Range, hit.IncludePoint);
         if (boxes.IsEmpty)
         {
             _tools.SearchGeometry = null;
@@ -66,10 +71,11 @@ public sealed partial class WordPageView
         }
     }
 
-    private static ImmutableArray<LayoutRect> SearchBounds(WordPageTextLayout layout, WordTextRange range)
+    private static ImmutableArray<LayoutRect> SearchBounds(WordPageTextLayout layout, WordTextRange range, bool includePoint = false)
     {
         var boxes = layout.GetSelectionBounds(range.Start, range.End);
-        if (!boxes.IsEmpty || range.Start.ParagraphId == range.End.ParagraphId || layout.GetCaret(range.Start) is not { } marker)
+        if (!boxes.IsEmpty || !includePoint && range.Start.ParagraphId == range.End.ParagraphId ||
+            layout.GetCaret(range.Start) is not { } marker)
             return boxes;
         return [marker.Bounds with { Width = 3 }];
     }
@@ -86,5 +92,5 @@ public sealed partial class WordPageView
             scroll.ScrollToHorizontalOffset(Math.Max(0, scroll.HorizontalOffset + point.X - scroll.ViewportWidth * .15));
     }
 
-    private sealed record SearchPageRange(DocumentSnapshot Snapshot, WordTextRange Range, int Page);
+    private sealed record SearchPageRange(DocumentSnapshot Snapshot, WordTextRange Range, int Page, bool IncludePoint);
 }

@@ -30,5 +30,28 @@ internal static class WordCommentsExample
             throw new InvalidDataException("The DOCX comment thread, reply, resolution, or anchor did not round-trip.");
 
         Console.WriteLine("Verified DOCX comment threads, replies, and resolution.");
+        await VerifyRangeAsync(time, token);
+    }
+
+    private static async Task VerifyRangeAsync(DateTimeOffset time, CancellationToken token)
+    {
+        var first = TextParagraph.Create("Start of review.");
+        var second = TextParagraph.Create("End of review.");
+        var start = new TextRangePoint(first.Id, 9);
+        var end = new TextRangePoint(second.Id, 3);
+        await using var word = WordSdk.FromDocument(new TextDocument(Guid.NewGuid(), [first, second], new PageSetup()));
+        var thread = WordSdk.AddComment(word, start, end, "Writer", "Review across both paragraphs.", time);
+        foreach (var format in new[] { DocumentFormat.Docx, DocumentFormat.Works })
+        {
+            using var data = new MemoryStream();
+            await word.SaveCopyAsync(data, format, cancellationToken: token);
+            data.Position = 0;
+            await using var reopened = await WordSdk.OpenAsync(data, new WorksOpenOptions("range" + DocumentStore.Extension(format)), token);
+            var location = await WordSdk.LocateCommentAsync(reopened, thread, cancellationToken: token);
+            if (location is not { PageNumber: 1, EndLocation.PageNumber: 1 } || location.Anchor.StartPoint != start ||
+                location.Anchor.EndPoint != end || location.Anchor.OriginalQuote != "review.\nEnd")
+                throw new InvalidDataException("A spanning Word comment lost an endpoint, quote, or page location.");
+        }
+        Console.WriteLine("Verified spanning DOCX and JWORK comment ranges with both page locations.");
     }
 }

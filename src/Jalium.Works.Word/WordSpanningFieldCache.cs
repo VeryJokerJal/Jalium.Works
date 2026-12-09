@@ -42,8 +42,9 @@ public static partial class WordSdk
             document.Notes.Any(note => Inside(note.ParagraphId, note.Offset)) ||
             document.Revisions.Any(revision => Inside(revision.ParagraphId, revision.Start) ||
                 Inside(revision.ParagraphId, revision.Start + revision.Length)) ||
-            document.CommentThreads.Any(thread => Inside(thread.Anchor.ParagraphId, thread.Anchor.Start) ||
-                Inside(thread.Anchor.ParagraphId, thread.Anchor.Start + thread.Anchor.Length)))
+            document.CommentThreads.Any(thread => thread.Anchor.CanLocate &&
+                (Inside(thread.Anchor.ParagraphId, thread.Anchor.Start) ||
+                    Inside(thread.Anchor.EndPoint.ParagraphId, thread.Anchor.EndPoint.Offset))))
             return document;
 
         var boundaries = document.SectionBreaks.Select(section => section.AfterParagraphId).ToHashSet();

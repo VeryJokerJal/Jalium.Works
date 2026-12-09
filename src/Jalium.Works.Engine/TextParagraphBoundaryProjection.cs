@@ -348,10 +348,9 @@ internal static class TextParagraphBoundaryProjection
             {
                 var anchor = thread.Anchor;
                 if (!anchor.CanLocate) return thread;
-                var start = point(new(anchor.ParagraphId, anchor.Start), false);
-                var end = anchor.Length == 0 ? start : point(new(anchor.ParagraphId, anchor.Start + anchor.Length), true);
-                if (start.ParagraphId != end.ParagraphId) throw CannotChange();
-                return thread with { Anchor = anchor with { ParagraphId = start.ParagraphId, Start = start.Offset, Length = end.Offset - start.Offset } };
+                var start = point(anchor.StartPoint, false);
+                var end = anchor.IsPoint ? start : point(anchor.EndPoint, true);
+                return thread with { Anchor = anchor.WithRange(start, end) };
             }),
             EditableRanges = Map(updated.EditableRanges, range => range with
             {

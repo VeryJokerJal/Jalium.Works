@@ -13,6 +13,7 @@ internal static class TextFieldCacheAnchors
         bool detachConsumedComments = false)
     {
         if (changes.Count == 0) return document;
+        var story = document.CommentThreads.IsEmpty ? null : new TextCommentStory(before);
         return TextNavigation.RemapBookmarks(before, document, changes) with
         {
             Notes = Map(document.Notes, note => note with { Offset = Point(note.ParagraphId, note.Offset) }),
@@ -31,19 +32,46 @@ internal static class TextFieldCacheAnchors
                 ? Map(document.StructureRevisions, item => item is TextBoundaryRevision { RemovedOffset: { } offset } mark
                     ? mark with { RemovedOffset = Point(mark.ParagraphId, offset, end: true) } : item)
                 : document.StructureRevisions,
-            CommentThreads = Map(document.CommentThreads, thread =>
-            {
-                var anchor = thread.Anchor;
-                if (!anchor.CanLocate || !changes.TryGetValue(anchor.ParagraphId, out var ranges)) return thread;
-                int start = Point(anchor.ParagraphId, anchor.Start);
-                if (detachConsumedComments && ConsumesQuote(anchor, ranges))
-                    return thread with { Anchor = anchor with { Start = start, Length = 0, State = TextCommentAnchorState.TextRemoved } };
-                int end = Point(anchor.ParagraphId, anchor.Start + anchor.Length, end: true);
-                bool edited = ranges.Any(change => change.Start < anchor.Start + anchor.Length && change.End > anchor.Start);
-                return thread with { Anchor = anchor with { Start = start, Length = Math.Max(0, end - start),
-                    State = edited ? TextCommentAnchorState.Edited : anchor.State } };
-            })
+            CommentThreads = Map(document.CommentThreads, RebaseComment)
         };
+
+        TextCommentThread RebaseComment(TextCommentThread thread)
+        {
+            var anchor = thread.Anchor;
+            if (!anchor.CanLocate) return thread;
+            var start = anchor.StartPoint;
+            var end = anchor.EndPoint;
+            var mappedStart = start with { Offset = Point(start.ParagraphId, start.Offset) };
+            var mappedEnd = anchor.IsPoint ? mappedStart : end with { Offset = Point(end.ParagraphId, end.Offset, end: true) };
+            bool edited = false, hadText = false, survives = false;
+            if (story is not null)
+            {
+                int first = story.Index[start.ParagraphId], last = story.Index[end.ParagraphId];
+                for (int index = first; index <= last; index++)
+                {
+                    var paragraph = story.Paragraphs[index];
+                    int from = index == first ? start.Offset : 0;
+                    int to = index == last ? end.Offset : paragraph.Text.Length;
+                    if (to <= from) continue;
+                    hadText = true;
+                    if (!changes.TryGetValue(paragraph.Id, out var ranges))
+                    {
+                        survives = true;
+                        continue;
+                    }
+                    edited |= ranges.Any(change => change.Start < to && change.End > from);
+                    survives |= !detachConsumedComments || !ConsumesQuote(from, to, ranges);
+                }
+            }
+            if (detachConsumedComments && hadText && !survives)
+                return thread with { Anchor = anchor.Detach(TextCommentAnchorState.TextRemoved) with { Start = mappedStart.Offset } };
+            if (mappedEnd.ParagraphId == mappedStart.ParagraphId && mappedEnd.Offset < mappedStart.Offset)
+                mappedEnd = mappedStart;
+            return thread with
+            {
+                Anchor = anchor.WithRange(mappedStart, mappedEnd) with { State = edited ? TextCommentAnchorState.Edited : anchor.State }
+            };
+        }
 
         int Point(Guid paragraph, int offset, bool end = false)
         {
@@ -58,16 +86,15 @@ internal static class TextFieldCacheAnchors
         }
     }
 
-    private static bool ConsumesQuote(TextCommentAnchor anchor, List<TextCacheChange> ranges)
+    private static bool ConsumesQuote(int start, int end, List<TextCacheChange> ranges)
     {
-        if (anchor.Length == 0) return false;
-        int covered = anchor.Start;
+        int covered = start;
         for (int index = ranges.Count - 1; index >= 0; index--)
         {
             var change = ranges[index];
             if (change.Start > covered) return false;
             covered = Math.Max(covered, change.End);
-            if (covered >= anchor.Start + anchor.Length) return true;
+            if (covered >= end) return true;
         }
         return false;
     }

@@ -1,11 +1,18 @@
 using System.Collections.Immutable;
+using System.Text.Json.Serialization;
 
 namespace Jalium.Works.Engine;
+
+/// <summary>The original cut offsets and the end of the new text in the final replacement paragraph.</summary>
+public sealed record TextParagraphSpanSelection(int Start, int End, int ReplacementEnd);
 
 /// <summary>Replaces one contiguous span of paragraphs in the body or in a single table cell.</summary>
 public sealed record ReplaceTextParagraphSpan(Guid FirstParagraphId, Guid LastParagraphId,
     ImmutableArray<TextParagraph> Paragraphs, Guid? TableId, Guid? CellId, string Author, DateTimeOffset At) : DocumentEdit
 {
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public TextParagraphSpanSelection? Selection { get; init; }
+
     public ImmutableDictionary<Guid, Guid?> TableAnchors { get; init; } = ImmutableDictionary<Guid, Guid?>.Empty;
     public override ImmutableArray<Guid> Targets => TableId is { } table ? [FirstParagraphId, table] : [FirstParagraphId];
 
@@ -46,8 +53,12 @@ public sealed record ReplaceTextParagraphSpan(Guid FirstParagraphId, Guid LastPa
             tables = tables.SetItem(index, table with { AfterParagraphId = anchor });
         }
         var projection = TextNavigation.RemapBookmarks(text, text with { Paragraphs = body, Tables = tables }, spanningOnly: true);
-        return new ReplaceParagraphs(projection.Paragraphs, projection.Tables, UseSuppliedPictures: true,
+        var updated = (TextDocument)new ReplaceParagraphs(projection.Paragraphs, projection.Tables, UseSuppliedPictures: true,
             UseSuppliedFields: true, UseSuppliedNavigation: true, RevisionAuthor: Author, RevisionTime: At).Apply(text);
+        return Selection is { } selection && !ReferenceEquals(updated, text)
+            ? TextComments.RemapReplacement(text, updated, new(FirstParagraphId, selection.Start),
+                new(LastParagraphId, selection.End), new(Paragraphs[^1].Id, selection.ReplacementEnd))
+            : updated;
     }
 
     private ImmutableArray<TextParagraph> Splice(ImmutableArray<TextParagraph> current)

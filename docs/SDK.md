@@ -1814,7 +1814,7 @@ await WordSdk.InsertDirectoryAsync(session, WordDirectoryKind.TableOfAuthorities
 
 ## Word 批注
 
-`WordSdk.GetCommentThreads` 读取批注线程、带作者与时间的回复、提及、解决历史和锚点状态。通过 `AddComment`、`ReplyToComment`、`SetCommentResolved` 和 `ReanchorComment` 更新。锚点使用段落 ID、UTF-16 范围和原文，`LocateCommentAsync` 返回可定位锚点的固定页位置。出现删改歧义时可保留原文并由宿主重新锚定。
+`WordSdk.GetCommentThreads` 读取批注线程、带作者与时间的回复、提及、解决历史和锚点状态。通过 `AddComment`、`ReplyToComment`、`SetCommentResolved` 和 `ReanchorComment` 更新。`AddComment` 和 `ReanchorComment` 可接受两个按正文顺序排列的 `TextRangePoint`。每个端点以段落 ID 和段内 UTF-16 偏移量标识，范围可跨正文段落和表格单元格。`LocateCommentAsync` 返回起点页码、页标和纵坐标，`EndLocation` 提供终点的分页位置。删改使原位置无法确定时，线程会保留原文与锚点状态，可通过 `ReanchorComment` 重新定位。[批注示例](../samples/Jalium.Works.Sdk.Headless/WordCommentsExample.cs)
 
 ## 演示固定页面
 

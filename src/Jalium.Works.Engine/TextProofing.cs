@@ -188,20 +188,27 @@ internal static class TextProofing
     {
         if (source.CommentThreads.IsEmpty) return updated;
         int delta = newEnd - end;
+        var story = new TextCommentStory(source);
         var threads = source.CommentThreads.Select(thread =>
         {
             var anchor = thread.Anchor;
-            if (!anchor.CanLocate || anchor.ParagraphId != paragraph) return thread;
-            int anchorEnd = anchor.Start + anchor.Length;
-            if (anchor.Start >= end) return thread with { Anchor = anchor with { Start = anchor.Start + delta } };
-            if (anchorEnd <= start) return thread;
-            int mappedStart = Math.Min(anchor.Start, start);
-            int mappedEnd = anchor.Length == 0 ? mappedStart : anchorEnd >= end ? anchorEnd + delta : newEnd;
-            return thread with { Anchor = anchor with { Start = mappedStart, Length = mappedEnd - mappedStart, State = TextCommentAnchorState.Edited } };
+            if (story.Segment(anchor, paragraph) is not { } segment) return thread;
+            var mappedStart = Move(anchor.StartPoint, isEnd: false);
+            var mappedEnd = anchor.IsPoint ? mappedStart : Move(anchor.EndPoint, isEnd: true);
+            bool edited = segment.Start < end && segment.Start + segment.Length > start;
+            return thread with
+            {
+                Anchor = anchor.WithRange(mappedStart, mappedEnd) with { State = edited ? TextCommentAnchorState.Edited : anchor.State }
+            };
         }).ToImmutableArray();
-        var result = updated with { CommentThreads = threads };
-        TextComments.Validate(result);
-        return result;
+        return TextComments.With(updated, threads);
+
+        TextRangePoint Move(TextRangePoint point, bool isEnd)
+        {
+            if (point.ParagraphId != paragraph || point.Offset <= start) return point;
+            int offset = point.Offset >= end ? point.Offset + delta : isEnd ? newEnd : start;
+            return point with { Offset = offset };
+        }
     }
 
     [System.Diagnostics.CodeAnalysis.DoesNotReturn]

@@ -121,7 +121,8 @@ internal static class TextStructureRevisions
         var cells = row.Cells.Select(cell => cell.Id).ToHashSet();
         var ids = row.Cells.SelectMany(cell => cell.Paragraphs).Select(paragraph => paragraph.Id).ToHashSet();
         return !document.Tables.Any(item => item.ParentCellId is { } parent && cells.Contains(parent)) &&
-            !document.CommentThreads.Any(item => ids.Contains(item.Anchor.ParagraphId)) &&
+            !document.CommentThreads.Any(item => ids.Contains(item.Anchor.ParagraphId) ||
+                item.Anchor.End is { } end && ids.Contains(end.ParagraphId)) &&
             !document.Notes.Any(item => ids.Contains(item.ParagraphId)) &&
             !document.FieldSpans.Any(item => ids.Contains(item.Start.ParagraphId) || ids.Contains(item.End.ParagraphId)) &&
             !document.EditableRanges.Any(item => ids.Contains(item.Start.ParagraphId) || ids.Contains(item.End.ParagraphId)) &&

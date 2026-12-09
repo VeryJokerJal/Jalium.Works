@@ -311,11 +311,18 @@ internal static class TextRevisions
             throw new InvalidOperationException("请在域内容之外进行追踪编辑。");
         if (start == end) return;
         if (paragraph.Links.Any(item => Overlaps(item.Start, item.Length)) || paragraph.Bookmarks.Any(item => Overlaps(item.Start, item.Length)) ||
-            document.CommentThreads.Any(item => item.Anchor.CanLocate && item.Anchor.ParagraphId == paragraph.Id &&
-                Overlaps(item.Anchor.Start, item.Anchor.Length)) ||
+            HasComment() ||
             document.Notes.Any(note => note.ParagraphId == paragraph.Id && note.Offset >= start && note.Offset < end) ||
             TextNavigation.Segments(paragraph).Any(item => (item.Run.Picture is not null || item.Run.Equation is not null || item.Run.ContentControl is not null) && start <= item.Offset && item.Offset < end))
             throw new InvalidOperationException("追踪删除或移动时，请使用不含图片、公式、内容控件、域、链接、书签、批注或注释锚点的选区。");
+
+        bool HasComment()
+        {
+            if (document.CommentThreads.IsEmpty) return false;
+            var story = new TextCommentStory(document);
+            return document.CommentThreads.Any(item => story.Segment(item.Anchor, paragraph.Id) is { } segment &&
+                Overlaps(segment.Start, segment.Length));
+        }
     }
 
     private static ImmutableArray<TextRevision> Shift(ImmutableArray<TextRevision> revisions, Guid paragraphId,

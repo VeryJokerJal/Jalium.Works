@@ -190,8 +190,6 @@ internal static class WordTextEditing
             document.Tables.Any(table => table.ParentCellId == story.Cell && table.AfterParagraphId is { } anchor &&
                 affected.Contains(anchor) && anchor != end.ParagraphId) ||
             document.Notes.Any(note => Moves(note.ParagraphId, note.Offset)) ||
-            document.CommentThreads.Any(thread => thread.Anchor.CanLocate &&
-                Moves(thread.Anchor.ParagraphId, thread.Anchor.Start + thread.Anchor.Length)) ||
             TextNavigation.Bookmarks(document).Any(bookmark => Moves(bookmark.Start.ParagraphId, bookmark.Start.Offset) ||
                 Moves(bookmark.End.ParagraphId, bookmark.End.Offset)))
             throw new InvalidOperationException("此段落边界带有表格、分节、修订或注释锚点。可在段内编辑文字。");
@@ -245,7 +243,11 @@ internal static class WordTextEditing
             }
         }
         return new(new ReplaceTextParagraphSpan(start.ParagraphId, end.ParagraphId, newParagraphs, story.Table?.Id,
-            story.Cell, author, DateTimeOffset.UtcNow) { TableAnchors = anchors.ToImmutable() }, caret);
+            story.Cell, author, DateTimeOffset.UtcNow)
+        {
+            TableAnchors = anchors.ToImmutable(),
+            Selection = new(start.Offset, end.Offset, ending.Text.Length)
+        }, caret);
 
         bool Moves(Guid paragraph, int offset) =>
             removed.Contains(paragraph) || paragraph == start.ParagraphId && offset >= start.Offset;

@@ -13,6 +13,29 @@ public sealed record TextCommentAnchor(Guid ParagraphId, int Start, int Length, 
 {
     [JsonIgnore]
     public bool CanLocate => State is TextCommentAnchorState.Attached or TextCommentAnchorState.Edited;
+
+    /// <summary>The end of a range in another paragraph. Length is zero when End is set.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public TextRangePoint? End { get; init; }
+
+    [JsonIgnore]
+    public TextRangePoint StartPoint => new(ParagraphId, Start);
+
+    [JsonIgnore]
+    public TextRangePoint EndPoint => End ?? new(ParagraphId, Start + Length);
+
+    [JsonIgnore]
+    public bool IsPoint => End is null && Length == 0;
+
+    internal TextCommentAnchor WithRange(TextRangePoint start, TextRangePoint end) => this with
+    {
+        ParagraphId = start.ParagraphId,
+        Start = start.Offset,
+        Length = start.ParagraphId == end.ParagraphId ? end.Offset - start.Offset : 0,
+        End = start.ParagraphId == end.ParagraphId ? null : end
+    };
+
+    internal TextCommentAnchor Detach(TextCommentAnchorState state) => this with { End = null, Length = 0, State = state };
 }
 
 public sealed record TextCommentMention(int Start, int Length, string? Address = null);
@@ -32,13 +55,17 @@ public sealed record TextCommentThread(Guid Id, TextCommentAnchor Anchor, Immuta
 
 public sealed record AddTextComment(Guid ThreadId, Guid ParagraphId, int Start, int Length, TextCommentMessage Message) : DocumentEdit
 {
-    public override ImmutableArray<Guid> Targets => [ParagraphId];
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public TextRangePoint? End { get; init; }
+
+    public override ImmutableArray<Guid> Targets => End is { } last && last.ParagraphId != ParagraphId
+        ? [ParagraphId, last.ParagraphId] : [ParagraphId];
 
     internal override OfficeDocument Apply(OfficeDocument document)
     {
         var text = TextComments.Text(document);
         if (string.IsNullOrWhiteSpace(Message.Body)) throw new InvalidDataException("请输入批注内容。");
-        return TextComments.With(text, text.CommentThreads.Add(new(ThreadId, TextComments.Anchor(text, ParagraphId, Start, Length), [Message])));
+        return TextComments.With(text, text.CommentThreads.Add(new(ThreadId, TextComments.Anchor(text, ParagraphId, Start, Length, End), [Message])));
     }
 }
 
@@ -81,17 +108,21 @@ public sealed record SetTextCommentResolved(Guid ThreadId, TextCommentStatus Sta
 
 public sealed record ReanchorTextComment(Guid ThreadId, Guid ParagraphId, int Start, int Length) : DocumentEdit
 {
-    public override ImmutableArray<Guid> Targets => [ThreadId, ParagraphId];
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public TextRangePoint? End { get; init; }
+
+    public override ImmutableArray<Guid> Targets => End is { } last && last.ParagraphId != ParagraphId
+        ? [ThreadId, ParagraphId, last.ParagraphId] : [ThreadId, ParagraphId];
 
     internal override OfficeDocument Apply(OfficeDocument document)
     {
         var text = TextComments.Text(document);
-        var anchor = TextComments.Anchor(text, ParagraphId, Start, Length);
+        var anchor = TextComments.Anchor(text, ParagraphId, Start, Length, End);
         return TextComments.Update(text, ThreadId, thread => thread with { Anchor = anchor });
     }
 }
 
-public static class TextComments
+public static partial class TextComments
 {
     internal const int MaximumThreads = 4096, MaximumMessages = 8192, MaximumThreadMessages = 256, MaximumHistory = 256;
     internal const int MaximumBodyLength = 8192, MaximumQuoteLength = 512, MaximumAuthorLength = 255;
@@ -141,11 +172,12 @@ public static class TextComments
     internal static IEnumerable<TextParagraph> Paragraphs(TextDocument document) => document.Paragraphs.Concat(document.Tables
         .SelectMany(table => table.Rows).SelectMany(row => row.Cells).SelectMany(cell => cell.Paragraphs));
 
-    internal static TextCommentAnchor Anchor(TextDocument document, Guid paragraph, int start, int length)
+    internal static TextCommentAnchor Anchor(TextDocument document, Guid paragraph, int start, int length, TextRangePoint? end = null)
     {
-        string? text = Paragraphs(document).FirstOrDefault(item => item.Id == paragraph)?.Text;
-        if (text is null || !ValidRange(text, start, length)) throw new InvalidDataException("批注位置需要位于有效的文字段落中。");
-        return new(paragraph, start, length, Quote(text, start, length));
+        if (start >= 0 && length >= 0 && start <= int.MaxValue - length && (end is null || length == 0) &&
+            new TextCommentStory(document).CreateAnchor(new(paragraph, start), end ?? new(paragraph, start + length)) is { } anchor)
+            return anchor;
+        throw new InvalidDataException("批注位置需要位于有效的正文范围中。");
     }
 
     internal static string Quote(string text, int start, int length)
@@ -163,7 +195,7 @@ public static class TextComments
         var threads = document.CommentThreads;
         if (threads.IsDefault || threads.Length > MaximumThreads) Fail();
         if (threads.IsEmpty) return;
-        var paragraphs = Paragraphs(document).ToDictionary(paragraph => paragraph.Id, paragraph => paragraph.Text);
+        var story = new TextCommentStory(document);
         var ids = new HashSet<Guid>();
         int count = 0;
         foreach (var thread in threads)
@@ -172,8 +204,9 @@ public static class TextComments
                 anchor.Start < 0 || anchor.Length < 0 || !XmlText(anchor.OriginalQuote, MaximumQuoteLength) ||
                 thread.Messages.IsDefaultOrEmpty || thread.Messages.Length > MaximumThreadMessages ||
                 (count += thread.Messages.Length) > MaximumMessages || thread.History.IsDefault || thread.History.Length > MaximumHistory ||
-                anchor.CanLocate && (!paragraphs.TryGetValue(anchor.ParagraphId, out var paragraph) || !ValidRange(paragraph, anchor.Start, anchor.Length)) ||
-                !anchor.CanLocate && anchor.Length != 0) Fail();
+                anchor.End is { } end && (anchor.Length != 0 || end.ParagraphId == anchor.ParagraphId) ||
+                anchor.CanLocate && (anchor.Start > int.MaxValue - anchor.Length || !story.Contains(anchor.StartPoint, anchor.EndPoint)) ||
+                !anchor.CanLocate && !anchor.IsPoint) Fail();
             var sent = new HashSet<Guid>();
             foreach (var message in thread.Messages)
             {
@@ -197,54 +230,6 @@ public static class TextComments
 
         bool Unique(Guid id) => id != Guid.Empty && ids.Add(id);
         static bool Author(string value) => XmlText(value, MaximumAuthorLength) && !string.IsNullOrWhiteSpace(value) && !value.Any(char.IsControl);
-    }
-
-    internal static TextDocument Remap(TextDocument previous, TextDocument replacement,
-        (Guid Paragraph, int Start, int OldEnd, int NewEnd)? exact = null)
-    {
-        if (previous.CommentThreads.IsEmpty) return replacement;
-        var old = Paragraphs(previous).ToDictionary(paragraph => paragraph.Id);
-        var current = Paragraphs(replacement).ToDictionary(paragraph => paragraph.Id);
-        var edits = new Dictionary<Guid, (int Start, int OldEnd, int NewEnd, int Earliest)>();
-        var mapped = previous.CommentThreads.Select(thread => thread with { Anchor = Move(thread.Anchor) }).ToImmutableArray();
-        return replacement with { CommentThreads = mapped };
-
-        TextCommentAnchor Move(TextCommentAnchor anchor)
-        {
-            if (!anchor.CanLocate) return anchor;
-            if (!current.TryGetValue(anchor.ParagraphId, out var target)) return Detach(TextCommentAnchorState.ParagraphRemoved);
-            var source = old[anchor.ParagraphId];
-            if (source.Runs == target.Runs) return anchor;
-            if (!edits.TryGetValue(anchor.ParagraphId, out var edit))
-            {
-                string before = source.Text, after = target.Text;
-                if (before == after) return anchor;
-                var changed = exact is { } range && range.Paragraph == anchor.ParagraphId
-                    ? (range.Start, range.OldEnd, range.NewEnd) : TextNavigation.ChangedRange(before, after);
-                int earliest = exact?.Paragraph == anchor.ParagraphId ? changed.Start : EarliestEquivalentEdit(before, after, changed.Start, changed.OldEnd, changed.NewEnd);
-                edits.Add(anchor.ParagraphId, edit = (changed.Start, changed.OldEnd, changed.NewEnd, earliest));
-            }
-            var (start, oldEnd, newEnd, earliestStart) = edit;
-            if (start == oldEnd && start == newEnd) return anchor;
-            int end = anchor.Start + anchor.Length;
-            int delta = newEnd - oldEnd;
-            bool uncertain = earliestStart < start && anchor.Start < oldEnd &&
-                (anchor.Length == 0 ? anchor.Start >= earliestStart : end > earliestStart);
-            if (uncertain)
-            {
-                bool certainlyRemoved = start <= anchor.Start && earliestStart + oldEnd - start >= end;
-                return Detach(certainlyRemoved ? TextCommentAnchorState.TextRemoved : TextCommentAnchorState.AmbiguousEdit);
-            }
-            if (oldEnd <= anchor.Start) return anchor with { Start = anchor.Start + delta };
-            if (start >= end) return anchor;
-            bool left = anchor.Start < start, right = end > oldEnd;
-            if (!left && !right) return Detach(TextCommentAnchorState.TextRemoved);
-            int first = left ? anchor.Start : newEnd;
-            int last = right ? end + delta : start;
-            return anchor with { Start = first, Length = last - first, State = TextCommentAnchorState.Edited };
-
-            TextCommentAnchor Detach(TextCommentAnchorState state) => anchor with { Length = 0, State = state };
-        }
     }
 
     internal static int EarliestEquivalentEdit(string before, string after, int start, int oldEnd, int newEnd)

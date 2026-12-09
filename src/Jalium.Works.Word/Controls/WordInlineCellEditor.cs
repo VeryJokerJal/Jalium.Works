@@ -111,6 +111,7 @@ public partial class WordEditor
 
     private void SelectBodyCell(WordInlineTableCell? cell)
     {
+        if (_selectedBodyCell != cell) _inlineCommentSelection = null;
         _selectedBodyCell = cell;
         if (_editor is WordTextCanvas canvas)
             canvas.SetInlineTableSelection(cell is { } selected ? (selected.TableId, selected.Address) : null);
@@ -365,8 +366,18 @@ public partial class WordEditor
 
     private void InlineCellLostFocus(object sender, RoutedEventArgs args)
     {
-        if (_inlineCellEditor?.IsKeyboardFocusWithin == true) return;
-        TryCommitInlineCell();
+        if (_inlineCellEditor?.IsKeyboardFocusWithin == true || _inlineCellDraft is null) return;
+        var selected = Session?.Snapshot.Document is TextDocument document ? ReadNavigationSelection(document, includeCells: true) : null;
+        if (!TryCommitInlineCell()) return;
+        _inlineCommentSelection = null;
+        if (selected is { } range && Session?.Snapshot is { Document: TextDocument updated } snapshot)
+        {
+            var paragraphs = TextComments.Paragraphs(updated).Where(paragraph => paragraph.Id == range.First.Id || paragraph.Id == range.Last.Id)
+                .ToDictionary(paragraph => paragraph.Id);
+            if (paragraphs.GetValueOrDefault(range.First.Id)?.Text == range.First.Text &&
+                paragraphs.GetValueOrDefault(range.Last.Id)?.Text == range.Last.Text)
+                _inlineCommentSelection = (snapshot, new(new(range.First.Id, range.Start), new(range.Last.Id, range.End)));
+        }
     }
 
     private void InlineCellEdited(object sender, TextChangedEventArgs args)

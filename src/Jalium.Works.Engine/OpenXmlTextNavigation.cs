@@ -18,8 +18,11 @@ internal static partial class OpenXmlFormat
         internal ParagraphReader StartParagraph(Guid id)
         {
             ApplyBodyMarks(new(id, 0));
+            comments.ParagraphStart(id);
             return new(this, id);
         }
+
+        internal void CommentBoundary(XElement marker) => comments.Boundary(marker);
 
         internal void BodyMark(XElement marker)
         {
@@ -35,6 +38,7 @@ internal static partial class OpenXmlFormat
         internal Guid FieldIdentity(Guid paragraph, int index) => package.Identity(FieldKey(paragraph, index));
         internal Guid EquationIdentity(Guid paragraph, int index) => package.Identity(EquationKey(paragraph, index));
         private void Comment(XElement marker, Guid paragraph, int offset) => comments.Mark(marker, paragraph, offset);
+        private void CommentParagraphEnd(Guid paragraph, int offset) => comments.ParagraphEnd(paragraph, offset);
         private void Permission(XElement marker, Guid paragraph, int offset) => permissions.Mark(marker, paragraph, offset);
 
         private void Loss()
@@ -129,6 +133,7 @@ internal static partial class OpenXmlFormat
                 foreach (var item in _links)
                     if (owner.Link(paragraph, links.Count, item.Element, item.Start, item.Length) is { } link)
                         links.Add(link);
+                owner.CommentParagraphEnd(paragraph, _offset);
                 return model with { Links = links.ToImmutable() };
             }
         }

@@ -66,8 +66,10 @@ public sealed class WordCommentsPanel : Control
         {
             TextCommentAnchorState.Edited => "锚点已随文字修改", TextCommentAnchorState.TextRemoved => "原选中文字已删除",
             TextCommentAnchorState.ParagraphRemoved => "原段落已删除", TextCommentAnchorState.Unmapped => "原文件中的位置无法确定",
-            TextCommentAnchorState.AmbiguousEdit => "多处文字相同，修改位置无法确定",
-            _ => Thread.Anchor.Length == 0 ? "段落中的插入点" : "锚定原文"
+            TextCommentAnchorState.AmbiguousEdit => "原文的修改位置无法确定",
+            _ when Thread.Anchor.IsPoint => "段落中的插入点",
+            _ when Thread.Anchor.End is not null => "跨段原文",
+            _ => "锚定原文"
         };
     }
 

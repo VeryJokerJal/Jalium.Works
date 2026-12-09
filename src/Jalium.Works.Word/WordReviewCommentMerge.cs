@@ -43,14 +43,16 @@ internal static class WordReviewCommentMerge
                 var owner = group.First().Document;
                 var matches = ParagraphMatches(owner, document, token);
                 var originals = TextComments.Paragraphs(owner).ToDictionary(paragraph => paragraph.Id);
-                foreach (var anchors in group.GroupBy(entry => entry.Thread.Anchor.ParagraphId))
+                var spanning = group.Where(entry => entry.Thread.Anchor.End is not null).Select(entry => entry.Thread).ToImmutableArray();
+                if (!spanning.IsEmpty) mapped.AddRange(MapSpanning(owner, document, matches, target, spanning));
+                foreach (var anchors in group.Where(entry => entry.Thread.Anchor.End is null).GroupBy(entry => entry.Thread.Anchor.ParagraphId))
                 {
                     token.ThrowIfCancellationRequested();
                     var threads = anchors.Select(entry => entry.Thread).ToImmutableArray();
                     if (!matches.TryGetValue(anchors.Key, out Guid id) || !originals.TryGetValue(anchors.Key, out var before))
                     {
                         mapped.AddRange(threads.Select(thread => thread.Anchor.CanLocate
-                            ? thread with { Anchor = thread.Anchor with { State = TextCommentAnchorState.ParagraphRemoved, Length = 0 } }
+                            ? thread with { Anchor = thread.Anchor.Detach(TextCommentAnchorState.ParagraphRemoved) }
                             : thread));
                         continue;
                     }
@@ -92,14 +94,43 @@ internal static class WordReviewCommentMerge
         }
     }
 
+    private static ImmutableArray<TextCommentThread> MapSpanning(TextDocument source, TextDocument target,
+        Dictionary<Guid, Guid> matches, Dictionary<Guid, TextParagraph> targetParagraphs, ImmutableArray<TextCommentThread> threads)
+    {
+        var identities = new Dictionary<Guid, Guid>();
+        var paragraphs = TextNavigation.Story(source).Select(paragraph =>
+        {
+            // Keep unmatched paragraphs in the old story so remapping can recognize removed endpoints.
+            // Avoid reusing an identity that would resolve to a different paragraph in the new story.
+            var id = matches.TryGetValue(paragraph.Id, out var mapped) ? mapped :
+                targetParagraphs.ContainsKey(paragraph.Id) ? Guid.NewGuid() : paragraph.Id;
+            identities.Add(paragraph.Id, id);
+            return paragraph with { Id = id };
+        }).ToImmutableArray();
+        var before = new TextDocument(source.Id, paragraphs, source.Page)
+        {
+            CommentThreads = [.. threads.Select(thread =>
+            {
+                var anchor = thread.Anchor;
+                if (!anchor.CanLocate) return thread;
+                return thread with { Anchor = anchor.WithRange(Point(anchor.StartPoint), Point(anchor.EndPoint)) };
+            })]
+        };
+        var after = TextComments.Remap(before, target);
+        return after.CommentThreads;
+
+        TextRangePoint Point(TextRangePoint point) => point with { ParagraphId = identities[point.ParagraphId] };
+    }
+
     private static WordReviewFragment? Fragment(WordReviewContent owner, TextCommentThread? thread)
     {
         if (thread is null) return null;
         var summary = WordReviewContent.Excerpt(thread.Messages[^1].Body);
         var anchor = thread.Anchor;
         var paragraph = TextComments.Paragraphs(owner.Document).FirstOrDefault(item => item.Id == anchor.ParagraphId);
-        return paragraph is not null && anchor.CanLocate ? owner.Paragraph(paragraph, anchor.Start, anchor.Length, summary) :
-            new("批注线程", summary);
+        if (paragraph is null || !anchor.CanLocate) return new("批注线程", summary);
+        int length = anchor.End is null ? anchor.Length : paragraph.Text.Length - anchor.Start;
+        return owner.Paragraph(paragraph, anchor.Start, length, summary);
     }
 
     private static bool Equal(TextCommentThread? left, TextCommentThread? right) => ReferenceEquals(left, right) ||
@@ -131,7 +162,8 @@ internal static class WordReviewCommentMerge
         if (a.Messages.Length < length || b.Messages.Length < length ||
             !baseline.Messages.Zip(a.Messages.Take(length)).All(pair => SameMessage(pair.First, pair.Second)) ||
             !baseline.Messages.Zip(b.Messages.Take(length)).All(pair => SameMessage(pair.First, pair.Second)) ||
-            a.Anchor.ParagraphId != b.Anchor.ParagraphId || a.Anchor.OriginalQuote != b.Anchor.OriginalQuote ||
+            a.Anchor.ParagraphId != b.Anchor.ParagraphId || a.Anchor.End?.ParagraphId != b.Anchor.End?.ParagraphId ||
+            a.Anchor.OriginalQuote != b.Anchor.OriginalQuote ||
             !a.Anchor.CanLocate || !b.Anchor.CanLocate) return null;
         bool changedLeft = a.Resolved != baseline.Resolved || !a.History.SequenceEqual(baseline.History);
         bool changedRight = b.Resolved != baseline.Resolved || !b.History.SequenceEqual(baseline.History);

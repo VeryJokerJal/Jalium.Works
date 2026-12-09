@@ -87,6 +87,8 @@ internal static partial class OpenXmlFormat
                 tableIndex++;
             else if (element.Name.Namespace == body.Name.Namespace && element.Name.LocalName is "bookmarkStart" or "bookmarkEnd")
                 navigation.BodyMark(element);
+            else if (element.Name.Namespace == body.Name.Namespace && element.Name.LocalName is "commentRangeStart" or "commentRangeEnd")
+                navigation.CommentBoundary(element);
             else if (element.Name.LocalName != "sectPr")
             {
                 foreach (var paragraph in ChildrenDeep(element, "p").Where(p => p.Name.Namespace == main.Name.Namespace))
@@ -345,9 +347,12 @@ internal static partial class OpenXmlFormat
         var vertical = new List<(CellRange Range, int CellIndex)>();
         var active = new Dictionary<int, int>();
         bool orphanMerge = false, recoveredContent = false;
-        foreach (var sourceRow in rowElements)
+        foreach (var sourceRow in node.Elements())
         {
             package.CheckCancellation();
+            if (sourceRow.Name.Namespace == node.Name.Namespace && sourceRow.Name.LocalName is "commentRangeStart" or "commentRangeEnd")
+                navigation.CommentBoundary(sourceRow);
+            if (sourceRow.Name.LocalName != "tr") continue;
             int rowNumber = rows.Count;
             var row = sourceRow;
             if (rowRevisions.TryGetValue(rowNumber, out var change))
@@ -369,8 +374,11 @@ internal static partial class OpenXmlFormat
             for (int before = GridOmission(row, "gridBefore"); occupied < before; occupied++)
                 cells.Add(Empty($"{rowKey}:before:{occupied}"));
             int sourceCell = 0;
-            foreach (var cell in Items(row, "tc"))
+            foreach (var cell in row.Elements())
             {
+                if (cell.Name.Namespace == row.Name.Namespace && cell.Name.LocalName is "commentRangeStart" or "commentRangeEnd")
+                    navigation.CommentBoundary(cell);
+                if (cell.Name.LocalName != "tc") continue;
                 string key = $"{rowKey}:cell:{sourceCell++}";
                 Guid cellId = package.Identity(key);
                 int column = occupied;
@@ -387,6 +395,7 @@ internal static partial class OpenXmlFormat
                 foreach (var block in ReadWordCellBlocks(cell))
                 {
                     if (block.Name.LocalName == "p") AddParagraph(block);
+                    else if (block.Name.LocalName is "commentRangeStart" or "commentRangeEnd") navigation.CommentBoundary(block);
                     else if (ReadTable(block, package, NestedWordTableKey(key, childIndex), text.Count == 0 ? null : text[^1].Id, cellId, depth + 1,
                         tables, part, notices, navigation, pictures, numbering, revisions, notes, controls, styleIds, tableStyleIds,
                         block.Parent == cell ? editableCell : null)) childIndex++;
@@ -512,7 +521,7 @@ internal static partial class OpenXmlFormat
         var stack = new Stack<XElement>(cell.Elements().Reverse());
         while (stack.TryPop(out var block))
         {
-            if (block.Name.Namespace == cell.Name.Namespace && block.Name.LocalName is "p" or "tbl")
+            if (block.Name.Namespace == cell.Name.Namespace && block.Name.LocalName is "p" or "tbl" or "commentRangeStart" or "commentRangeEnd")
                 yield return block;
             else if (block.Name.LocalName != "tcPr")
                 foreach (var child in block.Elements().Reverse()) stack.Push(child);

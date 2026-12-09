@@ -175,6 +175,184 @@ public sealed class WordCommentTests
         Assert.Equal(location.Anchor, Only(copy).Anchor);
     }
 
+    [Fact]
+    public async Task RangeFromBodyAcrossCellsKeepsBothPagesAndNativeEndpoints()
+    {
+        var body = TextParagraph.Create("Before launch");
+        var left = TextParagraph.Create("alpha cell");
+        var right = TextParagraph.Create("omega cell");
+        var table = new TextTable(Guid.NewGuid(), body.Id, [100, 100], [new TextTableRow(Guid.NewGuid(),
+            [new TextTableCell(Guid.NewGuid(), [left]), new TextTableCell(Guid.NewGuid(), [right])])]);
+        var model = new TextDocument(Guid.NewGuid(), [body], new PageSetup(305, 150, 22, 22, 22, 22))
+        {
+            Tables = [table], SectionBreaks = [new TextSectionBreak(body.Id, PageNumberStart: 12)]
+        };
+        await using var session = WordSdk.FromDocument(model);
+        var start = new TextRangePoint(body.Id, 7);
+        var end = new TextRangePoint(right.Id, 5);
+        Guid id = WordSdk.AddComment(session, start, end, "Lin", "Review the launch and the table.", When);
+        var anchor = Only(session).Anchor;
+        Assert.Equal("launch\nalpha cell\nomega", anchor.OriginalQuote);
+        Assert.Equal(start, anchor.StartPoint);
+        Assert.Equal(end, anchor.End);
+        Assert.False(anchor.IsPoint);
+
+        var location = Assert.IsType<WordCommentLocation>(await WordSdk.LocateCommentAsync(session, id));
+        Assert.Equal(1, location.PageNumber);
+        Assert.Equal(12, location.EndLocation?.PageLabel);
+        Assert.Equal(2, location.EndLocation?.PageNumber);
+        Guid reply = WordSdk.ReplyToComment(session, id, "Mei", "Confirmed.", When.AddMinutes(1));
+        WordSdk.SetCommentResolved(session, id, true, "Lin", When.AddMinutes(2));
+
+        foreach (var format in new[] { EngineFormat.Works, EngineFormat.Docx })
+        {
+            using var bytes = new MemoryStream();
+            await session.SaveCopyAsync(bytes, format);
+            if (format == EngineFormat.Docx)
+            {
+                using var native = WordprocessingDocument.Open(new MemoryStream(bytes.ToArray()), false);
+                Assert.Empty(new OpenXmlValidator(FileFormatVersions.Office2013).Validate(native));
+                var xml = ReadPart(bytes, "word/document.xml");
+                Assert.Equal("Before launch", ParentText(Assert.Single(xml.Descendants(W + "commentRangeStart"))));
+                Assert.Equal("omega cell", ParentText(Assert.Single(xml.Descendants(W + "commentRangeEnd"))));
+                Assert.Equal("omega cell", ParentText(Assert.Single(xml.Descendants(W + "commentReference"))));
+            }
+            bytes.Position = 0;
+            await using var reopened = await WordSdk.OpenAsync(bytes, new WorksOpenOptions("ranges" + DocumentStore.Extension(format)));
+            Assert.Empty(reopened.Compatibility);
+            var thread = Only(reopened);
+            Assert.Equal(anchor, thread.Anchor);
+            Assert.Equal(reply, thread.Messages[1].Id);
+            Assert.True(Assert.Single(thread.History).Resolved);
+
+            if (format == EngineFormat.Docx)
+            {
+                RemoveWorksAnchorPart(bytes);
+                await using var portable = await WordSdk.OpenAsync(bytes, new WorksOpenOptions("native-ranges.docx"));
+                Assert.Equal(anchor, Only(portable).Anchor);
+            }
+        }
+
+        static string ParentText(XElement marker) =>
+            string.Concat(marker.Ancestors(W + "p").First().Descendants(W + "t").Select(run => run.Value));
+    }
+
+    [Fact]
+    public async Task NativeBlockMarkersEncloseWholeParagraphs()
+    {
+        var first = TextParagraph.Create("Opening line");
+        var last = TextParagraph.Create("Closing line");
+        await using var session = WordSdk.FromDocument(new TextDocument(Guid.NewGuid(), [first, last], new PageSetup()));
+        WordSdk.AddComment(session, new(first.Id, 0), new(last.Id, last.Text.Length), "Lin", "Review both.", When);
+        using var data = new MemoryStream();
+        await session.SaveCopyAsync(data, EngineFormat.Docx);
+        RemoveWorksAnchorPart(data);
+        using (var archive = new ZipArchive(data, ZipArchiveMode.Update, leaveOpen: true))
+        using (var content = archive.GetEntry("word/document.xml")!.Open())
+        {
+            var xml = XElement.Load(content);
+            var start = Assert.Single(xml.Descendants(W + "commentRangeStart"));
+            var end = Assert.Single(xml.Descendants(W + "commentRangeEnd"));
+            var from = start.Parent!;
+            var to = end.Parent!;
+            start.Remove();
+            end.Remove();
+            from.AddBeforeSelf(start);
+            to.AddAfterSelf(end);
+            content.SetLength(0);
+            content.Position = 0;
+            xml.Save(content);
+        }
+        data.Position = 0;
+        await using var reopened = await WordSdk.OpenAsync(data, new WorksOpenOptions("block-ranges.docx"));
+        Assert.Equal(Only(session).Anchor, Only(reopened).Anchor);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task SplittingAndRejoiningACommentPreservesTheSelectedText(bool tracked)
+    {
+        var paragraph = TextParagraph.Create("Keep selected text and tail");
+        await using var session = WordSdk.FromDocument(new TextDocument(Guid.NewGuid(), [paragraph], new PageSetup()));
+        WordSdk.AddComment(session, paragraph.Id, 5, 13, "Lin", "Review these words.", When);
+        if (tracked) WordSdk.SetRevisionTracking(session, true);
+        var cut = new TextRangePoint(paragraph.Id, 13);
+        WordSdk.ReplaceText(session, cut, cut, "\n", revisionAuthor: "Lin");
+        var halves = WordSdk.GetDocument(session).Paragraphs;
+        var anchor = Only(session).Anchor;
+        Assert.Equal(new TextRangePoint(halves[0].Id, 5), anchor.StartPoint);
+        Assert.Equal(new TextRangePoint(halves[1].Id, 5), anchor.EndPoint);
+        Assert.Equal("selected text", anchor.OriginalQuote);
+
+        if (tracked)
+        {
+            var revision = Assert.Single(WordSdk.GetStructureRevisions(session));
+            WordSdk.ReviewRevisions(session, [revision.Id], accept: false);
+        }
+        else
+            WordSdk.ReplaceText(session, new(halves[0].Id, 13), new(halves[1].Id, 0), "");
+        var joined = Only(session).Anchor;
+        Assert.Equal("selected text", Assert.Single(WordSdk.GetDocument(session).Paragraphs).Text.Substring(joined.Start, joined.Length));
+        Assert.Null(joined.End);
+    }
+
+    [Fact]
+    public async Task RemovedAndReorderedParagraphsNeverRelocateACommentToIdenticalText()
+    {
+        var first = TextParagraph.Create("Remove 😀 left");
+        var middle = TextParagraph.Create("middle");
+        var end = TextParagraph.Create("copied here");
+        var copy = TextParagraph.Create("copied here");
+        await using var session = WordSdk.FromDocument(new TextDocument(Guid.NewGuid(), [first, middle, end, copy], new PageSetup()));
+        var invalid = Assert.Throws<WorksSdkException>(() =>
+            WordSdk.AddComment(session, new(first.Id, 8), new(end.Id, 6), "Lin", "Invalid boundary."));
+        Assert.IsType<InvalidDataException>(invalid.InnerException);
+        var start = new TextRangePoint(first.Id, 7);
+        var last = new TextRangePoint(end.Id, 6);
+        Guid id = WordSdk.AddComment(session, start, last, "Lin", "Review this range.");
+        Assert.Equal("😀 left\nmiddle\ncopied", Only(session).Anchor.OriginalQuote);
+
+        Set(session, new ReplaceParagraphs([middle, end, copy]));
+        Assert.Equal(new TextRangePoint(middle.Id, 0), Only(session).Anchor.StartPoint);
+        Assert.Equal(last, Only(session).Anchor.End);
+        Assert.Equal(TextCommentAnchorState.Edited, Only(session).Anchor.State);
+
+        Set(session, new ReplaceParagraphs([middle, copy, end]));
+        Assert.Equal(TextCommentAnchorState.AmbiguousEdit, Only(session).Anchor.State);
+        Assert.Null(Only(session).Anchor.End);
+        Assert.Null(await WordSdk.LocateCommentAsync(session, id));
+
+        WordSdk.ReanchorComment(session, id, new(middle.Id, 0), new(copy.Id, 6));
+        Set(session, new ReplaceParagraphs([end]));
+        var detached = Only(session).Anchor;
+        Assert.Equal(TextCommentAnchorState.ParagraphRemoved, detached.State);
+        Assert.Equal("middle\ncopied", detached.OriginalQuote);
+    }
+
+    [Fact]
+    public async Task ThreeWayMergeKeepsTheRangeOfANewCommentAfterEditsAtBothEnds()
+    {
+        var first = TextParagraph.Create("Before selected");
+        var last = TextParagraph.Create("text after");
+        var model = new TextDocument(Guid.NewGuid(), [first, last], new PageSetup());
+        await using var baseline = WordSdk.FromDocument(model);
+        await using var current = WordSdk.FromDocument(model);
+        await using var incoming = WordSdk.FromDocument(model);
+        var id = WordSdk.AddComment(current, new(first.Id, 7), new(last.Id, 4), "Lin", "Both paragraphs.");
+        WordSdk.ReplaceText(incoming, new(first.Id, 0), new(first.Id, 0), "Now ");
+        WordSdk.ReplaceText(incoming, new(last.Id, 0), new(last.Id, 0), "New ");
+        var plan = WordSdk.PrepareVersionMerge(baseline, current, incoming);
+        Assert.Empty(plan.Conflicts);
+        await using var merged = plan.Resolve().Merged.Open();
+        var thread = Only(merged);
+        Assert.Equal(id, thread.Id);
+        Assert.Equal(new TextRangePoint(first.Id, 11), thread.Anchor.StartPoint);
+        Assert.Equal(new TextRangePoint(last.Id, 8), thread.Anchor.EndPoint);
+        Assert.Equal("selected\ntext", thread.Anchor.OriginalQuote);
+        Assert.Equal(TextCommentAnchorState.Edited, thread.Anchor.State);
+    }
+
     private static TextCommentThread Only(WorksSession session) => Assert.Single(WordSdk.GetCommentThreads(session));
 
     private static void Set(WorksSession session, DocumentEdit edit) => session.ApplyCommands(new ApplyRequest(session.DocumentId,

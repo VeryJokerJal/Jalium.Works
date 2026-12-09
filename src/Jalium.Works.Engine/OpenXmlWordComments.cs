@@ -19,7 +19,38 @@ internal static partial class OpenXmlFormat
     private sealed class WordCommentReader(PackageReader package, string part, ImmutableArray<CompatibilityNotice>.Builder notices)
     {
         private readonly Dictionary<string, Markers> _marks = new(StringComparer.Ordinal);
+        private readonly List<XElement> _pendingBoundaries = [];
+        private TextRangePoint? _previousParagraphEnd;
         private bool _reported;
+
+        internal void Boundary(XElement marker)
+        {
+            if (marker.Name.LocalName == "commentRangeEnd" && _previousParagraphEnd is { } prior)
+            {
+                string? id = Attr(marker, "id");
+                int pending = _pendingBoundaries.FindIndex(start => Attr(start, "id") == id);
+                if (pending >= 0)
+                {
+                    Mark(_pendingBoundaries[pending], prior.ParagraphId, prior.Offset);
+                    _pendingBoundaries.RemoveAt(pending);
+                }
+                Mark(marker, prior.ParagraphId, prior.Offset);
+            }
+            else if (_pendingBoundaries.Count < TextComments.MaximumMessages * 2)
+                _pendingBoundaries.Add(marker);
+            else
+                Report();
+        }
+
+        internal void ParagraphStart(Guid paragraph) => ApplyBoundaries(new(paragraph, 0));
+
+        internal void ParagraphEnd(Guid paragraph, int offset) => _previousParagraphEnd = new(paragraph, offset);
+
+        private void ApplyBoundaries(TextRangePoint point)
+        {
+            foreach (var boundary in _pendingBoundaries) Mark(boundary, point.ParagraphId, point.Offset);
+            _pendingBoundaries.Clear();
+        }
 
         internal void Mark(XElement node, Guid paragraph, int offset)
         {
@@ -29,17 +60,24 @@ internal static partial class OpenXmlFormat
                 return;
             }
             if (!_marks.TryGetValue(id, out var item)) _marks.Add(id, item = new());
+            if (Attr(node, "colFirst") is not null || Attr(node, "colLast") is not null)
+            {
+                item.Ambiguous = true;
+                Report();
+            }
+            var point = new TextRangePoint(paragraph, offset);
             switch (node.Name.LocalName)
             {
-                case "commentRangeStart" when item.Start is null: item.Start = (paragraph, offset); break;
-                case "commentRangeEnd" when item.End is null: item.End = (paragraph, offset); break;
-                case "commentReference" when item.Reference is null: item.Reference = (paragraph, offset); break;
+                case "commentRangeStart" when item.Start is null: item.Start = point; break;
+                case "commentRangeEnd" when item.End is null: item.End = point; break;
+                case "commentReference" when item.Reference is null: item.Reference = point; break;
                 default: item.Ambiguous = true; Report(); break;
             }
         }
 
         internal ImmutableArray<TextCommentThread> Complete(TextDocument document)
         {
+            if (_previousParagraphEnd is { } point) ApplyBoundaries(point);
             var comments = ReadPart("comments");
             var extensions = ReadPart(CommentsExRelationship);
             var metadata = ReadPart(CommentAnchorsRelationship);
@@ -72,7 +110,7 @@ internal static partial class OpenXmlFormat
             }
             if (_marks.Keys.Any(id => !byId.ContainsKey(id))) Report();
             var expected = metadata?.Name == Id + "commentAnchors" ? metadata.Elements(Id + "thread").ToLookup(node => (string?)node.Attribute("id")) : null;
-            var paragraphs = TextComments.Paragraphs(document).ToDictionary(paragraph => paragraph.Id);
+            var story = new TextCommentStory(document);
             var roots = new List<NativeComment>();
             var children = new Dictionary<NativeComment, List<NativeComment>>();
             foreach (var native in byId.Values)
@@ -106,7 +144,7 @@ internal static partial class OpenXmlFormat
                     messages.Add(queued.Reply.Message with { ReplyTo = queued.Parent });
                     QueueReplies(queued.Reply);
                 }
-                var anchor = Anchor(root.NumericId, paragraphs);
+                var anchor = Anchor(root.NumericId, story);
                 var signature = Signature(root.Message);
                 var stored = expected?[root.NumericId].FirstOrDefault(node => (string?)node.Attribute("signature") == signature);
                 ImmutableArray<TextCommentStatus> history = [];
@@ -131,22 +169,24 @@ internal static partial class OpenXmlFormat
 
         private XElement? ReadPart(string relationship) => package.Related(part, relationship) is { } target ? package.TryXml(target) : null;
 
-        private TextCommentAnchor Anchor(string numericId, Dictionary<Guid, TextParagraph> paragraphs)
+        private TextCommentAnchor Anchor(string numericId, TextCommentStory story)
         {
             if (!_marks.TryGetValue(numericId, out var marks)) return new(Guid.Empty, 0, 0, "", TextCommentAnchorState.Unmapped);
-            if (!marks.Ambiguous && marks.Start is { } start && marks.End is { } end && start.Paragraph == end.Paragraph &&
-                marks.Reference?.Paragraph == start.Paragraph &&
-                paragraphs.TryGetValue(start.Paragraph, out var target) && TextComments.ValidRange(target.Text, start.Offset, end.Offset - start.Offset))
-                return new(start.Paragraph, start.Offset, end.Offset - start.Offset, TextComments.Quote(target.Text, start.Offset, end.Offset - start.Offset));
-            if (!marks.Ambiguous && (marks.Start is null || marks.End is null) && marks.Reference is { } reference)
+            if (!marks.Ambiguous && marks.Reference is { } reference && story.Contains(reference, reference))
             {
-                var point = marks.Start ?? marks.End ?? reference;
-                if (point.Paragraph == reference.Paragraph && paragraphs.TryGetValue(point.Paragraph, out var paragraph) &&
-                    TextComments.ValidRange(paragraph.Text, point.Offset, 0)) return new(point.Paragraph, point.Offset, 0, "");
+                if (marks.Start is { } start && marks.End is { } end)
+                {
+                    if (story.CreateAnchor(start, end) is { } range) return range;
+                }
+                else
+                {
+                    var point = marks.Start ?? marks.End ?? reference;
+                    if (story.CreateAnchor(point, point) is { } single) return single;
+                }
             }
             var original = marks.Start ?? marks.Reference ?? marks.End;
             Report();
-            return new(original?.Paragraph ?? Guid.Empty, original?.Offset ?? 0, 0, "", TextCommentAnchorState.Unmapped);
+            return new(original?.ParagraphId ?? Guid.Empty, original?.Offset ?? 0, 0, "", TextCommentAnchorState.Unmapped);
         }
 
         private TextCommentMessage Message(XElement comment, string id)
@@ -230,10 +270,17 @@ internal static partial class OpenXmlFormat
                 return anchor;
             int start = Integer((string?)metadata.Attribute("start"), -1);
             int length = Integer((string?)metadata.Attribute("length"), -1);
+            TextRangePoint? end = null;
+            if (metadata.Attribute("endParagraph") is not null || metadata.Attribute("endOffset") is not null)
+            {
+                int offset = Integer((string?)metadata.Attribute("endOffset"), -1);
+                if (!Guid.TryParse((string?)metadata.Attribute("endParagraph"), out var last) || offset < 0) return anchor;
+                end = new(last, offset);
+            }
             if (anchor.CanLocate && state is TextCommentAnchorState.Attached or TextCommentAnchorState.Edited &&
-                anchor.ParagraphId == paragraph && anchor.Start == start && anchor.Length == length)
+                anchor.ParagraphId == paragraph && anchor.Start == start && anchor.Length == length && anchor.End == end)
                 return anchor with { OriginalQuote = quote.Value, State = state };
-            if (!anchor.CanLocate && length == 0 && state is not (TextCommentAnchorState.Attached or TextCommentAnchorState.Edited))
+            if (!anchor.CanLocate && length == 0 && end is null && state is not (TextCommentAnchorState.Attached or TextCommentAnchorState.Edited))
                 return new(paragraph, start, 0, quote.Value, state);
             return anchor;
         }
@@ -257,12 +304,12 @@ internal static partial class OpenXmlFormat
         {
             if (_reported) return;
             _reported = true;
-            notices.Add(Loss("DOC-COMMENTS", part, "部分批注含跨段范围、扩展内容或不明确的锚点，原文件保留完整信息。"));
+            notices.Add(Loss("DOC-COMMENTS", part, "部分批注使用扩展内容、表格列范围或无法确定的位置，原文件保留完整信息。"));
         }
 
         private sealed class Markers
         {
-            internal (Guid Paragraph, int Offset)? Start, End, Reference;
+            internal TextRangePoint? Start, End, Reference;
             internal bool Ambiguous;
         }
 
@@ -271,14 +318,17 @@ internal static partial class OpenXmlFormat
 
     private sealed class WordCommentWriter
     {
-        private readonly ILookup<Guid, (TextCommentAnchor Anchor, string NumericId)> _locations;
+        private readonly ILookup<Guid, CommentMark> _locations;
 
         internal WordCommentWriter(PackageWriter package, TextDocument document,
             List<(string Id, string Type, string Target)> relationships)
         {
-            var locations = new List<(TextCommentAnchor Anchor, string NumericId)>();
-            _locations = locations.ToLookup(item => item.Anchor.ParagraphId);
-            if (document.CommentThreads.IsEmpty) return;
+            if (document.CommentThreads.IsEmpty)
+            {
+                _locations = Array.Empty<CommentMark>().ToLookup(item => item.Point.ParagraphId);
+                return;
+            }
+            var locations = new List<CommentMark>();
             var comments = new XElement(W + "comments", new XAttribute(XNamespace.Xmlns + "w14", W14),
                 new XAttribute(XNamespace.Xmlns + "mc", WordCompatibility), new XAttribute(WordCompatibility + "Ignorable", "w14"));
             var extensions = new XElement(W15 + "commentsEx", new XAttribute(XNamespace.Xmlns + "w15", W15));
@@ -290,10 +340,20 @@ internal static partial class OpenXmlFormat
                 var paraIds = new Dictionary<Guid, string>();
                 string rootId = next.ToString(CultureInfo.InvariantCulture);
                 package.Identity(CommentKey("thread", rootId), thread.Id);
-                if (thread.Anchor.CanLocate) locations.Add((thread.Anchor, rootId));
                 var anchor = thread.Anchor;
+                if (anchor.CanLocate)
+                {
+                    if (!anchor.IsPoint)
+                    {
+                        locations.Add(new(anchor.StartPoint, rootId, "commentRangeStart"));
+                        locations.Add(new(anchor.EndPoint, rootId, "commentRangeEnd"));
+                    }
+                    locations.Add(new(anchor.EndPoint, rootId, "commentReference"));
+                }
                 metadata.Add(new XElement(Id + "thread", new XAttribute("id", rootId), new XAttribute("signature", Signature(thread.Messages[0])),
                     new XAttribute("paragraph", anchor.ParagraphId), new XAttribute("start", anchor.Start), new XAttribute("length", anchor.Length),
+                    anchor.End is { } end ? new XAttribute("endParagraph", end.ParagraphId) : null,
+                    anchor.End is { } at ? new XAttribute("endOffset", at.Offset) : null,
                     new XAttribute("state", anchor.State), new XElement(Id + "quote", anchor.OriginalQuote),
                     thread.History.Select(status => new XElement(Id + "status", new XAttribute("id", status.Id), new XAttribute("author", status.Author),
                         new XAttribute("at", status.At.ToString("O", CultureInfo.InvariantCulture)), new XAttribute("resolved", status.Resolved ? "1" : "0")))));
@@ -311,7 +371,7 @@ internal static partial class OpenXmlFormat
                         message.ReplyTo is { } parent ? new XAttribute(W15 + "paraIdParent", paraIds[parent]) : new XAttribute(W15 + "done", thread.Resolved ? "1" : "0")));
                 }
             }
-            _locations = locations.ToLookup(item => item.Anchor.ParagraphId);
+            _locations = locations.ToLookup(item => item.Point.ParagraphId);
             relationships.Add(("rIdComments", "comments", "comments.xml"));
             relationships.Add(("rIdCommentsExtended", CommentsExRelationship, "commentsExtended.xml"));
             relationships.Add(("rIdWorksCommentAnchors", CommentAnchorsRelationship, "jaliumCommentAnchors.xml"));
@@ -322,25 +382,20 @@ internal static partial class OpenXmlFormat
 
         internal bool HasAnchors(Guid paragraph) => _locations.Contains(paragraph);
 
-        internal IEnumerable<int> Cuts(Guid paragraph) => _locations[paragraph].SelectMany(item => new[] { item.Anchor.Start, item.Anchor.Start + item.Anchor.Length });
+        internal IEnumerable<int> Cuts(Guid paragraph) => _locations[paragraph].Select(item => item.Point.Offset);
 
         internal void Append(XElement owner, Guid paragraph, int at)
         {
-            foreach (var (range, numeric) in _locations[paragraph])
-                if (range.Length > 0 && range.Start + range.Length == at)
-                {
-                    owner.Add(new XElement(W + "commentRangeEnd", new XAttribute(W + "id", numeric)));
-                    Reference(numeric);
-                }
-            foreach (var (range, numeric) in _locations[paragraph])
-                if (range.Start == at)
-                {
-                    if (range.Length == 0) Reference(numeric);
-                    else owner.Add(new XElement(W + "commentRangeStart", new XAttribute(W + "id", numeric)));
-                }
+            var marks = _locations[paragraph].Where(item => item.Point.Offset == at);
+            foreach (var mark in marks.Where(item => item.Kind == "commentRangeEnd")) owner.Add(Element(mark));
+            foreach (var mark in marks.Where(item => item.Kind == "commentRangeStart")) owner.Add(Element(mark));
+            foreach (var mark in marks.Where(item => item.Kind == "commentReference"))
+                owner.Add(new XElement(W + "r", Element(mark)));
 
-            void Reference(string numeric) => owner.Add(new XElement(W + "r", new XElement(W + "commentReference", new XAttribute(W + "id", numeric))));
+            static XElement Element(CommentMark mark) => new(W + mark.Kind, new XAttribute(W + "id", mark.NumericId));
         }
+
+        private sealed record CommentMark(TextRangePoint Point, string NumericId, string Kind);
 
         private static IEnumerable<XElement> MessageRuns(TextCommentMessage message)
         {

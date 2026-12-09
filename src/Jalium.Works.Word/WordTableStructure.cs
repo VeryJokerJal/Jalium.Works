@@ -216,7 +216,8 @@ internal static class WordTableStructure
         if (selected.Length == 1) return table;
 
         var anchored = document.Notes.Select(note => note.ParagraphId)
-            .Concat(document.CommentThreads.Select(thread => thread.Anchor.ParagraphId))
+            .Concat(document.CommentThreads.SelectMany(thread => thread.Anchor.End is { } end
+                ? new[] { thread.Anchor.ParagraphId, end.ParagraphId } : [thread.Anchor.ParagraphId]))
             .Concat(document.Revisions.Select(revision => revision.ParagraphId))
             .Concat(document.EditableRanges.SelectMany(range => new[] { range.Start.ParagraphId, range.End.ParagraphId }))
             .ToHashSet();

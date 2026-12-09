@@ -100,7 +100,8 @@ internal sealed class WordReviewParagraphBoundaries(WordReviewContent before, Wo
     private static HashSet<Guid> Anchors(TextDocument document) =>
         [.. document.SectionBreaks.Select(item => item.AfterParagraphId), .. document.Tables.Select(item => item.AfterParagraphId).OfType<Guid>(),
             .. document.Figures.Select(item => item.AnchorParagraphId), .. document.Notes.Select(item => item.ParagraphId),
-            .. document.CommentThreads.Where(item => item.Anchor.CanLocate).Select(item => item.Anchor.ParagraphId),
+            .. document.CommentThreads.Where(item => item.Anchor.CanLocate).SelectMany(item => item.Anchor.End is { } end
+                ? new[] { item.Anchor.ParagraphId, end.ParagraphId } : [item.Anchor.ParagraphId]),
             .. document.FieldSpans.SelectMany(item => new[] { item.Start.ParagraphId, item.End.ParagraphId }),
             .. document.EditableRanges.SelectMany(item => new[] { item.Start.ParagraphId, item.End.ParagraphId }),
             .. TextNavigation.Bookmarks(document).SelectMany(item => new[] { item.Start.ParagraphId, item.End.ParagraphId })];
