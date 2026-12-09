@@ -8,7 +8,7 @@ internal sealed record PresentationSourceSlide(string Part, string? NotesPart, P
     ImmutableDictionary<Guid, PresentationSourceShape> Shapes);
 
 internal sealed record PresentationSourceShape(uint NativeId, bool LocalTransform, PresentationTextSource? Text,
-    ImmutableArray<PresentationTextSource?> Cells);
+    ImmutableArray<PresentationTextSource?> Cells, bool CustomShowActionEditable);
 
 internal sealed record PresentationTextSource(ImmutableArray<int> BlockedParagraphs, bool CanResize)
 {
@@ -42,15 +42,22 @@ internal sealed record PresentationCellEdit(int Row, int Column, PresentationTex
 
 internal sealed record PresentationShapeTransform(SlideObject Before, SlideObject After);
 
+internal sealed record PresentationCustomShowActionEdit(SlideAction? Action);
+
 internal sealed record PresentationShapeEdit(uint NativeId, PresentationTextEdit? Text,
-    ImmutableArray<PresentationCellEdit> Cells, PresentationShapeTransform? Position, string? AlternativeText);
+    ImmutableArray<PresentationCellEdit> Cells, PresentationShapeTransform? Position, string? AlternativeText,
+    PresentationCustomShowActionEdit? CustomShowAction);
 
 internal sealed record PresentationSlideEdit(string Part, string? NotesPart, PresentationTextEdit? Notes,
     bool? Hidden, ImmutableArray<PresentationShapeEdit> Shapes);
 
 internal sealed record PresentationHandoutEdit(string MainPart, PresentationPrintMaster Before, PresentationPrintMaster After);
 
-internal sealed record PresentationPackageEdit(ImmutableArray<PresentationSlideEdit> Slides, PresentationHandoutEdit? Handout)
+internal sealed record PresentationShowEdit(string MainPart, ImmutableArray<Guid> Slides, ImmutableArray<PresentationCustomShow> Before,
+    ImmutableArray<PresentationCustomShow> After, Guid? DefaultShowId, bool DefaultChanged);
+
+internal sealed record PresentationPackageEdit(ImmutableArray<PresentationSlideEdit> Slides, PresentationHandoutEdit? Handout,
+    PresentationShowEdit? Shows)
 {
     internal static PresentationPackageEdit? ForChanges(PresentationDocument before, PresentationDocument after,
         PresentationPackageLayout layout, out CompatibilityNotice? blocked)
@@ -72,7 +79,10 @@ internal sealed record PresentationPackageEdit(ImmutableArray<PresentationSlideE
             handout = new(layout.MainPart, original, proposed);
         }
 
-        if (after with { HandoutMaster = before.HandoutMaster, Slides = before.Slides } != before ||
+        bool defaultChanged = before.DefaultCustomShowId != after.DefaultCustomShowId;
+        bool showsChanged = defaultChanged || !PresentationCustomShows.Equal(before.CustomShows, after.CustomShows);
+        if (after with { HandoutMaster = before.HandoutMaster, Slides = before.Slides,
+                CustomShows = before.CustomShows, DefaultCustomShowId = before.DefaultCustomShowId } != before ||
             before.Slides.Length != after.Slides.Length)
         {
             blocked = Unsupported(layout.MainPart, "演示文稿结构或资源发生了变化。");
@@ -106,7 +116,10 @@ internal sealed record PresentationPackageEdit(ImmutableArray<PresentationSlideE
             if (notes is not null || hidden.HasValue || shapes.Count != 0)
                 edits.Add(new(source.Part, source.NotesPart, notes, hidden, shapes.ToImmutable()));
         }
-        return edits.Count == 0 && handout is null ? null : new(edits.ToImmutable(), handout);
+        var shows = showsChanged || edits.Any(slide => slide.Shapes.Any(shape => shape.CustomShowAction is not null))
+            ? new PresentationShowEdit(layout.MainPart, [.. before.Slides.Select(slide => slide.Id)], before.CustomShows, after.CustomShows,
+                after.DefaultCustomShowId, defaultChanged) : null;
+        return edits.Count == 0 && handout is null && shows is null ? null : new(edits.ToImmutable(), handout, shows);
     }
 
     private static bool PlanShapes(ImmutableArray<SlideObject> before, ImmutableArray<SlideObject> after, PresentationSourceSlide source,
@@ -145,7 +158,7 @@ internal sealed record PresentationPackageEdit(ImmutableArray<PresentationSlideE
             ? updatedGroup with { Children = originalGroup.Children } : after.Group;
         if (after with { Text = before.Text, RichText = before.RichText, Table = before.Table, Group = group,
                 Bounds = before.Bounds, Rotation = before.Rotation, FlipHorizontal = before.FlipHorizontal,
-                FlipVertical = before.FlipVertical, AlternateText = before.AlternateText } != before)
+                FlipVertical = before.FlipVertical, AlternateText = before.AlternateText, ClickAction = before.ClickAction } != before)
             return false;
 
         PresentationTextEdit? text = null;
@@ -165,8 +178,15 @@ internal sealed record PresentationPackageEdit(ImmutableArray<PresentationSlideE
             (before.Bounds.Width != after.Bounds.Width || before.Bounds.Height != after.Bounds.Height)))
             return false;
         string? description = before.AlternateText == after.AlternateText ? null : after.AlternateText;
-        if (text is not null || !cells.IsEmpty || moved || description is not null)
-            edit = new(source.NativeId, text, cells, moved ? new(before, after) : null, description);
+        PresentationCustomShowActionEdit? action = null;
+        if (before.ClickAction != after.ClickAction)
+        {
+            if (!source.CustomShowActionEditable || before.ClickAction is { Kind: not SlideActionKind.CustomShow } ||
+                after.ClickAction is { Kind: not SlideActionKind.CustomShow }) return false;
+            action = new(after.ClickAction);
+        }
+        if (text is not null || !cells.IsEmpty || moved || description is not null || action is not null)
+            edit = new(source.NativeId, text, cells, moved ? new(before, after) : null, description, action);
         return true;
     }
 

@@ -8,15 +8,16 @@ internal static partial class OpenXmlFormat
 {
     private const string SlidePartAction = "ppaction://hlinksldjump";
     private const string ShowJumpAction = "ppaction://hlinkshowjump?jump=";
+    private const string CustomShowAction = "ppaction://customshow?";
 
     private sealed class SlideActionReader(PackageReader package, string part, IReadOnlyDictionary<string, Guid> slideIds,
-        IReadOnlyList<Guid> slideOrder, ImmutableArray<CompatibilityNotice>.Builder notices)
+        IReadOnlyList<Guid> slideOrder, IReadOnlyDictionary<uint, Guid> showIds, ImmutableArray<CompatibilityNotice>.Builder notices)
     {
         private bool _reported;
 
         internal SlideAction? Read(XElement shape)
         {
-            var properties = shape.Elements().FirstOrDefault(element => element.Name.LocalName is "nvSpPr" or "nvCxnSpPr" or "nvPicPr" or "nvGraphicFramePr");
+            var properties = shape.Elements().FirstOrDefault(element => element.Name.LocalName is "nvSpPr" or "nvCxnSpPr" or "nvPicPr" or "nvGraphicFramePr" or "nvGrpSpPr");
             var click = Child(Child(properties, "cNvPr"), "hlinkClick");
             if (!_reported && shape.Descendants().Any(element => element.Name.LocalName == "hlinkHover" ||
                 element.Name.LocalName == "hlinkClick" && !ReferenceEquals(element, click))) Report();
@@ -43,6 +44,8 @@ internal static partial class OpenXmlFormat
                 else if (int.TryParse(jump, NumberStyles.None, CultureInfo.InvariantCulture, out int number) && number > 0 && number <= slideOrder.Count)
                     item = new(SlideActionKind.Slide, slideOrder[number - 1], ScreenTip: tip);
             }
+            else if (action?.StartsWith(CustomShowAction, StringComparison.OrdinalIgnoreCase) == true && string.IsNullOrEmpty(id))
+                item = ReadCustomShowAction(action.AsSpan(CustomShowAction.Length), tip, showIds);
             else if (string.IsNullOrEmpty(action) && !string.IsNullOrEmpty(id) && package.ExternalHyperlink(part, id) is { } address)
                 item = new(SlideActionKind.External, Address: address, ScreenTip: tip);
 
@@ -61,8 +64,45 @@ internal static partial class OpenXmlFormat
         }
     }
 
+    private static SlideAction? ReadCustomShowAction(ReadOnlySpan<char> query, string? tip, IReadOnlyDictionary<uint, Guid> shows)
+    {
+        uint? number = null;
+        bool? returns = null;
+        foreach (var range in query.Split('&'))
+        {
+            var option = query[range];
+            if (option.StartsWith("id=", StringComparison.OrdinalIgnoreCase) && number is null &&
+                uint.TryParse(option[3..], NumberStyles.None, CultureInfo.InvariantCulture, out uint id))
+                number = id;
+            else if (option.StartsWith("return=", StringComparison.OrdinalIgnoreCase) && returns is null &&
+                bool.TryParse(option[7..], out bool back))
+                returns = back;
+            else return null;
+        }
+        if (number is not { } target || !shows.TryGetValue(target, out var show)) return null;
+        return new(SlideActionKind.CustomShow, ScreenTip: tip) { TargetCustomShowId = show, ReturnToCaller = returns == true };
+    }
+
+    private static string CustomShowTarget(SlideAction action, IReadOnlyDictionary<Guid, uint> showNumbers) =>
+        CustomShowAction + "id=" + showNumbers[action.TargetCustomShowId!.Value].ToString(CultureInfo.InvariantCulture) +
+        (action.ReturnToCaller ? "&return=true" : "");
+
+    private static void PatchCustomShowAction(XElement shape, SlideAction? action, IReadOnlyDictionary<Guid, uint> showNumbers)
+    {
+        var properties = SlideNonVisualProperties(shape) ?? throw InvalidPresentationPatch();
+        var click = Child(properties, "hlinkClick");
+        if (action is null) { click?.Remove(); return; }
+        XNamespace drawing = properties.Name.Namespace == P ? A : "http://purl.oclc.org/ooxml/drawingml/main";
+        XNamespace relations = properties.Name.Namespace == P ? R : StrictRelationship.TrimEnd('/');
+        var replacement = new XElement(drawing + "hlinkClick", new XAttribute(relations + "id", ""),
+            new XAttribute("action", CustomShowTarget(action, showNumbers)),
+            action.ScreenTip is { } tip ? new XAttribute("tooltip", tip) : null);
+        if (click is null) properties.AddFirst(replacement);
+        else click.ReplaceWith(replacement);
+    }
+
     private static XElement? WriteSlideAction(SlideAction? item, int objectIndex, IReadOnlyDictionary<Guid, int> slideNumbers,
-        List<(string Id, string Type, string Target)> local, List<(string Id, string Type, string Target)> external)
+        IReadOnlyDictionary<Guid, uint> showNumbers, List<(string Id, string Type, string Target)> local, List<(string Id, string Type, string Target)> external)
     {
         if (item is null) return null;
         string id = "", action = "";
@@ -72,6 +112,9 @@ internal static partial class OpenXmlFormat
                 id = $"rIdAction{objectIndex + 1}";
                 local.Add((id, "slide", $"slide{slideNumbers[item.TargetSlideId!.Value]}.xml"));
                 action = SlidePartAction;
+                break;
+            case SlideActionKind.CustomShow:
+                action = CustomShowTarget(item, showNumbers);
                 break;
             case SlideActionKind.External:
                 id = $"rIdAction{objectIndex + 1}";

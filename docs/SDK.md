@@ -1836,6 +1836,8 @@ Linux 上，系统字体目录和受控静态字体目录可用于托管 PowerPo
 
 图形、图片和表格可通过 `SlideObject.ClickAction` 保存原生 PPTX 点击动作。使用 `SlideActionKind.Slide` 和幻灯片 ID 建立稳定的内部链接，或使用播放顺序、上次访问页及结束放映动作。放映时，用户可主动打开 HTTP、HTTPS 和 mailto 外部链接。顺序翻页跳过隐藏页，直接链接仍可访问指定隐藏页。
 
+`PowerPointSdk.SetCustomShows` 一次提交具名路线及默认放映的 ID。每条 `PresentationCustomShow` 使用稳定的幻灯片 ID，可调整顺序和重复加入同一页。`GetSlideShowOrder` 返回所选或默认路线的可播放页。`PowerPointEditor.StartCustomSlideShow` 从路线首个可见页开始，可启用演讲者视图。对象通过 `SlideActionKind.CustomShow` 和 `TargetCustomShowId` 跳入路线。`ReturnToCaller` 会在路线结束时恢复发起位置。PPTX 和 JWORK 保存路线与跳转动作，ODP 保存路线及默认选择。 [自定义放映示例](../samples/Jalium.Works.Sdk.Headless/SlideCustomShowsExample.cs)
+
 `Slide.Transition` 保存进入该页的效果、方向和时长，以及离开该页的单击与自动推进规则。使用 `SetSlides` 对稳定幻灯片 ID 提交变更。PPTX 与 JWORK 保留切换参数，Windows 演讲者和观众窗口共用一条放映时间线。
 
 ## 演示图表

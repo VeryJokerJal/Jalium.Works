@@ -228,13 +228,13 @@ internal sealed partial class SlideShowSession : IDisposable
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(PresenterThumbnail))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(SlideShowInteraction))]
     internal SlideShowSession(Window owner, PresentationDocument deck, int selected, bool split, bool windowed, Action<string>? report,
-        Func<ImmutableArray<SlideRehearsalUpdate>, string?>? commitRehearsal = null)
+        Func<ImmutableArray<SlideRehearsalUpdate>, string?>? commitRehearsal = null, Guid? customShowId = null)
     {
         _owner = owner;
         _mediaAssets = deck.MediaAssets;
         _rehearsalCommit = commitRehearsal;
         _slides = deck.Slides.Select((slide, index) => new ShowSlide(index + 1, slide)).ToImmutableArray();
-        _timeline = new SlideShowTimeline(deck.Slides, selected, Rehearsing);
+        _timeline = new SlideShowTimeline(deck.Slides, selected, Rehearsing, deck.CustomShows, customShowId);
         _navigation = _timeline.Navigation;
         _report = report;
         _displays = split && !Rehearsing ? PresentationDisplays.List() : [];
@@ -243,7 +243,7 @@ internal sealed partial class SlideShowSession : IDisposable
         Images.Update(deck.Assets);
         VisualAssets = deck.VisualAssets;
         Back = new(Previous, () => !_closed && _navigation.CanBack);
-        Next = new(() => Navigate(_navigation.Next), () => !_closed && _navigation.Next >= 0);
+        Next = new(NextEntry, () => !_closed && _navigation.Next >= 0);
         Exit = new(Dispose, () => !_closed);
         _audienceModel = new(deck.Width, deck.Height, Images, VisualAssets, Back, Next, Exit, new WorksCommand(PlayFirstMedia),
             _interaction, new WorksCommand(ToggleAudienceWindow));
@@ -308,7 +308,16 @@ internal sealed partial class SlideShowSession : IDisposable
     private WorksCommand Exit { get; }
     private ShowSlide Current => _slides[_navigation.Current];
     private ShowSlide? Upcoming => _navigation.Next is >= 0 and var next ? _slides[next] : null;
-    private string Position => Current.Slide.Hidden ? "已跳转到隐藏页" : $"{_navigation.VisibleSlot + 1} / {_navigation.Visible.Length}";
+    private string Position
+    {
+        get
+        {
+            if (Current.Slide.Hidden) return "已跳转到隐藏页";
+            if (_navigation.VisibleSlot < 0) return "已跳转到路线外的幻灯片";
+            string position = $"{_navigation.VisibleSlot + 1} / {_navigation.Visible.Length}";
+            return _navigation.CustomShowName is { } show ? $"{show} · {position}" : position;
+        }
+    }
 
     internal void Show()
     {
@@ -332,6 +341,18 @@ internal sealed partial class SlideShowSession : IDisposable
         MoveWithTake(now, () => _timeline.Visit(index, now));
     }
 
+    private void NextEntry()
+    {
+        long now = _playbackClock.ElapsedMilliseconds;
+        if (!_closed && _navigation.Next >= 0) MoveWithTake(now, () => _timeline.Next(now));
+    }
+
+    private void NavigateSlot(int slot)
+    {
+        long now = _playbackClock.ElapsedMilliseconds;
+        if (!_closed) MoveWithTake(now, () => _timeline.VisitSlot(slot, now));
+    }
+
     private void Previous()
     {
         long now = _playbackClock.ElapsedMilliseconds;
@@ -345,7 +366,7 @@ internal sealed partial class SlideShowSession : IDisposable
         if (_timeline.TryAnimationStep(now)) UpdatePlayback(now);
         else if (Rehearsing)
         {
-            if (!_timeline.IsAnimating(now)) Navigate(_navigation.Next);
+            if (!_timeline.IsAnimating(now)) NextEntry();
         }
         else if (_timeline.Click(now)) ChangeSlide(now);
     }
@@ -355,7 +376,7 @@ internal sealed partial class SlideShowSession : IDisposable
         long now = _playbackClock.ElapsedMilliseconds;
         if (_closed || !_playbackClock.IsRunning) return;
         if (_timeline.TryAnimationStep(now)) UpdatePlayback(now);
-        else Navigate(_navigation.Next);
+        else NextEntry();
     }
 
     private void ReplayAnimations()
@@ -376,7 +397,7 @@ internal sealed partial class SlideShowSession : IDisposable
     private void Follow(object? sender, SlideAction action)
     {
         if (_closed) return;
-        if (action.Kind == SlideActionKind.EndShow)
+        if (action.Kind == SlideActionKind.EndShow && !_navigation.HasCaller)
         {
             if (Rehearsing) FinishTake();
             else Dispose();
@@ -536,8 +557,8 @@ internal sealed partial class SlideShowSession : IDisposable
             case Key.PageDown: Next.Execute(null); break;
             case Key.M: PlayFirstMedia(); break;
             case Key.Left or Key.Up or Key.PageUp or Key.P or Key.Back: Back.Execute(null); break;
-            case Key.Home: Navigate(_navigation.Visible[0]); break;
-            case Key.End: Navigate(_navigation.Visible[^1]); break;
+            case Key.Home: NavigateSlot(0); break;
+            case Key.End: NavigateSlot(_navigation.Visible.Length - 1); break;
             case Key.F2 when _presenter is null: _player.ToggleControls(); break;
             case Key.F11 when _presenter is null: ToggleAudienceWindow(); break;
             case Key.F11 when _presenter is not null:
@@ -728,6 +749,7 @@ internal sealed partial class SlideShowSession : IDisposable
         private bool _animationRunning;
         private int _displayIndex, _firstThumbnail = -1;
         private PresenterThumbnail[] _thumbnails = [];
+        private ImmutableArray<int> _thumbnailRoute;
 
         internal PresenterModel(SlideShowSession show, double width, double height, Dispatcher dispatcher)
         {
@@ -807,7 +829,7 @@ internal sealed partial class SlideShowSession : IDisposable
                 int slot = _show._navigation.VisibleSlot - _firstThumbnail;
                 return (uint)slot < (uint)_thumbnails.Length ? _thumbnails[slot] : null;
             }
-            set { if (value is not null) _show.Navigate(value.Index); }
+            set { if (value is not null) _show.NavigateSlot(value.Slot); }
         }
         public int DisplayIndex
         {
@@ -841,12 +863,13 @@ internal sealed partial class SlideShowSession : IDisposable
             var visible = _show._navigation.Visible;
             int slot = _show._navigation.VisibleSlot;
             int first = Math.Clamp((slot < 0 ? ~slot : slot) - ThumbnailCount / 2, 0, Math.Max(0, visible.Length - ThumbnailCount));
-            if (first != _firstThumbnail)
+            if (first != _firstThumbnail || visible != _thumbnailRoute)
             {
                 _firstThumbnail = first;
+                _thumbnailRoute = visible;
                 _thumbnails = visible.Skip(first).Take(ThumbnailCount)
-                    .Select(index => new PresenterThumbnail(_show._slides[index].Slide, _show._slides[index].Number,
-                        index, Width, Height, Images, VisualAssets)).ToArray();
+                    .Select((index, offset) => new PresenterThumbnail(_show._slides[index].Slide, _show._slides[index].Number,
+                        first + offset, Width, Height, Images, VisualAssets)).ToArray();
                 Notify(nameof(Thumbnails));
             }
             Notify(nameof(SelectedThumbnail));
@@ -909,7 +932,7 @@ internal sealed partial class SlideShowSession : IDisposable
         }
     }
 
-    internal sealed class PresenterThumbnail(Slide slide, int number, int index, double width, double height,
+    internal sealed class PresenterThumbnail(Slide slide, int number, int slot, double width, double height,
         RasterImageStore images, IReadOnlyDictionary<Guid, SlideVisualAsset> assets)
     {
         public Slide Slide { get; } = slide;
@@ -918,7 +941,7 @@ internal sealed partial class SlideShowSession : IDisposable
         public double Height { get; } = height;
         public RasterImageStore Images { get; } = images;
         public IReadOnlyDictionary<Guid, SlideVisualAsset> VisualAssets { get; } = assets;
-        internal int Index { get; } = index;
+        internal int Slot { get; } = slot;
         public override string ToString() => Label;
     }
 }

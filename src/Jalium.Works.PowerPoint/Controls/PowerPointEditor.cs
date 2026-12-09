@@ -163,6 +163,7 @@ public partial class PowerPointEditor : DocumentPane
         _show?.Dispose();
         _tools.Sections.Reset();
         _tools.PageSize.Close();
+        _tools.CustomShows.Close();
         _tools.Review.Close();
         _tools.Comments.Close(resetDraft: true);
         _tools.Animations.Close();
@@ -567,13 +568,16 @@ public partial class PowerPointEditor : DocumentPane
             ChangeSlide(slide with { Background = value });
     }
 
-    /// <summary>Starts a full-screen presentation at the current slide.</summary>
+    /// <summary>Starts the default named show or presents the current slide in full screen.</summary>
     public void StartSlideShow() => Present(split: false);
 
-    /// <summary>Starts the presentation at the current slide in a resizable audience window.</summary>
+    /// <summary>Starts the default show or presents the current slide in a resizable audience window.</summary>
     public void StartSlideShowInWindow() => Present(split: false, windowed: true);
 
-    private void Present(bool split, bool rehearse = false, bool windowed = false)
+    /// <summary>Starts the given show from its first visible entry.</summary>
+    public void StartCustomSlideShow(Guid showId, bool presenterView = false) => Present(presenterView, customShowId: showId);
+
+    private void Present(bool split, bool rehearse = false, bool windowed = false, Guid? customShowId = null)
     {
         if (_show is { } existing)
         {
@@ -583,16 +587,18 @@ public partial class PowerPointEditor : DocumentPane
         if (!TryCommitInput() || _document is not { } deck || Session is not { } session ||
             Window.GetWindow(this) is not { } owner || rehearse && session.IsReadOnly)
             return;
-        if (!deck.Slides.Any(slide => !slide.Hidden))
-        {
-            Report?.Invoke("演示文稿没有可放映的幻灯片。");
-            return;
-        }
         try
         {
+            Guid? route = rehearse ? null : customShowId ?? deck.DefaultCustomShowId;
+            bool canPresent = rehearse ? deck.Slides.Any(slide => !slide.Hidden) : !PowerPointSdk.SlideShowOrder(deck, route).IsEmpty;
+            if (!canPresent)
+            {
+                Report?.Invoke("所选放映中没有可播放的幻灯片。");
+                return;
+            }
             _tools.Media.Close();
             var baseline = session.Snapshot;
-            var show = new SlideShowSession(owner, deck, _index, split, windowed, Report, rehearse ? ApplyRehearsal : null);
+            var show = new SlideShowSession(owner, deck, _index, split, windowed, Report, rehearse ? ApplyRehearsal : null, route);
             _show = show;
             show.Closed += ShowClosed;
             show.Show();
@@ -658,6 +664,7 @@ public partial class PowerPointEditor : DocumentPane
             ReadingOrder = new ReadingOrderTools(owner);
             Sections = new(owner);
             PageSize = new(owner);
+            CustomShows = new(owner);
             Search = new(owner);
             NewCommand = new(() => owner.AddSlide(false), () => owner.CanEdit);
             DuplicateCommand = new(() => owner.AddSlide(true), () => owner.CanEdit);
@@ -763,6 +770,7 @@ public partial class PowerPointEditor : DocumentPane
         private List<SlideThumbnail> Slides { get; } = [];
         public SectionTools Sections { get; }
         public PageSizeTools PageSize { get; }
+        public CustomShowTools CustomShows { get; }
         public SlideTableTools Table { get; }
         public SlideActionTools Actions { get; } = new();
         public SlideTransitionTools Transitions { get; }
@@ -813,8 +821,9 @@ public partial class PowerPointEditor : DocumentPane
         public bool IsEditable => _owner.CanEdit;
         public bool InspectorDirty { get; set; }
         private bool OtherInspectorOpen => Review.IsOpen || Comments.IsOpen || Animations.IsOpen || Charts.IsOpen || ReadingOrder.IsOpen || Media.IsOpen || RichText.IsOpen || Layout.IsOpen;
-        public Visibility EditorInspectorVisibility => UiState.Visible(!OtherInspectorOpen && !Equations.IsOpen);
-        public double InspectorWidth => RichText.IsOpen || Layout.IsOpen || Equations.IsOpen ? 336 : ReadingOrder.IsOpen || Media.IsOpen ? 320 : Charts.IsOpen ? 298 : 236;
+        public Visibility EditorInspectorVisibility => UiState.Visible(!CustomShows.IsOpen && !OtherInspectorOpen && !Equations.IsOpen);
+        public double InspectorWidth => CustomShows.IsOpen ? 326 : RichText.IsOpen || Layout.IsOpen || Equations.IsOpen ? 336 :
+            ReadingOrder.IsOpen || Media.IsOpen ? 320 : Charts.IsOpen ? 298 : 236;
         public Visibility SelectedChartVisibility => UiState.Visible(_owner.SelectedObject?.Chart is not null);
         public Visibility SelectedMediaVisibility => UiState.Visible(_owner.SelectedObject?.Media is not null);
         public Visibility SelectedRichTextVisibility => UiState.Visible(_owner.SelectedRichTextTarget);
@@ -878,6 +887,7 @@ public partial class PowerPointEditor : DocumentPane
         }
         internal void NotifyInspectorMode()
         {
+            if (CustomShows.IsOpen && (OtherInspectorOpen || Transitions.IsOpen || Equations.IsOpen)) CustomShows.Close();
             if (Equations.IsOpen && (OtherInspectorOpen || Transitions.IsOpen))
             {
                 Equations.Close();
@@ -901,6 +911,7 @@ public partial class PowerPointEditor : DocumentPane
             CopyPictureCommand.Requery();
             ToggleReadingOrderCommand.Requery();
             Sections.Requery();
+            CustomShows.Requery();
             Search.Requery();
             foreach (var command in new[] { NewCommand, DuplicateCommand, DeleteCommand, EarlierCommand, LaterCommand, HiddenCommand, ObjectCommand,
                 ImageCommand, ModelCommand, EmbedMediaCommand, LinkMediaCommand, ToggleMediaCommand, ToggleRichTextCommand, InsertEquationCommand, EditEquationCommand,
@@ -929,6 +940,7 @@ public partial class PowerPointEditor : DocumentPane
                 }
             Highlight(selected);
             Sections.Refresh(model, Slides);
+            CustomShows.Refresh(model);
         }
 
         internal void Highlight(int selected)

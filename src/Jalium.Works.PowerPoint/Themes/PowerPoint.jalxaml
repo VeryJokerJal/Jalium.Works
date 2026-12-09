@@ -847,6 +847,8 @@
                                 Height="31" Margin="5,0,0,0" />
                 <sdk:WorkButton Style="{StaticResource Works.Outline}" Content="演讲者视图" Command="{Binding PresenterCommand}"
                                 Height="31" Margin="5,0,0,0" />
+                <sdk:WorkButton Style="{StaticResource Works.Outline}" Content="自定义放映" Command="{Binding CustomShows.Toggle}"
+                                Height="31" Margin="5,0,0,0" />
                 <sdk:WorkButton Style="{StaticResource Works.Outline}" Content="排练计时" Command="{Binding RehearseCommand}"
                                 Height="31" Margin="5,0,0,0" automation:AutomationProperties.Name="打开排练计时" />
               </StackPanel>
@@ -1105,6 +1107,86 @@
             <Border Grid.Column="2" Width="{Binding InspectorWidth}" Background="{DynamicResource Works.Surface}"
                     BorderBrush="{DynamicResource Works.Line}" BorderThickness="1,0,0,0">
               <Grid>
+              <Grid Visibility="{Binding CustomShows.Visibility}" Margin="14,13,14,12">
+                <Grid.RowDefinitions>
+                  <RowDefinition Height="Auto" /><RowDefinition Height="Auto" /><RowDefinition Height="*" /><RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
+                <DockPanel LastChildFill="True" Margin="0,0,0,12">
+                  <sdk:WorkButton DockPanel.Dock="Right" Style="{StaticResource Works.IconButton}" Icon="&#xE711;"
+                                  Width="29" Height="29" Command="{Binding CustomShows.Dismiss}" AccessibleName="关闭自定义放映" />
+                  <TextBlock Style="{StaticResource Works.SectionTitle}" FontSize="18" VerticalAlignment="Center" Text="自定义放映" />
+                </DockPanel>
+                <StackPanel Grid.Row="1">
+                  <Grid Margin="0,0,0,8">
+                    <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                    <ComboBox ItemsSource="{Binding CustomShows.ShowNames}" SelectedIndex="{Binding CustomShows.ShowIndex, Mode=TwoWay}"
+                              Height="32" Margin="0,0,7,0" automation:AutomationProperties.Name="放映路线" />
+                    <sdk:WorkButton Grid.Column="1" Style="{StaticResource Works.Outline}" Content="新建" Command="{Binding CustomShows.New}"
+                                    Height="32" AccessibleName="新建放映路线" />
+                  </Grid>
+                  <TextBlock Text="新建路线后，可加入幻灯片并调整放映顺序。" Style="{StaticResource Works.SecondaryText}"
+                             TextWrapping="Wrap" Visibility="{Binding CustomShows.EmptyVisibility}" />
+                  <Grid Visibility="{Binding CustomShows.DetailVisibility}" Margin="0,0,0,12">
+                    <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                    <TextBox Style="{StaticResource Works.Field}" Text="{Binding CustomShows.Name, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                             IsReadOnly="{Binding CustomShows.IsReadOnly}" MaxLength="255" Height="32" Margin="0,0,7,0"
+                             automation:AutomationProperties.Name="放映路线名称" />
+                    <sdk:WorkButton Grid.Column="1" Content="改名" Height="32" Command="{Binding CustomShows.Rename}" />
+                  </Grid>
+                </StackPanel>
+                <Grid Grid.Row="2" Visibility="{Binding CustomShows.DetailVisibility}">
+                  <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="*" /><RowDefinition Height="Auto" /></Grid.RowDefinitions>
+                  <TextBlock Style="{StaticResource Works.GroupLabel}" Text="放映顺序" Margin="0,0,0,6" />
+                  <Border Grid.Row="1" Background="{DynamicResource Works.Rail}" BorderBrush="{DynamicResource Works.Line}"
+                          BorderThickness="1" CornerRadius="8" Padding="3">
+                    <ListBox ItemsSource="{Binding CustomShows.Entries}" SelectedIndex="{Binding CustomShows.EntryIndex, Mode=TwoWay}"
+                             Background="Transparent" BorderThickness="0" ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                             automation:AutomationProperties.Name="当前路线幻灯片">
+                      <ListBox.ItemsPanel><ItemsPanelTemplate><VirtualizingStackPanel /></ItemsPanelTemplate></ListBox.ItemsPanel>
+                      <ListBox.ItemTemplate>
+                        <DataTemplate>
+                          <DockPanel LastChildFill="True" Margin="5,3,7,3">
+                            <TextBlock DockPanel.Dock="Right" Style="{StaticResource Works.SecondaryText}" Text="隐藏"
+                                       Margin="8,0,0,0" Visibility="{Binding HiddenVisibility}" />
+                            <TextBlock Text="{Binding Caption}" TextTrimming="CharacterEllipsis" />
+                          </DockPanel>
+                        </DataTemplate>
+                      </ListBox.ItemTemplate>
+                    </ListBox>
+                  </Border>
+                  <StackPanel Grid.Row="2" Margin="0,7,0,0">
+                    <WrapPanel>
+                      <sdk:WorkButton Content="上移" Command="{Binding CustomShows.MoveUp}" Height="28" />
+                      <sdk:WorkButton Content="下移" Command="{Binding CustomShows.MoveDown}" Height="28" />
+                      <sdk:WorkButton Content="移出" Command="{Binding CustomShows.RemoveSlide}" Height="28" />
+                    </WrapPanel>
+                    <Grid Margin="0,6,0,0">
+                      <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                      <ComboBox ItemsSource="{Binding CustomShows.SlideNames}" SelectedIndex="{Binding CustomShows.SourceIndex, Mode=TwoWay}"
+                                IsEnabled="{Binding CustomShows.IsEditable}" Height="31" Margin="0,0,7,0"
+                                automation:AutomationProperties.Name="可加入的幻灯片" />
+                      <sdk:WorkButton Grid.Column="1" Style="{StaticResource Works.Outline}" Content="加入"
+                                      Command="{Binding CustomShows.AddSlide}" Height="31" AccessibleName="加入幻灯片到路线" />
+                    </Grid>
+                  </StackPanel>
+                </Grid>
+                <StackPanel Grid.Row="3" Margin="0,10,0,0">
+                  <TextBlock Text="{Binding CustomShows.Message}" Visibility="{Binding CustomShows.MessageVisibility}"
+                             Style="{StaticResource Works.SecondaryText}" TextWrapping="Wrap" Margin="0,0,0,6" />
+                  <StackPanel Visibility="{Binding CustomShows.DetailVisibility}">
+                    <WrapPanel Margin="0,0,0,6">
+                      <sdk:WorkButton Content="{Binding CustomShows.DefaultLabel}" Command="{Binding CustomShows.SetDefault}" Height="29" />
+                      <sdk:WorkButton Content="删除路线" Command="{Binding CustomShows.Delete}" Height="29" />
+                    </WrapPanel>
+                    <WrapPanel>
+                      <sdk:WorkButton Style="{StaticResource Works.Primary}" Content="放映此路线" Command="{Binding CustomShows.Play}"
+                                      Height="32" Margin="0,0,6,0" />
+                      <sdk:WorkButton Style="{StaticResource Works.Outline}" Content="演讲者视图" Command="{Binding CustomShows.Present}"
+                                      Height="32" AccessibleName="以演讲者视图放映此路线" />
+                    </WrapPanel>
+                  </StackPanel>
+                </StackPanel>
+              </Grid>
               <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Visibility="{Binding EditorInspectorVisibility}">
                 <Grid Margin="14,15,14,16">
                 <StackPanel Visibility="{Binding Transitions.InspectorVisibility}">
@@ -1366,6 +1448,12 @@
                     <ComboBox ItemsSource="{Binding Actions.DestinationNames}" SelectedIndex="{Binding Actions.DestinationIndex, Mode=TwoWay}"
                               Visibility="{Binding Actions.SlideVisibility}" Height="31" Margin="0,5,0,0" IsEnabled="{Binding IsEditable}"
                               automation:AutomationProperties.Name="放映动作目标幻灯片" />
+                    <StackPanel Visibility="{Binding Actions.ShowVisibility}" Margin="0,5,0,0">
+                      <ComboBox ItemsSource="{Binding Actions.ShowNames}" SelectedIndex="{Binding Actions.ShowIndex, Mode=TwoWay}"
+                                Height="31" IsEnabled="{Binding IsEditable}" automation:AutomationProperties.Name="放映动作目标路线" />
+                      <CheckBox Content="放映后返回" IsChecked="{Binding Actions.ReturnToCaller, Mode=TwoWay}"
+                                IsEnabled="{Binding IsEditable}" Margin="0,5,0,0" />
+                    </StackPanel>
                     <TextBox Style="{StaticResource Works.Field}" Text="{Binding Actions.Address, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
                              Visibility="{Binding Actions.AddressVisibility}" IsReadOnly="{Binding IsReadOnly}" Height="31" Margin="0,5,0,0"
                              MaxLength="4096" PlaceholderText="链接地址" automation:AutomationProperties.Name="放映动作链接地址" />

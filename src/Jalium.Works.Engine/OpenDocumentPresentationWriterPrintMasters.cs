@@ -24,7 +24,7 @@ internal static partial class OpenDocumentPresentation
         private readonly bool _hasHandout = document.HandoutMaster is not null || document.HandoutPaper is not null;
 
         private XElement PresentationBody(IEnumerable<XElement> slides) => new(Office + "body", new XElement(Office + "presentation",
-            PrintDeclarations(document.NotesMaster, "Notes"), PrintDeclarations(document.HandoutMaster, "Handout"), slides));
+            PrintDeclarations(document.NotesMaster, "Notes"), PrintDeclarations(document.HandoutMaster, "Handout"), slides, WriteCustomShows()));
 
         private XElement PrintStyles()
         {

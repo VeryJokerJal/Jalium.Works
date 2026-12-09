@@ -146,10 +146,10 @@ internal static partial class OpenDocumentPresentation
             }
 
             var print = ReadPrintMasters(deck, pages, masterElements, fallbackMaster, layoutElements);
+            var shows = ReadCustomShows(deck.Element(Presentation + "settings"), pages, pageIds, out var defaultShow);
             if (deck.Elements().Any(element => element.Name != Draw + "page" && element.Name != Presentation + "settings" &&
-                !_usedPrintDeclarations.Contains(element)) ||
-                deck.Element(Presentation + "settings") is { HasAttributes: true } or { HasElements: true })
-                Loss("ODP-SHOW-SETTINGS", "放映设置", "自定义放映、未映射的字段声明或其他演示设置仅随源文件保留。");
+                !_usedPrintDeclarations.Contains(element)))
+                Loss("ODP-DECLARATIONS", "演示设置", "未映射的字段声明仅随源文件保留。");
             if (_package.Xml("meta.xml")?.Element(Office + "meta") is { } meta &&
                 meta.Elements().Any(item => item.Name.LocalName is "title" or "subject" or "description" or "keyword" or "user-defined"))
                 Loss("ODP-METADATA", "文档属性", "文档属性中的标题、主题、关键字或自定义字段仅随源文件保留。");
@@ -168,7 +168,8 @@ internal static partial class OpenDocumentPresentation
             return new PresentationDocument(StableIds.From("odp", identity), projection, dimensions.Width, dimensions.Height)
             {
                 Assets = _assets.ToImmutable(), VisualAssets = _visuals.ToImmutable(), MediaAssets = _media.ToImmutable(), Design = design,
-                NotesPaper = print.NotesPaper, NotesMaster = print.Notes, HandoutPaper = print.HandoutPaper, HandoutMaster = print.Handout
+                NotesPaper = print.NotesPaper, NotesMaster = print.Notes, HandoutPaper = print.HandoutPaper, HandoutMaster = print.Handout,
+                CustomShows = shows, DefaultCustomShowId = defaultShow
             };
         }
 

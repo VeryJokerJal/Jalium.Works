@@ -165,6 +165,7 @@ public sealed class EditConflictException(string message) : InvalidOperationExce
 [JsonDerivedType(typeof(SetPresentationPageSize), "setPresentationPageSize")]
 [JsonDerivedType(typeof(SetPresentationHandoutMaster), "setPresentationHandoutMaster")]
 [JsonDerivedType(typeof(SetPresentationSections), "setPresentationSections")]
+[JsonDerivedType(typeof(SetPresentationCustomShows), "setPresentationCustomShows")]
 [JsonDerivedType(typeof(DuplicatePresentationSlide), "duplicatePresentationSlide")]
 [JsonDerivedType(typeof(SetPresentationDesign), "setPresentationDesign")]
 [JsonDerivedType(typeof(SetPresentationArtwork), "setPresentationArtwork")]
@@ -476,8 +477,11 @@ public sealed record SetSlides(ImmutableArray<Slide> Slides,
         if (!ReferenceEquals(visualAssets, presentation.VisualAssets)) SlideVisualAsset.ValidateAssets(visualAssets);
         return presentation.Slides.SequenceEqual(slides) && ReferenceEquals(assets, presentation.Assets) &&
             ReferenceEquals(mediaAssets, presentation.MediaAssets) && ReferenceEquals(visualAssets, presentation.VisualAssets)
-            ? presentation : presentation with { Slides = slides, Assets = assets, MediaAssets = mediaAssets, VisualAssets = visualAssets,
-                Sections = PresentationSections.Rebase(presentation, slides) };
+            ? presentation : PresentationCustomShows.AfterSlideEdits(presentation with
+            {
+                Slides = slides, Assets = assets, MediaAssets = mediaAssets, VisualAssets = visualAssets,
+                Sections = PresentationSections.Rebase(presentation, slides)
+            }, presentation.Slides);
     }
 }
 
@@ -894,6 +898,11 @@ internal static class DocumentValidation
                 SlideVisualAsset.ValidateAssets(presentation.VisualAssets);
                 Slides(presentation.Slides, presentation.Assets, presentation.MediaAssets, presentation.VisualAssets);
                 PresentationSections.Validate(presentation.Sections, presentation.Slides);
+                PresentationCustomShows.Validate(presentation.CustomShows, presentation.DefaultCustomShowId, presentation.Slides);
+                var showIds = presentation.CustomShows.Select(show => show.Id).ToHashSet();
+                if (presentation.Slides.SelectMany(slide => SlideObjectTree.All(slide.Objects))
+                    .Any(item => item.ClickAction?.TargetCustomShowId is { } target && !showIds.Contains(target)))
+                    throw new InvalidDataException("放映动作引用了不存在的自定义放映。");
                 if (presentation.Design is { } design)
                 {
                     new SlideDesignProjection(design).ValidateSlides(presentation.Slides);

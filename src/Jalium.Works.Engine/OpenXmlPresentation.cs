@@ -13,7 +13,6 @@ internal static partial class OpenXmlFormat
         ImmutableArray<CompatibilityNotice>.Builder notices, out PresentationPackageLayout? sourceLayout)
     {
         var sourceSlides = ImmutableDictionary.CreateBuilder<Guid, PresentationSourceSlide>();
-        ReadRehearsalShowSettings(package, part, notices);
         var view = ReadPresentationView(package, part, notices);
         var slideSize = Child(main, "sldSz");
         var width = Number(Attr(slideSize, "cx"), 960 * EmuPerPoint) / EmuPerPoint;
@@ -48,6 +47,8 @@ internal static partial class OpenXmlFormat
             if (TryPresentationSlideId(item, out uint nativeId)) nativeSlideIds.TryAdd(nativeId, id);
             slideParts.Add((slidePart, id));
         }
+        var shows = ReadCustomShows(package, part, main, slideIds, notices, out var customShowIds);
+        var defaultShow = ReadPresentationShowSettings(package, part, customShowIds, notices);
         var notesBySlide = slideParts.ToDictionary(entry => entry.Part, entry => package.Related(entry.Part, "notesSlide"),
             StringComparer.OrdinalIgnoreCase);
         var sharedNotes = notesBySlide.Values.OfType<string>().GroupBy(name => name, StringComparer.OrdinalIgnoreCase)
@@ -58,7 +59,7 @@ internal static partial class OpenXmlFormat
         foreach (var (slidePart, slideId) in slideParts)
         {
             package.CheckCancellation();
-            var actionReader = new SlideActionReader(package, slidePart, slideIds, slideOrder, notices);
+            var actionReader = new SlideActionReader(package, slidePart, slideIds, slideOrder, customShowIds, notices);
             var slide = package.Xml(slidePart);
             var mediaTiming = ReadSlideMediaTiming(slide);
             var content = Child(slide, "cSld");
@@ -357,6 +358,7 @@ internal static partial class OpenXmlFormat
             { Assets = images.Assets, MediaAssets = mediaReader.Assets, VisualAssets = visualReader.Assets,
                 CommentThreads = comments.Result(), ViewSettings = view, Design = designs.Design,
                 NotesPaper = ReadNotesPaper(main), NotesMaster = notesMaster, HandoutMaster = handoutMaster,
+                CustomShows = shows, DefaultCustomShowId = defaultShow,
                 Sections = ReadPresentationSections(package, part, main, nativeSlideIds, slideOrder.Length, pages, notices) };
 
         static XElement? MatchPlaceholder(XElement? candidates, XElement target) => candidates?.Elements().FirstOrDefault(shape =>
@@ -390,6 +392,13 @@ internal static partial class OpenXmlFormat
         if (design is null) relations.Add(("rIdMaster", "slideMaster", "slideMasters/slideMaster1.xml"));
         var slideNumbers = document.Slides.Select((slide, i) => (slide.Id, Number: i + 1)).ToDictionary(item => item.Id, item => item.Number);
         var slideList = new XElement(P + "sldIdLst");
+        var showNumbers = new Dictionary<Guid, uint>();
+        foreach (var show in document.CustomShows)
+        {
+            uint number = (uint)showNumbers.Count;
+            showNumbers.Add(show.Id, number);
+            package.Identity(CustomShowIdentity(number), show.Id);
+        }
         var comments = new PresentationCommentWriter(document);
         var mediaWriter = new PresentationMediaWriter(document);
         for (int i = 0; i < document.Slides.Length; i++)
@@ -411,7 +420,7 @@ internal static partial class OpenXmlFormat
             {
                 int index = objectIndex++;
                 package.Identity($"slide:{i}:shape:{index}", value.Id);
-                var action = WriteSlideAction(value.ClickAction, index, slideNumbers, slideRelations, external);
+                var action = WriteSlideAction(value.ClickAction, index, slideNumbers, showNumbers, slideRelations, external);
                 if (value.Group is { } group)
                     return WriteShapeAccessibility(WriteGroup(value, group, index + 2, action, group.Children.Select(WriteObject)), value);
                 if (value.Media is { } media)
@@ -459,7 +468,7 @@ internal static partial class OpenXmlFormat
         if (document.HandoutMaster is { } handout)
             WritePrintMaster(package, document, handout, false, "themeHandout.xml", visualWriter, relations);
         comments.WriteAuthors(package, relations);
-        WriteRehearsalShowSettings(package, document, relations);
+        WritePresentationShowSettings(package, document, showNumbers, relations);
         WritePresentationView(package, document.ViewSettings, relations);
         WritePresentationVba(package, document, format, relations);
         var defaults = document.Design?.DefaultParagraphs;
@@ -474,6 +483,7 @@ internal static partial class OpenXmlFormat
                 new XElement(P + "handoutMasterIdLst", new XElement(P + "handoutMasterId", new XAttribute(R + "id", "rIdHandout"))),
             slideList, SlideSize(document.Width, document.Height),
             new XElement(P + "notesSz", new XAttribute("cx", Emu(notesPaper.Width)), new XAttribute("cy", Emu(notesPaper.Height))),
+            WriteCustomShowList(P, document.CustomShows, showNumbers, id => $"rIdSlide{slideNumbers[id]}", R),
             defaults is { Count: > 0 } ? new XElement(P + "defaultTextStyle", WriteParagraphStyles(defaults)) : null,
             WritePresentationSections(document.Sections, slideNumbers)));
         package.Relationships(part, relations.ToArray());

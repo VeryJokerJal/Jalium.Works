@@ -855,6 +855,9 @@ public sealed record PresentationDocument(Guid Id, ImmutableArray<Slide> Slides,
     public SlideViewSettings? ViewSettings { get; init; }
     public ImmutableArray<SlideCommentThread> CommentThreads { get; init; } = [];
     public ImmutableArray<PresentationSection> Sections { get; init; } = [];
+    public ImmutableArray<PresentationCustomShow> CustomShows { get; init; } = [];
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Guid? DefaultCustomShowId { get; init; }
     /// <summary>Paper coordinate system for the notes master, in points.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public PresentationPageSize? NotesPaper { get; init; }

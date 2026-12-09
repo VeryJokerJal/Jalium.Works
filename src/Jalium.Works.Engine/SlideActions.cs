@@ -1,12 +1,19 @@
 using System.Collections.Immutable;
+using System.Text.Json.Serialization;
 
 namespace Jalium.Works.Engine;
 
-public enum SlideActionKind { Slide, External, Next, Previous, First, Last, LastViewed, EndShow }
+public enum SlideActionKind { Slide, External, Next, Previous, First, Last, LastViewed, EndShow, CustomShow }
 
 /// <summary>Click action associated with the whole object. A slide link uses a stable slide identity.</summary>
 public sealed record SlideAction(SlideActionKind Kind, Guid? TargetSlideId = null, string? Address = null, string? ScreenTip = null)
 {
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Guid? TargetCustomShowId { get; init; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool ReturnToCaller { get; init; }
+
     /// <summary>Checks whether the address may be opened by an interactive host.</summary>
     public bool TryBrowserTarget(out Uri? target)
     {
@@ -15,9 +22,11 @@ public sealed record SlideAction(SlideActionKind Kind, Guid? TargetSlideId = nul
     }
 
     internal bool IsValid => Enum.IsDefined(Kind) && (ScreenTip is null ||
-        ScreenTip.Length <= 255 && !ScreenTip.Any(char.IsControl)) && (Kind switch
+        ScreenTip.Length <= 255 && !ScreenTip.Any(char.IsControl)) &&
+        (Kind == SlideActionKind.CustomShow || TargetCustomShowId is null && !ReturnToCaller) && (Kind switch
     {
         SlideActionKind.Slide => TargetSlideId is { } target && target != Guid.Empty && Address is null,
+        SlideActionKind.CustomShow => TargetSlideId is null && Address is null && TargetCustomShowId is { } show && show != Guid.Empty,
         SlideActionKind.External => TargetSlideId is null && Address is { } address && TextNavigation.ValidTarget(TextLinkKind.External, address, null, ScreenTip),
         _ => TargetSlideId is null && Address is null
     });

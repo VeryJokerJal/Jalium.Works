@@ -50,24 +50,4 @@ internal static partial class OpenXmlFormat
             new XElement(RehearsalXml + "take", new XAttribute("duration", take.DurationMilliseconds),
                 take.AnimationClicks.Select(time => new XElement(RehearsalXml + "click", new XAttribute("at", time)))));
 
-    private static void ReadRehearsalShowSettings(PackageReader package, string presentationPart,
-        ImmutableArray<CompatibilityNotice>.Builder notices)
-    {
-        if (package.Related(presentationPart, "presProps") is not { } part || package.TryXml(part) is not { } root)
-            return;
-        if (root.Name == P + "presentationPr" && root.Elements().Count() == 1 &&
-            root.Element(P + "showPr") is { HasElements: false } settings && HasOnlyAttributes(settings, "useTimings") &&
-            Attr(settings, "useTimings") is "1" or "true")
-            return;
-        notices.Add(Loss("PPT-SHOW-PROPERTIES", part, "自定义放映范围或其他设置仅随原文件保留。"));
-    }
-
-    private static void WriteRehearsalShowSettings(PackageWriter package, PresentationDocument document,
-        List<(string Id, string Type, string Target)> relationships)
-    {
-        if (!document.Slides.Any(slide => slide.Rehearsal is not null)) return;
-        relationships.Add(("rIdShowProperties", "presProps", "presProps.xml"));
-        package.Add("ppt/presProps.xml", new XElement(P + "presentationPr", DeckNamespaces(),
-            new XElement(P + "showPr", new XAttribute("useTimings", 1))), DeckMime + "presProps+xml");
-    }
 }

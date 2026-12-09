@@ -33,7 +33,12 @@ internal static partial class OpenXmlFormat
             cells = layouts.MoveToImmutable();
         }
 
-        return new(id, canPosition, text, cells);
+        var properties = SlideNonVisualProperties(native);
+        var click = Child(properties, "hlinkClick");
+        bool actionEditable = properties is not null && (click is null || shape.ClickAction is { Kind: SlideActionKind.CustomShow } &&
+            !click.HasElements && click.Attributes().All(attribute => attribute.IsNamespaceDeclaration || attribute.Name.LocalName is
+                "id" or "action" or "tooltip" or "history"));
+        return new(id, canPosition, text, cells, actionEditable);
     }
 
     private static XElement? PresentationLocalTransform(XElement shape) => Child(shape, "xfrm") ??
@@ -133,6 +138,8 @@ internal static partial class OpenXmlFormat
         using var package = new PackageReader(bytes, token);
         if (package.HasPackageSignatures) throw InvalidPresentationPatch();
         var parts = new Dictionary<string, XElement>(StringComparer.OrdinalIgnoreCase);
+        string identities = PreservePackageIdentityScope(package, parts, "ppt/works-source-identities");
+        var showNumbers = edit.Shows is { } shows ? PatchCustomShows(package, parts, identities, shows) : null;
         foreach (var slide in edit.Slides)
         {
             token.ThrowIfCancellationRequested();
@@ -151,6 +158,8 @@ internal static partial class OpenXmlFormat
                     if (shape.Position is { } position) PatchPresentationTransform(element, position);
                     if (shape.AlternativeText is { } description)
                         (SlideNonVisualProperties(element) ?? throw InvalidPresentationPatch()).SetAttributeValue("descr", description);
+                    if (shape.CustomShowAction is { } action)
+                        PatchCustomShowAction(element, action.Action, showNumbers ?? throw InvalidPresentationPatch());
                 }
             }
 
@@ -162,7 +171,6 @@ internal static partial class OpenXmlFormat
             }
         }
         if (edit.Handout is { } handout) PatchHandoutMaster(package, parts, handout, token);
-        PreservePackageIdentityScope(package, parts, "ppt/works-source-identities");
         return WritePatchedPackage(bytes, parts, new HashSet<string>(StringComparer.OrdinalIgnoreCase), token);
     }
 

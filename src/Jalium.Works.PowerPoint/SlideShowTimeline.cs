@@ -15,11 +15,12 @@ internal sealed class SlideShowTimeline
     internal ImmutableDictionary<Guid, double> OutgoingOpacity { get; private set; } = ImmutableDictionary<Guid, double>.Empty;
     private long _enteredAt;
 
-    internal SlideShowTimeline(ImmutableArray<Slide> slides, int selected, bool rehearsing = false)
+    internal SlideShowTimeline(ImmutableArray<Slide> slides, int selected, bool rehearsing = false,
+        ImmutableArray<PresentationCustomShow> shows = default, Guid? initialShow = null)
     {
         _slides = slides;
         _rehearsing = rehearsing;
-        Navigation = new(slides, selected);
+        Navigation = new(slides, selected, shows, initialShow);
         var current = slides[Navigation.Current];
         Settings = current.Transition ?? Default;
         _animations = new(current.Animations);
@@ -77,7 +78,20 @@ internal sealed class SlideShowTimeline
         _clickCount = 0;
     }
 
-    internal bool Click(long now) => Settings.AdvanceOnClick && !IsAnimating(now) && Visit(Navigation.Next, now);
+    internal bool Click(long now) => Settings.AdvanceOnClick && !IsAnimating(now) && Next(now);
+
+    internal bool Next(long now)
+    {
+        int previous = Navigation.Current;
+        return Move(Navigation.Advance(), previous, now);
+    }
+
+    internal bool VisitSlot(int slot, long now)
+    {
+        int previous = Navigation.Current;
+        return Move(Navigation.VisitSlot(slot), previous, now);
+    }
+
     internal bool Visit(int index, long now)
     {
         int previous = Navigation.Current;
@@ -103,7 +117,7 @@ internal sealed class SlideShowTimeline
         {
             while (RecordedClickAt is { } cue && cue <= now)
                 _clicks[_clickCount++] = cue - EffectEndsAt;
-            if (AdvanceAt is not { } deadline || deadline > now || !Visit(Navigation.Next, deadline))
+            if (AdvanceAt is not { } deadline || deadline > now || !Next(deadline))
                 return moved;
             moved = true;
         }
