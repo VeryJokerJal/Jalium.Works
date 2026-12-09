@@ -701,9 +701,13 @@ PowerPointSdk.RemoveGuide(deck, guide.Id);
 
 ### 演示文稿画布变换
 
+从选择窗格展开组合并选中成员，或双击画布上的组内形状。拖动成员或将焦点放在画布后按方向键，移动均按幻灯片坐标计算。组中还有子组合时，也可通过选择窗格选中子组合。关闭布局窗格后可在属性中输入 X、Y、宽、高和角度。
+
 选中对象后，拖动边角控制点即可缩放。按住 `Shift` 保持比例，按住 `Ctrl` 以中心为锚点，两键可同时使用。缩放可吸附到网格、参考线和其他对象，按住 `Alt` 可临时跳过吸附。拖动圆形控制点可旋转选区，按住 `Shift` 时按 15° 步进。按 `Esc` 取消预览，松手后提交一次可撤销编辑。
 
 `ResizeObjects` 接收控制点及相对拖动起点的幻灯片坐标位移，单位为点。单个对象沿自己的旋转坐标轴缩放，多选共用选区的外接框。`RotateObjects` 接收沿顺时针方向增加的角度，旋转轴心为当前选区的中心。两项操作均可传入 `expectedRevision`，提交后保留对象的标识、层级和组合关系。
+
+`GetObjectGeometry` 读取计入父级组合的显示边界、角度与翻转，`SetObjectGeometry` 可按同一坐标精确写入。`MoveObjects`、`NudgeObjects`、`ResizeObjects`、`RotateObjects` 和 `ArrangeObjects` 均接受组内对象标识。组合及其成员各自映射到同一坐标空间，一次操作可选其中一层。`GroupObjects` 组合处于同层的对象，`UngroupObject` 释放子组合并保留成员显示位置。
 
 ```csharp
 PowerPointSdk.ResizeObjects(deck, slideId, [shapeId], SlideResizeHandle.BottomRight,

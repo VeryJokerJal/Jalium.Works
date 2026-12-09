@@ -42,12 +42,12 @@ public partial class PowerPointEditor
         {
             if (_objectRoots != slide.Objects)
             {
+                bool initialize = _objectRoots.IsDefault;
                 _objectRoots = slide.Objects;
                 _allLayers = [.. SlideObjectSelection.Layers(slide.Objects)];
-                UpdateVisibleLayers();
+                if (initialize && _focusedObject is { } focus) RevealLayer(focus);
+                else UpdateVisibleLayers();
             }
-            if (_focusedObject is { } id && Layer(id) is null) ClearLayerFocus();
-            _owner._stage?.FocusObjectLayer(_focusedObject);
             _page = Math.Clamp(_page, 0, Math.Max(0, (_visibleLayers.Length - 1) / PageSize));
             var next = _visibleLayers.AsSpan(_page * PageSize, Math.Min(PageSize, _visibleLayers.Length - _page * PageSize));
             if (Objects.Length != next.Length)
@@ -93,27 +93,43 @@ public partial class PowerPointEditor
         {
             if (!_expandedGroups.Add(id)) _expandedGroups.Remove(id);
             UpdateVisibleLayers();
-            if (_focusedObject is { } selected && !_visibleLayers.Any(row => row.Object.Id == selected)) ClearLayerFocus();
             Refresh();
         }
 
         private void ChooseObject(Guid id, bool extend)
         {
-            if (!_owner.TryCommitInput() || Layer(id) is not { } layer) return;
-            if (layer.ParentId is null && !layer.Object.Hidden)
-                _owner.Picked(null, new SlidePick(id, Mode: extend ? SlidePickMode.Toggle : SlidePickMode.Replace));
-            else
-            {
-                _owner.Picked(null, new SlidePick(null));
-                _focusedObject = id;
-                Refresh();
-            }
+            if (Layer(id) is null) return;
+            _owner.Picked(null, new SlidePick(id, Mode: extend ? SlidePickMode.Toggle : SlidePickMode.Replace));
+        }
+
+        internal void FocusLayer(Guid id)
+        {
+            if (_focusedObject == id) return;
+            EndObjectRename();
+            _focusedObject = id;
+            RevealLayer(id);
+        }
+
+        private void RevealLayer(Guid id)
+        {
+            for (var layer = Layer(id); layer?.ParentId is { } parent; layer = Layer(parent))
+                _expandedGroups.Add(parent);
+            UpdateVisibleLayers();
+            int row = Array.FindIndex(_visibleLayers, layer => layer.Object.Id == id);
+            if (row >= 0) _page = row / PageSize;
+        }
+
+        internal SlideObjectLocation? FocusedLocation(Slide slide)
+        {
+            if (_focusedObject is not { } id) return null;
+            if (SlideObjectTree.Find(slide.Objects, id) is { } location) return location;
+            ClearLayerFocus();
+            return null;
         }
 
         internal void ClearLayerFocus()
         {
             _focusedObject = null;
-            _owner._stage?.FocusObjectLayer(null);
             EndObjectRename();
         }
 
@@ -123,7 +139,6 @@ public partial class PowerPointEditor
             _objectRoots = default;
             _allLayers = [];
             _visibleLayers = [];
-            ClearLayerFocus();
         }
 
         private void ToggleObjectVisibility(Guid id)

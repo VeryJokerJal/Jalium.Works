@@ -1,5 +1,5 @@
-using System.Collections.Immutable;
 using Jalium.Works.Engine;
+using Jalium.Works.Output;
 
 namespace Jalium.Works.PowerPoint;
 
@@ -17,21 +17,23 @@ internal sealed class SlideSnapLayout
     private readonly double[] _vertical, _horizontal;
 
     internal SlideSnapLayout(Slide slide, IReadOnlySet<Guid> selected, SlideViewSettings view, double width, double height, double tolerance)
+        : this(new SlideLayoutSelection(slide, selected), view, width, height, tolerance) { }
+
+    internal SlideSnapLayout(SlideLayoutSelection selection, SlideViewSettings view, double width, double height, double tolerance)
     {
         _view = view;
         _width = width;
         _height = height;
         _tolerance = tolerance;
-        _area = SlideObjectLayout.Union(slide.Objects.Where(item => selected.Contains(item.Id)).Select(SlideObjectLayout.Outline));
+        _area = SlideObjectLayout.Union(selection.Items.Select(item => SlideObjectLayout.Outline(item.Projected)));
         var vertical = new SortedSet<double>();
         var horizontal = new SortedSet<double>();
         if (view.SnapToGuides)
             foreach (var guide in view.Guides)
                 (guide.Orientation == SlideGuideOrientation.Vertical ? vertical : horizontal).Add(guide.Position);
         if (view.SnapToObjects)
-            foreach (var item in slide.Objects)
+            foreach (var item in selection.SnapCandidates())
             {
-                if (item.Hidden || selected.Contains(item.Id)) continue;
                 var outline = SlideObjectLayout.Outline(item);
                 AddAnchors(vertical, outline.X, outline.Width);
                 AddAnchors(horizontal, outline.Y, outline.Height);
@@ -148,7 +150,12 @@ internal static class SlideObjectLayout
 {
     internal static LogicalBounds Outline(SlideObject item)
     {
-        if (item.Group is not null) return Union(SlideObjectTree.Project(item).Select(Outline));
+        if (item.Group is not null)
+        {
+            var visible = SlideObjectTree.Project(item, includeHidden: false)
+                .Select(DocumentOutput.FitSlideTextFrame).Select(Outline).ToArray();
+            if (visible.Length > 0) return Union(visible);
+        }
         var bounds = item.Bounds;
         if (item.Rotation % 360 == 0) return bounds;
         double angle = item.Rotation % 360 * Math.PI / 180;
@@ -172,21 +179,23 @@ internal static class SlideObjectLayout
         return new(x, y, right - x, bottom - y);
     }
 
-    internal static Slide Translate(Slide slide, IReadOnlySet<Guid> selected, SlideTranslation translation)
-    {
-        if (translation.X == 0 && translation.Y == 0) return slide;
-        return slide with { Objects = slide.Objects.Select(item => selected.Contains(item.Id) ? Shift(item, translation.X, translation.Y) : item).ToImmutableArray() };
-    }
+    internal static Slide Translate(SlideLayoutSelection selection, SlideTranslation translation) =>
+        selection.Apply(item => Shift(item, translation.X, translation.Y));
+
+    internal static Slide? TryTranslate(SlideLayoutSelection selection, SlideTranslation translation) =>
+        selection.TryApply(item => Shift(item, translation.X, translation.Y));
 
     internal static bool IsDistribution(SlideArrangeKind kind) => kind is SlideArrangeKind.DistributeHorizontally or SlideArrangeKind.DistributeVertically;
 
     internal static Slide Arrange(Slide slide, IReadOnlySet<Guid> selected, SlideArrangeKind kind, SlideAlignmentTarget target, double width, double height)
+        => Arrange(new SlideLayoutSelection(slide, selected), kind, target, width, height);
+
+    internal static Slide Arrange(SlideLayoutSelection selection, SlideArrangeKind kind, SlideAlignmentTarget target, double width, double height)
     {
         bool distribute = IsDistribution(kind);
         int minimum = distribute ? 3 : target == SlideAlignmentTarget.Selection ? 2 : 1;
-        if (selected.Count < minimum) throw new ArgumentException(distribute ? "等距分布至少需要三个对象。" : "对齐需要选择足够的对象。");
-        var group = slide.Objects.Where(item => selected.Contains(item.Id)).Select(item => (Item: item, Bounds: Outline(item))).ToArray();
-        if (group.Length != selected.Count) throw new ArgumentException("选区含有不在本页的对象。");
+        if (selection.Items.Length < minimum) throw new ArgumentException(distribute ? "等距分布至少需要三个对象。" : "对齐需要选择足够的对象。");
+        var group = selection.Items.Select(entry => (Item: entry.Projected, Bounds: Outline(entry.Projected))).ToArray();
         bool horizontal = kind is SlideArrangeKind.Left or SlideArrangeKind.HorizontalCenter or SlideArrangeKind.Right or SlideArrangeKind.DistributeHorizontally;
         var range = target == SlideAlignmentTarget.Slide ? new(0, 0, width, height) : Union(group.Select(entry => entry.Bounds));
         var updates = new Dictionary<Guid, SlideObject>(group.Length);
@@ -210,7 +219,7 @@ internal static class SlideObjectLayout
             double reference = Start(range) + Extent(range) * fraction;
             foreach (var entry in group) Apply(entry.Item, reference - Start(entry.Bounds) - Extent(entry.Bounds) * fraction);
         }
-        return slide with { Objects = slide.Objects.Select(item => updates.GetValueOrDefault(item.Id, item)).ToImmutableArray() };
+        return selection.Apply(item => updates.GetValueOrDefault(item.Id, item));
 
         double Start(LogicalBounds bounds) => horizontal ? bounds.X : bounds.Y;
         double Extent(LogicalBounds bounds) => horizontal ? bounds.Width : bounds.Height;

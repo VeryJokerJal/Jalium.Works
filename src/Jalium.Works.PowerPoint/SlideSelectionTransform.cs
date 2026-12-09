@@ -18,31 +18,33 @@ internal readonly record struct SlideTransformFrame(LogicalBounds Bounds, double
     internal (double X, double Y) Handle(int x, int y) => Point(x * Bounds.Width / 2, y * Bounds.Height / 2);
 }
 
-internal readonly record struct SlideTransformPreview(Slide Slide, SlideTransformFrame Frame, SlideTranslation? Guides = null);
+internal readonly record struct SlideTransformPreview(Slide Slide, SlideTransformFrame Frame, SlideTranslation? Guides = null,
+    bool Rejected = false);
 
 /// <summary>Computes gesture previews from a single selection snapshot in slide coordinates.</summary>
 internal sealed class SlideSelectionTransform
 {
     private const double MaximumObjectSize = 14_400;
-    private readonly Slide _slide;
-    private readonly int[] _indices;
+    private readonly SlideLayoutSelection _selection;
     private readonly (double Min, double Max) _scaleX, _scaleY;
     internal SlideTransformFrame Frame { get; }
 
     internal SlideSelectionTransform(Slide slide, IReadOnlySet<Guid> selection)
+        : this(new SlideLayoutSelection(slide, selection)) { }
+
+    internal SlideSelectionTransform(SlideLayoutSelection selection)
     {
-        _slide = slide;
-        _indices = Enumerable.Range(0, slide.Objects.Length).Where(index => selection.Contains(slide.Objects[index].Id)).ToArray();
-        if (_indices.Length != selection.Count || _indices.Length == 0)
-            throw new ArgumentException("请选择本页对象。", nameof(selection));
-        Frame = Measure(_indices.Select(index => slide.Objects[index]).ToArray());
+        _selection = selection;
+        Frame = Measure(selection);
         _scaleX = ScaleLimits(horizontal: true);
         _scaleY = ScaleLimits(horizontal: false);
     }
 
-    internal static SlideTransformFrame Measure(SlideObject[] selection) => selection.Length == 1
-        ? new(selection[0].Bounds, selection[0].Rotation)
-        : new(SlideObjectLayout.Union(selection.Select(SlideObjectLayout.Outline)), 0);
+    internal static SlideTransformFrame Measure(SlideLayoutSelection selection) => selection.Items.Length == 1
+        ? Measure(selection.Items[0].Projected)
+        : new(SlideObjectLayout.Union(selection.Items.Select(item => SlideObjectLayout.Outline(item.Projected))), 0);
+
+    private static SlideTransformFrame Measure(SlideObject item) => new(item.Bounds, item.Rotation);
 
     internal SlideTransformPreview Resize(SlideResizeHandle handle, double deltaX, double deltaY, bool preserveAspect, bool fromCenter,
         SlideSnapLayout? snap)
@@ -50,7 +52,7 @@ internal sealed class SlideSelectionTransform
         var (x, y) = Direction(handle);
         var start = Frame.Handle(x, y);
         var after = Size(deltaX, deltaY);
-        if (after == Frame) return new(_slide, Frame);
+        if (after == Frame) return new(_selection.Slide, Frame);
         SlideTranslation? guides = null;
         if (snap is not null)
         {
@@ -93,33 +95,32 @@ internal sealed class SlideSelectionTransform
 
     internal SlideTransformPreview Rotate(double delta, bool step)
     {
-        if (Math.Abs(delta % 360) < 1e-8) return new(_slide, Frame);
+        if (Math.Abs(delta % 360) < 1e-8) return new(_selection.Slide, Frame);
         double angle = SlideObjectTree.NormalizeAngle(Frame.Rotation % 360 + delta % 360);
         if (step) angle = SlideObjectTree.NormalizeAngle(Math.Round(angle / 15, MidpointRounding.AwayFromZero) * 15);
-        return Math.Abs(angle - SlideObjectTree.NormalizeAngle(Frame.Rotation)) < 1e-8 ? new(_slide, Frame) : Apply(Frame with { Rotation = angle });
+        return Math.Abs(angle - SlideObjectTree.NormalizeAngle(Frame.Rotation)) < 1e-8 ? new(_selection.Slide, Frame) : Apply(Frame with { Rotation = angle });
     }
 
     private SlideTransformPreview Apply(SlideTransformFrame frame, SlideTranslation? guides = null)
     {
-        if (frame == Frame) return new(_slide, Frame, guides);
-        var objects = _slide.Objects.ToBuilder();
-        foreach (int index in _indices)
-        {
-            var item = _slide.Objects[index];
-            objects[index] = _indices.Length == 1 ? item with { Bounds = frame.Bounds, Rotation = frame.Rotation }
-                : SlideObjectTree.Place(item, Frame.Bounds, frame.Bounds, frame.Rotation);
-        }
-        return new(_slide with { Objects = objects.MoveToImmutable() }, frame, guides);
+        if (frame == Frame) return new(_selection.Slide, Frame, guides);
+        bool single = _selection.Items.Length == 1;
+        var updated = _selection.TryApply(item => single ? item with { Bounds = frame.Bounds, Rotation = frame.Rotation }
+            : SlideObjectTree.Place(item, Frame.Bounds, frame.Bounds, frame.Rotation));
+        if (updated is null) return new(_selection.Slide, Frame, Rejected: true);
+        if (single && SlideObjectTree.Find(updated.Objects, _selection.Items[0].Projected.Id) is { } location)
+            frame = Measure(Jalium.Works.Output.DocumentOutput.FitSlideTextFrame(location.Projected));
+        return new(updated, frame, guides);
     }
 
     private (double Min, double Max) ScaleLimits(bool horizontal)
     {
         double minimum = 0, maximum = double.PositiveInfinity;
-        foreach (int index in _indices)
+        foreach (var item in _selection.Items)
         {
-            var item = _slide.Objects[index];
-            bool swapped = _indices.Length > 1 && SlideObjectTree.SwapsScaleAxes(item.Rotation);
-            double size = horizontal != swapped ? item.Bounds.Width : item.Bounds.Height;
+            bool swapped = _selection.Items.Length > 1 && SlideObjectTree.SwapsScaleAxes(item.Projected.Rotation);
+            var local = item.Location.Source.Bounds;
+            double size = horizontal != swapped ? local.Width : local.Height;
             if (size == 0) continue;
             minimum = Math.Max(minimum, Math.Min(1, size) / size);
             maximum = Math.Min(maximum, size == MaximumObjectSize ? 1 : (MaximumObjectSize - 1e-8) / size);

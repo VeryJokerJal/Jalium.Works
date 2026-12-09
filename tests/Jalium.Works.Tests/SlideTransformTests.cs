@@ -163,6 +163,156 @@ public sealed class SlideTransformTests
         Assert.False(session.Undo());
     }
 
+    [Fact]
+    public async Task NestedObjectsUseSlideCoordinatesForMovementResizeRotationAndNativeRoundTrip()
+    {
+        var item = Shape(32, 24, 30, 18, 27);
+        var sibling = Shape(83, 31, 23, 28);
+        var inner = new SlideObject(Guid.NewGuid(), SlideObjectKind.Group, new(107, 95, 105, 76), Rotation: 69)
+        {
+            FlipVertical = true, Group = new("Inner", new(20, 15, 96, 60), [item, sibling])
+        };
+        var outer = new SlideObject(Guid.NewGuid(), SlideObjectKind.Group, new(220, 142, 286, 150), Rotation: 311)
+        {
+            FlipHorizontal = true, Group = new("Outer", new(90, 70, 164, 142), [inner, Shape(212, 183, 30, 19)])
+        };
+        var slide = new Slide(Guid.NewGuid(), "#FFFFFF", [outer]);
+        await using var session = PowerPointSdk.FromDocument(new PresentationDocument(Guid.NewGuid(), [slide]));
+        var before = PowerPointSdk.GetObjectGeometry(session, slide.Id, item.Id);
+        var siblingGeometry = PowerPointSdk.GetObjectGeometry(session, slide.Id, sibling.Id);
+
+        PowerPointSdk.MoveObjects(session, slide.Id, [item.Id], 10, 0, bypassSnapping: true);
+        var dragged = PowerPointSdk.GetObjectGeometry(session, slide.Id, item.Id);
+        AssertBounds(before.Bounds with { X = before.Bounds.X + 10 }, dragged.Bounds);
+        Assert.True(session.Undo());
+        PowerPointSdk.NudgeObjects(session, slide.Id, [item.Id], 1, 0, largeStep: true, bypassSnapping: true);
+        var nudged = PowerPointSdk.GetObjectGeometry(session, slide.Id, item.Id);
+        AssertBounds(dragged.Bounds, nudged.Bounds);
+        Assert.Equal(dragged.Rotation, nudged.Rotation, precision: 9);
+
+        var frame = new SlideTransformFrame(nudged.Bounds, nudged.Rotation);
+        var fixedHandle = frame.Handle(-1, 0);
+        var (dx, dy) = SlideObjectTree.Rotate(16, 0, frame.Rotation);
+        PowerPointSdk.ResizeObjects(session, slide.Id, [item.Id], SlideResizeHandle.Right, dx, dy, bypassSnapping: true);
+        var resized = PowerPointSdk.GetObjectGeometry(session, slide.Id, item.Id);
+        Assert.Equal(frame.Bounds.Width + 16, resized.Bounds.Width, precision: 8);
+        var resizedFrame = new SlideTransformFrame(resized.Bounds, resized.Rotation);
+        Assert.Equal(fixedHandle.X, resizedFrame.Handle(-1, 0).X, precision: 8);
+        Assert.Equal(fixedHandle.Y, resizedFrame.Handle(-1, 0).Y, precision: 8);
+
+        PowerPointSdk.RotateObjects(session, slide.Id, [item.Id], 84);
+        var rotated = PowerPointSdk.GetObjectGeometry(session, slide.Id, item.Id);
+        AssertBounds(resized.Bounds, rotated.Bounds);
+        Assert.Equal(SlideObjectTree.NormalizeAngle(resized.Rotation + 84), rotated.Rotation, precision: 8);
+        Assert.Equal(new SlideObjectHit(outer.Id, item.Id),
+            PowerPointSdk.HitTestObject(session, slide.Id, resizedFrame.CenterX, resizedFrame.CenterY));
+        Assert.Equal(siblingGeometry, PowerPointSdk.GetObjectGeometry(session, slide.Id, sibling.Id));
+        Assert.Throws<ArgumentException>(() => PowerPointSdk.MoveObjects(session, slide.Id, [outer.Id, item.Id], 12, 0));
+
+        var final = rotated with { FlipHorizontal = !rotated.FlipHorizontal };
+        PowerPointSdk.SetObjectGeometry(session, slide.Id, item.Id, final);
+        Assert.True(session.Undo());
+        Assert.Equal(rotated, PowerPointSdk.GetObjectGeometry(session, slide.Id, item.Id));
+        Assert.True(session.Redo());
+        foreach (var format in new[] { WorksFormat.Pptx, WorksFormat.Works })
+        {
+            using var stream = new MemoryStream();
+            await session.SaveCopyAsync(stream, format);
+            stream.Position = 0;
+            if (format == WorksFormat.Pptx)
+            {
+                using var native = Pptx.Open(stream, false);
+                Assert.Empty(new OpenXmlValidator(FileFormatVersions.Office2019).Validate(native).Select(error => error.Description));
+            }
+            stream.Position = 0;
+            await using var reopened = await PowerPointSdk.OpenAsync(stream, new("grouped" + DocumentStore.Extension(format)));
+            var actual = PowerPointSdk.GetObjectGeometry(reopened, slide.Id, item.Id);
+            Assert.InRange(Math.Abs(actual.Bounds.X - final.Bounds.X), 0, .001);
+            Assert.InRange(Math.Abs(actual.Bounds.Y - final.Bounds.Y), 0, .001);
+            Assert.InRange(Math.Abs(actual.Bounds.Width - final.Bounds.Width), 0, .001);
+            Assert.InRange(Math.Abs(actual.Bounds.Height - final.Bounds.Height), 0, .001);
+            Assert.Equal(final.Rotation, actual.Rotation, precision: 4);
+            Assert.Equal(final.FlipHorizontal, actual.FlipHorizontal);
+            Assert.Equal(inner.Id, PowerPointSdk.GetSelectionObjects(reopened, slide.Id).Single(layer => layer.Id == item.Id).ParentId);
+        }
+    }
+
+    [Fact]
+    public async Task NestedUngroupAndRegroupPreserveEveryReleasedMemberInSlideCoordinates()
+    {
+        var leaf = Shape(27, 12, 23, 18, 93) with { FlipHorizontal = true, Fill = "#257D6A" };
+        var second = Shape(71, 19, 30, 20, 31) with { Fill = "#536EB4" };
+        var inner = new SlideObject(Guid.NewGuid(), SlideObjectKind.Group, new(97, 62, 140, 44), Rotation: 34)
+        {
+            Group = new("Inner", new(20, 10, 108, 48), [leaf, second]), FlipHorizontal = true
+        };
+        var outer = new SlideObject(Guid.NewGuid(), SlideObjectKind.Group, new(150, 118, 324, 141), Rotation: 39)
+        {
+            Group = new("Outer", new(80, 55, 170, 122), [inner]), FlipVertical = true
+        };
+        var slide = new Slide(Guid.NewGuid(), "#FFFFFF", [outer]);
+        await using var session = PowerPointSdk.FromDocument(new PresentationDocument(Guid.NewGuid(), [slide]));
+        var firstGeometry = PowerPointSdk.GetObjectGeometry(session, slide.Id, leaf.Id);
+        var secondGeometry = PowerPointSdk.GetObjectGeometry(session, slide.Id, second.Id);
+
+        PowerPointSdk.UngroupObject(session, slide.Id, inner.Id);
+        var released = Assert.Single(PowerPointSdk.GetDocument(session).Slides[0].Objects);
+        Assert.Equal(new[] { leaf.Id, second.Id }, released.Group!.Children.Select(item => item.Id));
+        Assert.Equal(outer.Bounds, released.Bounds);
+        CheckUnchanged();
+
+        var groupId = Guid.NewGuid();
+        PowerPointSdk.GroupObjects(session, slide.Id, groupId, [leaf.Id, second.Id], "Regrouped");
+        Assert.Equal(groupId, Assert.Single(Assert.Single(PowerPointSdk.GetDocument(session).Slides[0].Objects).Group!.Children).Id);
+        CheckUnchanged();
+        Assert.True(session.Undo());
+        Assert.True(session.Undo());
+        Assert.Same(outer, Assert.Single(PowerPointSdk.GetDocument(session).Slides[0].Objects));
+
+        void CheckUnchanged()
+        {
+            Verify(leaf.Id, firstGeometry);
+            Verify(second.Id, secondGeometry);
+        }
+
+        void Verify(Guid id, SlideObjectGeometry expected)
+        {
+            var actual = PowerPointSdk.GetObjectGeometry(session, slide.Id, id);
+            AssertBounds(expected.Bounds, actual.Bounds);
+            Assert.Equal(expected.Rotation, actual.Rotation, precision: 8);
+            Assert.Equal(expected.FlipHorizontal, actual.FlipHorizontal);
+            Assert.Equal(expected.FlipVertical, actual.FlipVertical);
+            Assert.Equal(new SlideObjectHit(outer.Id, id), PowerPointSdk.HitTestObject(session, slide.Id,
+                expected.Bounds.X + expected.Bounds.Width / 2, expected.Bounds.Y + expected.Bounds.Height / 2));
+        }
+    }
+
+    [Fact]
+    public async Task AGroupMemberSnapsToVisibleSiblingsInSlideCoordinates()
+    {
+        var selected = Shape(20, 20, 20, 15);
+        var hidden = Shape(68.5, 20, 20, 15) with { Hidden = true };
+        var visible = Shape(70, 20, 20, 15);
+        var group = new SlideObject(Guid.NewGuid(), SlideObjectKind.Group, new(100, 100, 200, 160))
+        {
+            Group = new("Plan", new(10, 10, 100, 80), [selected, visible, hidden])
+        };
+        var slide = new Slide(Guid.NewGuid(), "#FFFFFF", [group]);
+        var deck = new PresentationDocument(Guid.NewGuid(), [slide])
+        {
+            ViewSettings = new(SnapToObjects: true)
+        };
+        await using var session = PowerPointSdk.FromDocument(deck);
+        PowerPointSdk.MoveObjects(session, slide.Id, [selected.Id], 57, 0);
+        var moved = PowerPointSdk.GetObjectGeometry(session, slide.Id, selected.Id).Bounds;
+        var target = PowerPointSdk.GetObjectGeometry(session, slide.Id, visible.Id).Bounds;
+        Assert.Equal(target.X, moved.X + moved.Width, precision: 8);
+        Assert.True(session.Undo());
+        PowerPointSdk.ArrangeObjects(session, slide.Id, [selected.Id], SlideArrangeKind.Right, SlideAlignmentTarget.Slide);
+        var aligned = PowerPointSdk.GetObjectGeometry(session, slide.Id, selected.Id).Bounds;
+        Assert.Equal(deck.Width, aligned.X + aligned.Width, precision: 8);
+    }
+
     private static SlideObject Shape(double x, double y, double width, double height, double rotation = 0) =>
         new(Guid.NewGuid(), SlideObjectKind.Rectangle, new(x, y, width, height), Rotation: rotation);
 

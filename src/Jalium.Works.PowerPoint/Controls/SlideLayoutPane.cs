@@ -114,7 +114,7 @@ public partial class PowerPointEditor
             SelectAll = new(ChooseAll, () => Count > 0);
             Deselect = new(() => owner.Picked(null, new SlidePick(null)), () => _focusedObject.HasValue || !owner._selection.IsEmpty);
             Group = new(GroupSelection, CanGroup);
-            Ungroup = new(UngroupSelection, () => CanEdit && owner._selection.Count == 1 && owner.SelectedObject?.Group is not null);
+            Ungroup = new(UngroupSelection, () => CanEdit && GeometryObject?.Group is not null);
             FlipHorizontal = new(() => Flip(horizontal: true), CanFlip);
             FlipVertical = new(() => Flip(horizontal: false), CanFlip);
             BringForward = new(() => MoveLayer(1), () => CanMoveLayer(1));
@@ -123,7 +123,7 @@ public partial class PowerPointEditor
             SaveObjectName = new(ApplyObjectName, () => CanEdit && _renamingObject is not null && SlideObjectTree.ValidName(ObjectName.Trim()));
             CancelObjectName = new(EndObjectRename);
             Arrange = new(value => { if (Operation(value, out var kind)) ApplyArrangement(kind); }, value =>
-                CanEdit && Operation(value, out var operation) && owner._selection.Count >=
+                CanEdit && Operation(value, out var operation) && GeometryCount >=
                 (SlideObjectLayout.IsDistribution(operation) ? 3 : Target == 1 ? 1 : 2));
             ToggleSetting = new(ChangeOption, _ => CanEdit);
             SaveGrid = new(UpdateGrid, () => CanEdit);
@@ -183,8 +183,8 @@ public partial class PowerPointEditor
         public WorksCommand FlipVertical { get; }
         public WorksCommand BringForward { get; }
         public WorksCommand SendBackward { get; }
-        public bool IsFlippedHorizontally => _owner.SelectedObject?.FlipHorizontal == true;
-        public bool IsFlippedVertically => _owner.SelectedObject?.FlipVertical == true;
+        public bool IsFlippedHorizontally => GeometryObject?.FlipHorizontal == true;
+        public bool IsFlippedVertically => GeometryObject?.FlipVertical == true;
         public WorksCommand Arrange { get; }
         public WorksCommand ToggleSetting { get; }
         public WorksCommand SaveGrid { get; }
@@ -194,6 +194,8 @@ public partial class PowerPointEditor
 
         private int Count => _visibleLayers.Length;
         private SlideViewSettings View => _owner._document?.ViewSettings ?? SlideViewSettings.Default;
+        private int GeometryCount => _owner.SelectedGroupMember is not null ? 1 : _owner._selection.Count;
+        private SlideObject? GeometryObject => GeometryCount == 1 ? _owner.SelectedGroupMember?.Projected ?? _owner.SelectedObject : null;
 
         internal void Open(LayoutTab tab)
         {
@@ -262,7 +264,6 @@ public partial class PowerPointEditor
         {
             if (_tab == tab) return;
             _tab = tab;
-            if (tab != LayoutTab.Objects) ClearLayerFocus();
             Status = "";
             foreach (string property in new[] { nameof(Heading), nameof(IsObjectsTab), nameof(IsGuidesTab), nameof(IsDesignTab),
                 nameof(LayoutOpen), nameof(DesignOpen), nameof(ObjectsVisibility), nameof(GuidesVisibility), nameof(DesignVisibility), nameof(SummaryVisibility) })
@@ -297,28 +298,33 @@ public partial class PowerPointEditor
 
         private void UngroupSelection()
         {
-            if (!_owner.TryCommitInput() || _owner.CurrentSlide is not { } slide || _owner.SelectedObject is not { Group: { } group } item)
+            if (!_owner.TryCommitInput() || _owner.CurrentSlide is not { } slide || GeometryObject is not { Group: { } group } item)
                 return;
+            bool nested = _owner.SelectedGroupMember is not null;
             if (!_owner.Execute(new UngroupSlideObject(slide.Id, item.Id))) return;
-            _owner._selection = group.Children.Where(child => !child.Hidden).Select(child => child.Id).ToImmutableHashSet();
-            _owner._picked = group.Children.LastOrDefault(child => !child.Hidden)?.Id;
-            _owner.UpdateStage(refreshThumbnails: false);
+            if (nested) _owner.Picked(null, new SlidePick(group.Children.LastOrDefault(child => !child.Hidden)?.Id));
+            else
+            {
+                _owner._selection = group.Children.Where(child => !child.Hidden).Select(child => child.Id).ToImmutableHashSet();
+                _owner._picked = group.Children.LastOrDefault(child => !child.Hidden)?.Id;
+                _owner.UpdateStage(refreshThumbnails: false);
+            }
             Status = "已取消组合。";
         }
 
-        private bool CanFlip() => CanEdit && _owner._selection.Count == 1 &&
-            _owner.SelectedObject is { Kind: not (SlideObjectKind.Table or SlideObjectKind.Chart or SlideObjectKind.Media) };
+        private bool CanFlip() => CanEdit && GeometryObject is { Kind: not (SlideObjectKind.Table or SlideObjectKind.Chart or SlideObjectKind.Media) };
 
         private void Flip(bool horizontal)
         {
-            if (!_owner.TryCommitInput() || !CanFlip() || _owner.CurrentSlide is not { } slide || _owner.SelectedObject is not { } item)
+            if (!_owner.TryCommitInput() || !CanFlip() || _owner.CurrentSlide is not { } slide || GeometryObject is not { } item)
                 return;
-            var flipped = item with
+            var selection = new SlideLayoutSelection(slide, ImmutableHashSet.Create(item.Id));
+            var flipped = selection.TryApply(shape => shape with
             {
-                FlipHorizontal = horizontal ^ item.FlipHorizontal,
-                FlipVertical = !horizontal ^ item.FlipVertical
-            };
-            if (_owner.ChangeSlide(slide with { Objects = slide.Objects.Replace(item, flipped) }))
+                FlipHorizontal = horizontal ^ shape.FlipHorizontal,
+                FlipVertical = !horizontal ^ shape.FlipVertical
+            });
+            if (flipped is not null && _owner.ChangeSlide(flipped))
                 Status = horizontal ? "已水平翻转。" : "已垂直翻转。";
         }
 
@@ -344,7 +350,8 @@ public partial class PowerPointEditor
             if (!_owner.TryCommitInput() || _owner.CurrentSlide is not { } slide || _owner._document is not { } deck) return;
             try
             {
-                var arranged = SlideObjectLayout.Arrange(slide, _owner._selection, kind,
+                var ids = _owner.SelectedGroupMember is { } member ? ImmutableHashSet.Create(member.Source.Id) : _owner._selection;
+                var arranged = SlideObjectLayout.Arrange(slide, ids, kind,
                     Target == 1 ? SlideAlignmentTarget.Slide : SlideAlignmentTarget.Selection, deck.Width, deck.Height);
                 if (_owner.ChangeSlide(arranged)) Status = SlideObjectLayout.IsDistribution(kind) ? "已等距分布。" : "已对齐对象。";
             }

@@ -99,6 +99,36 @@ public sealed class PresentationPackagePreservationTests : IDisposable
     }
 
     [Fact]
+    public async Task MovingATableWithinATransformedGroupKeepsTheNativeTableAndPackage()
+    {
+        string path = await Fixture(grouped: true);
+        var original = Parts(path);
+        await using var session = await PowerPointSdk.OpenAsync(path);
+        var slide = PowerPointSdk.GetDocument(session).Slides[0];
+        var group = Assert.Single(slide.Objects);
+        var table = group.Group!.Children[1];
+        var frame = PowerPointSdk.GetObjectGeometry(session, slide.Id, table.Id);
+        PowerPointSdk.MoveObjects(session, slide.Id, [table.Id], 21, -8, bypassSnapping: true);
+        var next = PowerPointSdk.GetDocument(session).Slides[0].Objects[0].Group!.Children[1];
+        Assert.Equal(table.Bounds.Width, next.Bounds.Width);
+        Assert.Equal(table.Bounds.Height, next.Bounds.Height);
+        Assert.Contains(session.PreviewSave(path).Notices, item => item.Code == "PPT-PACKAGE-PRESERVED");
+        Assert.True((await session.SaveAsync(path)).SourceCommitted);
+        var actual = Parts(path);
+        const string slidePart = "ppt/slides/slide1.xml";
+        AssertUnchanged(original, actual, "[Content_Types].xml", "_rels/.rels", slidePart);
+        var before = Parse(original[slidePart]);
+        var after = Parse(actual[slidePart]);
+        Assert.True(XNode.DeepEquals(before.Descendants(A + "tbl").Single(), after.Descendants(A + "tbl").Single()));
+        Assert.True(XNode.DeepEquals(before.Descendants(P + "grpSp").Single().Element(P + "grpSpPr"),
+            after.Descendants(P + "grpSp").Single().Element(P + "grpSpPr")));
+        await using var reopened = await PowerPointSdk.OpenAsync(path);
+        var position = PowerPointSdk.GetObjectGeometry(reopened, slide.Id, table.Id);
+        Assert.InRange(Math.Abs(position.Bounds.X - (frame.Bounds.X + 21)), 0, .001);
+        Assert.InRange(Math.Abs(position.Bounds.Y - (frame.Bounds.Y - 8)), 0, .001);
+    }
+
+    [Fact]
     public async Task AddingAndEditingNativeHandoutFieldsKeepsTheSourceSlidesAndNotes()
     {
         string path = await Fixture();
@@ -200,7 +230,7 @@ public sealed class PresentationPackagePreservationTests : IDisposable
             item.Location.StartsWith("ppt/slides/slide1.xml#shape-", StringComparison.Ordinal));
     }
 
-    private async Task<string> Fixture(bool withField = false)
+    private async Task<string> Fixture(bool withField = false, bool grouped = false)
     {
         var table = new SlideTable([115, 115], [new(30, [new("East region"), new()]), new(30, [new("Actual"), new("Plan")])])
             { Merges = [new(0, 0, 0, 1)] };
@@ -208,7 +238,11 @@ public sealed class PresentationPackagePreservationTests : IDisposable
             [new([new("FY26 ", new(Bold: true)), new("results", new(Italic: true))])]));
         var grid = new SlideObject(Guid.NewGuid(), SlideObjectKind.Table, new(45, 105, table.Width, table.Height))
             { Table = table };
-        var primary = new Slide(Guid.NewGuid(), "#FFFFFF", [title, grid], "Read the east region summary.");
+        var group = new SlideObject(Guid.NewGuid(), SlideObjectKind.Group, new(110, 100, 530, 171), Rotation: 38)
+        {
+            Group = new("Regional results", new(36, 32, 480, 133), [title, grid]), FlipHorizontal = true
+        };
+        var primary = new Slide(Guid.NewGuid(), "#FFFFFF", grouped ? [group] : [title, grid], "Read the east region summary.");
         var secondary = new Slide(Guid.NewGuid(), "#F7F7F7",
             [new(Guid.NewGuid(), SlideObjectKind.Text, new(40, 50, 410, 40), "Appendix")], "Appendix notes.");
         var deck = new PresentationDocument(Guid.NewGuid(), [primary, secondary]);

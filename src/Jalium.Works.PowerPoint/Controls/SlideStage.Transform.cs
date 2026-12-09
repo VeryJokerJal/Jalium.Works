@@ -55,12 +55,12 @@ public partial class SlideStage
     {
         if (HandleAt(pointer) is null) return false;
         if (clickCount != 1 || CommitCanvasInput?.Invoke() == false ||
-            _slide is not { } slide || _artwork is not { } artwork || HandleAt(pointer) is not { } handle) return true;
+            _layoutSelection is not { } selection || _artwork is not { } artwork || HandleAt(pointer) is not { } handle) return true;
         Focus();
         if (CaptureMouse())
         {
-            var transform = new SlideSelectionTransform(PowerPointSdk.FitTextFrames(slide, _selection), _selection);
-            _transformDrag = new(slide, transform, handle, pointer, Snap(artwork.Frame().Scale));
+            var transform = new SlideSelectionTransform(selection);
+            _transformDrag = new(selection.Slide, transform, handle, pointer, Snap(selection, artwork.Frame().Scale));
         }
         return true;
     }
@@ -87,16 +87,6 @@ public partial class SlideStage
             if ((x * x + y * y) * view.Scale * view.Scale < 16) return;
             double angle = (Math.Atan2(y, x) - Math.Atan2(start.Y - frame.CenterY, start.X - frame.CenterX)) * 180 / Math.PI;
             _objectPreview = drag.Transform.Rotate(angle, (modifiers & ModifierKeys.Shift) != 0);
-        }
-        if (_objectPreview is { } preview)
-        {
-            var fitted = PowerPointSdk.FitTextFrames(preview.Slide, _selection);
-            if (!ReferenceEquals(fitted, preview.Slide))
-                _objectPreview = preview with
-                {
-                    Slide = fitted,
-                    Frame = SlideSelectionTransform.Measure(fitted.Objects.Where(item => _selection.Contains(item.Id)).ToArray())
-                };
         }
         DrawScene();
     }
@@ -153,8 +143,8 @@ public partial class SlideStage
         Array.Fill(_resizeAreas, Rect.Empty);
         if (_transformLayer is not { } layer) return;
         if (_readOnly || TransformCompleted is null || IsMorphPreviewRunning || _stopAnimationPreview is not null ||
-            _selection.IsEmpty || _guideDrag is not null || ActiveGuide() is not null ||
-            _slide is not { } slide || _artwork is not { } artwork || artwork.Frame() is not { Scale: > 0 } view)
+            _layoutSelection is not { } selection || _guideDrag is not null || ActiveGuide() is not null ||
+            _artwork is not { } artwork || artwork.Frame() is not { Scale: > 0 } view)
         {
             foreach (var part in _resizeParts) SetVisible(part, false);
             foreach (var part in _cropParts) SetVisible(part, false);
@@ -167,10 +157,7 @@ public partial class SlideStage
 
         var crop = PictureCropDraft;
         var frame = crop is not null ? new SlideTransformFrame(crop.Bounds, crop.Rotation)
-            : _objectPreview?.Frame ?? SlideSelectionTransform.Measure(PowerPointSdk.FitTextFrames(slide, _selection)
-                .Objects.Where(item => _selection.Contains(item.Id)).ToArray());
-        if (_preview is { } move)
-            frame = frame with { Bounds = frame.Bounds with { X = frame.Bounds.X + move.X, Y = frame.Bounds.Y + move.Y } };
+            : _objectPreview?.Frame ?? SlideSelectionTransform.Measure(selection);
         _handleFrame = frame;
         var origin = artwork.TranslatePoint(new Point(view.Bounds.Left, view.Bounds.Top), layer);
         double scale = view.Scale;
@@ -211,7 +198,7 @@ public partial class SlideStage
         if (_transformReadout is { } readout)
         {
             bool show = _pictureCropDrag is not null ||
-                _transformDrag is not null && _objectPreview is { } preview && !ReferenceEquals(preview.Slide, slide);
+                _transformDrag is not null && _objectPreview is { } preview && !ReferenceEquals(preview.Slide, selection.Slide);
             readout.Visibility = UiState.Visible(show);
             if (show)
             {

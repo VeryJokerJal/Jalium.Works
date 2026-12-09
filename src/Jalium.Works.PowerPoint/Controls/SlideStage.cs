@@ -14,7 +14,6 @@ using Jalium.Works.Sdk;
 
 namespace Jalium.Works.PowerPoint;
 
-internal sealed record ShapeMove(Guid Id, SlideTranslation Translation);
 internal enum SlidePickMode { Replace, Add, Remove, Toggle, Preserve }
 internal sealed record SlidePick(Guid? Id, SlideTableRange? Cell = null, bool Extend = false, bool Edit = false,
     SlidePickMode Mode = SlidePickMode.Replace);
@@ -32,13 +31,11 @@ public partial class SlideStage : Control
     private SlideTableRange? _cellFocus;
     private RasterImageStore? _images;
     private IReadOnlyDictionary<Guid, SlideVisualAsset>? _visualAssets;
-    private Guid? _dragged;
-    private SlideSnapLayout? _dragSnap;
-    private Point _start;
-    private SlideTranslation? _preview;
+    private SlideLayoutSelection? _layoutSelection;
+    private ObjectMoveDrag? _moveDrag;
     private (Guid Picture, double Opacity)? _pictureOpacityPreview;
     internal bool HasPendingEdit => IsDragging || IsCroppingPicture || _pictureOutline is not null || _pictureOpacityPreview is not null;
-    private bool IsDragging => _dragged is not null || _transformDrag is not null || _guideDrag is not null ||
+    private bool IsDragging => _moveDrag is not null || _transformDrag is not null || _guideDrag is not null ||
         _pictureCropDrag is not null || _pictureOutline?.Drag is not null;
 
     static SlideStage() => DefaultStyleKeyProperty.OverrideMetadata(typeof(SlideStage), new FrameworkPropertyMetadata(typeof(SlideStage)));
@@ -77,7 +74,6 @@ public partial class SlideStage : Control
     }
 
     internal event EventHandler<SlidePick>? SelectionChanged;
-    internal event EventHandler<ShapeMove>? MoveCompleted;
     internal event EventHandler? RemoveRequested;
     internal event EventHandler? ClearCellRequested;
     internal event EventHandler? PasteRequested;
@@ -127,17 +123,9 @@ public partial class SlideStage : Control
         DrawScene();
     }
 
-    internal void FocusObjectLayer(Guid? objectId)
-    {
-        _focusedLayer = objectId;
-        if (_artwork is null || _artwork.FocusedLayer == objectId) return;
-        _artwork.FocusedLayer = objectId;
-        _artwork.InvalidateVisual();
-    }
-
     internal void SetScene(Slide slide, double width, double height, Guid? selected, ImmutableHashSet<Guid> selection,
         SlideTableRange? cell, SlideTableRange? focus, bool readOnly, RasterImageStore images, SlideViewSettings view,
-        IReadOnlyDictionary<Guid, SlideVisualAsset>? visualAssets = null)
+        IReadOnlyDictionary<Guid, SlideVisualAsset>? visualAssets = null, SlideObjectLocation? focusedLayer = null)
     {
         var previousSlide = _slide;
         if (!ReferenceEquals(previousSlide, slide))
@@ -146,16 +134,24 @@ public partial class SlideStage : Control
             StopAnimationPreview();
             CancelAnimationPathInput();
         }
-        if (previousSlide?.Id != slide.Id) _focusedLayer = null;
         var previousSelection = _selected;
         var previousSet = _selection;
-        if (!ReferenceEquals(_slide, slide) || !_selection.SetEquals(selection) || readOnly || _width != width || _height != height || _view != view)
+        var layerId = focusedLayer?.Source.Id;
+        bool changedSelection = !ReferenceEquals(_slide, slide) || !_selection.SetEquals(selection) || _focusedLayer != layerId;
+        if (changedSelection || readOnly || _width != width || _height != height || _view != view)
         {
             CancelPictureCrop();
             if (IsDragging) CancelDrag();
         }
         _slide = slide; _width = width; _height = height; _selected = selected; _readOnly = readOnly;
         _selection = selection;
+        _focusedLayer = layerId;
+        if (changedSelection)
+        {
+            var layoutIds = focusedLayer is { Parent: not null, IsVisible: true, CanTransform: true } member
+                ? ImmutableHashSet.Create(member.Source.Id) : selection;
+            _layoutSelection = layoutIds.IsEmpty ? null : new(slide, layoutIds);
+        }
         _view = view;
         if (previousSlide?.Id != slide.Id || ActiveGuide() is null) _activeGuideId = null;
         _cell = cell;
@@ -190,7 +186,7 @@ public partial class SlideStage : Control
         _artwork.SelectedObjects = _selection;
         _artwork.SelectedCells = _cell;
         _artwork.EditingView = _view;
-        _artwork.PreviewTransform = _preview ?? _objectPreview?.Guides;
+        _artwork.PreviewTransform = _objectPreview?.Guides;
         RefreshGuideOverlay();
         RefreshTransformHandles();
         RefreshPictureOutlineOverlay();
@@ -230,27 +226,33 @@ public partial class SlideStage : Control
         var frame = _artwork.Frame();
         Focus();
         SelectGuide(null);
-        _dragged = null;
         if (frame.Scale > 0 && frame.Bounds.Contains(point))
         {
             var local = frame.DocumentPoint(point);
-            var selected = SlideActionHitTest.Find(_slide, local.X, local.Y, 5 / frame.Scale, boundsForRoot: true)?.Root;
-            var target = selected is null ? local : Unrotate(selected, local);
             bool toggle = (e.KeyboardModifiers & ModifierKeys.Control) != 0;
+            var hit = SlideActionHitTest.Find(_slide, local.X, local.Y, 5 / frame.Scale, boundsForRoot: true);
+            var selected = hit?.Root;
+            if (!toggle && hit is { } layer && layer.Root.Id != layer.Object.Id)
+            {
+                if (_layoutSelection?.Items is [{ Location.Parent: not null } member] &&
+                    (member.Projected.Id == layer.Object.Id || member.Projected.Group is { } group &&
+                        SlideObjectTree.All(group.Children).Any(child => child.Id == layer.Object.Id)))
+                    selected = member.Projected;
+                else if (e.ClickCount > 1)
+                    selected = layer.Object;
+            }
+            var target = selected is null ? local : Unrotate(selected, local);
             bool preserve = !toggle && selected is not null && _selection.Count > 1 && _selection.Contains(selected.Id);
-            SlideTableRange? cell = toggle || preserve ? null : selected?.Table?.Layout(selected.Bounds).FirstOrDefault(entry => AsRect(entry.Bounds).Contains(target))?.Range;
+            var table = selected?.Id == hit?.Root.Id ? selected?.Table : null;
+            SlideTableRange? cell = toggle || preserve ? null : table?.Layout(selected!.Bounds).FirstOrDefault(entry => AsRect(entry.Bounds).Contains(target))?.Range;
             var mode = toggle ? SlidePickMode.Toggle : preserve ? SlidePickMode.Preserve : SlidePickMode.Replace;
             SelectionChanged?.Invoke(this, new SlidePick(selected?.Id, cell, (e.KeyboardModifiers & ModifierKeys.Shift) != 0, e.ClickCount > 1, mode));
             double border = 5 / frame.Scale;
             bool tableEdge = selected is not null && Math.Min(Math.Min(target.X - selected.Bounds.X, selected.Bounds.X + selected.Bounds.Width - target.X),
                 Math.Min(target.Y - selected.Bounds.Y, selected.Bounds.Y + selected.Bounds.Height - target.Y)) < border;
-            if (selected is not null && _selected == selected.Id && _selection.Contains(selected.Id) && !_readOnly && !toggle &&
-                (selected.Table is null || preserve || tableEdge || (e.KeyboardModifiers & ModifierKeys.Alt) != 0) && CaptureMouse())
-            {
-                _dragged = selected.Id;
-                _dragSnap = Snap(frame.Scale);
-                _start = local;
-            }
+            if (selected is not null && _layoutSelection is { } selection && selection.Items.Any(item => item.Projected.Id == selected.Id) &&
+                !_readOnly && !toggle && (table is null || preserve || tableEdge || (e.KeyboardModifiers & ModifierKeys.Alt) != 0) && CaptureMouse())
+                _moveDrag = new(selection, Snap(selection, frame.Scale), point);
         }
         else
             SelectionChanged?.Invoke(this, new SlidePick(null));
@@ -305,14 +307,31 @@ public partial class SlideStage : Control
             e.Handled = true;
             return;
         }
-        if (_dragged is null || _artwork is null || !IsMouseCaptured)
+        if (_moveDrag is null || _artwork is null || !IsMouseCaptured)
             return;
-        var position = _artwork.Frame().DocumentPoint(e.GetPosition(_artwork));
-        if (_preview is null && Math.Abs(position.X - _start.X) + Math.Abs(position.Y - _start.Y) < 2.5)
-            return;
-        _preview = _dragSnap?.Resolve(position.X - _start.X, position.Y - _start.Y, (e.KeyboardModifiers & ModifierKeys.Alt) != 0);
-        DrawScene();
+        UpdateMove(e.GetPosition(_artwork), e.KeyboardModifiers);
         e.Handled = true;
+    }
+
+    private void UpdateMove(Point pointer, ModifierKeys modifiers)
+    {
+        if (_moveDrag is not { } drag || _artwork?.Frame() is not { Scale: > 0 } view) return;
+        drag.Pointer = pointer;
+        var delta = pointer - drag.Start;
+        _objectPreview = null;
+        if (delta.X * delta.X + delta.Y * delta.Y >= 9)
+        {
+            var movement = drag.Snap.Resolve(delta.X / view.Scale, delta.Y / view.Scale, (modifiers & ModifierKeys.Alt) != 0);
+            var moved = SlideObjectLayout.TryTranslate(drag.Selection, movement);
+            if (moved is not null && !ReferenceEquals(moved, drag.Selection.Slide))
+            {
+                var frame = drag.Frame;
+                _objectPreview = new(moved,
+                    frame with { Bounds = frame.Bounds with { X = frame.Bounds.X + movement.X, Y = frame.Bounds.Y + movement.Y } },
+                    movement);
+            }
+        }
+        DrawScene();
     }
 
     protected override void OnMouseLeftButtonUp(MouseButtonEventArgs e)
@@ -354,12 +373,11 @@ public partial class SlideStage : Control
             e.Handled = true;
             return;
         }
-        if (_dragged is not { } id)
-            return;
-        var position = _preview;
+        if (_moveDrag is not { } move || _artwork is null) return;
+        UpdateMove(e.GetPosition(_artwork), e.KeyboardModifiers);
+        var moved = _objectPreview?.Slide;
         CancelDrag();
-        if (position is { } movement)
-            MoveCompleted?.Invoke(this, new ShapeMove(id, movement));
+        if (moved is not null) TransformCompleted?.Invoke(move.Selection.Slide, moved);
         e.Handled = true;
     }
 
@@ -368,9 +386,7 @@ public partial class SlideStage : Control
         bool cropped = CancelPictureOutlineDrag() || _pictureCropDrag is not null && _pictureCrop is not null;
         if (_pictureCropDrag is { } cropDrag && _pictureCrop is { } crop) crop.Draft = cropDrag.Before;
         _pictureCropDrag = null;
-        _dragged = null;
-        _dragSnap = null;
-        _preview = null;
+        _moveDrag = null;
         _transformDrag = null;
         _objectPreview = null;
         _guideDrag = null;
@@ -437,6 +453,13 @@ public partial class SlideStage : Control
             e.Handled = true;
             return;
         }
+        if (_moveDrag is { } move)
+        {
+            if (e.Key == Key.Escape) CancelDrag();
+            else UpdateMove(move.Pointer, e.KeyboardModifiers);
+            e.Handled = true;
+            return;
+        }
         if (IsMorphPreviewRunning)
         {
             StopMorphPreview();
@@ -485,20 +508,20 @@ public partial class SlideStage : Control
         }
         if (_readOnly)
             return;
-        if (e.Key == Key.Escape && _dragged is not null)
-            CancelDrag();
-        else if (e.Key == Key.Delete)
+        if (e.Key == Key.Delete)
             RemoveRequested?.Invoke(this, EventArgs.Empty);
-        else if (_selected is { } id && _selection.Contains(id) && _slide is not null && _artwork is not null)
+        else if (_layoutSelection is not null && _artwork is not null)
         {
             var (horizontal, vertical) = e.Key switch
             {
                 Key.Left => (-1, 0), Key.Right => (1, 0), Key.Up => (0, -1), Key.Down => (0, 1), _ => (0, 0)
             };
             if (horizontal == 0 && vertical == 0) return;
-            var plan = Snap(_artwork.Frame().Scale).Nudge(horizontal, vertical, (e.KeyboardModifiers & ModifierKeys.Shift) != 0,
+            if (CommitCanvasInput?.Invoke() == false || _layoutSelection is not { } selection) return;
+            var plan = Snap(selection, _artwork.Frame().Scale).Nudge(horizontal, vertical, (e.KeyboardModifiers & ModifierKeys.Shift) != 0,
                 (e.KeyboardModifiers & ModifierKeys.Control) != 0);
-            MoveCompleted?.Invoke(this, new ShapeMove(id, plan));
+            if (SlideObjectLayout.TryTranslate(selection, plan) is { } moved && !ReferenceEquals(moved, selection.Slide))
+                TransformCompleted?.Invoke(selection.Slide, moved);
         }
         else return;
         e.Handled = true;
@@ -517,12 +540,26 @@ public partial class SlideStage : Control
             UpdateTransform(drag.Pointer, e.KeyboardModifiers);
             e.Handled = true;
         }
+        else if (_moveDrag is { } move)
+        {
+            UpdateMove(move.Pointer, e.KeyboardModifiers);
+            e.Handled = true;
+        }
     }
 
-    private SlideSnapLayout Snap(double scale) => new(PowerPointSdk.FitTextFrames(_slide!), _selection,
+    private SlideSnapLayout Snap(SlideLayoutSelection selection, double scale) => new(selection,
         _view, _width, _height, SnapTolerance(scale));
 
     private static double SnapTolerance(double scale) => Math.Clamp(6 / Math.Max(.01, scale), .125, 24);
+
+    private sealed class ObjectMoveDrag(SlideLayoutSelection selection, SlideSnapLayout snap, Point start)
+    {
+        internal SlideLayoutSelection Selection { get; } = selection;
+        internal SlideSnapLayout Snap { get; } = snap;
+        internal Point Start { get; } = start;
+        internal Point Pointer { get; set; } = start;
+        internal SlideTransformFrame Frame { get; } = SlideSelectionTransform.Measure(selection);
+    }
 }
 
 internal readonly record struct SlideMotion(Slide Outgoing, ImmutableDictionary<Guid, double> OutgoingOpacity, Guid Incoming,
@@ -796,7 +833,7 @@ public sealed partial class SlideArtwork : FrameworkElement
         }
         context.DrawRectangle(ColorOf(slide.Background, DefaultPaper), null, area);
         context.PushClip(new RectangleGeometry(area));
-        foreach (var item in slide.InheritedArtwork) DrawObject(context, item, area, scale, 1, false, null, null);
+        foreach (var item in slide.InheritedArtwork) DrawObject(context, item, area, scale, 1, false, null);
         if (EditingView?.ShowGrid == true) DrawGrid(context, area, scale);
         foreach (var item in slide.Objects)
         {
@@ -808,16 +845,16 @@ public sealed partial class SlideArtwork : FrameworkElement
                     var sourceGeometry = PictureGeometry(source, area, scale);
                     var cropGeometry = PictureGeometry(cropped, area, scale);
                     context.PushClip(new CombinedGeometry(GeometryCombineMode.Exclude, sourceGeometry, cropGeometry));
-                    DrawObject(context, source with { PictureOpacity = null }, area, scale, opacity * .32, false, null, null);
+                    DrawObject(context, source with { PictureOpacity = null }, area, scale, opacity * .32, false, null);
                     context.Pop();
                 }
-                DrawObject(context, cropped with { PictureOpacity = null }, area, scale, opacity, false, null, null);
+                DrawObject(context, cropped with { PictureOpacity = null }, area, scale, opacity, false, null);
                 continue;
             }
             bool selected = SelectedObjects.Contains(item.Id);
             var drawing = PictureOpacityPreview is { } preview && preview.Picture == item.Id
                 ? item with { PictureOpacity = preview.Opacity } : item;
-            DrawObject(context, drawing, area, scale, opacity, selected, selected ? PreviewTransform : null, null, opacities, transforms, parts);
+            DrawObject(context, drawing, area, scale, opacity, selected, null, opacities, transforms, parts);
         }
         if (EditingView is { } view) DrawGuides(context, area, scale, view, PreviewTransform);
         context.Pop();
@@ -857,18 +894,18 @@ public sealed partial class SlideArtwork : FrameworkElement
         if (morph.BackgroundProgress < 1) context.Pop();
         if (!outgoing.SequenceEqual(incoming))
         {
-            foreach (var item in outgoing) DrawObject(context, item, area, scale, 1 - morph.BackgroundProgress, false, null, null);
-            foreach (var item in incoming) DrawObject(context, item, area, scale, morph.BackgroundProgress, false, null, null);
+            foreach (var item in outgoing) DrawObject(context, item, area, scale, 1 - morph.BackgroundProgress, false, null);
+            foreach (var item in incoming) DrawObject(context, item, area, scale, morph.BackgroundProgress, false, null);
         }
         else
-            foreach (var item in incoming) DrawObject(context, item, area, scale, 1, false, null, null);
+            foreach (var item in incoming) DrawObject(context, item, area, scale, 1, false, null);
         foreach (var layer in morph.Layers)
-            DrawObject(context, layer.Object, area, scale, layer.Opacity, false, null, layer.CornerFraction,
+            DrawObject(context, layer.Object, area, scale, layer.Opacity, false, layer.CornerFraction,
                 transforms: layer.AnimationTransforms, parts: layer.AnimationParts);
     }
 
     private void DrawObject(DrawingContext context, SlideObject item, Rect area, double scale, double opacity,
-        bool selected, SlideTranslation? preview, double? corner, ImmutableDictionary<Guid, double>? opacities = null,
+        bool selected, double? corner, ImmutableDictionary<Guid, double>? opacities = null,
         ImmutableDictionary<Guid, SlideAnimationTransform>? transforms = null,
         ImmutableDictionary<Guid, ImmutableDictionary<SlideAnimationPart, SlideAnimationPartFrame>>? parts = null)
     {
@@ -888,7 +925,7 @@ public sealed partial class SlideArtwork : FrameworkElement
         {
             foreach (var child in group.Children)
                 DrawObject(context, SlideObjectTree.Place(item, child), area, scale,
-                    opacity * (opacities?.GetValueOrDefault(child.Id, 1) ?? 1), false, preview, null, opacities, transforms, parts);
+                    opacity * (opacities?.GetValueOrDefault(child.Id, 1) ?? 1), false, null, opacities, transforms, parts);
             if (selected)
             {
                 var frame = ScreenBounds();
@@ -965,8 +1002,8 @@ public sealed partial class SlideArtwork : FrameworkElement
         if (fade) context.Pop();
         if (animated) context.Pop();
 
-        Rect ScreenBounds() => new(area.X + (item.Bounds.X + (preview?.X ?? 0)) * scale,
-            area.Y + (item.Bounds.Y + (preview?.Y ?? 0)) * scale, item.Bounds.Width * scale, item.Bounds.Height * scale);
+        Rect ScreenBounds() => new(area.X + item.Bounds.X * scale, area.Y + item.Bounds.Y * scale,
+            item.Bounds.Width * scale, item.Bounds.Height * scale);
     }
 
     private void DrawChart(DrawingContext context, SlideObject item, Rect bounds, double scale,

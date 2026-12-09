@@ -80,7 +80,6 @@ public partial class PowerPointEditor : DocumentPane
             _stage.PictureCropChanged -= _tools.Picture.Refresh;
             _stage.PictureCropCompleted = null;
             _stage.SelectionChanged -= Picked;
-            _stage.MoveCompleted -= MoveObject;
             _stage.TransformCompleted -= TransformObjects;
             _stage.GuidesCompleted -= EditGuides;
             _stage.CommitCanvasInput = null;
@@ -127,7 +126,6 @@ public partial class PowerPointEditor : DocumentPane
             _stage.PictureCropChanged += _tools.Picture.Refresh;
             _stage.PictureCropCompleted = ApplyPictureCrop;
             _stage.SelectionChanged += Picked;
-            _stage.MoveCompleted += MoveObject;
             _stage.TransformCompleted += TransformObjects;
             _stage.GuidesCompleted += EditGuides;
             _stage.CommitCanvasInput = TryCommitInput;
@@ -176,6 +174,7 @@ public partial class PowerPointEditor : DocumentPane
         _tools.RichText.Close();
         _tools.Equations.Close();
         _tools.Layout.Close();
+        _tools.Layout.ClearLayerFocus();
         _selection = ImmutableHashSet<Guid>.Empty;
         _tools.NotifyInspectorMode();
         _tools.Requery();
@@ -200,6 +199,8 @@ public partial class PowerPointEditor : DocumentPane
     private Slide? CurrentSlide => _document is { } document && _index >= 0 && _index < document.Slides.Length
         ? document.Slides[_index] : null;
     private SlideObject? SelectedObject => _picked is { } id ? CurrentSlide?.Objects.FirstOrDefault(shape => shape.Id == id && !shape.Hidden) : null;
+    private SlideObjectLocation? SelectedGroupMember => CurrentSlide is { } slide &&
+        _tools.Layout.FocusedLocation(slide) is { Parent: not null, IsVisible: true, CanTransform: true } member ? member : null;
 
     private void UpdateStage(bool refreshThumbnails)
     {
@@ -209,9 +210,10 @@ public partial class PowerPointEditor : DocumentPane
         if (SelectedObject is null)
             _picked = slide.Objects.LastOrDefault(item => _selection.Contains(item.Id))?.Id;
         else if (!_selection.Contains(_picked!.Value)) _selection = ImmutableHashSet.Create(_picked.Value);
+        if (_picked is not null) _tools.Layout.ClearLayerFocus();
         NormalizeTablePosition();
         _stage?.SetScene(slide, document.Width, document.Height, _picked, _selection, _tableSelection, _tableFocus, !CanEdit, _images,
-            document.ViewSettings ?? SlideViewSettings.Default, document.VisualAssets);
+            document.ViewSettings ?? SlideViewSettings.Default, document.VisualAssets, _tools.Layout.FocusedLocation(slide));
         OnZoomChanged();
         SetStatus($"幻灯片 {_index + 1} / {document.Slides.Length}" + (slide.Hidden ? " · 隐藏" : ""));
         _tools.SlideLabel = $"第 {_index + 1} 张";
@@ -247,6 +249,7 @@ public partial class PowerPointEditor : DocumentPane
             return;
         _index = index;
         _picked = null;
+        _tools.Layout.ClearLayerFocus();
         _tableSelection = _tableFocus = _tableAnchor = null;
         _tools.Sections.RevealSlide(CurrentSlide?.Id);
         UpdateStage(refreshThumbnails: false);
@@ -365,6 +368,16 @@ public partial class PowerPointEditor : DocumentPane
     {
         if (!TryCommitInput())
             return;
+        if (pick.Id is { } layerId && CurrentSlide is { } slide && !slide.Objects.Any(item => item.Id == layerId && !item.Hidden))
+        {
+            if (SlideObjectTree.Find(slide.Objects, layerId) is null) return;
+            _tools.Layout.FocusLayer(layerId);
+            _selection = ImmutableHashSet<Guid>.Empty;
+            _picked = null;
+            _tableSelection = _tableFocus = _tableAnchor = null;
+            UpdateStage(refreshThumbnails: false);
+            return;
+        }
         _tools.Layout.ClearLayerFocus();
         Guid? previous = _picked;
         if (pick.Id is not { } id) _selection = ImmutableHashSet<Guid>.Empty;
@@ -391,12 +404,6 @@ public partial class PowerPointEditor : DocumentPane
         }
     }
 
-    private void MoveObject(object? sender, ShapeMove change)
-    {
-        if (TryCommitInput() && CurrentSlide is { } slide && _picked == change.Id)
-            ChangeSlide(SlideObjectLayout.Translate(slide, _selection, change.Translation));
-    }
-
     private void TransformObjects(Slide before, Slide after)
     {
         if (ReferenceEquals(CurrentSlide, before) && TryCommitInput() && ReferenceEquals(CurrentSlide, before))
@@ -412,12 +419,13 @@ public partial class PowerPointEditor : DocumentPane
 
     private void DeleteObject(object? sender, EventArgs e)
     {
-        if (CurrentSlide is not { } slide || _selection.IsEmpty)
+        if (!CanEdit || CurrentSlide is not { } slide)
             return;
-        var removing = _selection;
+        var removing = SelectedGroupMember is { } member ? ImmutableHashSet.Create(member.Source.Id) : _selection;
+        if (removing.IsEmpty) return;
         _picked = null;
         _tools.InspectorDirty = false;
-        ChangeSlide(slide with { Objects = slide.Objects.Where(item => !removing.Contains(item.Id)).ToImmutableArray() });
+        ChangeSlide(slide with { Objects = SlideObjectTree.Remove(slide.Objects, removing) });
     }
 
     private void ChangeShape(SlideObject value)
@@ -439,20 +447,22 @@ public partial class PowerPointEditor : DocumentPane
             _tools.Text = item?.Group?.Name ??
                 (item?.Kind is SlideObjectKind.Image or SlideObjectKind.Chart or SlideObjectKind.Media ? item.AlternateText : item?.Text ?? "");
             _tools.MorphKey = item?.MorphKey ?? "";
-            var frame = item is null ? null : DocumentOutput.FitSlideTextFrame(item).Bounds;
+            var member = SelectedGroupMember;
+            var geometry = item ?? member?.Projected;
+            var frame = geometry is null ? null : DocumentOutput.FitSlideTextFrame(geometry).Bounds;
             _tools.Left = InspectorText(frame?.X);
             _tools.Top = InspectorText(frame?.Y);
             _tools.Width = InspectorText(frame?.Width);
             _tools.Height = InspectorText(frame?.Height);
             _tools.FontSize = InspectorText(item?.PointSize);
-            _tools.Rotation = InspectorText(item?.Rotation);
+            _tools.Rotation = InspectorText(geometry?.Rotation);
             _tools.Notes = CurrentSlide?.Notes ?? "";
             _tools.InspectorTitle = item?.Kind switch
             {
                 SlideObjectKind.Image => "图片", SlideObjectKind.Text => "文本对象", SlideObjectKind.Table => "表格", SlideObjectKind.Chart => "图表",
                 SlideObjectKind.Media => item?.Media?.Kind == SlideMediaKind.Audio ? "音频对象" : "视频对象",
                 SlideObjectKind.Group => "对象组合",
-                null => "幻灯片", _ => "形状对象"
+                null => member is null ? "幻灯片" : "组内对象", _ => "形状对象"
             };
             _tools.Table.Load(_selection.Count == 1 ? item : null, _tableSelection);
             _tools.Actions.Load(_document, item);
@@ -533,6 +543,21 @@ public partial class PowerPointEditor : DocumentPane
                 shape = shape with { ClickAction = action };
             }
             updated = updated with { Objects = updated.Objects.Replace(item, DocumentOutput.FitSlideTextFrame(shape)) };
+        }
+        else if (_tools.InspectorDirty && SelectedGroupMember is { } member)
+        {
+            var layout = new SlideLayoutSelection(updated, ImmutableHashSet.Create(member.Source.Id));
+            var geometry = layout.Items[0].Projected;
+            var frame = geometry.Bounds;
+            if (!InspectorNumber(_tools.Left, frame.X, out double x) || !InspectorNumber(_tools.Top, frame.Y, out double y) ||
+                !InspectorNumber(_tools.Width, frame.Width, out double width) || !InspectorNumber(_tools.Height, frame.Height, out double height) ||
+                !InspectorNumber(_tools.Rotation, geometry.Rotation, out double rotation) ||
+                layout.TryApply(shape => shape with { Bounds = new(x, y, width, height), Rotation = rotation % 360 }) is not { } positioned)
+            {
+                Report?.Invoke("请填写所在组合可表示的位置、尺寸和旋转角度。");
+                return false;
+            }
+            updated = positioned;
         }
         if (updated != slide && !ChangeSlide(updated))
             return false;
@@ -764,7 +789,8 @@ public partial class PowerPointEditor : DocumentPane
             PasteChartCommand = new(() => _ = owner.PasteChartAsync(), () => owner.CanEdit && owner.CurrentSlide is not null);
             CopyPictureCommand = new(owner.CopyPicture, () => owner.RasterPicture is not null);
             ToggleReadingOrderCommand = new(owner.ToggleReadingOrder, () => owner._accessibilityPane is not null && owner.CurrentSlide is not null);
-            DeleteObjectCommand = new(() => owner.DeleteObject(null, EventArgs.Empty), () => owner.CanEdit && owner.SelectedObject is not null);
+            DeleteObjectCommand = new(() => owner.DeleteObject(null, EventArgs.Empty),
+                () => owner.CanEdit && (owner.SelectedObject is not null || owner.SelectedGroupMember is not null));
             PlayCommand = new(owner.StartSlideShow);
             PlayWindowCommand = new(owner.StartSlideShowInWindow);
             PresenterCommand = new(() => owner.Present(split: true));
@@ -844,7 +870,8 @@ public partial class PowerPointEditor : DocumentPane
                 _ => "已保留原始资源。此图形缺少可用的预览。"
             } : "";
         public Visibility ObjectVisibility => UiState.Visible(_owner.SelectedObject is not null);
-        public Visibility FillVisibility => UiState.Visible(_owner.SelectedObject?.Kind is not (SlideObjectKind.Image or SlideObjectKind.Table or SlideObjectKind.Chart or SlideObjectKind.Media or SlideObjectKind.Group));
+        public Visibility ObjectGeometryVisibility => UiState.Visible(_owner.SelectedObject is not null || _owner.SelectedGroupMember is not null);
+        public Visibility FillVisibility => UiState.Visible(_owner.SelectedObject is { Kind: not (SlideObjectKind.Image or SlideObjectKind.Table or SlideObjectKind.Chart or SlideObjectKind.Media or SlideObjectKind.Group) });
         public Visibility TypeVisibility => UiState.Visible(_owner.SelectedObject is { Kind: not (SlideObjectKind.Image or SlideObjectKind.Table or SlideObjectKind.Chart or SlideObjectKind.Media or SlideObjectKind.Group) });
         public Visibility ObjectTextVisibility => UiState.Visible(_owner.SelectedObject is { Kind: not SlideObjectKind.Table, RichText: null });
         public PictureTools Picture { get; }
@@ -879,7 +906,7 @@ public partial class PowerPointEditor : DocumentPane
 
         internal void NotifyInspector()
         {
-            Notify(nameof(ObjectVisibility)); Notify(nameof(FillVisibility)); Notify(nameof(TypeVisibility));
+            Notify(nameof(ObjectVisibility)); Notify(nameof(ObjectGeometryVisibility)); Notify(nameof(FillVisibility)); Notify(nameof(TypeVisibility));
             Notify(nameof(CropVisibility)); Notify(nameof(ObjectTextLabel));
             Notify(nameof(ObjectTextVisibility)); Notify(nameof(ObjectTextMultiline)); Notify(nameof(ObjectTextHeight));
             Notify(nameof(ObjectTextAutomationName));
