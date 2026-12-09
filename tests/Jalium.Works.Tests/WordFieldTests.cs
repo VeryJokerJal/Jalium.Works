@@ -100,12 +100,11 @@ public sealed class WordFieldTests
         await using var session = WordSdk.FromDocument(document);
         await WordSdk.InsertTableOfContentsAsync(session, "CONTENTS");
         var inserted = WordSdk.GetDocument(session);
-        var toc = inserted.Paragraphs[1];
-        var tocField = Assert.Single(toc.Fields);
-        Assert.Contains(@"\f", tocField.Definition.Code);
-        Assert.Equal(3, toc.Links.Length);
-        Assert.Contains("BETA section\t17", toc.Text);
-        Assert.Contains("CUSTOM ENTRY\t17", toc.Text);
+        var toc = Assert.Single(WordSdk.GetFields(session), item => item.ResultEnd is not null);
+        Assert.Contains(@"\f", toc.Field.Definition.Code);
+        Assert.Equal(3, inserted.Paragraphs.TakeWhile(paragraph => paragraph.Id != toc.ResultEnd!.ParagraphId).Sum(paragraph => paragraph.Links.Length));
+        Assert.Contains("BETA section\t17", toc.CachedResult);
+        Assert.Contains("CUSTOM ENTRY\t17", toc.CachedResult);
         var customEntry = Assert.Single((await WordSdk.GetOutlineAsync(session)).Entries, item => item.Id == custom.Id);
         Assert.Equal(WordOutlineEntryKind.ContentsMark, customEntry.Kind);
         Assert.Equal(17, customEntry.PageLabel);
@@ -116,9 +115,10 @@ public sealed class WordFieldTests
         var report = await WordSdk.UpdateFieldsAsync(session, time);
         Assert.True(report.ChangedFields >= 3);
         var current = WordSdk.GetDocument(session);
-        Assert.Equal(tocField.Id, Assert.Single(current.Paragraphs[1].Fields).Id);
-        Assert.Contains("BETA renamed\t17", current.Paragraphs[1].Text);
-        Assert.DoesNotContain("BETA section", current.Paragraphs[1].Text);
+        var updatedContents = Assert.Single(WordSdk.GetFields(session), item => item.ResultEnd is not null);
+        Assert.Equal(toc.Field.Id, updatedContents.Field.Id);
+        Assert.Contains("BETA renamed\t17", updatedContents.CachedResult);
+        Assert.DoesNotContain("BETA section", updatedContents.CachedResult);
         var fields = WordSdk.GetFields(session).ToDictionary(item => item.Field.Id);
         var caches = paragraphs.Select(p => fields[p.Fields[0].Id]).ToArray();
         var outline = await WordSdk.GetOutlineAsync(session);
@@ -141,8 +141,7 @@ public sealed class WordFieldTests
         Assert.Empty(new OpenXmlValidator().Validate(word));
         docx.Position = 0;
         await using var reopened = await WordSdk.OpenAsync(docx, new WorksOpenOptions("dynamic.docx"));
-        Assert.Equal(current.Paragraphs[1].Text, WordSdk.GetDocument(reopened).Paragraphs[1].Text);
-        Assert.Contains(WordSdk.GetFields(reopened), info => info.Field.Id == tocField.Id);
+        Assert.Equal(updatedContents, Assert.Single(WordSdk.GetFields(reopened), info => info.Field.Id == toc.Field.Id));
     }
 
     private static void Edit(WorksSession session, params DocumentEdit[] edits) => session.ApplyCommands(new ApplyRequest(session.DocumentId,

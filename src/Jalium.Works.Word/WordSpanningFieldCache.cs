@@ -53,8 +53,11 @@ public static partial class WordSdk
             var paragraph = paragraphs[index];
             string text = paragraph.Text;
             int from = index == first ? span.Start.Offset : 0, to = index == last ? span.End.Offset : text.Length;
-            bool keep = index == first || index == last || boundaries.Contains(paragraph.Id);
-            if (keep && text.AsSpan(from, to - from).Trim().IsEmpty) continue;
+            bool section = boundaries.Contains(paragraph.Id);
+            bool keep = index == first || index == last || section;
+            bool newContentsOpening = index == first && span.Definition.Dirty && !section && text.Length == 0 &&
+                WordFieldCode.Parse(span.Definition)?.Kind == WordFieldKind.Contents;
+            if (keep && !newContentsOpening && text.AsSpan(from, to - from).Trim().IsEmpty) continue;
             if (TextFields.OverlapsInlineObject(paragraph, new(span.Id, from, to - from, span.Definition))) return document;
             slots.Add(new(index, from, to, keep));
         }

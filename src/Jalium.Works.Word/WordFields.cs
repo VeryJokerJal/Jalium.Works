@@ -53,40 +53,48 @@ public static partial class WordSdk
     }
 
     /// <summary>Inserts and calculates a native TOC field with live heading and custom TC entry links.</summary>
-    public static async Task<WordFieldUpdate> InsertTableOfContentsAsync(WorksSession session, string title = "目录",
+    public static Task<WordFieldUpdate> InsertTableOfContentsAsync(WorksSession session, string title = "目录",
+        CancellationToken cancellationToken = default) =>
+        InsertTableOfContentsAsync(session, new WordTableOfContentsOptions(title), cancellationToken);
+
+    /// <summary>Inserts a native TOC with a bookmark scope, paragraph style levels or selected TC entries.</summary>
+    public static async Task<WordFieldUpdate> InsertTableOfContentsAsync(WorksSession session, WordTableOfContentsOptions options,
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(session);
-        if (string.IsNullOrWhiteSpace(title) || title.Any(char.IsControl))
-            throw new ArgumentException("目录标题应填写在同一行。", nameof(title));
+        ArgumentNullException.ThrowIfNull(options);
         var source = session.GetSnapshot();
-        var result = await RecalculateFieldsAsync(InsertContents(source, title), DateTimeOffset.Now, cancellationToken).ConfigureAwait(false);
+        var result = await RecalculateFieldsAsync(InsertContents(source, options), DateTimeOffset.Now, cancellationToken).ConfigureAwait(false);
         return CommitFields(session, source, result, cancellationToken);
     }
 
-    private static DocumentSnapshot InsertContents(DocumentSnapshot source, string title)
+    private static DocumentSnapshot InsertContents(DocumentSnapshot source, WordTableOfContentsOptions options)
     {
         if (source.Document is not TextDocument document)
             throw new ArgumentException("仅文字文档支持目录。", nameof(source));
-        if (OutlineEntries(document).All(entry => entry.Kind == WordOutlineEntryKind.Bookmark))
-            throw new InvalidOperationException("文档尚无标题或目录项域。");
-        var toc = TextParagraph.Create() with
-        {
-            Fields = [new TextField(Guid.NewGuid(), 0, 0, new TextFieldDefinition(" TOC \\o \"1-9\" \\h \\f ", Dirty: true))]
-        };
+        var definition = new TextFieldDefinition(WordContentsRule.Author(document, options), Dirty: true);
+        var parsed = WordFieldCode.Parse(definition) ?? throw new ArgumentException("目录域代码无效。", nameof(options));
+        var paragraphs = ParagraphsInReadingOrder(document).ToArray();
+        ImmutableArray<WordOutlineEntry> outline = default;
+        if (SelectContents(document, parsed, ParagraphOrder(paragraphs), ReferenceTargets(document, paragraphs), ref outline).Entries.IsEmpty)
+            throw new InvalidOperationException("所选范围中没有符合条件的标题、段落样式或目录项域。");
+        var opening = TextParagraph.Create();
+        var closing = TextParagraph.Create();
+        var toc = new TextFieldSpan(Guid.NewGuid(), new(opening.Id, 0), new(closing.Id, 0), definition);
         var inserted = document with
         {
-            Paragraphs = [TextParagraph.Create(title, ParagraphRole.Title), toc, .. document.Paragraphs],
+            Paragraphs = [TextParagraph.Create(options.Title, ParagraphRole.Title), opening, closing, .. document.Paragraphs],
+            FieldSpans = [toc, .. document.FieldSpans],
             Tables = [.. document.Tables.Select(table => table.ParentCellId is null && table.AfterParagraphId is null
-                ? table with { AfterParagraphId = toc.Id } : table)]
+                ? table with { AfterParagraphId = closing.Id } : table)]
         };
         return source with { Document = inserted };
     }
 
-    internal static async Task<(DocumentEdit? Edit, int Changed)> PrepareFieldCommandAsync(DocumentSnapshot source, bool insert,
-        CancellationToken token)
+    internal static async Task<(DocumentEdit? Edit, int Changed)> PrepareFieldCommandAsync(DocumentSnapshot source,
+        WordTableOfContentsOptions? contents, CancellationToken token)
     {
-        var result = await RecalculateFieldsAsync(insert ? InsertContents(source, "目录") : source,
+        var result = await RecalculateFieldsAsync(contents is not null ? InsertContents(source, contents) : source,
             DateTimeOffset.Now, token).ConfigureAwait(false);
         return FieldEdit(source, result, token);
     }
@@ -141,7 +149,7 @@ public static partial class WordSdk
             var bookmarks = ReferenceTargets(current, paragraphs);
             var sequences = ResolveSequences(paragraphs, current.Styles);
             ImmutableDictionary<Guid, TextListMarker>? numbering = null;
-            var contents = new Dictionary<Guid, (ImmutableArray<WordOutlineEntry> Entries, string[]? Names)>();
+            var contents = new Dictionary<Guid, ContentsSelection>();
             ImmutableArray<WordOutlineEntry> outline = default;
             var requested = new HashSet<WordLayoutAnchor>();
             bool paginate = false;
@@ -162,13 +170,16 @@ public static partial class WordSdk
                         paginate = true;
                         break;
                     case WordFieldKind.Contents:
-                        if (outline.IsDefault) outline = OutlineEntries(current);
-                        var entries = outline.Where(entry => IncludesContentsEntry(code, entry)).ToImmutableArray();
-                        foreach (var entry in entries) requested.Add(new(entry.ParagraphId, entry.Offset));
-                        string[]? names = null;
-                        if (code.Hyperlinks || span is not null) (anchored, names) = MakeContentsAnchors(anchored, entries);
-                        contents.Add(field.Id, (entries, names));
-                        paginate |= entries.Length > 0;
+                        var selection = SelectContents(current, code, order, bookmarks, ref outline);
+                        foreach (var entry in selection.Entries) requested.Add(new(entry.ParagraphId, entry.Offset));
+                        if ((code.Hyperlinks || span is not null) && !selection.Entries.IsEmpty)
+                        {
+                            (var document, var names) = MakeContentsAnchors(anchored, selection.Entries, code.ContentsRule?.Bookmark);
+                            anchored = document;
+                            selection = selection with { Names = names };
+                        }
+                        contents.Add(field.Id, selection);
+                        paginate |= !selection.Entries.IsEmpty;
                         break;
                     case WordFieldKind.Directory:
                         if (directory is null)
@@ -277,15 +288,59 @@ public static partial class WordSdk
         static CachedValue Number(int value) => new(value.ToString(CultureInfo.InvariantCulture), []);
     }
 
-    private static bool IncludesContentsEntry(WordFieldCode code, WordOutlineEntry entry) =>
-        entry.Level >= code.FirstLevel && entry.Level <= code.LastLevel &&
-        (code.IncludeHeadings && entry.Kind == WordOutlineEntryKind.Heading || code.IncludeMarks &&
-            entry.Kind == WordOutlineEntryKind.ContentsMark && (code.MarkType is null ||
-                string.Equals(entry.ContentsType ?? "C", code.MarkType, StringComparison.OrdinalIgnoreCase)));
+    private sealed record ContentsSelection(ImmutableArray<WordOutlineEntry> Entries, string[]? Names = null, string? Status = null);
 
-    private static CachedValue? MakeContentsCache(TextField field, (ImmutableArray<WordOutlineEntry> Entries, string[]? Names) contents,
-        WordAnchorLayout? layout, bool pageLinks = false)
+    private static ContentsSelection SelectContents(TextDocument document, WordFieldCode code, Dictionary<Guid, int> order,
+        Dictionary<string, (TextParagraph paragraph, ParagraphBookmark bookmark)> bookmarks, ref ImmutableArray<WordOutlineEntry> outline)
     {
+        TextBookmarkRange? scope = null;
+        var rule = code.ContentsRule;
+        if (rule?.Bookmark is { } scopeName)
+        {
+            if (!bookmarks.TryGetValue(scopeName, out var target)) return new([], Status: "错误!未定义书签。");
+            scope = TextNavigation.Range(target.paragraph, target.bookmark);
+        }
+
+        IEnumerable<WordOutlineEntry> headings;
+        if (rule?.Styles.IsEmpty == false)
+        {
+            var sheet = document.Styles ?? TextStyleResolver.BuiltIn;
+            var levelsById = sheet.ParagraphStyles.Where(style => rule.Styles.ContainsKey(style.Name))
+                .ToDictionary(style => style.Id, style => rule.Styles[style.Name], StringComparer.Ordinal);
+            var styles = new TextStyleResolver(sheet);
+            headings = OutlineEntries(document, paragraph =>
+            {
+                if (styles.StyleFor(paragraph) is { } id && levelsById.TryGetValue(id, out int level)) return level;
+                int heading = HeadingLevel(paragraph, styles);
+                return InHeadingLevels(heading) ? heading : 0;
+            });
+        }
+        else
+        {
+            if (outline.IsDefault) outline = OutlineEntries(document);
+            headings = outline.Where(entry => entry.Kind != WordOutlineEntryKind.Heading || InHeadingLevels(entry.Level));
+        }
+
+        var entries = headings.Where(entry =>
+            (scope is null || Compare(entry, scope.Start) >= 0 && Compare(entry, scope.End) < 0) &&
+            (entry.Kind == WordOutlineEntryKind.Heading || code.IncludeMarks && entry.Kind == WordOutlineEntryKind.ContentsMark &&
+                entry.Level >= (rule?.FirstEntryLevel ?? 1) && entry.Level <= (rule?.LastEntryLevel ?? 9) &&
+                (code.MarkType is null || string.Equals(entry.ContentsType ?? "C", code.MarkType, StringComparison.OrdinalIgnoreCase))))
+            .ToImmutableArray();
+        return new(entries, Status: entries.IsEmpty && scope is not null ? "未找到目录项。" : null);
+
+        bool InHeadingLevels(int level) => code.IncludeHeadings && level >= code.FirstLevel && level <= code.LastLevel;
+
+        int Compare(WordOutlineEntry entry, TextRangePoint limit)
+        {
+            int paragraph = order[entry.ParagraphId].CompareTo(order[limit.ParagraphId]);
+            return paragraph == 0 ? entry.Offset.CompareTo(limit.Offset) : paragraph;
+        }
+    }
+
+    private static CachedValue? MakeContentsCache(TextField field, ContentsSelection contents, WordAnchorLayout? layout, bool pageLinks = false)
+    {
+        if (contents.Status is { } status) return new(status, [], ReplaceLinks: true);
         if (contents.Entries.IsEmpty) return new("", [], ReplaceLinks: true);
         var output = new StringBuilder();
         var links = ImmutableArray.CreateBuilder<ParagraphLink>();

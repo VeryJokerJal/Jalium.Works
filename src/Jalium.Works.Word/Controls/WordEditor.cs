@@ -1070,8 +1070,8 @@ public partial class WordEditor : DocumentPane
             ToggleNotesCommand = new(owner.ToggleNotes, () => owner._notes is not null && owner.Session is not null);
             ToggleReferencesCommand = new(owner.ToggleReferences, () => owner._references is not null && owner.Session is not null);
             ToggleStylesCommand = new(owner.ToggleStyleInspector, () => owner._styles is not null && owner.Session is not null);
-            UpdateFieldsCommand = new(() => _ = owner.RunFieldCommandAsync(false), () => owner.CanEdit && !owner._workingFields);
-            InsertContentsCommand = new(() => _ = owner.RunFieldCommandAsync(true), () => owner.CanEdit && !owner._workingFields);
+            UpdateFieldsCommand = new(() => _ = owner.RunFieldCommandAsync(), () => owner.CanEdit && !owner._workingFields);
+            InsertContentsCommand = new(() => _ = owner.RunFieldCommandAsync(new WordTableOfContentsOptions()), () => owner.CanEdit && !owner._workingFields);
             PaperCommand = new(value => { if (value is string setting) owner.Paper(setting); }, _ => owner.CanEdit);
             InsertTableCommand = new(owner.InsertTable, () => owner.CanEdit);
             ToggleTablesCommand = new(() =>

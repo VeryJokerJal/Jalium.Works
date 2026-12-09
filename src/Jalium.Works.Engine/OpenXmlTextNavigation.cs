@@ -183,6 +183,9 @@ internal static partial class OpenXmlFormat
             var noteCuts = notes.Cuts(paragraph.Id).ToHashSet();
             var fieldStarts = _openingFields[paragraph.Id].ToLookup(span => span.Start.Offset);
             var fieldEnds = _closingFields[paragraph.Id].ToLookup(span => span.End.Offset);
+            if (paragraph.Fields is [var directory] && directory.Start == 0 && directory.Length == paragraph.Text.Length &&
+                directory.Definition.HasResult && TextFieldSpans.IsDirectoryInstruction(directory.Definition.Code))
+                AddMarks(element, 0);
             foreach (var segment in TextNavigation.Segments(paragraph,
                 comments.Cuts(paragraph.Id).Concat(review?.Cuts ?? []).Concat(noteCuts).Concat(permissions.Cuts(paragraph.Id))
                     .Concat(ends.Select(group => group.Key)).Concat(fieldStarts.Select(group => group.Key)).Concat(fieldEnds.Select(group => group.Key))))

@@ -1,3 +1,4 @@
+using System.Collections.Immutable;
 using System.Globalization;
 using Jalium.Works.Engine;
 
@@ -9,6 +10,8 @@ internal sealed record WordFieldCode(WordFieldKind Kind, string? Target = null, 
     bool IncludeHeadings = true, bool IncludeMarks = false, bool Hyperlinks = false, string? MarkType = null,
     TextListFormat NumberFormat = TextListFormat.Decimal, int? ResetNumber = null, bool RepeatNumber = false, int RestartHeading = 0, WordDirectoryCode? Directory = null)
 {
+    internal WordContentsRule? ContentsRule { get; init; }
+
     internal static WordFieldCode? Parse(TextFieldDefinition definition)
     {
         if (TextReferenceFields.Words(definition) is not { Count: > 0 } words) return null;
@@ -37,11 +40,14 @@ internal sealed record WordFieldCode(WordFieldKind Kind, string? Target = null, 
 
     private static WordFieldCode? Contents(List<string> words)
     {
-        int first = 1, last = 3;
+        int first = 1, last = 3, firstEntry = 1, lastEntry = 9;
         bool outline = false, links = false, marks = false;
-        string? markType = null;
+        string? markType = null, bookmark = null;
+        var styles = ImmutableDictionary<string, int>.Empty;
+        var switches = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         for (int index = 1; index < words.Count; index++)
         {
+            if (!switches.Add(words[index])) return null;
             switch (words[index].ToLowerInvariant())
             {
                 case @"\o" when index + 1 < words.Count:
@@ -52,8 +58,21 @@ internal sealed record WordFieldCode(WordFieldKind Kind, string? Target = null, 
                 case @"\u": outline = true; break;
                 case @"\h": links = true; break;
                 case @"\z": break;
+                case @"\b" when index + 1 < words.Count && TextNavigation.IsBookmarkName(words[index + 1]):
+                    bookmark = words[++index];
+                    break;
+                case @"\t" when index + 1 < words.Count && WordContentsRule.TryReadStyles(words[index + 1], out styles):
+                    index++;
+                    break;
+                case @"\l" when index + 1 < words.Count:
+                    var levels = words[++index].Split('-');
+                    if (levels.Length != 2 || !Level(levels[0], out firstEntry) || !Level(levels[1], out lastEntry) || firstEntry > lastEntry)
+                        return null;
+                    marks = true;
+                    break;
                 case @"\f":
                     marks = true;
+                    (firstEntry, lastEntry) = (1, 9);
                     if (index + 1 < words.Count && !words[index + 1].StartsWith('\\'))
                     {
                         markType = words[++index];
@@ -63,8 +82,11 @@ internal sealed record WordFieldCode(WordFieldKind Kind, string? Target = null, 
                 default: return null;
             }
         }
-        return new(WordFieldKind.Contents, FirstLevel: first, LastLevel: last, IncludeHeadings: outline || !marks,
-            IncludeMarks: marks, Hyperlinks: links, MarkType: markType);
+        return new(WordFieldKind.Contents, FirstLevel: first, LastLevel: last, IncludeHeadings: outline || !marks && styles.IsEmpty,
+            IncludeMarks: marks, Hyperlinks: links, MarkType: markType)
+        {
+            ContentsRule = new(bookmark, styles, firstEntry, lastEntry)
+        };
     }
 
     private static WordFieldCode? Mark(List<string> words)

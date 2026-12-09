@@ -50,7 +50,7 @@ internal static partial class OpenXmlFormat
             int start = opens ? Find(field.Separator.Parent) + 1 : cursor;
             int end = closes ? Find(field.End.Parent) : nodes.Length;
             if (gapEnd < cursor || start < gapEnd || end < start) throw InvalidParagraph();
-            parts[index * 2] = (nodes[cursor..gapEnd], begin);
+            parts[index * 2] = (nodes[cursor..gapEnd], begin ?? (cursor < nodes.Length ? nodes[cursor] : null));
             parts[index * 2 + 1] = (nodes[start..end], closes ? field.End.Parent : null);
             cursor = closes ? end + 1 : end;
         }
@@ -58,8 +58,9 @@ internal static partial class OpenXmlFormat
 
         var beforeGaps = WordFieldSpanSave.Gaps(row.Before.Text.Length, row.OldSlices);
         var afterGaps = WordFieldSpanSave.Gaps(row.After.Text.Length, row.CurrentSlices);
+        // A field ending at the start of a body paragraph shares its visible offset with that paragraph.
         var incoming = row.After.Bookmarks.Where(bookmark => !row.Before.Bookmarks.Any(old => old.Id == bookmark.Id))
-            .ToLookup(bookmark => Array.FindIndex(afterGaps, gap => bookmark.Start >= gap.Start && bookmark.Start <= gap.End));
+            .ToLookup(bookmark => Array.FindLastIndex(afterGaps, gap => bookmark.Start >= gap.Start && bookmark.Start <= gap.End));
         if (incoming.Contains(-1)) throw InvalidParagraph();
         for (int index = 0; index < beforeGaps.Length; index++)
         {

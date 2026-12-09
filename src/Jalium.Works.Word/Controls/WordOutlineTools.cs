@@ -28,6 +28,7 @@ public partial class WordEditor
             _outline.Dismissed -= OutlineDismissed;
             _outline.NavigationRequested -= NavigateOutline;
             _outline.ChapterRequested -= RunChapterAction;
+            _outline.ScopedContentsRequested -= InsertScopedContents;
         }
         _outline = GetTemplateChild("PART_Outline") as WordOutlinePanel;
         _outlineSnapshot = null;
@@ -40,6 +41,7 @@ public partial class WordEditor
         _outline.Dismissed += OutlineDismissed;
         _outline.NavigationRequested += NavigateOutline;
         _outline.ChapterRequested += RunChapterAction;
+        _outline.ScopedContentsRequested += InsertScopedContents;
     }
 
     private void ToggleOutline()
@@ -113,6 +115,9 @@ public partial class WordEditor
     }
 
     private void OutlineDismissed(object? sender, EventArgs args) => CloseOutline();
+
+    private void InsertScopedContents(object? sender, WordOutlineEntry entry) =>
+        _ = RunFieldCommandAsync(new WordTableOfContentsOptions(Bookmark: entry.Title));
 
     private void NavigateOutline(object? sender, WordOutlineEntry entry)
     {
@@ -255,6 +260,7 @@ public partial class WordEditor
             _outline.Dismissed -= OutlineDismissed;
             _outline.NavigationRequested -= NavigateOutline;
             _outline.ChapterRequested -= RunChapterAction;
+            _outline.ScopedContentsRequested -= InsertScopedContents;
         }
         CloseOutline();
         _outline = null;

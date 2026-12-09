@@ -13,6 +13,7 @@ public sealed record WordOutlineEntry(Guid Id, WordOutlineEntryKind Kind, string
     Guid ParagraphId, int Offset, int Length, int PageNumber, int PageLabel, double Top)
 {
     public string? ContentsType { get; init; }
+    public TextRangePoint? BookmarkEnd { get; init; }
 }
 
 public sealed record WordOutline(Guid DocumentId, long Revision, int PageCount, ImmutableArray<WordOutlineEntry> Entries);
@@ -38,14 +39,14 @@ public static partial class WordSdk
         return new(document.Id, snapshot.Revision, layout.PageCount, layout.Entries);
     }
 
-    internal static ImmutableArray<WordOutlineEntry> OutlineEntries(TextDocument document)
+    internal static ImmutableArray<WordOutlineEntry> OutlineEntries(TextDocument document, Func<TextParagraph, int>? levelOverride = null)
     {
         var result = ImmutableArray.CreateBuilder<WordOutlineEntry>();
         var headings = new Stack<WordOutlineEntry>();
         var styles = new TextStyleResolver(document.Styles);
         foreach (var paragraph in ParagraphsInReadingOrder(document))
         {
-            int level = HeadingLevel(paragraph, styles);
+            int level = levelOverride?.Invoke(paragraph) ?? HeadingLevel(paragraph, styles);
             if (level > 0)
             {
                 string title = paragraph.Text.ReplaceLineEndings(" ").Replace('\t', ' ').Trim();
@@ -64,7 +65,8 @@ public static partial class WordSdk
             foreach (var bookmark in paragraph.Bookmarks)
             {
                 anchors.Add(new(bookmark.Id, WordOutlineEntryKind.Bookmark, bookmark.Name, (currentHeading?.Level ?? 0) + 1,
-                    currentHeading?.Id, paragraph.Id, bookmark.Start, bookmark.Length, 0, 0, 0));
+                    currentHeading?.Id, paragraph.Id, bookmark.Start, bookmark.Length, 0, 0, 0)
+                    { BookmarkEnd = bookmark.End ?? new(paragraph.Id, bookmark.Start + bookmark.Length) });
             }
             foreach (var field in paragraph.Fields)
                 if (WordFieldCode.Parse(field.Definition) is { Kind: WordFieldKind.ContentsMark } mark)
@@ -145,11 +147,22 @@ public static partial class WordSdk
 
     private readonly record struct ReferenceAnchor(Guid Id, Guid ParagraphId, int Offset, bool ExistingBookmark);
 
-    private static (TextDocument Document, string[] Names) MakeContentsAnchors(TextDocument document, ImmutableArray<WordOutlineEntry> entries) =>
+    private static (TextDocument Document, string[] Names) MakeContentsAnchors(TextDocument document,
+        ImmutableArray<WordOutlineEntry> entries, string? scope = null) =>
         MakeReferenceAnchors(document, entries.Select(entry => new ReferenceAnchor(entry.Id, entry.ParagraphId, entry.Offset,
-            entry.Kind == WordOutlineEntryKind.Bookmark)).ToArray(), "Toc");
+            entry.Kind == WordOutlineEntryKind.Bookmark)).ToArray(), "_Toc", bookmark =>
+                !bookmark.Name.Equals(scope, StringComparison.OrdinalIgnoreCase) && IsContentsAnchor(bookmark.Name));
 
-    private static (TextDocument Document, string[] Names) MakeReferenceAnchors(TextDocument document, ReferenceAnchor[] entries, string prefix)
+    private static bool IsContentsAnchor(string name)
+    {
+        if (name.StartsWith("_Toc", StringComparison.OrdinalIgnoreCase))
+            return uint.TryParse(name.AsSpan(4), NumberStyles.None, CultureInfo.InvariantCulture, out _) ||
+                name.Length == 37 && name[4] == '_' && Guid.TryParseExact(name.AsSpan(5), "N", out _);
+        return name.StartsWith("Toc_", StringComparison.OrdinalIgnoreCase) && Guid.TryParseExact(name.AsSpan(4), "N", out _);
+    }
+
+    private static (TextDocument Document, string[] Names) MakeReferenceAnchors(TextDocument document, ReferenceAnchor[] entries,
+        string prefix, Func<ParagraphBookmark, bool>? reuse = null)
     {
         var originals = ParagraphsInReadingOrder(document).ToDictionary(paragraph => paragraph.Id);
         var byId = originals.Values.SelectMany(paragraph => paragraph.Bookmarks).ToDictionary(bookmark => bookmark.Id);
@@ -164,7 +177,7 @@ public static partial class WordSdk
                 names[index] = byId[entry.Id].Name;
                 continue;
             }
-            if (originals[entry.ParagraphId].Bookmarks.FirstOrDefault(item => item.Start == entry.Offset) is { } existing)
+            if (originals[entry.ParagraphId].Bookmarks.FirstOrDefault(item => item.Start == entry.Offset && reuse?.Invoke(item) != false) is { } existing)
             {
                 names[index] = existing.Name;
                 continue;

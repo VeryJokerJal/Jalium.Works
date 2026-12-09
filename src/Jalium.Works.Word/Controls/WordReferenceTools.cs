@@ -187,7 +187,7 @@ public partial class WordEditor
 
         async Task<(DocumentEdit? Edit, Guid? FocusParagraph, int Changed)> PrepareRefreshAsync()
         {
-            var planned = await WordSdk.PrepareFieldCommandAsync(snapshot, false, request.Token).ConfigureAwait(false);
+            var planned = await WordSdk.PrepareFieldCommandAsync(snapshot, null, request.Token).ConfigureAwait(false);
             return (planned.Edit, null, planned.Changed);
         }
     }

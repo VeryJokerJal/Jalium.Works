@@ -118,6 +118,9 @@
                   <DockPanel LastChildFill="False">
                     <sdk:WorkButton DockPanel.Dock="Left" Style="{StaticResource Works.Outline}" Content="{Binding FoldLabel}"
                                     Command="{Binding Fold}" Height="31" Padding="8,0" Visibility="{Binding ChapterToolsVisibility}" />
+                    <sdk:WorkButton DockPanel.Dock="Left" Style="{StaticResource Works.Outline}" Content="插入范围目录"
+                                    Command="{Binding InsertScopedContents}" Height="31" Padding="8,0" Visibility="{Binding ScopeActionVisibility}"
+                                    ToolTip="在文首插入所选书签范围的目录" AccessibleName="在文首插入书签范围目录" />
                     <sdk:WorkButton DockPanel.Dock="Right" Content="定位" Command="{Binding Locate}" Height="31" Padding="10,0" />
                   </DockPanel>
                   <UniformGrid Columns="4" Margin="0,6,0,0" Visibility="{Binding ChapterToolsVisibility}">

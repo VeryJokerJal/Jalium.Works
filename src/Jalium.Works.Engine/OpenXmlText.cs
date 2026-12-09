@@ -587,6 +587,8 @@ internal static partial class OpenXmlFormat
                     else if (run.Name.LocalName is "permStart" or "permEnd") positions.Permission(run);
                     else positions.Mark(run);
                 }
+                else if (run.Name.LocalName is "bookmarkStart" or "bookmarkEnd" && fields.IsContentsEntryInstruction)
+                    positions.Mark(run);
                 else fields.Loss();
                 continue;
             }

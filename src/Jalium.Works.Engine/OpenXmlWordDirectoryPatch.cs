@@ -14,7 +14,7 @@ internal static partial class OpenXmlFormat
 
     internal static bool IsWordDirectoryMark(TextField field) =>
         !field.Definition.HasResult && field.Length == 0 && field.Definition.Arguments.IsEmpty &&
-        DirectoryOperation(field.Definition.Code) is "XE" or "TA";
+        DirectoryOperation(field.Definition.Code) is "XE" or "TA" or "TC";
 
     private static string? DirectoryOperation(string code) =>
         TextFields.InstructionTokens(code).FirstOrDefault()?.ToUpperInvariant();
@@ -66,7 +66,7 @@ internal static partial class OpenXmlFormat
                     code.Clear();
                 }
                 else if (Attr(marker, "fldCharType") == "end" && field is not null &&
-                    DirectoryOperation(code.ToString()) is "XE" or "TA")
+                    DirectoryOperation(code.ToString()) is "XE" or "TA" or "TC")
                 {
                     field.Add(node);
                     marks.Add(new(text.Length, code.ToString(), field.ToArray()));
@@ -228,6 +228,8 @@ internal static partial class OpenXmlFormat
         var element = new XElement(W + "p");
         var writer = new WordFieldWriter(identity, value.Id, value.Fields);
         writer.Prepare();
+        // Keep the directory's opening markers outside its first result hyperlink.
+        writer.Append(element, 0);
         ParagraphLink? previous = null;
         XElement current = element;
         int offset = 0, links = 0;

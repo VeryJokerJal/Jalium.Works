@@ -76,6 +76,17 @@ internal static partial class OpenXmlFormat
 
         internal bool IsVisible => !_frames.TryPeek(out var current) || current.Separated && current.Hidden is null;
 
+        internal bool IsContentsEntryInstruction
+        {
+            get
+            {
+                if (_ignoredDepth != 0 || _frames.Count != 1 || !_frames.TryPeek(out var current) || current.Separated) return false;
+                var instruction = current.Code.ToString().AsSpan().TrimStart();
+                return instruction.Length >= 2 && instruction[..2].Equals("TC", StringComparison.OrdinalIgnoreCase) &&
+                    (instruction.Length == 2 || char.IsWhiteSpace(instruction[2]));
+            }
+        }
+
         internal void Begin(XElement element, bool simple)
         {
             if (_ignoredDepth > 0 || _frames.Count >= TextFields.MaximumDepth || _count >= TextFields.MaximumPerParagraph)

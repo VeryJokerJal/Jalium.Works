@@ -69,7 +69,11 @@ public sealed class WordSpanningFieldTests
                 using var saved = new MemoryStream();
                 await SaveOriginalAsync(reopened, saved);
                 await using var roundTrip = await WordSdk.OpenAsync(saved, new WorksOpenOptions("updated.docx"));
-                Assert.Equal(updated.FieldSpans.AsEnumerable(), WordSdk.GetDocument(roundTrip).FieldSpans);
+                var restoredBody = WordSdk.GetDocument(roundTrip);
+                Assert.Equal(updated.FieldSpans.AsEnumerable(), restoredBody.FieldSpans);
+                var restoredHeading = restoredBody.Paragraphs.Single(paragraph => paragraph.Id == heading.Id);
+                var anchor = Assert.Single(restoredHeading.Bookmarks, mark => mark.Name.StartsWith("_Toc", StringComparison.Ordinal));
+                Assert.Equal(0, anchor.Start);
                 Assert.Equal(0, (await WordSdk.UpdateFieldsAsync(roundTrip)).ChangedFields);
             }
             Assert.True(reopened.Undo());

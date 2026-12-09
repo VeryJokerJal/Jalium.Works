@@ -33,6 +33,7 @@ public sealed class WordOutlinePanel : Control
 
     public event EventHandler<WordOutlineEntry>? NavigationRequested;
     public event EventHandler<WordChapterAction>? ChapterRequested;
+    public event EventHandler<WordOutlineEntry>? ScopedContentsRequested;
     public event EventHandler? Dismissed;
 
     internal void SetChapters(ImmutableArray<WordChapter> chapters, IReadOnlySet<Guid> folded, IReadOnlySet<Guid> hidden)
@@ -74,6 +75,10 @@ public sealed class WordOutlinePanel : Control
                 Refresh();
             });
             Locate = new(Open, () => Selected is not null);
+            InsertScopedContents = new(() =>
+            {
+                if (Selected is { Entry: var entry }) _owner.ScopedContentsRequested?.Invoke(_owner, entry);
+            }, () => _canEdit && HasBookmarkRange);
             Fold = new(() => Chapter(WordChapterActionKind.ToggleFold), () => _canFold && Selected?.Chapter?.ParagraphCount > 1);
             Up = new(() => Chapter(WordChapterActionKind.MoveUp), () => _canEdit && Selected?.CanMoveUp == true);
             Down = new(() => Chapter(WordChapterActionKind.MoveDown), () => _canEdit && Selected?.CanMoveDown == true);
@@ -90,6 +95,7 @@ public sealed class WordOutlinePanel : Control
         public Visibility MessageVisibility => UiState.Visible(Message.Length > 0);
         public WorksCommand Switch { get; }
         public WorksCommand Locate { get; }
+        public WorksCommand InsertScopedContents { get; }
         public WorksCommand Fold { get; }
         public WorksCommand Up { get; }
         public WorksCommand Down { get; }
@@ -98,6 +104,9 @@ public sealed class WordOutlinePanel : Control
         public WorksCommand Close { get; }
         public string FoldLabel => Selected?.Folded == true ? "展开章节" : "折叠章节";
         public Visibility ChapterToolsVisibility => UiState.Visible(ShowHeadings);
+        public Visibility ScopeActionVisibility => UiState.Visible(HasBookmarkRange);
+        private bool HasBookmarkRange => ShowBookmarks && Selected?.Entry is { BookmarkEnd: { } end } entry &&
+            (end.ParagraphId != entry.ParagraphId || end.Offset != entry.Offset);
         public OutlineRow? Selected
         {
             get => _selected;
@@ -150,6 +159,7 @@ public sealed class WordOutlinePanel : Control
             }
             finally { _refreshing = false; }
             Notify(nameof(ChapterToolsVisibility));
+            Notify(nameof(ScopeActionVisibility));
             RefreshStatus();
         }
 
@@ -172,8 +182,9 @@ public sealed class WordOutlinePanel : Control
 
         private void RequerySelection()
         {
-            foreach (var action in new[] { Locate, Fold, Up, Down, Promote, Demote }) action.Requery();
+            foreach (var action in new[] { Locate, Fold, Up, Down, Promote, Demote, InsertScopedContents }) action.Requery();
             Notify(nameof(FoldLabel));
+            Notify(nameof(ScopeActionVisibility));
         }
     }
 }

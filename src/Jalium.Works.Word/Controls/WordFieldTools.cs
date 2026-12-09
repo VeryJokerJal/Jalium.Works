@@ -14,7 +14,7 @@ public partial class WordEditor
         _workingFields = false;
     }
 
-    private async Task RunFieldCommandAsync(bool insert)
+    private async Task RunFieldCommandAsync(WordTableOfContentsOptions? contents = null)
     {
         if (!CanEdit || _workingFields || Session is not { } session) return;
         CommitPendingInput();
@@ -25,19 +25,20 @@ public partial class WordEditor
         _tools.Refresh();
         try
         {
-            var planned = await WordSdk.PrepareFieldCommandAsync(snapshot, insert, request.Token).ConfigureAwait(false);
+            var planned = await WordSdk.PrepareFieldCommandAsync(snapshot, contents, request.Token).ConfigureAwait(false);
             await UiState.PublishAsync(Dispatcher, request, () =>
             {
                 if (!ReferenceEquals(session, Session)) return;
                 if (planned.Edit is not null)
                     session.Execute(new EditCommand(Guid.NewGuid(), snapshot.Document.Id, snapshot.Revision, "Word", planned.Edit, "Desktop"));
-                SetStatus(planned.Changed > 0 ? $"已更新 {planned.Changed} 个域。" : "未更改域结果。");
+                SetStatus(contents is not null ? "已在文首插入目录。" : planned.Changed > 0 ? $"已更新 {planned.Changed} 个域。" : "未更改域结果。");
             }).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (request.Token.IsCancellationRequested) { }
         catch (Exception error)
         {
-            await UiState.PublishAsync(Dispatcher, request, () => SetStatus($"无法更新域。{error.Message}")).ConfigureAwait(false);
+            await UiState.PublishAsync(Dispatcher, request, () =>
+                SetStatus(contents is null ? $"无法更新域。{error.Message}" : $"无法插入目录。{error.Message}")).ConfigureAwait(false);
         }
         finally
         {

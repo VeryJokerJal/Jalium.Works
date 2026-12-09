@@ -1734,6 +1734,16 @@ if (WordSdk.GetTheme(session, revision) is { } theme)
 
 `WordSdk.InsertTableOfContentsAsync(session, title)` 插入可更新的原生 DOCX TOC 域，根据标题层级和 TC 域生成带内部书签链接的目录。正文改名或重新分页后可再次更新域。导入的跨段 `TOC`、`INDEX` 和 `TOA` 也可刷新，`WordFieldInfo.ResultEnd` 返回结果结束的段落与 UTF-16 偏移，`CachedResult` 用换行连接各段。DOCX 和 JWORK 保存域定义、结果边界与跳转链接。 [Word 跨段复合域](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.wordprocessing.fieldchar?view=openxml-3.0.1) · [NativeAOT SDK 示例](../samples/Jalium.Works.Sdk.Headless/WordSpanningFieldsExample.cs)
 
+在桌面「目录导航 → 书签」选中范围后，使用「插入范围目录」在文首建立自动目录。SDK 可以同时限制标题级别、按类别纳入 `TC` 目录项，以及给命名段落样式指定目录级别。读取源 DOCX 时识别 `\b` 书签、`\t` 段落样式和 `\f`、`\l` 目录项筛选。修改正文或分页后，调用 `UpdateFieldsAsync` 重新计算。 [Microsoft Word 的目录域兼容规则](https://learn.microsoft.com/en-us/openspecs/office_standards/ms-oi29500/68f1577f-0efe-453b-bad9-cfd69f740b30)
+
+```csharp
+await WordSdk.InsertTableOfContentsAsync(session,
+    new WordTableOfContentsOptions(Title: "章节目录", Bookmark: "ChapterScope", LastHeadingLevel: 3)
+    {
+        ParagraphStyles = [new("研究结论", 2)]
+    });
+```
+
 ## Word 索引与引文目录
 
 `WordSdk.SetIndexEntry` 在段落或表格单元格的 UTF-16 位置写入隐藏的 `XE` 标记。它支持主项、多级子项、参见文字以及基于书签的页码范围。`SetAuthorityCitation` 写入 `TA` 标记，支持长引文、简称和 16 个类别。省略长引文与类别时，可以沿用同一简称对应的长引文及其类别。`GetDirectoryMarks` 返回可定位的标记。传入已有标记 ID 可更新标记，也可用 `RemoveDirectoryMark` 删除标记。
