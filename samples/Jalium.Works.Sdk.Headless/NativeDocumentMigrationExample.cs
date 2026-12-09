@@ -1,4 +1,5 @@
 using System.Text;
+using System.Text.Json.Nodes;
 using Jalium.Works.Engine;
 using Jalium.Works.Sdk;
 
@@ -11,7 +12,8 @@ internal static class NativeDocumentMigrationExample
         {
             string source = Path.Combine(workspace.FullName, "legacy.jwork");
             string result = Path.Combine(workspace.FullName, "upgraded.jwork");
-            const string fixture = "JALIUM-WORKS\n" + """
+            const string marker = "JALIUM-WORKS\n";
+            const string fixture = marker + """
                 {
                   "schemaVersion": 1,
                   "document": {
@@ -35,9 +37,20 @@ internal static class NativeDocumentMigrationExample
                 current.SourceSchemaVersion != 2 || current.ModelSchemaVersion != 1 ||
                 receipt.TargetSha256 != current.SourceSha256 || upgraded.DocumentId != preview.DocumentId ||
                 upgraded.GetSnapshot().Document is not TextDocument document ||
-                document.Paragraphs.Single().Text != "Legacy text" ||
+                document.Paragraphs.Single().Text != "Legacy text" || !document.FieldSpans.IsEmpty ||
                 !(await File.ReadAllBytesAsync(source, token)).SequenceEqual(original))
                 throw new InvalidDataException("JWORK migration did not preserve the original and its editable text.");
+
+            string olderCurrent = Path.Combine(workspace.FullName, "older-current.jwork");
+            string upgradedJson = await File.ReadAllTextAsync(result, token);
+            var envelope = JsonNode.Parse(upgradedJson[marker.Length..])!.AsObject();
+            if (!envelope["model"]!.AsObject().Remove("fieldSpans"))
+                throw new InvalidDataException("The upgraded JWORK did not write the directory field collection.");
+            await File.WriteAllTextAsync(olderCurrent, marker + envelope.ToJsonString(), token);
+            await using var existing = await WorksSdk.OpenAsync(olderCurrent, token);
+            if (existing.GetSnapshot().Document is not TextDocument compatible || !compatible.FieldSpans.IsEmpty ||
+                compatible.Paragraphs.Single().Text != "Legacy text")
+                throw new InvalidDataException("An older JWORK v2 document without directory fields could not be reopened.");
         }
         finally { workspace.Delete(recursive: true); }
         Console.WriteLine("Upgraded a legacy JWORK copy and preserved its original bytes and document identity.");

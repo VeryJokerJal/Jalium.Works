@@ -1,6 +1,7 @@
 using System.Collections.Immutable;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Jalium.Works.Engine;
 using Jalium.Works.Sdk;
 using Format = Jalium.Works.Engine.DocumentFormat;
@@ -67,6 +68,24 @@ public sealed class NativeDocumentMigrationTests : IDisposable
         Assert.False(current.RequiresUpgrade);
         var notRequired = await Assert.ThrowsAsync<WorksSdkException>(() => WorksSdk.UpgradeNativeAsync(current, P("irrelevant.jwork")));
         Assert.Equal("JWORK_MIGRATION_NOT_REQUIRED", notRequired.Diagnostic.Code);
+    }
+
+    [Fact]
+    public async Task CurrentTextPackagesWrittenBeforeMultilineFieldsHaveAnEmptyFieldCollection()
+    {
+        var path = P("older-text.jwork");
+        await using (var session = WorksSdk.Create(DocumentKind.Text))
+            await session.SaveAsync(path);
+        var bytes = await File.ReadAllBytesAsync(path);
+        var package = JsonNode.Parse(bytes.AsSpan(Marker.Length))!.AsObject();
+        Assert.True(package["model"]!.AsObject().Remove("fieldSpans"));
+        await Write(path, Marker + package.ToJsonString());
+
+        await using var reopened = await WorksSdk.OpenAsync(path);
+        var text = Assert.IsType<TextDocument>(reopened.GetSnapshot().Document);
+        Assert.False(text.FieldSpans.IsDefault);
+        Assert.Empty(text.FieldSpans);
+        Assert.False((await WorksSdk.PreviewNativeMigrationAsync(path)).RequiresUpgrade);
     }
 
     [Fact]
