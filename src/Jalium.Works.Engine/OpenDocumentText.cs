@@ -78,6 +78,7 @@ internal static partial class OpenDocumentText
                 HeaderFooter = first.HeaderFooter, SectionBreaks = sections, FirstPageNumber = first.PageNumberStart,
                 Columns = first.Columns, PageBinding = binding, PageBackgroundColor = background,
                 Styles = sheet, Tables = _tables.ToImmutable(), Assets = _assets.ToImmutable(),
+                Notes = _notes.ToImmutable(), NoteSettings = ReadNoteSettings(metadata),
                 PagePictures = _pagePictures.ToImmutable(),
                 ListStyles = [.. _listStyles.Values], Lists = [.. _listInstances.Values],
                 DefaultTabWidth = ValidLength(_styles.Get("paragraph", null)[Style + "tab-stop-distance"], TextParagraphLayout.ValidDefaultTab)
@@ -162,13 +163,15 @@ internal static partial class OpenDocumentText
             if (++_paragraphCount > 100_000) throw new InvalidDataException("ODT 超出段落读取预算。");
         }
 
-        private Guid Id(XElement? element, string key)
+        private Guid Id(XElement? element, string key) => Id(Attr(element, XNamespace.Xml + "id"), key, _identities);
+
+        private Guid Id(string? value, string key, HashSet<Guid> identities)
         {
-            if (Attr(element, XNamespace.Xml + "id") is { } value && value.StartsWith(IdentityPrefix, StringComparison.Ordinal) &&
+            if (value?.StartsWith(IdentityPrefix, StringComparison.Ordinal) == true &&
                 Guid.TryParseExact(value.AsSpan(IdentityPrefix.Length), "N", out Guid supplied) && supplied != Guid.Empty &&
-                _identities.Add(supplied)) return supplied;
+                identities.Add(supplied)) return supplied;
             var id = StableIds.From(identity, key);
-            if (!_identities.Add(id)) throw new InvalidDataException("ODT 包含重复的对象标识。");
+            if (!identities.Add(id)) throw new InvalidDataException("ODT 包含重复的对象标识。");
             return id;
         }
 

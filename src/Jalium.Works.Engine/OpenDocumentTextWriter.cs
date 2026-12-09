@@ -31,7 +31,7 @@ internal static partial class OpenDocumentText
             var content = Root("document-content", _bodyStyles.Content(ListStyles()), new XElement(Office + "body", body));
             var pictureStyle = new XElement(Style + "style", Attribute(Style + "name", PictureStyleName),
                 Attribute(Style + "family", "graphic"), new XElement(Style + "graphic-properties", Attribute(Draw + "fill", "none")));
-            var styles = Root("document-styles", new XElement(Office + "styles", NamedStyles(), pictureStyle),
+            var styles = Root("document-styles", new XElement(Office + "styles", NamedStyles(), pictureStyle, NoteConfigurations()),
                 _bandStyles.Content(_pageLayouts), new XElement(Office + "master-styles", _masterPages));
             return OpenDocumentPackage.Write(MediaType, content, styles, Metadata(metadata), _resources, token,
                 metadataGraph: TextPackageDescription());
@@ -118,7 +118,7 @@ internal static partial class OpenDocumentText
                     Attribute(Fo + "margin-left", Point(original.Left)), Attribute(Fo + "margin-right", Point(original.Right)),
                     Attribute(Fo + "margin-top", Point(top)), Attribute(Fo + "margin-bottom", Point(bottom)),
                     Attribute(Fo + "background-color", document.PageBackgroundColor),
-                    section.Columns.Count > 1 ? WriteColumns(section.Columns, original) : null),
+                    section.Columns.Count > 1 ? WriteColumns(section.Columns, original) : null, WriteNoteSeparator()),
                 BandHeight("header-style", original.Top - top), BandHeight("footer-style", original.Bottom - bottom));
 
             static XElement? BandHeight(string name, double height) => height <= 0 ? null :
@@ -165,6 +165,7 @@ internal static partial class OpenDocumentText
             if (_sectionMarks.Count != 0)
                 values.Add(new XElement(Meta + "user-defined", Attribute(Meta + "name", SectionMetadataName),
                     Attribute(Meta + "value-type", "string"), "1\n" + string.Join('\n', _sectionMarks)));
+            values.Add(NoteRestartMetadata());
             return root;
         }
     }

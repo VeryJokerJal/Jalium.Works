@@ -39,6 +39,9 @@ internal static partial class OpenDocumentText
             var previousColumns = _scopeColumns;
             string? style = Attr(block, Text + "style-name");
             var properties = _styles.Get("section", style);
+            if (_styles.Inheritance("section", style).Any(item =>
+                item.Element(Style + "section-properties")?.Element(Text + "notes-configuration") is not null))
+                Loss("ODT-NOTE-SECTION", "脚注与尾注", "分区独立的注释位置和编号使用文档级注释设置。");
             if (cell is not null || block.Element(Text + "section-source") is not null ||
                 Attr(block, Text + "condition") is not null || Attr(block, Text + "display") is "none" or "condition" ||
                 True(Attr(block, Text + "protected")) || Length(properties[Fo + "margin-left"], 0) != 0 ||
@@ -165,6 +168,7 @@ internal static partial class OpenDocumentText
                 if (next is not null && sameLayout && Attr(next, Style + "next-style-name") is var nextNext &&
                     (nextNext is null || nextNext == nextName))
                 {
+                    _differentNoteSeparators |= page.ShowNoteSeparator != flow.ShowNoteSeparator;
                     bool first = preferFirst || !SameBand(bands.Header, following.Header) || !SameBand(bands.Footer, following.Footer) ||
                         bands.DifferentFirstPage;
                     bands = following with
@@ -225,9 +229,12 @@ internal static partial class OpenDocumentText
             var usage = Attr(layout, Style + "page-usage");
             var effective = bands.Bands().Any() || bands.DifferentFirstPage || bands.DifferentEvenPages
                 ? bands with { HeaderDistance = top, FooterDistance = bottom } : null;
+            var separator = props?.Element(Style + "footnote-sep");
+            bool showNoteSeparator = Attr(separator, Style + "line-style") != "none" &&
+                Length(Attr(separator, Style + "width"), .5) > 0 && (Ratio(Attr(separator, Style + "rel-width")) ?? 1) > 0;
             return new(page, effective, ReadColumns(props?.Element(Style + "columns"), page),
                 usage == "mirrored" ? TextPageBinding.Mirrored : TextPageBinding.Standard,
-                Color(Attr(props, Fo + "background-color")), usage, ReadPageNumber(Attr(props, Style + "first-page-number")));
+                Color(Attr(props, Fo + "background-color")), usage, ReadPageNumber(Attr(props, Style + "first-page-number")), showNoteSeparator);
 
             double BandHeight(string name, string spacing, RunningPageText? regular, RunningPageText? first, RunningPageText? even)
             {
@@ -338,7 +345,7 @@ internal static partial class OpenDocumentText
         }
 
         private sealed record NativePage(PageSetup Page, PageHeaderFooter? Bands, TextColumnLayout Columns, TextPageBinding Binding,
-            string? Background, string? Usage, int? FirstNumber);
+            string? Background, string? Usage, int? FirstNumber, bool ShowNoteSeparator);
 
         private sealed record NativeSection(Guid? Anchor, TextSectionStart Start, NativePage Page, PageHeaderFooter? Bands,
             TextColumnLayout Columns, int? PageNumber, SectionMark? Mark);

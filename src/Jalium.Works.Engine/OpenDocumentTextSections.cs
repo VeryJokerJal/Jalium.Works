@@ -66,7 +66,7 @@ internal static partial class OpenDocumentText
         return flags;
     }
 
-    private static bool InternalMetadata(string? name) => name is DocumentIdName or SectionMetadataName;
+    private static bool InternalMetadata(string? name) => name is DocumentIdName or SectionMetadataName or NoteRestartsName;
 
     private static Dictionary<string, SectionMark> ReadSectionMarks(XElement? metadata)
     {

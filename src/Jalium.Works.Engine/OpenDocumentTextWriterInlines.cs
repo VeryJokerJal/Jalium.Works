@@ -15,7 +15,8 @@ internal static partial class OpenDocumentText
                 : new[] { (At: bookmark.Start, Xml: Bookmark("bookmark-start", bookmark)),
                     (At: bookmark.Start + bookmark.Length, Xml: Bookmark("bookmark-end", bookmark)) })
                 .OrderBy(item => item.At).ToArray();
-            int link = 0, mark = 0, offset = 0;
+            var notes = _noteAnchors[paragraph.Id].ToArray();
+            int link = 0, mark = 0, note = 0, offset = 0;
             XElement? active = null;
             foreach (var run in paragraph.Runs)
             {
@@ -35,6 +36,7 @@ internal static partial class OpenDocumentText
                     int next = end;
                     if (link < links.Length) next = Math.Min(next, active is null ? links[link].Start : links[link].Start + links[link].Length);
                     if (mark < markers.Length) next = Math.Min(next, markers[mark].At);
+                    if (note < notes.Length) next = Math.Min(next, notes[note].Note.Offset);
                     string text = run.Text.Substring(offset - start, next - offset);
                     var content = WhiteText(text);
                     if (style is null)
@@ -54,6 +56,7 @@ internal static partial class OpenDocumentText
                     link++;
                 }
                 while (mark < markers.Length && markers[mark].At <= offset) Add(markers[mark++].Xml);
+                while (note < notes.Length && notes[note].Note.Offset <= offset) Add(WriteNote(notes[note++]));
                 if (active is null && link < links.Length && links[link].Start == offset)
                 {
                     var range = links[link];

@@ -34,8 +34,16 @@ internal static partial class OpenDocumentText
         if (document.EditingProtection is { IsActive: true } || !document.EditableRanges.IsEmpty || document.TrackTextRevisions ||
             !document.Revisions.IsEmpty || !document.StructureRevisions.IsEmpty || !document.CommentThreads.IsEmpty)
             Loss("EXPORT-ODT-REVIEW", "审阅", "修订、批注和编辑权限会随源文件保留，ODT 副本写入可编辑文字。");
-        if (!document.Notes.IsEmpty || !document.Figures.IsEmpty || !document.CustomXmlItems.IsEmpty || document.NativeGlossaryXml is not null)
-            Loss("EXPORT-ODT-ATTACHMENTS", "附属内容", "脚注、浮动图形、自定义数据和原生词汇表需要源文件保留。");
+        if (!document.Figures.IsEmpty || !document.CustomXmlItems.IsEmpty || document.NativeGlossaryXml is not null)
+            Loss("EXPORT-ODT-ATTACHMENTS", "附属内容", "浮动图形、自定义数据和原生词汇表需要源文件保留。");
+        var noteSettings = document.NoteSettings;
+        if (!document.SectionBreaks.IsEmpty && document.Notes.Any(note => (note.Kind == TextNoteKind.Footnote
+                ? noteSettings?.FootnoteNumbering : noteSettings?.EndnoteNumbering)?.Restart == TextNoteRestart.EachSection))
+            notices.Add(new("EXPORT-ODT-NOTE-RESTART", "脚注与尾注", CompatibilityImpact.Limited,
+                "ODT 在其他编辑器中使用连续注释编号。Works 重开时恢复分节编号。"));
+        if (noteSettings?.ShowFootnoteSeparator == false && document.Notes.Any(note => note.Kind == TextNoteKind.Footnote))
+            notices.Add(new("EXPORT-ODT-NOTE-SEPARATOR", "脚注分隔线", CompatibilityImpact.Limited,
+                "ODT 保存隐藏设置。Microsoft Word 重存时可能恢复默认分隔线。"));
         if (document.Tables.Any(table => table.Design is not null || table.Layout == TextTableLayout.AutoFit ||
             table.Rows.Skip(table.RepeatingHeaderRowCount).Any(row => row.Header || row.Borders is not null) ||
             table.Rows.SelectMany(row => row.Cells).Any(cell => cell.PreferredWidth is not null ||

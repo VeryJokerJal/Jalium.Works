@@ -115,6 +115,11 @@ internal static partial class OpenDocumentText
                         if (child.Name.Namespace == Text && child.Name.LocalName is not ("note" or "ruby" or "change" or "change-start" or "change-end"))
                             ReadLiteral(child.Value, format);
                     }
+                    else if (child.Name == Text + "note")
+                    {
+                        Space();
+                        emitted |= ReadNote(child, paragraph.Id, length);
+                    }
                     else if (child.Name == Draw + "frame")
                     {
                         if (ReadPicture(child, allowFloatingPictures) is not { } picture) continue;
@@ -137,7 +142,7 @@ internal static partial class OpenDocumentText
                     else
                     {
                         Loss("ODT-INLINE", child.Name.LocalName, "此行内对象需要原件保留其原生语义。");
-                        if (child.Name.Namespace == Text && child.Name.LocalName is not ("note" or "ruby" or "change" or "change-start" or "change-end"))
+                        if (child.Name.Namespace == Text && child.Name.LocalName is not ("ruby" or "change" or "change-start" or "change-end"))
                             ReadLiteral(child.Value, format);
                     }
                 }

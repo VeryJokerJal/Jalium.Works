@@ -26,6 +26,17 @@ internal static class WordNotesExample
         if (notes.Length != 2 || first is not { Label: "3" } || first.ReferencePage < 2 || first.ReferencePage != first.NotePage ||
             first.NoteTop <= first.ReferenceTop || final is not { Label: "i" } || final.NotePage < first.NotePage + 2 || pdf.PageCount != final.NotePage)
             throw new InvalidDataException("Native note markup, numbering, or fixed-page continuation did not round-trip.");
+
+        using var odt = new MemoryStream();
+        await copy.SaveCopyAsync(odt, DocumentFormat.Odt, cancellationToken: token);
+        odt.Position = 0;
+        await using var openDocument = await WordSdk.OpenAsync(odt, new WorksOpenOptions("notes.odt"), token);
+        if (!WordSdk.GetNotes(openDocument).SequenceEqual(notes) ||
+            await WordSdk.LocateNoteAsync(openDocument, foot, cancellationToken: token) != first ||
+            await WordSdk.LocateNoteAsync(openDocument, end, cancellationToken: token) != final)
+            throw new InvalidDataException("ODT notes changed their content, numbering, or position.");
+        Console.WriteLine("Verified editable ODT footnotes and endnotes.");
+
         WordSdk.DeleteNote(copy, foot);
         if (WordSdk.GetNotes(copy).Single().Note.Id != end || !copy.Undo() || WordSdk.GetNotes(copy).Length != 2)
             throw new InvalidDataException("Deleting and restoring a note changed its neighbors or anchor.");

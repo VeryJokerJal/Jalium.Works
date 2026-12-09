@@ -61,7 +61,7 @@ public sealed record SetTextNoteSettings(TextNoteSettings? Settings) : DocumentE
 public static class TextNotes
 {
     internal const int MaximumNotes = 4096, MaximumBody = 32_768;
-    private const int MaximumTotalCharacters = 2_000_000;
+    internal const int MaximumTotalCharacters = 2_000_000;
 
     public static ImmutableArray<TextNoteEntry> Resolve(TextDocument document)
     {

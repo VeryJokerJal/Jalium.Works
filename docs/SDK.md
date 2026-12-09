@@ -1716,7 +1716,7 @@ Resources.MergedDictionaries.Add(WordSdk.CreateTheme());
 
 ## 脚注、页眉页脚与对象动画
 
-- `WordSdk.AddNote` 接收段落标识及 UTF-16 锚点。`SetNoteSettings` 配置脚注和尾注编号，`LocateNoteAsync` 返回固定页面中的引用和注释位置。宿主可更新、删除及撤销。[Word 脚注与尾注示例](../samples/Jalium.Works.Sdk.Headless/WordNotesExample.cs)
+- `WordSdk.AddNote` 接收正文或单元格的段落标识及 UTF-16 锚点。`SetNoteSettings` 配置脚注和尾注编号，`LocateNoteAsync` 返回固定页面中的引用和注释位置。宿主可更新、删除及撤销。DOCX、ODT 和 JWORK 保存可编辑注释。ODT 将每条注释放在原生锚点处，并保存连续编号和分隔线的显示设置。Works 重开时恢复分节编号，其他编辑器使用连续编号。自定义标记、复杂注释内容及其他编号规则会列入 ODT 兼容性预览。 [Word 脚注与尾注示例](../samples/Jalium.Works.Sdk.Headless/WordNotesExample.cs) · [ODF 注释](https://docs.oasis-open.org/office/OpenDocument/v1.3/os/part3-schema/OpenDocument-v1.3-os-part3-schema.html#element-text_note)
 - `WorksheetPrintSettings.PageBands` 配置首页、奇偶页及常规页的页眉页脚。每个页带含左中右三区和可选图像。一次固定页任务使用同一分页与时间，XLSX 保留支持的字段、格式和图像。[Excel 页眉页脚示例](../samples/Jalium.Works.Sdk.Headless/ExcelHeaderFooterExample.cs)
 - `PowerPointSdk.SetAnimations` 按顺序提交单页对象动画，`EvaluateAnimations` 给定绝对时间及单击时点后返回透明度、位移、缩放和旋转。求值保持编辑态对象属性。 [PowerPoint 对象动画示例](../samples/Jalium.Works.Sdk.Headless/SlideAnimationExample.cs)
 

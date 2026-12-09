@@ -81,7 +81,7 @@ internal static partial class OpenXmlFormat
                         }
                         if (content.Length > TextNotes.MaximumBody) break;
                     }
-                    if (content.Length > TextNotes.MaximumBody || _characters + content.Length > 2_000_000)
+                    if (content.Length > TextNotes.MaximumBody || _characters + content.Length > TextNotes.MaximumTotalCharacters)
                     {
                         _unsupported = true;
                         continue;
