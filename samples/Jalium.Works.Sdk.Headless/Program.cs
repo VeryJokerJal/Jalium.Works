@@ -230,6 +230,7 @@ await SlideAccessibilityExample.VerifyAsync(token);
 await SlideMediaExample.VerifyAsync(token);
 await SlideRichTextExample.VerifyAsync(token);
 await SlideLayoutExample.VerifyAsync(token);
+await SlideDesignLibraryExample.VerifyAsync(token);
 await SlideSelectionExample.VerifyAsync(token);
 await SlideMorphExample.VerifyAsync(token);
 await SlideEquationExample.VerifyAsync(token);

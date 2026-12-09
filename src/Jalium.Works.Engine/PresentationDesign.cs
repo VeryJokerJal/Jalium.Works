@@ -139,6 +139,10 @@ public sealed record SetPresentationDesign(PresentationDesign Design, Guid? Init
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public ImmutableArray<SlideVisualAsset> AddVisualAssets { get; init; }
 
+    /// <summary>Maps layouts removed by this edit to the surviving layouts that will replace them on slides.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public ImmutableDictionary<Guid, Guid>? ReplacementLayouts { get; init; }
+
     public override ImmutableArray<Guid> Targets => [];
 
     internal override OfficeDocument Apply(OfficeDocument document)
@@ -153,7 +157,7 @@ public sealed record SetPresentationDesign(PresentationDesign Design, Guid? Init
         var visuals = AddVisualAssets.IsDefaultOrEmpty ? deck.VisualAssets
             : deck.VisualAssets.SetItems(AddVisualAssets.Select(asset => KeyValuePair.Create(asset.Id, asset)));
         SlideDesignProjection.ValidateArtworkResources(Design, assets, visuals);
-        var slides = deck.Slides;
+        var slides = ReassignSlides(deck);
         if (InitialLayoutId is { } id)
         {
             if (!Design.Layouts.Any(layout => layout.Id == id))
@@ -181,6 +185,19 @@ public sealed record SetPresentationDesign(PresentationDesign Design, Guid? Init
         DocumentValidation.Slides(slides, assets, deck.MediaAssets, visuals);
         return deck.Design == Design && deck.Slides.SequenceEqual(slides) && ReferenceEquals(assets, deck.Assets) &&
             ReferenceEquals(visuals, deck.VisualAssets) ? deck : deck with { Design = Design, Slides = slides, Assets = assets, VisualAssets = visuals };
+    }
+
+    private ImmutableArray<Slide> ReassignSlides(PresentationDocument deck)
+    {
+        if (ReplacementLayouts is not { IsEmpty: false } replacements) return deck.Slides;
+        var oldLayouts = deck.Design?.Layouts.Select(layout => layout.Id).ToHashSet() ?? [];
+        var surviving = Design.Layouts.ToDictionary(layout => layout.Id);
+        foreach (var (old, replacement) in replacements)
+            if (!oldLayouts.Contains(old) || surviving.ContainsKey(old) || !surviving.ContainsKey(replacement))
+                throw new InvalidDataException("移除的版式必须指定仍保留在文稿中的替代版式。");
+
+        return deck.Slides.Select(slide => slide.Design is { } binding && replacements.TryGetValue(binding.LayoutId, out var replacement)
+            ? SlideDesignProjection.AssignLayout(slide, surviving[replacement]) : slide).ToImmutableArray();
     }
 }
 
@@ -237,9 +254,7 @@ public sealed record SetPresentationSlideLayout(Guid SlideId, Guid LayoutId) : D
             ?? throw new InvalidOperationException("指定的幻灯片不存在。");
         if (slide.Design?.LayoutId == LayoutId) return deck;
 
-        var assignment = slide.Design is { } binding ? binding with { LayoutId = LayoutId }
-            : new SlideDesignBinding(LayoutId, slide.Background is { } color ? new SlidePaint(color) : null);
-        var assigned = SlideDesignProjection.AssignLayout(slide, assignment, layout);
+        var assigned = SlideDesignProjection.AssignLayout(slide, layout);
         var resolved = new SlideDesignProjection(design).Resolve(assigned, deck.Width);
         var slides = deck.Slides.Replace(slide, resolved);
         DocumentValidation.Slides(slides, deck.Assets, deck.MediaAssets, deck.VisualAssets);

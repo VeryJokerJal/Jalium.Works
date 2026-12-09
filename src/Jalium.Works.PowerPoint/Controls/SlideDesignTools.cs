@@ -24,9 +24,10 @@ public partial class PowerPointEditor
             Decoration = new(this);
             PlaceholderLayout = new(this);
             ColorVariants = new(this);
+            Library = new(this);
             Initialize = new(CreateDesign, () => CanEdit && _design is null);
-            ApplyLayout = new(ChangeLayout, () => CanEdit && Layout is { } layout && _assignedLayout != layout.Id);
-            UseInheritedBackground = new(ResetBackground, () => CanEdit && HasLocalBackground);
+            ApplyLayout = new(ChangeLayout, () => CanApplyLayout);
+            UseInheritedBackground = new(ResetBackground, () => CanRestoreBackground);
             ApplyTheme = new(ChangeTheme, () => CanEdit && Theme is not null);
             ApplyMaster = new(ChangeMaster, () => CanEdit && Master is not null);
         }
@@ -39,12 +40,15 @@ public partial class PowerPointEditor
         public ArtworkTools Decoration { get; }
         public PlaceholderLayoutTools PlaceholderLayout { get; }
         public ColorSchemeTools ColorVariants { get; }
+        public DesignLibraryTools Library { get; }
         public bool CanEdit => _owner.CanEdit;
         public bool IsReadOnly => !CanEdit;
         public Visibility Empty => UiState.Visible(_design is null);
         public Visibility Ready => UiState.Visible(_design is not null);
         public Visibility PlaceholderVisibility => UiState.Visible(Placeholder is not null);
-        public Visibility BackgroundOverrideVisibility => UiState.Visible(HasLocalBackground);
+        public Visibility LayoutActionVisibility => UiState.Visible(CanApplyLayout);
+        public Visibility LayoutActionsVisibility => UiState.Visible(CanApplyLayout || CanRestoreBackground);
+        public Visibility BackgroundOverrideVisibility => UiState.Visible(CanRestoreBackground);
         public string Context => Master is { } master && Theme is { } theme ? $"{master.Name} · {theme.Name}" : "";
         public string Usage
         {
@@ -96,7 +100,8 @@ public partial class PowerPointEditor
         private SlidePlaceholderDefinition? Placeholder => Master is { } master && (uint)PlaceholderIndex < (uint)master.Placeholders.Length
             ? master.Placeholders[PlaceholderIndex] : null;
         private string? Slot => (uint)SlotIndex < (uint)SlideDesignProjection.ColorSlots.Length ? SlideDesignProjection.ColorSlots[SlotIndex] : null;
-        private bool HasLocalBackground => _owner.CurrentSlide?.Design?.Background is not null;
+        private bool CanRestoreBackground => CanEdit && _owner.CurrentSlide?.Design?.Background is not null;
+        private bool CanApplyLayout => CanEdit && Layout is { } layout && _assignedLayout != layout.Id;
 
         internal void Refresh()
         {
@@ -109,7 +114,8 @@ public partial class PowerPointEditor
                 _design = next;
                 _slideId = slide?.Id;
                 _assignedLayout = slide?.Design?.LayoutId;
-                LayoutNames = next is null ? [] : next.Layouts.Select(layout => layout.Name).ToArray();
+                var masters = next is { Masters.Length: > 1 } ? next.Masters.ToDictionary(master => master.Id, master => master.Name) : null;
+                LayoutNames = next is null ? [] : next.Layouts.Select(layout => masters is null ? layout.Name : $"{masters[layout.MasterId]} · {layout.Name}").ToArray();
                 Notify(nameof(LayoutNames));
                 _layoutIndex = next is null ? -1 : Math.Max(0, next.Layouts.IndexOf(next.Layouts.FirstOrDefault(layout => layout.Id == selection)!));
                 Notify(nameof(LayoutIndex));
@@ -118,12 +124,12 @@ public partial class PowerPointEditor
                 Notify(nameof(Empty));
             }
             Notify(nameof(Usage));
-            Notify(nameof(BackgroundOverrideVisibility));
             Notify(nameof(CanEdit));
             Notify(nameof(IsReadOnly));
             Decoration.Refresh();
             PlaceholderLayout.Refresh();
             ColorVariants.Refresh();
+            Library.Refresh();
             Requery();
         }
 
@@ -133,6 +139,7 @@ public partial class PowerPointEditor
             Decoration.Close();
             PlaceholderLayout.Close();
             ColorVariants.Close();
+            Library.Close();
         }
 
         private void LoadLayout()
@@ -151,7 +158,14 @@ public partial class PowerPointEditor
             Decoration.Refresh();
             PlaceholderLayout.Refresh();
             ColorVariants.Refresh();
+            Library.Refresh();
             Requery();
+        }
+
+        private void SelectLayout(Guid id)
+        {
+            if (_design is { } design)
+                LayoutIndex = design.Layouts.IndexOf(design.Layouts.FirstOrDefault(layout => layout.Id == id)!);
         }
 
         private void LoadColor() => ColorValue = Theme is { } theme && Slot is { } slot ? theme.Colors[slot] : "";
@@ -246,6 +260,9 @@ public partial class PowerPointEditor
 
         private void Requery()
         {
+            Notify(nameof(LayoutActionVisibility));
+            Notify(nameof(LayoutActionsVisibility));
+            Notify(nameof(BackgroundOverrideVisibility));
             Initialize.Requery();
             ApplyLayout.Requery();
             UseInheritedBackground.Requery();

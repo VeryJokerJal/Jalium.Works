@@ -1986,16 +1986,72 @@
                     <StackPanel Visibility="{Binding Ready}">
                       <Border Style="{StaticResource Works.SlideDesignCard}">
                         <StackPanel>
-                          <TextBlock Style="{StaticResource Works.SectionTitle}" FontSize="14" Text="当前幻灯片的版式" />
+                          <TextBlock Style="{StaticResource Works.SectionTitle}" FontSize="14" Text="幻灯片版式" />
                           <ComboBox ItemsSource="{Binding LayoutNames}" SelectedIndex="{Binding LayoutIndex, Mode=TwoWay}"
                                     PlaceholderText="选择版式" Height="33" Margin="0,7,0,4" automation:AutomationProperties.Name="幻灯片版式" />
                           <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Context}" TextTrimming="CharacterEllipsis" />
-                          <WrapPanel Margin="0,7,0,0">
+                          <WrapPanel Margin="0,7,0,0" Visibility="{Binding LayoutActionsVisibility}">
                             <sdk:WorkButton Style="{StaticResource Works.Outline}" Content="应用版式" Command="{Binding ApplyLayout}"
-                                            Height="31" HorizontalAlignment="Left" Margin="0,0,5,0" />
+                                            Height="31" HorizontalAlignment="Left" Margin="0,0,5,0" Visibility="{Binding LayoutActionVisibility}" />
                             <sdk:WorkButton Content="继承背景" Command="{Binding UseInheritedBackground}"
                                             Height="31" Visibility="{Binding BackgroundOverrideVisibility}" />
                           </WrapPanel>
+                        </StackPanel>
+                      </Border>
+                      <Border Style="{StaticResource Works.SlideDesignCard}">
+                        <StackPanel>
+                          <sdk:WorkButton Style="{StaticResource Works.Outline}" Content="版式库" Height="34"
+                                          Command="{Binding Library.Toggle}" IsCurrent="{Binding Library.IsOpen}" AccessibleName="管理母版和版式" />
+                          <StackPanel Visibility="{Binding Library.PanelVisibility}" Margin="0,9,0,0">
+                            <Grid>
+                              <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                              <sdk:WorkButton Style="{StaticResource Works.Outline}" Content="版式" Height="31" Margin="0,0,4,0"
+                                              Command="{Binding Library.LayoutLayer}" IsCurrent="{Binding Library.IsLayout}" />
+                              <sdk:WorkButton Grid.Column="1" Style="{StaticResource Works.Outline}" Content="母版" Height="31" Margin="4,0,0,0"
+                                              Command="{Binding Library.MasterLayer}" IsCurrent="{Binding Library.IsMaster}" />
+                            </Grid>
+                            <Border Background="{DynamicResource Works.Paper}" BorderBrush="{DynamicResource Works.Line}"
+                                    BorderThickness="1" CornerRadius="8" ClipToBounds="True" Margin="0,8,0,5">
+                              <works:SlideArtwork Height="108" Inset="8" Scene="{Binding Library.Preview}" SceneWidth="{Binding Library.PreviewWidth}"
+                                                  SceneHeight="{Binding Library.PreviewHeight}" Images="{Binding Library.Images}"
+                                                  VisualAssets="{Binding Library.VisualAssets}" IsHitTestVisible="False"
+                                                  automation:AutomationProperties.Name="所选版式预览" />
+                            </Border>
+                            <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Library.SelectionSummary}"
+                                       TextTrimming="CharacterEllipsis" Margin="1,1,0,7" />
+                            <StackPanel Visibility="{Binding Library.EditVisibility}">
+                              <DockPanel Margin="0,0,0,4" Visibility="{Binding Library.PresetVisibility}">
+                                <TextBlock DockPanel.Dock="Left" Style="{StaticResource Works.SecondaryText}" Text="新建样式"
+                                           VerticalAlignment="Center" Margin="0,0,8,0" />
+                                <ComboBox ItemsSource="{Binding Library.PresetNames}" SelectedIndex="{Binding Library.PresetIndex, Mode=TwoWay}"
+                                          Height="32" automation:AutomationProperties.Name="新版式样式" />
+                              </DockPanel>
+                              <TextBox Style="{StaticResource Works.SlideDesignField}" PlaceholderText="母版或版式名称"
+                                       Text="{Binding Library.Name, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                       IsReadOnly="{Binding Library.IsReadOnly}" MaxLength="255" automation:AutomationProperties.Name="母版或版式名称" />
+                              <WrapPanel>
+                                <sdk:WorkButton Style="{StaticResource Works.Primary}" Content="新建" Height="31" Margin="0,0,5,4"
+                                                Command="{Binding Library.Create}" AccessibleName="新建母版或版式" />
+                                <sdk:WorkButton Style="{StaticResource Works.Outline}" Content="复制" Height="31" Margin="0,0,5,4"
+                                                Command="{Binding Library.Duplicate}" AccessibleName="复制所选母版或版式" />
+                                <sdk:WorkButton Style="{StaticResource Works.Outline}" Content="重命名" Height="31" Margin="0,0,5,4"
+                                                Command="{Binding Library.Rename}" AccessibleName="重命名所选母版或版式" />
+                                <sdk:WorkButton Content="移除" Height="31" Margin="0,0,0,4" Command="{Binding Library.Remove}"
+                                                AccessibleName="移除所选母版或版式" ToolTip="每个母版需保留一个版式，文稿需保留一个母版" />
+                              </WrapPanel>
+                            </StackPanel>
+                            <StackPanel Visibility="{Binding Library.RemovalVisibility}">
+                              <TextBlock Style="{StaticResource Works.BodyText}" Text="{Binding Library.RemoveSummary}" TextWrapping="Wrap" />
+                              <ComboBox ItemsSource="{Binding Library.ReplacementNames}" SelectedIndex="{Binding Library.ReplacementIndex, Mode=TwoWay}"
+                                        PlaceholderText="选择替代版式" Height="34" Margin="0,6,0,0" Visibility="{Binding Library.ReplacementVisibility}"
+                                        automation:AutomationProperties.Name="选择替代版式" />
+                              <WrapPanel Margin="0,8,0,0">
+                                <sdk:WorkButton Style="{StaticResource Works.Primary}" Content="确认移除" Height="32" Margin="0,0,5,0"
+                                                Command="{Binding Library.ConfirmRemoval}" />
+                                <sdk:WorkButton Style="{StaticResource Works.Outline}" Content="取消" Height="32" Command="{Binding Library.CancelRemoval}" />
+                              </WrapPanel>
+                            </StackPanel>
+                          </StackPanel>
                         </StackPanel>
                       </Border>
                       <Border Style="{StaticResource Works.SlideDesignCard}">

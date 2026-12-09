@@ -1242,6 +1242,12 @@ if (PowerPointSdk.GetDesign(session, revision) is { } design)
 
 PPTX 保留原生母版、版式、主题映射和占位符引用。JWORK 保留同一语义模型。桌面、放映和固定页面解析相同的主题颜色、西文和受支持的东亚字体、背景及基础母版图形。直接指定的颜色与本地几何继续使用本地值。高级主题效果、复杂占位符属性及高级图片效果仍有保真限制。 [PowerPoint 母版的文件结构](https://learn.microsoft.com/en-us/office/open-xml/presentation/working-with-slide-masters)
 
+### 版式库
+
+在桌面「母版与主题 → 版式库」中可以预览版式及背景图形，选择母版或版式进行新建、复制、重命名和移除。新建版式提供空白、标题和内容、双栏内容三种起点。复制母版会为主题、版式及背景图形创建独立的标识，图片资源可供副本和原件共用。选择库中的设计后，可继续使用同一窗格里的背景图形、占位符和主题编辑工具。
+
+`AddSlideMaster` 和 `AddSlideLayout` 支持通过 `copyFrom` 复制已有设计，并返回新母版和版式的标识。移除正在使用的母版或版式时，传入保留的 `replacementLayoutId`。移除与迁移在同一修订提交，可以一起撤销。相符占位符保留本地格式与几何覆盖，其他已有内容继续作为页面对象保留。PPTX 和 JWORK 保存新的版式关系。 [版式库 SDK 示例](../samples/Jalium.Works.Sdk.Headless/SlideDesignLibraryExample.cs)
+
 ### 主题配色方案
 
 `SlideThemeDesign.Colors` 与 `CurrentColorSchemeName` 描述当前配色。`ColorSchemes` 提供备用方案，每个方案包含十二个主题色和可选的角色映射。用 `SetThemeColorSchemes` 写入目录，用 `ApplyThemeColorScheme` 按从零开始的索引应用方案。勾选桌面中的「应用母版角色映射」或传入 `applyColorMap: true` 时，使用此主题的母版采用方案附带的映射。具有本地映射的版式和幻灯片仍按自己的声明解析颜色。 [DrawingML 备用配色](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.drawing.extracolorscheme?view=openxml-3.0.1)

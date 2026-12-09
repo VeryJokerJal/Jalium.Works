@@ -384,8 +384,10 @@ internal sealed class SlideDesignProjection
                 ResolveFont(format.LatinFont, theme), ResolveFont(format.EastAsianFont, theme));
     }
 
-    internal static Slide AssignLayout(Slide slide, SlideDesignBinding binding, SlideLayoutDesign layout)
+    internal static Slide AssignLayout(Slide slide, SlideLayoutDesign layout)
     {
+        var binding = slide.Design is { } current ? current with { LayoutId = layout.Id }
+            : new SlideDesignBinding(layout.Id, slide.Background is { } color ? new SlidePaint(color) : null);
         var matched = new HashSet<uint>();
         var shapes = slide.Objects.Select(shape =>
         {
