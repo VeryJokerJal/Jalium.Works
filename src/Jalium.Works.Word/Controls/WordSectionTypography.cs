@@ -81,7 +81,7 @@ public partial class WordEditor
                 }
                 grid = new((TextDocumentGridMode)(GridMode - 1), pitch, delta);
             }
-            _owner.Execute(new SetTextSectionTypography(numbering, grid, _anchor));
+            _owner.ExecuteSectionEdit(new SetTextSectionTypography(numbering, grid, _anchor));
         }
 
         private void ApplyParagraphTypography(string option)

@@ -3,6 +3,7 @@ using System.Text.Json.Serialization;
 
 namespace Jalium.Works.Engine;
 
+[JsonDerivedType(typeof(TextSectionFormatRevision), "sectionFormat")]
 [JsonDerivedType(typeof(TextParagraphFormatRevision), "paragraphFormat")]
 [JsonDerivedType(typeof(TextParagraphBoundaryRevision), "paragraphBoundary")]
 [JsonDerivedType(typeof(TextTableRowRevision), "tableRow")]
@@ -186,7 +187,7 @@ internal static class TextStructureRevisions
             Revisions = removed.Count == 0 ? document.Revisions : [.. document.Revisions.Where(item => !removed.Contains(item.ParagraphId))]
         };
         if (paragraphs is { Count: > 0 }) result = RestoreFormatting(result, paragraphs);
-        return result;
+        return accept ? result : TextSectionFormatRevisions.Restore(result, selected.OfType<TextSectionFormatRevision>());
     }
 
     private static ImmutableArray<TextStructureRevision> Reindex(ImmutableArray<TextStructureRevision> other, Guid table,
@@ -229,8 +230,9 @@ internal static class TextStructureRevisions
                     !paragraphs.ContainsKey(format.ParagraphId) || !formatting.TryAdd(format.ParagraphId, format.Previous))
                     throw Invalid();
             }
-            else if (item is not (TextTableRowRevision or TextParagraphBoundaryRevision)) throw Invalid();
+            else if (item is not (TextTableRowRevision or TextParagraphBoundaryRevision or TextSectionFormatRevision)) throw Invalid();
         }
+        TextSectionFormatRevisions.Validate(document);
         if (!ReferenceEquals(document, physical)) TextRevisions.Validate(physical);
         var restored = formatting.Count == 0 ? physical : RestoreFormatting(physical, formatting);
         var tables = restored.Tables.ToBuilder();
@@ -268,6 +270,7 @@ internal static class TextStructureRevisions
         if (before.StructureRevisions.IsEmpty && after.StructureRevisions.IsEmpty) return;
         if (before.StructureRevisions == after.StructureRevisions)
         {
+            TextSectionFormatRevisions.CheckEdit(before, after);
             if (before.Paragraphs == after.Paragraphs && before.Tables == after.Tables && before.Styles == after.Styles &&
                 before.Lists == after.Lists && before.ListStyles == after.ListStyles && before.Revisions == after.Revisions &&
                 before.CommentThreads == after.CommentThreads && before.FieldSpans == after.FieldSpans) return;

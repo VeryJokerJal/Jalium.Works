@@ -41,8 +41,9 @@ public sealed record TextColumnLayout(int Count = 1, double Gap = 36, bool Separ
 }
 
 /// <summary>Sets the column layout of the first section or the section following the specified paragraph.</summary>
-public sealed record SetTextSectionColumns(TextColumnLayout? Columns, Guid? AfterParagraphId = null) : DocumentEdit
+public sealed record SetTextSectionColumns(TextColumnLayout? Columns, Guid? AfterParagraphId = null) : TextSectionFormatEdit
 {
+    internal override Guid? SectionAnchor => AfterParagraphId;
     public override ImmutableArray<Guid> Targets => AfterParagraphId is { } id ? [id] : [];
 
     internal override OfficeDocument Apply(OfficeDocument document)

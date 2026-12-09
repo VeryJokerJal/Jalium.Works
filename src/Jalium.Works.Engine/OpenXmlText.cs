@@ -136,10 +136,13 @@ internal static partial class OpenXmlFormat
             var layout = layouts[index + 1];
             bool inheritsPage = layout.Page == layouts[index].Page &&
                 package.Identity(InheritedPageSetupKey(index + 1)) == InheritedPageSetup;
+            var columnIdentity = package.Identity(InheritedColumnsKey(index + 1));
+            bool inheritsColumns = TextSectionFormatRevisions.SameColumns(layout.Columns, layouts[index].Columns) &&
+                (columnIdentity == InheritedColumns || layout.Columns == new TextColumnLayout() && columnIdentity != ExplicitSectionProperty);
             breaks.Add(new(sectionEnds[index].Paragraph, layout.Start, inheritsPage ? null : layout.Page, layout.HeaderFooter,
                 layout.PageNumberStart, layout.Decorations)
             {
-                Columns = layout.Columns == new TextColumnLayout() && layouts[index].Columns == layout.Columns ? null : layout.Columns,
+                Columns = inheritsColumns ? null : layout.Columns,
                 LineNumbering = layout.LineNumbering, DocumentGrid = layout.DocumentGrid
             });
         }
@@ -184,6 +187,12 @@ internal static partial class OpenXmlFormat
             CustomXmlItems = controls.ReadItems(),
             NativeGlossaryXml = glossary
         };
+        for (int index = 0; index < layouts.Length; index++)
+        {
+            var properties = index == sectionEnds.Count ? Child(body, "sectPr") : sectionEnds[index].Properties;
+            ReadWordSectionRevision(package, part, properties, document, layouts[index], index, revisions, notices);
+        }
+
         document = navigation.Complete(document);
         document = KeepKnownWordCharacterStyles(document with
         {
@@ -201,8 +210,20 @@ internal static partial class OpenXmlFormat
     {
         if (section?.Elements().Any(element => element.Name.LocalName is not
                 ("type" or "pgSz" or "pgMar" or "pgBorders" or "lnNumType" or "pgNumType" or "cols" or "docGrid" or "titlePg" or
-                    "headerReference" or "footerReference" or "rtlGutter")) == true)
+                    "headerReference" or "footerReference" or "rtlGutter" or "sectPrChange")) == true)
             notices.Add(Loss("DOC-SECTION", part, "部分高级分节设置需要保留在源文件中。"));
+        var layout = ReadWordSectionGeometry(section, inherited, binding, part, notices);
+        var border = ReadWordPageBorder(section, part, notices);
+        return layout with
+        {
+            HeaderFooter = ReadPageHeaderFooter(package, part, section, Child(section, "pgMar"), evenPages, notices, sectionIndex, reader, watermarks),
+            Decorations = border is null ? null : new TextPageDecorations(border)
+        };
+    }
+
+    private static TextSectionLayout ReadWordSectionGeometry(XElement? section, PageSetup inherited, TextPageBinding binding,
+        string part, ImmutableArray<CompatibilityNotice>.Builder notices)
+    {
         var kind = Attr(Child(section, "type"), "val");
         var start = kind switch
         {
@@ -240,9 +261,7 @@ internal static partial class OpenXmlFormat
         if ((initial is not null && pageNumberStart is null) || Attr(pageNumbers, "fmt") is not (null or "decimal") ||
             Attr(pageNumbers, "chapStyle") is not null || Attr(pageNumbers, "chapSep") is not null)
             notices.Add(Loss("DOC-SECTION-PAGE-NUMBER", part, "超出支持范围的起始页码和自定义编号格式需要保留在源文件中。"));
-        var border = ReadWordPageBorder(section, part, notices);
-        return new(start, page, ReadPageHeaderFooter(package, part, section, margins, evenPages, notices, sectionIndex, reader, watermarks),
-            pageNumberStart, border is null ? null : new TextPageDecorations(border))
+        return new(start, page, null, pageNumberStart)
         {
             PageBinding = binding,
             Columns = ReadWordColumns(Child(section, "cols"), resolved, part, notices),
@@ -700,6 +719,10 @@ internal static partial class OpenXmlFormat
         var tableGroups = new TextTableHierarchy(TextTableFloatingPosition.AlignAnchors(document.Tables, document.Paragraphs));
         var tableStyles = new TextTableStyleResolver(document.TableStyles);
         var layouts = TextSections.Resolve(document);
+        var sectionRevisions = document.StructureRevisions.OfType<TextSectionFormatRevision>()
+            .ToDictionary(item => item.AfterParagraphId ?? Guid.Empty);
+        var previousLayouts = sectionRevisions.Count == 0 ? layouts :
+            TextSections.Resolve(TextSectionFormatRevisions.Restore(document, sectionRevisions.Values));
         if (numbering.HasLists) relationships.Add(("rIdNumbering", "numbering", "numbering.xml"));
         var theme = document.Styles?.Theme;
         if (theme is not null)
@@ -763,44 +786,23 @@ internal static partial class OpenXmlFormat
         XElement WriteSection(int index)
         {
             var layout = layouts[index];
-            var page = layout.Page;
-            var bands = index == 0 ? document.HeaderFooter : document.SectionBreaks[index - 1].HeaderFooter;
-            var explicitDecoration = index == 0 ? document.PageDecorations : document.SectionBreaks[index - 1].Decorations;
+            var section = index == 0 ? null : document.SectionBreaks[index - 1];
+            var bands = section is null ? document.HeaderFooter : section.HeaderFooter;
+            var explicitDecoration = section is null ? document.PageDecorations : section.Decorations;
             if (explicitDecoration is not null) package.Identity(DecorationKey(index), DecorationMarker);
-            if (index > 0 && document.SectionBreaks[index - 1].Page is null)
-                package.Identity(InheritedPageSetupKey(index), InheritedPageSetup);
+            if (section is { Page: null }) package.Identity(InheritedPageSetupKey(index), InheritedPageSetup);
+            if (section is not null)
+            {
+                if (section.Columns is null) package.Identity(InheritedColumnsKey(index), InheritedColumns);
+                else if (section.Columns == new TextColumnLayout()) package.Identity(InheritedColumnsKey(index), ExplicitSectionProperty);
+            }
+
+            var mark = sectionRevisions.GetValueOrDefault(section?.AfterParagraphId ?? Guid.Empty);
             return new XElement(W + "sectPr",
                 WritePageHeaderFooter(package, bands, relationships, index, layout, index == 0 ? null : layouts[index - 1].Decorations, document.Assets),
-                index == 0 || layout.Start == TextSectionStart.NextPage ? null : new XElement(W + "type", new XAttribute(W + "val", layout.Start switch
-                {
-                    TextSectionStart.Continuous => "continuous", TextSectionStart.OddPage => "oddPage",
-                    TextSectionStart.NextColumn => "nextColumn", _ => "evenPage"
-                })),
-                new XElement(W + "pgSz", Measure("w", page.Width), Measure("h", page.Height),
-                    page.Width > page.Height ? new XAttribute(W + "orient", "landscape") : null),
-                new XElement(W + "pgMar", Measure("top", page.Top), Measure("right", page.Right), Measure("bottom", page.Bottom),
-                    Measure("left", page.Left), Measure("header", layout.HeaderFooter?.HeaderDistance ?? 24),
-                    Measure("footer", layout.HeaderFooter?.FooterDistance ?? 24), Measure("gutter", page.Gutter)),
-                WriteWordPageBorder(layout.Decorations?.Border),
-                WriteWordLineNumbering(layout.LineNumbering),
-                layout.PageNumberStart is { } number ? new XElement(W + "pgNumType", new XAttribute(W + "start", number)) : null,
-                WriteWordColumns(layout.Columns),
-                layout.HeaderFooter?.DifferentFirstPage == true ? new XElement(W + "titlePg") : null,
-                page.GutterOnRight ? new XElement(W + "rtlGutter") : null,
-                WriteWordDocumentGrid(layout.DocumentGrid));
-        }
-
-        static XAttribute Measure(string name, double points) => new(W + name, (int)Math.Round(points * 20));
-
-        static XElement? WriteWordColumns(TextColumnLayout layout)
-        {
-            if (layout == new TextColumnLayout()) return null;
-            bool custom = !layout.CustomColumns.IsDefaultOrEmpty;
-            return new XElement(W + "cols", new XAttribute(W + "num", layout.Count), Measure("space", layout.Gap),
-                layout.Separator ? new XAttribute(W + "sep", 1) : null,
-                custom ? new XAttribute(W + "equalWidth", 0) : null,
-                custom ? layout.CustomColumns.Select((column, index) => new XElement(W + "col", Measure("w", column.Width),
-                    index == layout.Count - 1 ? null : Measure("space", column.GapAfter))) : null);
+                WriteWordSectionGeometry(layout),
+                mark is null ? null : navigation.Revisions.SectionFormat(mark, WordPreviousSectionGeometry(layout, previousLayouts[index],
+                    TextSectionFormatRevisions.Capture(document, index), mark.Previous)));
         }
     }
 

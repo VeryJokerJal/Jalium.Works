@@ -947,7 +947,7 @@ public partial class WordEditor : DocumentPane
     private void Paper(string change)
     {
         if (Session?.Snapshot.Document is TextDocument text && ResizePaper(text.Page, change) is { } page)
-            Execute(new SetPageSetup(page));
+            ExecuteSectionEdit(new SetPageSetup(page));
     }
 
     private static PageSetup? ResizePaper(PageSetup page, string change)

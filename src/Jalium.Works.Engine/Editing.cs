@@ -190,6 +190,8 @@ public abstract record DocumentEdit
         if (document is WorkbookDocument workbook) WorksheetProtectionPolicy.CheckCommand(workbook, this);
         if (document is TextDocument text) TextEditingProtectionPolicy.CheckCommand(text, this);
         var result = Apply(document);
+        if (this is TextSectionFormatEdit formatting && document is TextDocument original && result is TextDocument formatted)
+            result = TextSectionFormatRevisions.Track(original, formatted, formatting);
         if (document is TextDocument prior && result is TextDocument projected &&
             this is not (EditBatch or InsertTextParagraphBoundary or DeleteTextParagraphBoundary or ReplaceParagraphs { FieldSpans.IsDefault: false }) &&
             !(this is ReviewTextRevisions && TextParagraphBoundaries.Present(prior)) && projected.FieldSpans == prior.FieldSpans)
@@ -291,16 +293,18 @@ public sealed record ReplaceParagraphs(ImmutableArray<TextParagraph> Paragraphs,
     }
 }
 
-public sealed record SetPageSetup(PageSetup Page) : DocumentEdit
+public sealed record SetPageSetup(PageSetup Page) : TextSectionFormatEdit
 {
+    internal override Guid? SectionAnchor => null;
     public override ImmutableArray<Guid> Targets => [];
 
     internal override OfficeDocument Apply(OfficeDocument document) => new SetTextPageSetup(Page).Apply(document);
 }
 
 /// <summary>Updates one section's page setup and optionally the binding mode for the document.</summary>
-public sealed record SetTextPageSetup(PageSetup? Page, Guid? AfterParagraphId = null, TextPageBinding? Binding = null) : DocumentEdit
+public sealed record SetTextPageSetup(PageSetup? Page, Guid? AfterParagraphId = null, TextPageBinding? Binding = null) : TextSectionFormatEdit
 {
+    internal override Guid? SectionAnchor => AfterParagraphId;
     public override ImmutableArray<Guid> Targets => AfterParagraphId is { } id ? [id] : [];
 
     internal override OfficeDocument Apply(OfficeDocument document)

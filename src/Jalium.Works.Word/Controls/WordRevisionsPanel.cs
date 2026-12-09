@@ -124,6 +124,13 @@ public sealed class WordRevisionsPanel : Control
                         string excerpt = BoundaryExcerpt(text[..anchor.Offset], trailing);
                         Items.Add(new(item.Id, boundary.IsDeletion ? "合并段落" : "拆分段落", item.Author, item.At, Excerpt(excerpt)));
                     }
+                    else if (item is TextSectionFormatRevision section)
+                    {
+                        int index = TextSectionFormatRevisions.IndexOf(document, section.AfterParagraphId);
+                        string changes = WordReviewSections.ChangedProperties(section.Previous, TextSectionFormatRevisions.Capture(document, index));
+                        string summary = changes.Length == 0 ? $"第 {index + 1} 节" : $"第 {index + 1} 节 · {changes}";
+                        Items.Add(new(item.Id, "分节版式", item.Author, item.At, summary));
+                    }
                     else if (item is TextTableRowRevision row)
                     {
                         var content = row.Removed ?? rows![row.RowId];

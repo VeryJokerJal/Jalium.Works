@@ -143,7 +143,7 @@ public partial class WordEditor
                 PageSetupError = error;
                 return;
             }
-            _owner.Execute(new SetTextPageSetup(_inheritPageDraft ? null : page, _anchor, DraftBinding));
+            _owner.ExecuteSectionEdit(new SetTextPageSetup(_inheritPageDraft ? null : page, _anchor, DraftBinding));
         }
 
         private void RefreshPagePreview()

@@ -3,7 +3,7 @@ using Jalium.Works.Engine;
 
 namespace Jalium.Works.Word;
 
-internal sealed class WordReviewMergePlanner
+internal sealed partial class WordReviewMergePlanner
 {
     private readonly TextDocument _baseline, _current, _incoming;
     private readonly WordReviewContent _baseContent, _currentContent, _incomingContent;
@@ -41,7 +41,8 @@ internal sealed class WordReviewMergePlanner
 
     private Func<IReadOnlyDictionary<Guid, WordReviewDecision>, CancellationToken, TextDocument> Prepare()
     {
-        var skeleton = ChooseDocument();
+        var sectionPlans = PlanSectionFormats();
+        var skeleton = ChooseDocument(omitSectionFormats: sectionPlans is not null);
         var comments = WordReviewCommentMerge.Prepare(_baseContent, _currentContent, _incomingContent, Conflict);
         var body = new List<BodyParagraph>();
         foreach (var origin in _baseline.Paragraphs)
@@ -180,6 +181,9 @@ internal sealed class WordReviewMergePlanner
                     .DistinctBy(note => note.Id)],
                 CommentThreads = []
             };
+            result = sectionPlans is null
+                ? result with { StructureRevisions = result.StructureRevisions.AddRange(document.StructureRevisions.OfType<TextSectionFormatRevision>()) }
+                : ApplySectionPlans(result, sectionPlans, materialization);
             if (paragraphMarks.Length == 0)
             {
                 result = TextTableFormulaCalculation.Refresh(TextPictures.Prune(result), token);
@@ -205,14 +209,14 @@ internal sealed class WordReviewMergePlanner
         };
     }
 
-    private Func<Resolution, Branch> ChooseDocument()
+    private Func<Resolution, Branch> ChooseDocument(bool omitSectionFormats)
     {
         var baseLayout = _baseline.Paragraphs.Select(item => item.Id.ToString("N")).ToArray();
         var leftLayout = _left.BodySequence();
         var rightLayout = _right.BodySequence();
-        var originalSettings = _baseContent.Settings();
-        var leftSettings = _currentContent.Settings(id => _left.AfterToBefore.GetValueOrDefault(id, id));
-        var rightSettings = _incomingContent.Settings(id => _right.AfterToBefore.GetValueOrDefault(id, id));
+        var originalSettings = _baseContent.Settings(omitSectionFormats: omitSectionFormats);
+        var leftSettings = _currentContent.Settings(id => _left.AfterToBefore.GetValueOrDefault(id, id), omitSectionFormats);
+        var rightSettings = _incomingContent.Settings(id => _right.AfterToBefore.GetValueOrDefault(id, id), omitSectionFormats);
         bool leftChanged = !baseLayout.SequenceEqual(leftLayout) || !WordReviewContent.Same(originalSettings, leftSettings);
         bool rightChanged = !baseLayout.SequenceEqual(rightLayout) || !WordReviewContent.Same(originalSettings, rightSettings);
 

@@ -61,6 +61,8 @@ public static partial class WordSdk
             return (anchor.ParagraphId, anchor.Offset, 0);
         if (structure is TextParagraphFormatRevision format && TextParagraphBoundaries.ParagraphPosition(document, format.ParagraphId) is { } location)
             return (location.ParagraphId, location.Offset, 0);
+        if (structure is TextSectionFormatRevision section && TextSectionFormatRevisions.Anchor(document, section.AfterParagraphId) is { } start)
+            return (start.Id, 0, 0);
         if (structure is TextTableRowRevision row && TextStructureRevisions.Anchor(document, row) is { } paragraph) return (paragraph.Id, 0, 0);
         return null;
     }

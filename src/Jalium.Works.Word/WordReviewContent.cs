@@ -155,15 +155,16 @@ internal sealed class WordReviewContent
                 cells.First.Paragraphs.Length == cells.Second.Paragraphs.Length && cells.First.Paragraphs.Zip(cells.Second.Paragraphs)
                     .All(paragraphs => Same(ParagraphValue(paragraphs.First), ParagraphValue(paragraphs.Second)))));
 
-    internal TextDocument Settings(Func<Guid, Guid>? paragraphKey = null)
+    internal TextDocument Settings(Func<Guid, Guid>? paragraphKey = null, bool omitSectionFormats = false)
     {
         Guid Paragraph(Guid id) => paragraphKey?.Invoke(id) ?? id;
         TextRangePoint Point(TextRangePoint point) => point with { ParagraphId = Paragraph(point.ParagraphId) };
-        return Document with
+        var source = omitSectionFormats ? WordReviewSections.WithoutFormats(Document) : Document;
+        return source with
         {
             Id = Guid.Empty, Paragraphs = [], Tables = [], Assets = ImmutableDictionary<Guid, RasterAsset>.Empty,
             Revisions = [], StructureRevisions = [], CommentThreads = [], TrackTextRevisions = false,
-            SectionBreaks = [.. Document.SectionBreaks.Select(section => section with { AfterParagraphId = Paragraph(section.AfterParagraphId) })],
+            SectionBreaks = [.. source.SectionBreaks.Select(section => section with { AfterParagraphId = Paragraph(section.AfterParagraphId) })],
             FieldSpans = [.. Document.FieldSpans.Select(field => field with { Id = Guid.Empty, Start = Point(field.Start), End = Point(field.End) })],
             EditableRanges = [.. Document.EditableRanges.Select(range => range with { Id = Guid.Empty, Start = Point(range.Start), End = Point(range.End) })],
             Notes = [.. Document.Notes.Select(note => note with { Id = Guid.Empty, ParagraphId = Paragraph(note.ParagraphId) })],

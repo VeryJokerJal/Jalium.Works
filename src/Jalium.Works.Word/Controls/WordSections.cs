@@ -286,7 +286,7 @@ public partial class WordEditor
 
         private void ChangeStart(TextSectionStart start)
         {
-            if (ActiveBreak() is { } section) _owner.Execute(new SetTextSectionBreak(section with { Start = start }));
+            if (ActiveBreak() is { } section) _owner.ExecuteSectionEdit(new SetTextSectionBreak(section with { Start = start }));
         }
 
         private void ChangePaper(string option)
@@ -294,7 +294,7 @@ public partial class WordEditor
             if (_layout is not { } layout) return;
             var next = ResizePaper(layout.Page, option);
             if (next is not null || option == "Inherit" && _anchor is not null)
-                _owner.Execute(new SetTextPageSetup(next, _anchor));
+                _owner.ExecuteSectionEdit(new SetTextPageSetup(next, _anchor));
         }
 
         private void ApplyPageNumber()
@@ -309,7 +309,7 @@ public partial class WordEditor
                 }
                 start = number;
             }
-            _owner.Execute(ActiveBreak() is { } section
+            _owner.ExecuteSectionEdit(ActiveBreak() is { } section
                 ? new SetTextSectionBreak(section with { PageNumberStart = start })
                 : new SetFirstPageNumber(start));
         }
@@ -329,9 +329,9 @@ public partial class WordEditor
         private void ApplyColumnPreset(string preset)
         {
             if (preset == "Inherit")
-                _owner.Execute(new SetTextSectionColumns(null, _anchor));
+                _owner.ExecuteSectionEdit(new SetTextSectionColumns(null, _anchor));
             else if (int.TryParse(preset, CultureInfo.InvariantCulture, out int count))
-                _owner.Execute(new SetTextSectionColumns(new(count, Separator: count > 1 && ColumnSeparator), _anchor));
+                _owner.ExecuteSectionEdit(new SetTextSectionColumns(new(count, Separator: count > 1 && ColumnSeparator), _anchor));
         }
 
         private void ApplyColumnSettings()
@@ -356,10 +356,10 @@ public partial class WordEditor
                     }
                     slots.Add(new(width, gapAfter));
                 }
-                _owner.Execute(new SetTextSectionColumns(new(slots.Count, Separator: ColumnSeparator) { CustomColumns = slots.MoveToImmutable() }, _anchor));
+                _owner.ExecuteSectionEdit(new SetTextSectionColumns(new(slots.Count, Separator: ColumnSeparator) { CustomColumns = slots.MoveToImmutable() }, _anchor));
             }
             else if (int.TryParse(ColumnCount, CultureInfo.CurrentCulture, out int count) && TryMeasure(ColumnGap, out var gap))
-                _owner.Execute(new SetTextSectionColumns(new(count, gap, ColumnSeparator), _anchor));
+                _owner.ExecuteSectionEdit(new SetTextSectionColumns(new(count, gap, ColumnSeparator), _anchor));
             else _owner.Report?.Invoke("请输入栏数与以磅计量的栏间距。");
         }
 

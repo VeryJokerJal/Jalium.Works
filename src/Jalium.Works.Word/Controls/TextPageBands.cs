@@ -268,7 +268,8 @@ public partial class WordEditor
                     var current = WordSdk.CreatePageBandDraft(document, document.SectionBreaks.IndexOf(section) + 1);
                     draft = draft with { HeaderDistance = current.HeaderDistance, FooterDistance = current.FooterDistance };
                 }
-                DocumentEdit edit = section is null ? new SetPageHeaderFooter(draft) : new SetTextSectionBreak(section with { HeaderFooter = draft });
+                var edit = _owner.AttributeSectionEdit(section is null
+                    ? new SetPageHeaderFooter(draft) : new SetTextSectionBreak(section with { HeaderFooter = draft }));
                 session.Execute(EditCommand.Create(snapshot, edit, "Desktop"));
                 if (session.Snapshot.Document is TextDocument updated) LoadDocument(updated, _anchor);
                 return true;

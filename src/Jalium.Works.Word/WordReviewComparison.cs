@@ -32,7 +32,11 @@ internal static class WordReviewComparison
         var tables = WordReviewAlignment.Tables(oldTables, newTables, token);
         CompareList(oldTables, newTables, tables, WordReviewPart.TableStructure, item => before.Table(item), item => after.Table(item), CompareTable);
         var oldIds = bodyMap.ToDictionary(item => item.Value, item => item.Key);
-        if (!WordReviewContent.Same(before.Settings(), after.Settings(id => oldIds.GetValueOrDefault(id, id))) ||
+        bool alignedSections = WordReviewSections.Aligned(before.Document, after.Document, oldIds);
+        if (alignedSections)
+            WordReviewSections.Compare(before, after, options.IncomingAuthor, started, structure, changes, token);
+        if (!WordReviewContent.Same(before.Settings(omitSectionFormats: alignedSections),
+                after.Settings(id => oldIds.GetValueOrDefault(id, id), omitSectionFormats: alignedSections)) ||
             !SameAssets(before.Document, after.Document))
             changes.Add(new(WordReviewPart.DocumentLayout, DocumentChangeKind.Modified, before.DocumentLayout(), after.DocumentLayout()));
         if (!before.Document.CommentThreads.SequenceEqual(after.Document.CommentThreads))

@@ -102,8 +102,9 @@ public sealed record PageHeaderFooter(
         .OfType<RunningPageText>();
 }
 
-public sealed record SetPageHeaderFooter(PageHeaderFooter? HeaderFooter) : DocumentEdit
+public sealed record SetPageHeaderFooter(PageHeaderFooter? HeaderFooter) : TextSectionFormatEdit
 {
+    internal override Guid? SectionAnchor => null;
     public override ImmutableArray<Guid> Targets => [];
 
     internal override OfficeDocument Apply(OfficeDocument document)

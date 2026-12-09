@@ -150,6 +150,11 @@ public partial class WordEditor
 
     private string CurrentRevisionAuthor => _revisions?.Author ?? "本机用户";
 
+    private TextSectionFormatEdit AttributeSectionEdit(TextSectionFormatEdit edit) =>
+        edit with { RevisionAuthor = CurrentRevisionAuthor, RevisionTime = DateTimeOffset.UtcNow };
+
+    private bool ExecuteSectionEdit(TextSectionFormatEdit edit) => Execute(AttributeSectionEdit(edit));
+
     private bool HandleTrackedParagraphKey(KeyEventArgs args, bool inCell = false)
     {
         if (args.Key is not (Key.Enter or Key.Back or Key.Delete) || Keyboard.Modifiers != ModifierKeys.None || !CanEdit ||

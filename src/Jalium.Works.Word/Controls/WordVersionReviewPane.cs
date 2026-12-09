@@ -45,7 +45,7 @@ public sealed class WordVersionReviewPane : Control
         public string Category => Part switch
         {
             WordReviewPart.Text => "文字", WordReviewPart.CharacterFormat => "字符格式",
-            WordReviewPart.ParagraphFormat => "段落格式", WordReviewPart.ParagraphStructure => "段落结构",
+            WordReviewPart.ParagraphFormat => "段落格式", WordReviewPart.ParagraphStructure => "段落结构", WordReviewPart.SectionFormat => "分节版式",
             WordReviewPart.TableStructure => "表格结构", WordReviewPart.TableFormat => "表格格式", WordReviewPart.Comment => "批注", _ => "文档版式"
         };
     }

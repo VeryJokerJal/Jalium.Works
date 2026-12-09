@@ -1,3 +1,4 @@
+using System.Collections.Immutable;
 using Jalium.UI;
 using Jalium.Works.Engine;
 
@@ -80,7 +81,8 @@ public partial class WordEditor
                 : [new SetTextPageDecorations(anchor, null)];
             var snapshot = session.Snapshot;
             if (!ReferenceEquals(snapshot.Document, document)) { panel.Status = "文档已有变更，请重新选择分节。"; return; }
-            session.Execute(new EditCommand(Guid.NewGuid(), document.Id, snapshot.Revision, "Word", new EditBatch(edits), "Desktop"));
+            var attributed = edits.Select(edit => edit is TextSectionFormatEdit section ? AttributeSectionEdit(section) : edit).ToImmutableArray();
+            session.Execute(new EditCommand(Guid.NewGuid(), document.Id, snapshot.Revision, "Word", new EditBatch(attributed), "Desktop"));
             panel.Status = "页面设置已应用。";
         }
         catch (Exception error) { panel.Status = error.Message; }

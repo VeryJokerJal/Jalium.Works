@@ -15,8 +15,9 @@ public sealed record TextDocumentGrid(TextDocumentGridMode Mode = TextDocumentGr
     double CharacterPitchDelta = 0);
 
 /// <summary>Updates line numbering and the grid for one section. A null setting disables its feature for the section.</summary>
-public sealed record SetTextSectionTypography(TextLineNumbering? LineNumbering, TextDocumentGrid? Grid, Guid? AfterParagraphId = null) : DocumentEdit
+public sealed record SetTextSectionTypography(TextLineNumbering? LineNumbering, TextDocumentGrid? Grid, Guid? AfterParagraphId = null) : TextSectionFormatEdit
 {
+    internal override Guid? SectionAnchor => AfterParagraphId;
     public override ImmutableArray<Guid> Targets => AfterParagraphId is { } id ? [id] : [];
 
     internal override OfficeDocument Apply(OfficeDocument document)

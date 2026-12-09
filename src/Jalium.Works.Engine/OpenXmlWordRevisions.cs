@@ -118,7 +118,7 @@ internal static partial class OpenXmlFormat
                     Loss();
                 }
             }
-            if (_loss) notices.Add(OpenXmlFormat.Loss("DOC-REVISION", part, "部分段落标记、复杂表格或嵌套修订以可提取的内容显示。请保留源文件。"));
+            if (_loss) notices.Add(OpenXmlFormat.Loss("DOC-REVISION", part, "部分段落标记、复杂表格、分节或嵌套修订以可提取的内容显示。请保留源文件。"));
             return document;
         }
 
@@ -168,7 +168,7 @@ internal static partial class OpenXmlFormat
         {
             if (Attr(revision, "id") is not { Length: > 0 and <= 64 } nativeId || Attr(revision, "author") is not { } author ||
                 !TextRevisions.IsAuthor(author)) return null;
-            DateTimeOffset? time = DateTimeOffset.TryParse(Attr(revision, "date"), CultureInfo.InvariantCulture,
+            DateTimeOffset? time = DateTimeOffset.TryParse(Attr(revision, "dateUtc") ?? Attr(revision, "date"), CultureInfo.InvariantCulture,
                 DateTimeStyles.AssumeUniversal, out var parsed) ? parsed.ToUniversalTime() : null;
             return (package.Identity(RevisionKey(nativeId)), author, time);
         }
@@ -332,6 +332,20 @@ internal static partial class OpenXmlFormat
             var change = Mark("pPrChange", format.Id, format.Author, format.At);
             change.Add(WriteWordParagraphProperties(prior, numbering.WriteParagraphStyle(prior), numbering.WriteNumbering(prior)));
             return change;
+        }
+
+        internal XElement SectionFormat(TextSectionFormatRevision format, XElement previous)
+        {
+            var change = Mark("sectPrChange", format.Id, format.Author, format.At);
+            string id = Attr(change, "id")!;
+            Remember("page", format.Previous.Page is null);
+            Remember("columns", format.Previous.Columns is null);
+            Remember("bands", format.Previous.BandProperties is null);
+            change.Add(previous);
+            return change;
+
+            void Remember(string property, bool inherits) =>
+                _package.Identity(InheritedPreviousSectionKey(id, property), inherits ? InheritedSectionProperty : ExplicitSectionProperty);
         }
 
         internal void WriteParagraphMark(Guid paragraph, XElement properties)

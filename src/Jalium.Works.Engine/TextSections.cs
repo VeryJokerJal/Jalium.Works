@@ -17,8 +17,9 @@ public sealed record TextSectionBreak(Guid AfterParagraphId, TextSectionStart St
     public TextDocumentGrid? DocumentGrid { get; init; }
 }
 
-public sealed record SetTextSectionBreak(TextSectionBreak Section) : DocumentEdit
+public sealed record SetTextSectionBreak(TextSectionBreak Section) : TextSectionFormatEdit
 {
+    internal override Guid? SectionAnchor => Section.AfterParagraphId;
     public override ImmutableArray<Guid> Targets => [Section.AfterParagraphId];
 
     internal override OfficeDocument Apply(OfficeDocument document)
@@ -45,8 +46,9 @@ public sealed record RemoveTextSectionBreak(Guid AfterParagraphId) : DocumentEdi
         : throw new InvalidOperationException("当前文档不支持分节。");
 }
 
-public sealed record SetFirstPageNumber(int? Number) : DocumentEdit
+public sealed record SetFirstPageNumber(int? Number) : TextSectionFormatEdit
 {
+    internal override Guid? SectionAnchor => null;
     public override ImmutableArray<Guid> Targets => [];
 
     internal override OfficeDocument Apply(OfficeDocument document)

@@ -40,6 +40,37 @@ internal static class WordRevisionsExample
         Console.WriteLine("Verified DOCX text revisions and undoable review.");
         await VerifyStructureAsync(token);
         await VerifyParagraphMarksAsync(token);
+        await VerifySectionFormatsAsync(token);
+    }
+
+    private static async Task VerifySectionFormatsAsync(CancellationToken token)
+    {
+        var heading = TextParagraph.Create("First section.");
+        var chapter = TextParagraph.Create("Second section.");
+        var section = new TextSectionBreak(heading.Id);
+        var original = new TextDocument(Guid.NewGuid(), [heading, chapter], new PageSetup())
+        {
+            SectionBreaks = [section]
+        };
+        await using var word = WordSdk.FromDocument(original);
+        WordSdk.SetRevisionTracking(word, true);
+        WordSdk.SetSectionColumns(word, new TextColumnLayout(2, 24), heading.Id);
+        WordSdk.SetPageSetup(word, original.Page with { Top = 60 }, heading.Id);
+
+        using var output = new MemoryStream();
+        await word.SaveCopyAsync(output, DocumentFormat.Docx, cancellationToken: token);
+        output.Position = 0;
+        await using var copy = await WordSdk.OpenAsync(output, new WorksOpenOptions("section-revisions.docx"), token);
+        if (WordSdk.GetStructureRevisions(copy).Single() is not TextSectionFormatRevision entry ||
+            entry.AfterParagraphId != heading.Id || entry.Previous.Page is not null || entry.Previous.Columns is not null ||
+            WordSdk.GetDocument(copy).SectionBreaks[0] is not { Page.Top: 60, Columns.Count: 2 })
+            throw new InvalidDataException("DOCX did not retain the live and previous section formatting.");
+
+        WordSdk.ReviewRevisions(copy, [entry.Id], accept: false);
+        if (WordSdk.GetDocument(copy).SectionBreaks[0] != section || !copy.Undo() ||
+            WordSdk.GetStructureRevisions(copy).Single().Id != entry.Id)
+            throw new InvalidDataException("Rejecting a section formatting revision and undoing the review did not restore the expected layout.");
+        Console.WriteLine("Verified native Word section formatting revisions.");
     }
 
     private static async Task VerifyStructureAsync(CancellationToken token)
