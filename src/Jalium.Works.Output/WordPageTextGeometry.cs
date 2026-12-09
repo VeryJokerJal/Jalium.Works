@@ -28,7 +28,8 @@ public static partial class DocumentOutput
         internal WordTextPageGeometry LocateWordTextPage(TextDocument document, int pageNumber)
         {
             var page = new WordTextPageLocator(pageNumber);
-            LayoutText(null, document, document.GetSectionLayouts(), 0, textPage: page);
+            var sections = document.GetSectionLayouts();
+            LayoutText(null, document, sections, CountPagesForRunningText(document, sections), textPage: page);
             return page.Complete();
         }
 

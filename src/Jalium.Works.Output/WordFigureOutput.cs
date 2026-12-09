@@ -39,7 +39,8 @@ public static partial class DocumentOutput
         internal WordFigureLayout LocateWordFigures(TextDocument text)
         {
             var figures = ImmutableArray.CreateBuilder<WordFigurePlacement>();
-            int pages = LayoutText(null, text, text.GetSectionLayouts(), 0, figureLocations: figures);
+            var sections = text.GetSectionLayouts();
+            int pages = LayoutText(null, text, sections, CountPagesForRunningText(text, sections), figureLocations: figures);
             return new(snapshot.Revision, pages, figures.ToImmutable());
         }
 

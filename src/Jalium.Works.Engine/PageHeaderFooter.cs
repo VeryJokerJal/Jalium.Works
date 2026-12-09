@@ -6,36 +6,178 @@ using System.Text.Json.Serialization;
 namespace Jalium.Works.Engine;
 
 public enum RunningField { Text, PageNumber, PageCount }
-public readonly record struct RunningTextPart(RunningField Kind, string? Literal = null);
+public readonly record struct RunningTextPart(RunningField Kind, string? Literal = null)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public TextFormat? Format { get; init; }
+}
+
+/// <summary>One editable paragraph in a header or footer, including its inline fields and paragraph formatting.</summary>
+public sealed record RunningTextParagraph(ImmutableArray<RunningTextPart> Parts, ParagraphAlignment? Alignment = null,
+    string? StyleId = null, TextParagraphLayout? Layout = null);
 
 public sealed record RunningPageText(string Template, ParagraphAlignment Alignment = ParagraphAlignment.Left)
 {
     public const int MaximumLength = 4_096;
 
-    public ImmutableArray<RunningTextPart> GetParts()
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public ImmutableArray<RunningTextParagraph> FormattedParagraphs { get; init; }
+
+    /// <summary>Creates running content with separate paragraphs and the legacy field template.</summary>
+    public static RunningPageText FromParagraphs(ImmutableArray<RunningTextParagraph> paragraphs)
+    {
+        if (paragraphs.IsDefaultOrEmpty || !ValidParagraphs(paragraphs))
+            throw new ArgumentException("页眉页脚的段落、字段或字符格式无效。", nameof(paragraphs));
+        var template = ParagraphTemplate(paragraphs);
+        return new(template, LegacyAlignment(paragraphs[0]))
+        {
+            FormattedParagraphs = paragraphs
+        };
+    }
+
+    internal ImmutableArray<RunningTextParagraph> ParagraphsForEditing()
+    {
+        if (!HasFormattedParagraphs) return [new(GetParts(), Alignment)];
+        return Alignment == LegacyAlignment(FormattedParagraphs[0]) ? FormattedParagraphs :
+            [.. FormattedParagraphs.Select(paragraph => paragraph with { Alignment = Alignment })];
+    }
+
+    private static ParagraphAlignment LegacyAlignment(RunningTextParagraph paragraph) =>
+        paragraph.Alignment is ParagraphAlignment.Center or ParagraphAlignment.Right ? paragraph.Alignment.Value : ParagraphAlignment.Left;
+
+    internal bool HasFormattedParagraphs => !FormattedParagraphs.IsDefaultOrEmpty &&
+        Template == ParagraphTemplate(FormattedParagraphs);
+
+    internal static string PartTemplate(RunningTextPart part) => part.Kind switch
+    {
+        RunningField.PageNumber => "{PAGE}",
+        RunningField.PageCount => "{NUMPAGES}",
+        _ => Escape(part.Literal ?? "")
+    };
+
+    internal static string ParagraphTemplate(ImmutableArray<RunningTextParagraph> paragraphs) =>
+        string.Join('\n', paragraphs.Select(paragraph => string.Concat(paragraph.Parts.Select(PartTemplate))));
+
+    internal static bool ValidParagraphs(ImmutableArray<RunningTextParagraph> paragraphs)
+    {
+        if (paragraphs.IsDefault) return true;
+        int length = paragraphs.Length - 1;
+        if (length is < 0 or > MaximumLength) return false;
+        foreach (var paragraph in paragraphs)
+        {
+            if (paragraph is null || paragraph.Alignment is { } alignment && !Enum.IsDefined(alignment) ||
+                paragraph.StyleId is { } style && !TextStyleResolver.ValidId(style) ||
+                paragraph.Layout?.IsValid == false || paragraph.Parts.IsDefault || paragraph.Parts.Length > MaximumLength) return false;
+            foreach (var part in paragraph.Parts)
+            {
+                if (!Enum.IsDefined(part.Kind) || part.Format is { } format && !DocumentValidation.ValidTextRunFormat(format)) return false;
+                if (part.Kind == RunningField.Text)
+                {
+                    if (part.Literal is not { } literal || literal.Length > MaximumLength) return false;
+                    length += literal.Length + literal.Count(c => c is '{' or '}');
+                }
+                else
+                {
+                    if (part.Literal is not null) return false;
+                    length += part.Kind == RunningField.PageNumber ? 6 : 10;
+                }
+                if (length > MaximumLength) return false;
+            }
+        }
+        return true;
+    }
+
+    internal RunningPageText ReplaceFormattedText(IEnumerable<(int Start, int Length, string Replacement)> edits)
+    {
+        var source = ParagraphsForEditing();
+        var formats = new TextFormat?[Template.Length];
+        var boundaries = new Dictionary<int, RunningTextParagraph>();
+        int at = 0;
+        for (int index = 0; index < source.Length; index++)
+        {
+            var paragraph = source[index];
+            if (index > 0) boundaries.Add(at++, paragraph);
+            foreach (var part in paragraph.Parts)
+            {
+                int length = PartTemplate(part).Length;
+                formats.AsSpan(at, length).Fill(part.Format);
+                at += length;
+            }
+        }
+        var paragraphs = ImmutableArray.CreateBuilder<RunningTextParagraph>();
+        var content = new StringBuilder();
+        var style = new List<TextFormat?>();
+        var current = source[0];
+        int copied = 0;
+        foreach (var edit in edits)
+        {
+            CopyUntil(edit.Start);
+            var inserted = edit.Start < formats.Length ? formats[edit.Start] : formats.LastOrDefault();
+            foreach (char ch in edit.Replacement)
+            {
+                if (ch == '\n') FinishParagraph();
+                else { content.Append(ch); style.Add(inserted); }
+            }
+            copied = edit.Start + edit.Length;
+        }
+        CopyUntil(Template.Length);
+        FinishParagraph();
+        return FromParagraphs(paragraphs.ToImmutable());
+
+        void CopyUntil(int end)
+        {
+            for (; copied < end; copied++)
+            {
+                if (boundaries.TryGetValue(copied, out var paragraph))
+                {
+                    FinishParagraph();
+                    current = paragraph;
+                }
+                else { content.Append(Template[copied]); style.Add(formats[copied]); }
+            }
+        }
+
+        void FinishParagraph()
+        {
+            paragraphs.Add(current with { Parts = Parse(content.ToString(), style) });
+            content.Clear();
+            style.Clear();
+        }
+    }
+
+    public ImmutableArray<RunningTextPart> GetParts() => Parse(Template);
+
+    internal static ImmutableArray<RunningTextPart> Parse(string template, IReadOnlyList<TextFormat?>? formats = null)
     {
         var parts = ImmutableArray.CreateBuilder<RunningTextPart>();
         var text = new StringBuilder();
-        for (int index = 0; index < Template.Length; index++)
+        TextFormat? format = null;
+        for (int index = 0; index < template.Length; index++)
         {
-            char current = Template[index];
-            if (current is '{' or '}' && index + 1 < Template.Length && Template[index + 1] == current)
+            var nextFormat = formats?[index];
+            if (nextFormat != format)
+            {
+                FlushText();
+                format = nextFormat;
+            }
+            char current = template[index];
+            if (current is '{' or '}' && index + 1 < template.Length && template[index + 1] == current)
             {
                 text.Append(current);
                 index++;
                 continue;
             }
-            var remaining = Template.AsSpan(index);
+            var remaining = template.AsSpan(index);
             if (current == '{' && remaining.StartsWith("{PAGE}", StringComparison.OrdinalIgnoreCase))
             {
                 FlushText();
-                parts.Add(new(RunningField.PageNumber));
+                parts.Add(new(RunningField.PageNumber) { Format = format });
                 index += 5;
             }
             else if (current == '{' && remaining.StartsWith("{NUMPAGES}", StringComparison.OrdinalIgnoreCase))
             {
                 FlushText();
-                parts.Add(new(RunningField.PageCount));
+                parts.Add(new(RunningField.PageCount) { Format = format });
                 index += 9;
             }
             else text.Append(current);
@@ -46,17 +188,20 @@ public sealed record RunningPageText(string Template, ParagraphAlignment Alignme
         void FlushText()
         {
             if (text.Length == 0) return;
-            parts.Add(new(RunningField.Text, text.ToString()));
+            parts.Add(new(RunningField.Text, text.ToString()) { Format = format });
             text.Clear();
         }
     }
 
-    public string Resolve(int pageNumber, int pageCount) => string.Concat(GetParts().Select(part => part.Kind switch
+    public string Resolve(int pageNumber, int pageCount) =>
+        string.Concat(GetParts().Select(part => ResolvePart(part, pageNumber, pageCount)));
+
+    internal static string ResolvePart(RunningTextPart part, int pageNumber, int pageCount) => part.Kind switch
     {
         RunningField.PageNumber => pageNumber.ToString(CultureInfo.InvariantCulture),
         RunningField.PageCount => pageCount.ToString(CultureInfo.InvariantCulture),
-        _ => part.Literal
-    }));
+        _ => part.Literal ?? ""
+    };
 
     public static string Escape(string text) => text.Replace("{", "{{", StringComparison.Ordinal).Replace("}", "}}", StringComparison.Ordinal);
 }

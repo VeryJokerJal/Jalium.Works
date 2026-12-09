@@ -104,8 +104,22 @@ public static partial class DocumentOutput
             }
         }
 
-        private int CountPagesForRunningText(TextDocument document, ImmutableArray<TextSectionLayout> sections) =>
-            sections.Any(section => section.HeaderFooter?.NeedsPageCount == true) ? LayoutText(null, document, sections, 0) : 0;
+        private int CountPagesForRunningText(TextDocument document, ImmutableArray<TextSectionLayout> sections)
+        {
+            if (!sections.Any(section => section.HeaderFooter?.NeedsPageCount == true)) return 0;
+            int count = LayoutText(null, document, sections, 0);
+            if (!sections.Any(section => section.HeaderFooter?.Bands().Any(band =>
+                band.HasFormattedParagraphs && band.GetParts().Any(part => part.Kind == RunningField.PageCount)) == true))
+                return count;
+            var seen = new HashSet<int>();
+            while (seen.Count < 8 && seen.Add(count))
+            {
+                int actual = LayoutText(null, document, sections, count);
+                if (actual == count) return count;
+                count = actual;
+            }
+            throw new InvalidDataException("页眉页脚的总页数字段与页面布局无法稳定。请为该字段留出更多宽度。");
+        }
 
         private static bool HasWordColorGlyphs(ManagedOpenTypeFace face) =>
             !face.GetTable(0x434F4C52).IsEmpty || !face.GetTable(0x43424454).IsEmpty ||

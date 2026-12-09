@@ -1006,11 +1006,7 @@ internal static class DocumentValidation
                     throw new InvalidDataException("段落数据无效。");
                 foreach (var run in paragraph.Runs)
                 {
-                    if (run?.Text is null || run.Format is null || (run.Format.ExplicitOverrides &
-                        ~(TextFormatOverride.Bold | TextFormatOverride.Italic | TextFormatOverride.Underline)) != 0 ||
-                        run.Format.Fonts?.IsValid == false || run.Format.ThemeColor?.IsValid == false ||
-                        !TextCharacterEffects.Valid(run.Format.Highlight, run.Format.CharacterSpacing, run.Format.Baseline) ||
-                        run.Format.PointSize is { } size && (!double.IsFinite(size) || size is < 1 or > 400))
+                    if (run?.Text is null || !ValidTextRunFormat(run.Format))
                         throw new InvalidDataException("字符格式无效。");
                     if (run.Picture is { } picture && (run.Text.Length != 0 || !ValidPicture(picture)
                         || picture.Anchor is { } anchor && (!allowFloatingPictures || !anchor.IsValid)))
@@ -1070,9 +1066,16 @@ internal static class DocumentValidation
         if (!double.IsFinite(content.HeaderDistance) || !double.IsFinite(content.FooterDistance) ||
             content.HeaderDistance is < 0 or > 14_400 || content.FooterDistance is < 0 or > 14_400 ||
             content.Bands().Any(band => band.Template is null || band.Template.Length > RunningPageText.MaximumLength ||
-                band.Alignment is not (ParagraphAlignment.Left or ParagraphAlignment.Center or ParagraphAlignment.Right)))
+                band.Alignment is not (ParagraphAlignment.Left or ParagraphAlignment.Center or ParagraphAlignment.Right) ||
+                !RunningPageText.ValidParagraphs(band.FormattedParagraphs)))
             throw new InvalidDataException("页眉、页脚文本或距页边的位置超出支持范围。");
     }
+
+    internal static bool ValidTextRunFormat(TextFormat? format) => format is not null && (format.ExplicitOverrides &
+        ~(TextFormatOverride.Bold | TextFormatOverride.Italic | TextFormatOverride.Underline)) == 0 &&
+        format.Fonts?.IsValid != false && format.ThemeColor?.IsValid != false &&
+        TextCharacterEffects.Valid(format.Highlight, format.CharacterSpacing, format.Baseline) &&
+        (format.PointSize is null || format.PointSize is >= 1 and <= 400);
 
     internal static void Sheets(ImmutableArray<Worksheet> sheets)
     {

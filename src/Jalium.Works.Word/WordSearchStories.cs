@@ -138,7 +138,7 @@ public static partial class WordSdk
     {
         private readonly ImmutableArray<DocumentEdit>.Builder _standalone = ImmutableArray.CreateBuilder<DocumentEdit>();
         private readonly Dictionary<Guid, Dictionary<Guid, string>> _shapes = [];
-        private readonly Dictionary<Guid, Dictionary<(WordSearchStory, WordPageBandVariant, int), string>> _bands = [];
+        private readonly Dictionary<Guid, Dictionary<(WordSearchStory, WordPageBandVariant, int), List<WordReplacement>>> _bands = [];
 
         internal void Add(SearchSource source, List<WordReplacement> rows)
         {
@@ -165,7 +165,7 @@ public static partial class WordSdk
             {
                 Guid section = location.ContainerId ?? Guid.Empty;
                 if (!_bands.TryGetValue(section, out var parts)) _bands.Add(section, parts = []);
-                parts.Add((location.Story, location.BandVariant!.Value, location.FragmentIndex), changed);
+                parts.Add((location.Story, location.BandVariant!.Value, location.FragmentIndex), rows);
             }
         }
 
@@ -200,7 +200,8 @@ public static partial class WordSdk
             return node.Children.IsEmpty ? node : node with { Children = [.. node.Children.Select(child => UpdateNode(child, texts))] };
         }
 
-        private static PageHeaderFooter UpdateBands(PageHeaderFooter bands, Dictionary<(WordSearchStory, WordPageBandVariant, int), string> texts)
+        private static PageHeaderFooter UpdateBands(PageHeaderFooter bands,
+            Dictionary<(WordSearchStory, WordPageBandVariant, int), List<WordReplacement>> texts)
         {
             return bands with
             {
@@ -217,17 +218,24 @@ public static partial class WordSdk
                 if (band is null || !texts.Keys.Any(key => key.Item1 == story && key.Item2 == variant)) return band;
                 var parts = band.GetParts();
                 var template = new StringBuilder();
+                var edits = new List<(int Start, int Length, string Replacement)>();
                 for (int index = 0; index < parts.Length; index++)
                 {
                     var part = parts[index];
-                    template.Append(part.Kind switch
+                    if (part is { Kind: RunningField.Text, Literal: { } literal } && texts.TryGetValue((story, variant, index), out var rows))
                     {
-                        RunningField.PageNumber => "{PAGE}",
-                        RunningField.PageCount => "{NUMPAGES}",
-                        _ => RunningPageText.Escape(texts.GetValueOrDefault((story, variant, index), part.Literal ?? ""))
-                    });
+                        if (band.HasFormattedParagraphs)
+                            foreach (var row in rows)
+                            {
+                                int offset = RunningPageText.Escape(literal[..row.Match.Start]).Length;
+                                edits.Add((template.Length + offset, RunningPageText.Escape(row.Match.Text).Length,
+                                    RunningPageText.Escape(row.Replacement)));
+                            }
+                        else part = part with { Literal = Replace(literal, rows) };
+                    }
+                    template.Append(RunningPageText.PartTemplate(part));
                 }
-                return band with { Template = template.ToString() };
+                return band.HasFormattedParagraphs ? band.ReplaceFormattedText(edits) : band with { Template = template.ToString() };
             }
         }
     }

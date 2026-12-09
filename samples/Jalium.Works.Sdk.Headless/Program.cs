@@ -203,6 +203,7 @@ await PdfFormExample.VerifyAsync(null, null, token);
 await WordCommentsExample.VerifyAsync(token);
 await WordRevisionsExample.VerifyAsync(token);
 await WordWatermarkExample.VerifyAsync(token);
+await WordPageBandExample.VerifyAsync(token);
 await WordNotesExample.VerifyAsync(token);
 await ExcelChartExample.VerifyAsync(token);
 await ExcelChartPrintExample.VerifyAsync(token);

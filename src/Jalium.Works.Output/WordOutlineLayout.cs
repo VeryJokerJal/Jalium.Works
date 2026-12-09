@@ -80,11 +80,18 @@ public static partial class DocumentOutput
 
     private sealed partial class PageRenderer
     {
-        internal int LocateWordAnchors(TextDocument document, WordAnchorLocator locator) =>
-            LayoutText(null, document, document.GetSectionLayouts(), 0, locator);
+        internal int LocateWordAnchors(TextDocument document, WordAnchorLocator locator)
+        {
+            var sections = document.GetSectionLayouts();
+            return LayoutText(null, document, sections, CountPagesForRunningText(document, sections), locator);
+        }
 
-        internal int LayoutWordPageCount(TextDocument document) =>
-            LayoutText(null, document, document.GetSectionLayouts(), 0);
+        internal int LayoutWordPageCount(TextDocument document)
+        {
+            var sections = document.GetSectionLayouts();
+            int fieldCount = CountPagesForRunningText(document, sections);
+            return fieldCount > 0 ? fieldCount : LayoutText(null, document, sections, 0);
+        }
 
         private static IEnumerable<(string Value, int Start, int End)> SourceElements(TextPiece piece)
         {

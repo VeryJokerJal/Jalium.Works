@@ -1138,7 +1138,7 @@ var evenPage = WordSdk.GetDocument(word).GetSectionLayouts()[0].ResolvePage(2);
 
 ## Word 分节页眉页脚
 
-`WordSdk.GetPageBand` 读取常规页、首页或偶数页的有效内容、链接状态及来源节号。用 `null` 选择第一节，其他节以分节前的正文段落 ID 定位。`SetPageBandLink` 可链接到前一节或解除链接。解除链接会把当前有效文本和对齐复制到本节。各类别的页眉和页脚独立保存，链接变更可撤销。 [Word 链接到前一节](https://support.microsoft.com/en-us/word/link-to-previous) · [DOCX 页眉引用](https://learn.microsoft.com/en-us/openspecs/office_standards/ms-oe376/dfac882a-8afa-4381-92d0-e4f2bc164146)
+`WordSdk.GetPageBand` 读取常规页、首页或偶数页的有效内容、链接状态及来源节号。用 `null` 选择第一节，其他节以分节前的正文段落 ID 定位。`SetPageBandLink` 可链接到前一节或解除链接。解除链接会复制当前有效的段落、字符格式和字段。各类别的页眉和页脚独立保存，链接变更可撤销。 [Word 链接到前一节](https://support.microsoft.com/en-us/word/link-to-previous) · [DOCX 页眉引用](https://learn.microsoft.com/en-us/openspecs/office_standards/ms-oe376/dfac882a-8afa-4381-92d0-e4f2bc164146)
 
 ```csharp
 var document = WordSdk.GetDocument(session);
@@ -1148,6 +1148,10 @@ WordSdk.SetPageBandLink(session, anchor, header: true, TextPageVariant.First, li
 ```
 
 `SetPageHeaderFooter` 修改第一节的页眉页脚，后续节可用 `SetTextSectionBreak` 指定局部内容。`RunningPageText` 使用 `{PAGE}` 表示页码，`{NUMPAGES}` 表示总页数。双花括号表示字面花括号。DOCX 保留原生字段与跨节引用。预览、打印、PDF 和 PNG 用同一规则处理奇偶页分节及启用「奇偶页不同」时的页码重启。实际插入的补位页计入总页数。 [Word 分节类型](https://support.microsoft.com/en-us/word/use-section-breaks-to-change-the-layout-or-formatting-in-one-section-of-your-document)
+
+`RunningPageText.FromParagraphs` 可定义多个 `RunningTextParagraph`，包含段落样式、缩进、间距、制表位和带格式的文字及字段。`SetPageBand` 以一次可撤销的编辑写入指定节和页面类别，可传入期望修订。桌面富文本编辑器支持选区格式化，并在光标处插入字段。高页带会占用相应的正文空间，固定页重新分页后使用实际总页数。ODT 和 RTF 继续使用文字与字段投影，保存预览会报告格式差异。 [可运行 SDK 示例](../samples/Jalium.Works.Sdk.Headless/WordPageBandExample.cs) · [Word 制表位](https://learn.microsoft.com/en-us/office/vba/api/word.tabstops)
+
+`WordEditor` 的 `PART_PageHeaderText` 和 `PART_PageFooterText` 是可替换模板里的富文本部件。分页视图按纸张尺寸显示制表位、页带高度和动态字段的实际位置。
 
 ## 演示文稿分节
 

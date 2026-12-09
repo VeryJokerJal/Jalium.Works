@@ -358,6 +358,12 @@ public static partial class DocumentOutput
         {
             int sectionIndex = 0;
             int displayedNumber = layouts[0].PageNumberStart ?? 1;
+            bool firstInSection = true;
+            var pageBands = layouts[0].HeaderFooter;
+            var noteEntries = TextNotes.Resolve(document);
+            var paragraphLayout = new WordParagraphContext(document, noteEntries.ToLookup(entry => entry.Note.ParagraphId),
+                MarkWordRevisions ? new WordPrintMarkup(document.Revisions) : null);
+            ImmutableArray<ParagraphLine> headerLines = default, footerLines = default;
             var (setup, pageWidth, pageLeft, top, bottom, columns) = PageGeometry();
             int columnIndex = 0;
             float width = (float)columns[0].Width, left = pageLeft;
@@ -371,15 +377,10 @@ public static partial class DocumentOutput
             WordFloatingTableCursor[] continuingTables = [];
             var floating = pagePictures.Count != 0 || floatingTables.Count != 0 || !document.Figures.IsEmpty || document.Paragraphs.Any(paragraph => paragraph.Runs.Any(run =>
                 (run.Picture ?? run.ContentControl?.Picture)?.Anchor is not null)) ? new FloatingWordPage() : null;
-            var pageBands = layouts[0].HeaderFooter;
             bool alternatingPages = pageBands?.DifferentEvenPages == true || document.PageBinding == TextPageBinding.Mirrored;
             int pageNumber = 1;
             int? nextDisplayedNumber = null;
             int nextLineNumber = layouts[0].LineNumbering?.Start ?? 1;
-            bool firstInSection = true;
-            var noteEntries = TextNotes.Resolve(document);
-            var paragraphLayout = new WordParagraphContext(document, noteEntries.ToLookup(entry => entry.Note.ParagraphId),
-                MarkWordRevisions ? new WordPrintMarkup(document.Revisions) : null);
             var paragraphNotes = paragraphLayout.Notes;
             var pageNotes = noteEntries.Any(entry => entry.Note.Kind == TextNoteKind.Footnote)
                 ? new FootnotePages(this, document, noteEntries.ToDictionary(entry => entry.Note.Id)) : null;
@@ -1053,19 +1054,37 @@ public static partial class DocumentOutput
                 if (++pageNumber > PageLimit) throw new InvalidDataException("当前一次输出最多支持 1,000 页。");
                 pageBands = layouts[sectionIndex].HeaderFooter;
                 displayedNumber = restart ?? nextDisplayedNumber ?? displayedNumber + 1;
-                (setup, pageWidth, pageLeft, top, bottom, columns) = PageGeometry();
-                nextDisplayedNumber = null;
                 firstInSection = first;
+                (setup, pageWidth, pageLeft, top, bottom, columns) = PageGeometry(showDecorations);
+                nextDisplayedNumber = null;
                 position = top;
                 return BeginTextPage(showDecorations, continuationOnly);
             }
 
-            (PageSetup Setup, float Width, float Left, float Top, float Bottom, ImmutableArray<TextColumn> Columns) PageGeometry()
+            (PageSetup Setup, float Width, float Left, float Top, float Bottom, ImmutableArray<TextColumn> Columns) PageGeometry(bool showBands = true)
             {
                 var layout = layouts[sectionIndex];
                 var page = layout.ResolvePage(displayedNumber);
-                return (page, (float)(page.Width - page.Left - page.Right), (float)page.Left, (float)page.Top,
-                    (float)(page.Height - page.Bottom), layout.Columns.GetColumns(page));
+                float bodyWidth = (float)(page.Width - page.Left - page.Right);
+                float headerBottom = (float)page.Top, footerTop = (float)(page.Height - page.Bottom);
+                headerLines = footerLines = default;
+                if (showBands && pageBands is { } bands)
+                {
+                    headerLines = LayoutRunningBand(bands.ForPage(true, displayedNumber, firstInSection), paragraphLayout, bodyWidth, displayedNumber, total);
+                    footerLines = LayoutRunningBand(bands.ForPage(false, displayedNumber, firstInSection), paragraphLayout, bodyWidth, displayedNumber, total);
+                    float headerOverlap = headerLines.IsDefaultOrEmpty ? 0 :
+                        Math.Max(0, (float)bands.HeaderDistance + headerLines.Sum(line => line.Height) - headerBottom);
+                    float footerOverlap = footerLines.IsDefaultOrEmpty ? 0 :
+                        Math.Max(0, footerTop - ((float)(page.Height - bands.FooterDistance) - footerLines.Sum(line => line.Height)));
+                    float overlap = headerOverlap + footerOverlap;
+                    if (overlap > 0)
+                    {
+                        float fraction = Math.Min(1, Math.Max(0, footerTop - headerBottom - 36) / overlap);
+                        headerBottom += headerOverlap * fraction;
+                        footerTop -= footerOverlap * fraction;
+                    }
+                }
+                return (page, bodyWidth, (float)page.Left, headerBottom, footerTop, layout.Columns.GetColumns(page));
             }
 
             bool BeginTextPage(bool showDecorations = true, bool continuationOnly = false)
@@ -1121,14 +1140,37 @@ public static partial class DocumentOutput
                         if (item.Figure is { } figure) figureLocations.Add(figure);
                 if (showBands && pageBands is { } content && (drawing?.IsDrawing == true || nativeOutput is { Failed: false }))
                 {
-                    DrawRunningText(drawing, nativeOutput, content.ForPage(true, displayedNumber, firstInSection), pageLeft, pageWidth,
-                        (float)content.HeaderDistance, top, true, displayedNumber, total, document.PunctuationCompression);
-                    DrawRunningText(drawing, nativeOutput, content.ForPage(false, displayedNumber, firstInSection), pageLeft, pageWidth, bottom,
-                        (float)(setup.Height - content.FooterDistance), false, displayedNumber, total, document.PunctuationCompression);
+                    PaintBand(content.ForPage(true, displayedNumber, firstInSection), headerLines, (float)content.HeaderDistance, top, header: true);
+                    PaintBand(content.ForPage(false, displayedNumber, firstInSection), footerLines, bottom,
+                        (float)(setup.Height - content.FooterDistance), header: false);
                 }
                 if (nativeOutput is { Failed: false } && floating is { Objects.Count: > 0 })
                     nativeOutput.DrawFloatingPictures(floating);
                 drawing?.End(floating);
+            }
+
+            void PaintBand(RunningPageText? band, ImmutableArray<ParagraphLine> lines, float start, float end, bool header)
+            {
+                if (lines.IsDefault)
+                {
+                    DrawRunningText(drawing, nativeOutput, band, pageLeft, pageWidth, start, end, header, displayedNumber, total, document.PunctuationCompression);
+                    return;
+                }
+                if (lines.IsEmpty || end <= start || nativeOutput is not null && !nativeOutput.TryReserveText(band!.Resolve(displayedNumber, total))) return;
+                var clip = new FixedPageRect(pageLeft, start, pageLeft + pageWidth, end);
+                float y = header ? start : Math.Max(start, end - lines.Sum(line => line.Height));
+                drawing?.BeginClip(clip.Left, clip.Top, clip.Right, clip.Bottom);
+                try
+                {
+                    foreach (var line in lines)
+                    {
+                        if (y >= end || nativeOutput?.Failed == true) break;
+                        DrawNativeParagraphLine(line, pageLeft, y, pageWidth, line.Ascent, clip);
+                        drawing?.DrawParagraphLine(line, pageLeft, y, pageWidth);
+                        y += line.Height;
+                    }
+                }
+                finally { drawing?.EndClip(); }
             }
 
             bool FinishAndDrain()
@@ -1632,6 +1674,34 @@ public static partial class DocumentOutput
                 }
             }
             finally { drawing?.EndClip(); }
+        }
+
+        private ImmutableArray<ParagraphLine> LayoutRunningBand(RunningPageText? band, WordParagraphContext context,
+            float width, int page, int pageCount)
+        {
+            if (band is not { HasFormattedParagraphs: true }) return default;
+            if (band.Template.Length == 0) return [];
+            var lines = ImmutableArray.CreateBuilder<ParagraphLine>();
+            float previousAfter = 0;
+            foreach (var paragraph in band.ParagraphsForEditing())
+            {
+                var content = new TextParagraph(Guid.Empty,
+                    [.. paragraph.Parts.Select(part => new TextRun(RunningPageText.ResolvePart(part, page, pageCount), part.Format ?? new()))],
+                    Alignment: paragraph.Alignment ?? ParagraphAlignment.Left)
+                {
+                    ExplicitAlignment = paragraph.Alignment is not null, StyleId = paragraph.StyleId, Layout = paragraph.Layout
+                };
+                var format = TextStyleResolver.Layout(content, context.Styles.ForParagraph(content));
+                float before = Math.Max(previousAfter, (float)(format.SpaceBefore ?? 0));
+                foreach (var line in LayoutWordParagraph(context, content, width, 11.5f, false, float.PositiveInfinity))
+                {
+                    lines.Add(line with { Before = before });
+                    before = 0;
+                }
+                previousAfter = (float)(format.SpaceAfter ?? 0);
+            }
+            if (lines.Count > 0) lines[^1] = lines[^1] with { After = previousAfter };
+            return lines.ToImmutable();
         }
 
         private void RenderWorkbook(PageTarget target, WorkbookDocument workbook) =>

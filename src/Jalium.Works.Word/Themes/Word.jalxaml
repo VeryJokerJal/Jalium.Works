@@ -2602,12 +2602,21 @@
                         <CheckBox Content="{Binding PageBands.HeaderLinkLabel}" Visibility="{Binding PageBands.SectionOptions}"
                                   IsChecked="{Binding PageBands.InheritHeader, Mode=TwoWay}" IsEnabled="{Binding PageBands.IsEditable}"
                                   automation:AutomationProperties.Name="链接页眉到前一节" Margin="0,0,0,6" />
-                        <TextBox Style="{StaticResource Works.Field}" Height="74" AcceptsReturn="True" TextWrapping="Wrap" MaxLength="4096" Padding="9,7"
-                                 VerticalScrollBarVisibility="Auto" IsReadOnly="{Binding PageBands.HeaderReadOnly}"
-                                 automation:AutomationProperties.Name="页眉文字"
-                                 Text="{Binding PageBands.Header, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
+                        <RichTextBox x:Name="PART_PageHeaderText" Height="88" AcceptsReturn="True" AcceptsTab="True" Padding="9,7"
+                                     Background="{DynamicResource Works.Paper}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="1"
+                                     VerticalScrollBarVisibility="Auto" IsReadOnly="{Binding PageBands.HeaderReadOnly}"
+                                     automation:AutomationProperties.Name="编辑页眉" />
                         <StackPanel Orientation="Horizontal" Margin="0,6,0,0">
-                          <sdk:WorkButton Content="插入页码" Height="29" Margin="0,0,5,0" Command="{Binding PageBands.InsertHeaderFieldCommand}"
+                          <sdk:WorkButton Content="B" FontWeight="Bold" Width="26" Height="29" Padding="0"
+                                          Command="{Binding PageBands.FormatHeaderCommand}" CommandParameter="Bold" ToolTip="粗体"
+                                          AccessibleName="页眉粗体" />
+                          <sdk:WorkButton Content="I" FontStyle="Italic" Width="26" Height="29" Padding="0"
+                                          Command="{Binding PageBands.FormatHeaderCommand}" CommandParameter="Italic" ToolTip="斜体"
+                                          AccessibleName="页眉斜体" />
+                          <sdk:WorkButton Content="U" Width="26" Height="29" Padding="0" Margin="0,0,8,0"
+                                          Command="{Binding PageBands.FormatHeaderCommand}" CommandParameter="Underline" ToolTip="下划线"
+                                          AccessibleName="页眉下划线" />
+                          <sdk:WorkButton Content="插入页码" Height="29" Margin="0,0,3,0" Command="{Binding PageBands.InsertHeaderFieldCommand}"
                                           AccessibleName="在页眉插入页码" CommandParameter="Page" />
                           <sdk:WorkButton Content="插入总页数" Height="29" Command="{Binding PageBands.InsertHeaderFieldCommand}"
                                           AccessibleName="在页眉插入总页数" CommandParameter="PageCount" />
@@ -2620,12 +2629,21 @@
                         <CheckBox Content="{Binding PageBands.FooterLinkLabel}" Visibility="{Binding PageBands.SectionOptions}"
                                   IsChecked="{Binding PageBands.InheritFooter, Mode=TwoWay}" IsEnabled="{Binding PageBands.IsEditable}"
                                   automation:AutomationProperties.Name="链接页脚到前一节" Margin="0,0,0,6" />
-                        <TextBox Style="{StaticResource Works.Field}" Height="74" AcceptsReturn="True" TextWrapping="Wrap" MaxLength="4096" Padding="9,7"
-                                 VerticalScrollBarVisibility="Auto" IsReadOnly="{Binding PageBands.FooterReadOnly}"
-                                 automation:AutomationProperties.Name="页脚文字"
-                                 Text="{Binding PageBands.Footer, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
+                        <RichTextBox x:Name="PART_PageFooterText" Height="88" AcceptsReturn="True" AcceptsTab="True" Padding="9,7"
+                                     Background="{DynamicResource Works.Paper}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="1"
+                                     VerticalScrollBarVisibility="Auto" IsReadOnly="{Binding PageBands.FooterReadOnly}"
+                                     automation:AutomationProperties.Name="编辑页脚" />
                         <StackPanel Orientation="Horizontal" Margin="0,6,0,0">
-                          <sdk:WorkButton Content="插入页码" Height="29" Margin="0,0,5,0" Command="{Binding PageBands.InsertFieldCommand}"
+                          <sdk:WorkButton Content="B" FontWeight="Bold" Width="26" Height="29" Padding="0"
+                                          Command="{Binding PageBands.FormatFooterCommand}" CommandParameter="Bold" ToolTip="粗体"
+                                          AccessibleName="页脚粗体" />
+                          <sdk:WorkButton Content="I" FontStyle="Italic" Width="26" Height="29" Padding="0"
+                                          Command="{Binding PageBands.FormatFooterCommand}" CommandParameter="Italic" ToolTip="斜体"
+                                          AccessibleName="页脚斜体" />
+                          <sdk:WorkButton Content="U" Width="26" Height="29" Padding="0" Margin="0,0,8,0"
+                                          Command="{Binding PageBands.FormatFooterCommand}" CommandParameter="Underline" ToolTip="下划线"
+                                          AccessibleName="页脚下划线" />
+                          <sdk:WorkButton Content="插入页码" Height="29" Margin="0,0,3,0" Command="{Binding PageBands.InsertFieldCommand}"
                                           AccessibleName="在页脚插入页码" CommandParameter="Page" />
                           <sdk:WorkButton Content="插入总页数" Height="29" Command="{Binding PageBands.InsertFieldCommand}"
                                           AccessibleName="在页脚插入总页数" CommandParameter="PageCount" />

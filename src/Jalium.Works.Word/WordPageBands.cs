@@ -17,6 +17,24 @@ public static partial class WordSdk
         return DescribePageBand(document, PageBandSectionIndex(document, afterParagraphId), header, variant);
     }
 
+    /// <summary>Sets one local header or footer. Null clears the first section's band or links later sections to the preceding section.</summary>
+    public static EditResult SetPageBand(WorksSession session, Guid? afterParagraphId, bool header, TextPageVariant variant,
+        RunningPageText? content, long? expectedRevision = null)
+    {
+        ArgumentNullException.ThrowIfNull(session);
+        if (!Enum.IsDefined(variant)) throw new ArgumentOutOfRangeException(nameof(variant));
+        var snapshot = session.GetSnapshot(expectedRevision);
+        if (snapshot.Document is not TextDocument document)
+            throw new ArgumentException("仅文字文档支持分节页眉页脚。", nameof(session));
+        int index = PageBandSectionIndex(document, afterParagraphId);
+        var local = LocalPageBands(document, index);
+        PageHeaderFooter? bands = local?.GetBand(header, variant) == content ? local :
+            (local ?? CreatePageBandDraft(document, index)).WithBand(header, variant, content);
+        DocumentEdit edit = index == 0 ? new SetPageHeaderFooter(bands) :
+            new SetTextSectionBreak(document.SectionBreaks[index - 1] with { HeaderFooter = bands });
+        return session.ApplyCommands(new ApplyRequest(document.Id, snapshot.Revision, Guid.NewGuid(), "word.page-bands", [edit]));
+    }
+
     /// <summary>Links a variant to the preceding section or makes a local copy of the inherited content.</summary>
     public static EditResult SetPageBandLink(WorksSession session, Guid afterParagraphId, bool header, TextPageVariant variant, bool linked,
         long? expectedRevision = null)

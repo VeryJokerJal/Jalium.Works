@@ -19,6 +19,8 @@ namespace Jalium.Works.Word;
 [TemplatePart(Name = "PART_SearchPane", Type = typeof(FrameworkElement))]
 [TemplatePart(Name = "PART_SearchText", Type = typeof(TextBox))]
 [TemplatePart(Name = "PART_SearchResults", Type = typeof(ListBox))]
+[TemplatePart(Name = "PART_PageHeaderText", Type = typeof(RichTextBox))]
+[TemplatePart(Name = "PART_PageFooterText", Type = typeof(RichTextBox))]
 public partial class WordEditor : DocumentPane
 {
     private const double DipsPerPoint = 96.0 / 72.0;
@@ -124,6 +126,8 @@ public partial class WordEditor : DocumentPane
             _editor.Drop -= PictureDrop;
         }
         base.OnApplyTemplate();
+        _tools.PageBands.BindEditors(GetTemplateChild("PART_PageHeaderText") as RichTextBox,
+            GetTemplateChild("PART_PageFooterText") as RichTextBox);
         _statisticsPane = GetTemplateChild("PART_StatisticsPane") as FrameworkElement;
         BindOutline();
         BindComments();

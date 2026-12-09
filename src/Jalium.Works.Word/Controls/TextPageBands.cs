@@ -5,7 +5,7 @@ namespace Jalium.Works.Word;
 
 public partial class WordEditor
 {
-    private sealed class HeaderFooterTools : Bindable
+    private sealed partial class HeaderFooterTools : Bindable
     {
         private readonly WordEditor _owner;
         private readonly Func<bool> _canOpen;
@@ -33,6 +33,8 @@ public partial class WordEditor
             AlignFooterCommand = new(() => Align(header: false), () => !FooterReadOnly);
             InsertHeaderFieldCommand = new(value => InsertField(header: true, value), _ => !HeaderReadOnly);
             InsertFieldCommand = new(value => InsertField(header: false, value), _ => !FooterReadOnly);
+            FormatHeaderCommand = new(value => FormatBand(header: true, value), _ => !HeaderReadOnly && _headerEditor?.Selection.IsEmpty == false);
+            FormatFooterCommand = new(value => FormatBand(header: false, value), _ => !FooterReadOnly && _footerEditor?.Selection.IsEmpty == false);
             ApplyCommand = new(() => Commit(), () => IsEditable && Changed);
             DiscardCommand = new(() =>
             {
@@ -94,8 +96,6 @@ public partial class WordEditor
         public bool InheritFooter { get => IsLinked(header: false); set => SetLink(header: false, value); }
         public string HeaderLinkLabel => LinkLabel(header: true);
         public string FooterLinkLabel => LinkLabel(header: false);
-        public string Header { get => DisplayBand(header: true)?.Template ?? ""; set => SetText(header: true, value); }
-        public string Footer { get => DisplayBand(header: false)?.Template ?? ""; set => SetText(header: false, value); }
         public string HeaderAlignment => Caption(Alignment(header: true));
         public string FooterAlignment => Caption(Alignment(header: false));
 
@@ -108,7 +108,9 @@ public partial class WordEditor
         private RunningPageText? DisplayBand(bool header) =>
             _draft.GetBand(header, _variant) ?? PreviousBand(header).Content;
 
-        private ParagraphAlignment Alignment(bool header) => DisplayBand(header)?.Alignment ?? WordSdk.DefaultPageBandAlignment(header);
+        private ParagraphAlignment Alignment(bool header) => Editor(header)?.Selection.Start.Paragraph is { } paragraph
+            ? FromAlignment(paragraph.TextAlignment)
+            : DisplayBand(header)?.Alignment ?? WordSdk.DefaultPageBandAlignment(header);
 
         private string LinkLabel(bool header) => IsLinked(header) && PreviousBand(header).SourceSectionNumber is { } source
             ? $"链接到前一节 · 来自第 {source} 节" : "链接到前一节";
@@ -121,33 +123,22 @@ public partial class WordEditor
             RefreshCommands();
         }
 
-        private void SetText(bool header, string text)
-        {
-            if (!IsEditable || IsLinked(header)) return;
-            var normalized = text.ReplaceLineEndings("\n");
-            if (normalized == (DisplayBand(header)?.Template ?? "") || normalized.Length > RunningPageText.MaximumLength) return;
-            SetLocal(header, normalized, Alignment(header));
-        }
-
         private void Align(bool header)
         {
             if (!IsEditable || IsLinked(header)) return;
-            SetLocal(header, DisplayBand(header)?.Template ?? "", Next(Alignment(header)));
-        }
-
-        private void SetLocal(bool header, string text, ParagraphAlignment alignment)
-        {
-            UpdateDraft(_draft.WithBand(header, _variant, new RunningPageText(text, alignment)));
-            NotifyBand(header);
+            if (Editor(header)?.Selection.Start.Paragraph is not { } paragraph) return;
+            paragraph.TextAlignment = ToAlignment(Next(Alignment(header)));
+            CaptureBand(header);
         }
 
         private void InsertField(bool header, object? value)
         {
             if (!IsEditable || IsLinked(header)) return;
             var field = value switch { "Page" => "{PAGE}", "PageCount" => "{NUMPAGES}", _ => "" };
-            var text = DisplayBand(header)?.Template ?? "";
-            if (field.Length > 0 && text.Length + field.Length <= RunningPageText.MaximumLength)
-                SetText(header, text + field);
+            if (field.Length == 0 || Editor(header) is not { } editor) return;
+            editor.Selection.Text = field;
+            CaptureBand(header);
+            editor.Focus();
         }
 
         private void Toggle()
@@ -184,6 +175,7 @@ public partial class WordEditor
             _sectionIndex = 0;
             _baseline = null;
             _draft = _loaded = new();
+            ResetEditors();
         }
 
         internal void Refresh(TextDocument document)
@@ -241,7 +233,7 @@ public partial class WordEditor
 
         private void NotifyBand(bool header)
         {
-            Notify(header ? nameof(Header) : nameof(Footer));
+            RenderBand(header);
             Notify(header ? nameof(InheritHeader) : nameof(InheritFooter));
             Notify(header ? nameof(HeaderAlignment) : nameof(FooterAlignment));
             Notify(header ? nameof(HeaderReadOnly) : nameof(FooterReadOnly));
@@ -302,6 +294,8 @@ public partial class WordEditor
             AlignFooterCommand.Requery();
             InsertHeaderFieldCommand.Requery();
             InsertFieldCommand.Requery();
+            FormatHeaderCommand.Requery();
+            FormatFooterCommand.Requery();
             ApplyCommand.Requery();
             DiscardCommand.Requery();
         }

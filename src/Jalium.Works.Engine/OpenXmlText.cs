@@ -120,7 +120,7 @@ internal static partial class OpenXmlFormat
                 ? layouts[index + 1].Page : defaults;
             watermarks[index] = [];
             layouts[index] = ReadTextSection(package, part, properties, fallback, binding, index == 0 && evenPages,
-                notices, index, watermarkReader, watermarks[index]);
+                notices, index, watermarkReader, watermarks[index], styles);
         }
         var inheritedDecorations = new TextPageDecorations();
         for (int index = 0; index < layouts.Length; index++)
@@ -217,7 +217,7 @@ internal static partial class OpenXmlFormat
 
     private static TextSectionLayout ReadTextSection(PackageReader package, string part, XElement? section, PageSetup inherited,
         TextPageBinding binding, bool evenPages, ImmutableArray<CompatibilityNotice>.Builder notices, int sectionIndex, WordWatermarkReader reader,
-        Dictionary<TextPageVariant, TextPageWatermark?> watermarks)
+        Dictionary<TextPageVariant, TextPageWatermark?> watermarks, TextStyleSheet? styles)
     {
         if (section?.Elements().Any(element => element.Name.LocalName is not
                 ("type" or "pgSz" or "pgMar" or "pgBorders" or "lnNumType" or "pgNumType" or "cols" or "docGrid" or "titlePg" or
@@ -227,7 +227,7 @@ internal static partial class OpenXmlFormat
         var border = ReadWordPageBorder(section, part, notices);
         return layout with
         {
-            HeaderFooter = ReadPageHeaderFooter(package, part, section, Child(section, "pgMar"), evenPages, notices, sectionIndex, reader, watermarks),
+            HeaderFooter = ReadPageHeaderFooter(package, part, section, Child(section, "pgMar"), evenPages, notices, sectionIndex, reader, watermarks, styles),
             Decorations = border is null ? null : new TextPageDecorations(border)
         };
     }

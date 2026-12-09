@@ -75,7 +75,8 @@ public static partial class DocumentOutput
                 sizes.Add(new(0, 0, width, height));
                 return null;
             }, static () => { });
-            LayoutText(new FixedWordDrawing(this, target), document, document.GetSectionLayouts(), 0, anchors: locator);
+            var sections = document.GetSectionLayouts();
+            LayoutText(new FixedWordDrawing(this, target), document, sections, CountPagesForRunningText(document, sections), anchors: locator);
             return sizes.ToImmutable();
         }
 

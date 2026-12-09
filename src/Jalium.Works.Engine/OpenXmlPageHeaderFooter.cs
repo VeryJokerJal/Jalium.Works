@@ -12,7 +12,7 @@ internal static partial class OpenXmlFormat
 
     private static PageHeaderFooter? ReadPageHeaderFooter(PackageReader package, string part, XElement? section,
         XElement? margins, bool even, ImmutableArray<CompatibilityNotice>.Builder notices, int sectionIndex,
-        WordWatermarkReader watermarkReader, Dictionary<TextPageVariant, TextPageWatermark?> watermarks)
+        WordWatermarkReader watermarkReader, Dictionary<TextPageVariant, TextPageWatermark?> watermarks, TextStyleSheet? styles)
     {
         var references = section?.Elements().Where(node => node.Name.LocalName is "headerReference" or "footerReference").ToArray() ?? [];
         bool first = PageFlag(Child(section, "titlePg"));
@@ -36,7 +36,7 @@ internal static partial class OpenXmlFormat
             var decoration = type == "header" ? watermarkReader.Read(root, location) : null;
             if (type == "header") watermarks.TryAdd(NativeVariant(variant), decoration?.Watermark);
             if (type == "header" && package.Identity(InheritedDecorativeHeaderKey(sectionIndex, variant)) == DecorationMarker) continue;
-            if (!bands.TryAdd((type, variant), ReadRunningText(root, location, notices, decoration?.Element)))
+            if (!bands.TryAdd((type, variant), ReadRunningText(root, location, notices, styles, decoration?.Element)))
                 notices.Add(Loss("DOC-RUNNING-REFERENCE", location, "同一页类别有多个页眉或页脚引用，当前保留第一个。"));
         }
         if (!double.IsFinite(headerDistance) || headerDistance is < 0 or > 14_400 ||
@@ -53,105 +53,142 @@ internal static partial class OpenXmlFormat
 
     }
 
-    private static RunningPageText ReadRunningText(XElement root, string location, ImmutableArray<CompatibilityNotice>.Builder notices, XElement? watermark = null)
+    private static RunningPageText ReadRunningText(XElement root, string location,
+        ImmutableArray<CompatibilityNotice>.Builder notices, TextStyleSheet? styles, XElement? watermark = null)
     {
-        var paragraphs = Items(root, "p").Where(HasContent).ToArray();
-        var alignment = ParagraphAlign(paragraphs.FirstOrDefault());
-        if (root.Elements().Any(node => node.Name.LocalName != "p") || paragraphs.Any(node => ParagraphAlign(node) != alignment)
-            || paragraphs.Any(node => Child(node, "pPr")?.Elements().Any(child => child.Name.LocalName is not ("jc" or "pStyle")) == true))
-            notices.Add(Loss("DOC-RUNNING-STRUCTURE", location, "页眉页脚中的表格、结构和段落级格式简化为连续文本。"));
-        string content = string.Join('\n', paragraphs.Select(Parse));
-        if (content.Length > RunningPageText.MaximumLength)
+        bool unsupported = root.Elements().Any(node => node.Name.LocalName != "p");
+        var paragraphs = ImmutableArray.CreateBuilder<RunningTextParagraph>();
+        int remaining = RunningPageText.MaximumLength;
+        bool truncated = false;
+        foreach (var paragraph in Items(root, "p").Where(HasContent))
         {
-            content = content[..RunningPageText.MaximumLength];
-            notices.Add(Loss("DOC-RUNNING-LENGTH", location, "页眉或页脚文本超出编辑容量，超出部分保留在原文件。"));
+            if (remaining <= 0) { truncated = true; break; }
+            var content = ReadParagraph(paragraph);
+            paragraphs.Add(content);
+            remaining -= 1 + content.Parts.Sum(part => RunningPageText.PartTemplate(part).Length);
         }
-        return new RunningPageText(content, alignment);
+        if (paragraphs.Count == 0) paragraphs.Add(new([]));
+        var model = paragraphs.ToImmutable();
+        var template = RunningPageText.ParagraphTemplate(model);
+        if (unsupported)
+            notices.Add(Loss("DOC-RUNNING-CONTENT", location, "页眉页脚中的部分图形、非页码字段或高级格式随源文件保留。"));
+        if (truncated || template.Length > RunningPageText.MaximumLength)
+        {
+            notices.Add(Loss("DOC-RUNNING-LENGTH", location, "页眉或页脚文本超出编辑容量，超出部分保留在原文件。"));
+            int end = Math.Min(template.Length, RunningPageText.MaximumLength);
+            if (end > 0 && char.IsHighSurrogate(template[end - 1])) end--;
+            return new(template[..end]);
+        }
+        if (model is [{ StyleId: null, Layout: null } single] && single.Alignment != ParagraphAlignment.Justify &&
+            single.Parts.All(part => part.Format is null))
+            return new(template, single.Alignment ?? ParagraphAlignment.Left);
+        return RunningPageText.FromParagraphs(model);
 
         bool HasContent(XElement node) => watermark is null || !node.Descendants().Contains(watermark) ||
             node.Elements().Any(item => item.Name.LocalName is not ("pPr" or "r") || Items(item, "t").Any() ||
-                item.Name.LocalName == "r" && item.Elements().Any(leaf => leaf.Name.LocalName != "rPr" && !ReferenceEquals(leaf, watermark)));
+                item.Name.LocalName == "r" && item.Elements().Any(leaf => leaf.Name.LocalName != "rPr" &&
+                    !leaf.DescendantsAndSelf().Contains(watermark)));
 
-        static ParagraphAlignment ParagraphAlign(XElement? node) => Attr(Child(Child(node, "pPr"), "jc"), "val") switch
+        RunningTextParagraph ReadParagraph(XElement paragraph)
         {
-            "center" => ParagraphAlignment.Center, "right" or "end" => ParagraphAlignment.Right, _ => ParagraphAlignment.Left
-        };
-
-        string Parse(XElement paragraph)
-        {
-            var result = new StringBuilder();
-            StringBuilder? instruction = null;
-            var fallback = new StringBuilder();
-            bool unsupported = false;
-            foreach (var node in paragraph.Elements())
-            {
-                if (node.Name.LocalName == "fldSimple")
-                {
-                    AppendField(Attr(node, "instr") ?? "", string.Concat(ChildrenDeep(node, "t").Select(text => text.Value)));
-                    continue;
-                }
-                if (node.Name.LocalName != "r")
-                {
-                    if (node.Name.LocalName is not ("pPr" or "proofErr")) unsupported = true;
-                    continue;
-                }
-                foreach (var leaf in node.Elements())
-                {
-                    if (ReferenceEquals(leaf, watermark)) continue;
-                    switch (leaf.Name.LocalName)
-                    {
-                        case "fldChar" when Attr(leaf, "fldCharType") == "begin":
-                            if (instruction is not null) unsupported = true;
-                            instruction = new StringBuilder();
-                            fallback.Clear();
-                            break;
-                        case "fldChar" when Attr(leaf, "fldCharType") == "end" && instruction is not null:
-                            AppendField(instruction.ToString(), fallback.ToString());
-                            instruction = null;
-                            break;
-                        case "fldChar":
-                            break;
-                        case "instrText" when instruction is not null:
-                            instruction.Append(leaf.Value);
-                            break;
-                        case "t":
-                        case "tab":
-                        case "br":
-                        case "cr":
-                            string text = leaf.Name.LocalName == "t" ? leaf.Value : leaf.Name.LocalName == "tab" ? "\t" : "\n";
-                            if (instruction is not null) fallback.Append(text);
-                            else result.Append(RunningPageText.Escape(text));
-                            break;
-                        default:
-                            unsupported = true;
-                            break;
-                    }
-                }
-            }
-            if (instruction is not null)
+            var properties = Child(paragraph, "pPr");
+            string? style = Attr(Child(properties, "pStyle"), "val");
+            if (style is not null && styles?.ParagraphStyles.Any(item => item.Id == style) != true)
             {
                 unsupported = true;
-                result.Append(RunningPageText.Escape(fallback.ToString()));
+                style = null;
             }
-            if (unsupported)
-                notices.Add(Loss("DOC-RUNNING-CONTENT", location, "页眉页脚的字符格式、图形或其他域以当前可读取的文本呈现。"));
-            return result.ToString();
-
-            void AppendField(string command, string cached)
+            var alignment = ReadWordAlignment(Attr(Child(properties, "jc"), "val"));
+            var layout = ReadWordParagraphLayout(properties, ref unsupported);
+            if (properties?.Elements().Any(item => item.Name.LocalName is not ("pStyle" or "jc" or "rPr") &&
+                !IsWordParagraphLayout(item.Name.LocalName)) == true ||
+                paragraph.Elements().Any(item => item.Name.LocalName is not ("pPr" or "r" or "fldSimple" or "proofErr")))
+                unsupported = true;
+            var runs = ImmutableArray.CreateBuilder<TextRun>();
+            int length = 0;
+            var fields = new WordFieldReader(() => length, _ => Guid.Empty, () => unsupported = true);
+            foreach (var (run, action) in WordInlines(paragraph, paragraph.Name.Namespace))
             {
-                var parts = command.Split((char[]?)null, 2, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-                var name = parts.FirstOrDefault()?.ToUpperInvariant();
-                if (name is "PAGE" or "NUMPAGES")
-                {
-                    if (parts.Length > 1 && !parts[1].Equals(@"\* MERGEFORMAT", StringComparison.OrdinalIgnoreCase))
-                        unsupported = true;
-                    result.Append('{').Append(name).Append('}');
-                }
-                else
+                if (length > remaining) { truncated = true; break; }
+                if (action == WordInlineEvent.SimpleBegin) { fields.Begin(run, true); continue; }
+                if (action == WordInlineEvent.SimpleEnd) { fields.End(true); continue; }
+                if (run.Name.LocalName != "r") { unsupported = true; continue; }
+                var runProperties = Child(run, "rPr");
+                var format = ReadWordRunFormat(runProperties);
+                if (UnsupportedWordRunFormat(runProperties) || !DocumentValidation.ValidTextRunFormat(format) ||
+                    format.CharacterStyleId is { } character && styles?.CharacterStyles.Any(item => item.Id == character) != true)
                 {
                     unsupported = true;
-                    result.Append(RunningPageText.Escape(cached));
+                    if (!DocumentValidation.ValidTextRunFormat(format)) format = new();
+                    else if (format.CharacterStyleId is { } id && styles?.CharacterStyles.Any(item => item.Id == id) != true)
+                        format = format with { CharacterStyleId = null };
                 }
+                var buffer = new StringBuilder();
+                foreach (var leaf in run.Elements())
+                {
+                    if (watermark is not null && leaf.DescendantsAndSelf().Contains(watermark)) continue;
+                    string? text = leaf.Name.LocalName switch
+                    {
+                        "t" => leaf.Value,
+                        "tab" => "\t",
+                        "br" or "cr" => "\n",
+                        "noBreakHyphen" => "‑",
+                        _ => null
+                    };
+                    if (text is not null)
+                    {
+                        if (text.Length > remaining + 1 - buffer.Length)
+                        {
+                            truncated = true;
+                            text = text[..Math.Max(0, remaining + 1 - buffer.Length)];
+                        }
+                        buffer.Append(text);
+                    }
+                    else if (leaf.Name.LocalName == "fldChar") { Flush(); fields.Marker(leaf); }
+                    else if (leaf.Name.LocalName == "instrText") { Flush(); fields.Code(leaf.Value); }
+                    else if (leaf.Name.LocalName != "rPr") unsupported = true;
+                }
+                Flush();
+
+                void Flush()
+                {
+                    if (buffer.Length == 0) return;
+                    string text = buffer.ToString();
+                    if (fields.Cache(text)) { runs.Add(new(text, format)); length += text.Length; }
+                    buffer.Clear();
+                }
+            }
+            var visible = runs.ToImmutable();
+            var parts = ImmutableArray.CreateBuilder<RunningTextPart>();
+            int copied = 0;
+            foreach (var field in fields.Complete())
+            {
+                var tokens = TextFields.InstructionTokens(field.Definition.Code);
+                var kind = tokens.FirstOrDefault()?.ToUpperInvariant() switch
+                {
+                    "PAGE" => RunningField.PageNumber,
+                    "NUMPAGES" => RunningField.PageCount,
+                    _ => RunningField.Text
+                };
+                if (kind == RunningField.Text || field.Definition.Locked || !field.Definition.Arguments.IsEmpty ||
+                    !field.ResultFields.IsEmpty || !(tokens.Count == 1 || tokens.Count == 3 && tokens[1] == @"\*" &&
+                        tokens[2].Equals("MERGEFORMAT", StringComparison.OrdinalIgnoreCase)))
+                {
+                    unsupported = true;
+                    continue;
+                }
+                CopyText(copied, field.Start - copied);
+                var fieldStyle = TextRevisions.Slice(visible, field.Start, field.Length).FirstOrDefault()?.Format;
+                parts.Add(new(kind) { Format = fieldStyle == new TextFormat() ? null : fieldStyle });
+                copied = field.Start + field.Length;
+            }
+            CopyText(copied, length - copied);
+            return new(parts.ToImmutable(), alignment, style, layout);
+
+            void CopyText(int start, int count)
+            {
+                foreach (var run in TextRevisions.Slice(visible, start, count))
+                    parts.Add(new(RunningField.Text, run.Text) { Format = run.Format == new TextFormat() ? null : run.Format });
             }
         }
     }
@@ -229,20 +266,10 @@ internal static partial class OpenXmlFormat
             string id = $"rId{relationships.Count + 1}";
             relationships.Add((id, type, target));
             references.Add(new XElement(W + (type + "Reference"), new XAttribute(W + "type", variant), new XAttribute(R + "id", id)));
-            var para = new XElement(W + "p");
-            if (band.Alignment != ParagraphAlignment.Left)
-                para.Add(new XElement(W + "pPr", new XElement(W + "jc", new XAttribute(W + "val",
-                    band.Alignment == ParagraphAlignment.Center ? "center" : "right"))));
-            foreach (var segment in band.GetParts())
-            {
-                if (segment.Kind == RunningField.Text)
-                    para.Add(WriteRun(new TextRun(segment.Literal ?? "")));
-                else
-                    para.Add(new XElement(W + "fldSimple", new XAttribute(W + "instr", segment.Kind == RunningField.PageNumber ? " PAGE " : " NUMPAGES "),
-                        new XAttribute(W + "dirty", true), WriteRun(new TextRun("1"))));
-            }
+            var paragraphs = band.ParagraphsForEditing().Select(WriteRunningParagraph).ToArray();
+            var para = paragraphs[0];
             string path = "word/" + target;
-            var part = new XElement(W + (type == "header" ? "hdr" : "ftr"), para);
+            var part = new XElement(W + (type == "header" ? "hdr" : "ftr"), paragraphs);
             int shapeId = 100_000 + section * 3 + (int)kind;
             if (watermark?.AssetId is { } asset)
             {
@@ -260,6 +287,20 @@ internal static partial class OpenXmlFormat
             else if (watermark is not null) para.Add(WriteWordTextWatermark(watermark, shapeId));
             package.Add(path, part, WordMime + type + "+xml");
         }
+    }
+
+    private static XElement WriteRunningParagraph(RunningTextParagraph paragraph)
+    {
+        var properties = new XElement(W + "pPr",
+            paragraph.StyleId is { } style ? new XElement(W + "pStyle", new XAttribute(W + "val", style)) : null,
+            WriteWordTabs(paragraph.Layout), WriteWordSpacing(paragraph.Layout), WriteWordParagraphIndent(paragraph.Layout),
+            WriteWordStyleAlignment(paragraph.Alignment));
+        return new XElement(W + "p", properties.HasElements ? properties : null,
+            paragraph.Parts.Select(part => part.Kind == RunningField.Text
+                ? WriteRun(new TextRun(part.Literal ?? "", part.Format ?? new()))
+                : new XElement(W + "fldSimple",
+                    new XAttribute(W + "instr", part.Kind == RunningField.PageNumber ? " PAGE " : " NUMPAGES "),
+                    new XAttribute(W + "dirty", true), WriteRun(new TextRun("1", part.Format ?? new())))));
     }
 
     private static TextPageVariant NativeVariant(string variant) => variant switch
