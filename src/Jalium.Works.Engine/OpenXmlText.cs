@@ -187,7 +187,7 @@ internal static partial class OpenXmlFormat
         document = navigation.Complete(document);
         return TextReferenceFields.WithLinks(KeepKnownWordCharacterStyles(document with
         {
-            CommentThreads = comments.Complete(document), Revisions = revisions.Complete(), Notes = notes.Complete(),
+            CommentThreads = comments.Complete(document), Revisions = revisions.Complete(), StructureRevisions = revisions.Structure, Notes = notes.Complete(),
             EditableRanges = permissions.Complete(document)
         }, notices, part));
     }
@@ -309,20 +309,28 @@ internal static partial class OpenXmlFormat
             unsupportedLayout = true;
         }
         var rows = ImmutableArray.CreateBuilder<TextTableRow>(rowElements.Length);
+        var rowMarks = new List<(int Index, XElement Element)>();
+        var rowRevisions = ReadWordRowRevisions(rowElements, revisions);
         var vertical = new List<(CellRange Range, int CellIndex)>();
         var active = new Dictionary<int, int>();
         bool orphanMerge = false, recoveredContent = false;
-        foreach (var row in rowElements)
+        foreach (var sourceRow in rowElements)
         {
             package.CheckCancellation();
             int rowNumber = rows.Count;
+            var row = sourceRow;
+            if (rowRevisions.TryGetValue(rowNumber, out var change))
+            {
+                row = change.Projection;
+                rowMarks.Add((rowNumber, change.Mark));
+            }
             string rowKey = $"{tableKey}:row:{rowNumber}";
             var cells = ImmutableArray.CreateBuilder<TextTableCell>();
             var next = new Dictionary<int, int>();
             var rowProperties = Child(row, "trPr");
             var rowExceptions = Child(row, "tblPrEx");
             if (!package.UsesWorksIdentities)
-                unsupportedLayout |= rowProperties?.Elements().Any(item => item.Name.LocalName is not ("tblHeader" or "cantSplit")) == true ||
+                unsupportedLayout |= rowProperties?.Elements().Any(item => item.Name.LocalName is not ("tblHeader" or "cantSplit" or "ins" or "del")) == true ||
                     rowExceptions?.Elements().Any(item => item.Name.LocalName is not ("tblCellMar" or "tblBorders")) == true;
             var rowMargins = ReadWordTableMargins(Child(rowExceptions, "tblCellMar"), ref unsupportedLayout);
             var rowBorders = ReadWordTableBorders(Child(rowExceptions, "tblBorders"), cell: false, ref unsupportedLayout);
@@ -342,7 +350,7 @@ internal static partial class OpenXmlFormat
                 var verticalMerge = Child(properties, "vMerge");
                 string? mergeValue = Attr(verticalMerge, "val");
                 // A continuation's displayed paragraph may belong to the merge's owner model rather than this source cell.
-                var editableCell = row.Name.Namespace == node.Name.Namespace && cell.Name.Namespace == node.Name.Namespace &&
+                var editableCell = ReferenceEquals(row, sourceRow) && row.Name.Namespace == node.Name.Namespace && cell.Name.Namespace == node.Name.Namespace &&
                     (verticalMerge is null || mergeValue == "restart") && Child(properties, "hMerge") is null ? editable : null;
                 int childrenStart = tables.Count, childIndex = 0, nativeParagraph = 0;
                 foreach (var block in ReadWordCellBlocks(cell))
@@ -447,7 +455,9 @@ internal static partial class OpenXmlFormat
                 return row with { Cells = cells };
             }).ToImmutableArray();
         }
-        tables.Insert(insertAt, new TextTable(package.Identity(tableKey), anchor, widths, modelRows)
+        Guid tableId = package.Identity(tableKey);
+        modelRows = revisions.ProjectRows(tableId, modelRows, rowMarks);
+        tables.Insert(insertAt, new TextTable(tableId, anchor, widths, modelRows)
         {
             ParentCellId = parentCell,
             FloatingPosition = floatingPosition,
@@ -487,28 +497,19 @@ internal static partial class OpenXmlFormat
         WordFieldSpanReader? fieldSpans = null)
     {
         var properties = Child(paragraph, "pPr");
-        string? nativeStyleId = Attr(Child(properties, "pStyle"), "val");
-        string? styleId = nativeStyleId is not null && styleIds?.Contains(nativeStyleId) == true ? nativeStyleId : null;
-        if (styleIds is not null && nativeStyleId is not null && styleId is null && !notices.Any(item => item.Code == "DOC-STYLE-REFERENCE"))
-            notices.Add(Loss("DOC-STYLE-REFERENCE", part, "部分段落引用了无法使用的样式。编辑副本使用当前文档的默认样式。"));
-        string roleText = (nativeStyleId ?? "").Replace(" ", "", StringComparison.Ordinal).ToUpperInvariant();
-        int styledLevel = roleText.Length == 8 && roleText.StartsWith("HEADING", StringComparison.Ordinal) && roleText[7] is >= '1' and <= '9'
-            ? roleText[7] - '0' : 0;
-        int? outlineLevel = ReadWordOutline(Attr(Child(properties, "outlineLvl"), "val")) ??
-            (styleId is null && styledLevel >= 3 ? styledLevel : roleText == "SUBTITLE" ? 0 : null);
-        var role = TextStyleResolver.RoleFor(nativeStyleId);
-        var alignment = ReadWordAlignment(Attr(Child(properties, "jc"), "val"));
-        var list = numbering.Read(properties, out bool suppressStyleNumbering);
-        if (list is { FromParagraphStyle: true } && nativeStyleId is not null && styleId is null)
-            list = list with { FromParagraphStyle = false };
-        bool unsupportedLayout = false;
-        var layout = ReadWordParagraphLayout(properties, ref unsupportedLayout);
-        if (unsupportedLayout || properties?.Elements().Any(item => item.Name.LocalName is not ("pStyle" or "jc" or "numPr" or "kinsoku" or "autoSpaceDE" or "autoSpaceDN" or "outlineLvl" or "snapToGrid" or "suppressLineNumbers")
-            && !IsWordPaginationProperty(item.Name.LocalName)
-            && !IsWordParagraphLayout(item.Name.LocalName)
-            && !(item.Name.LocalName == "rPr" && item.Elements().All(property => property.Name.LocalName is "lang" or "noProof"))
-            && !(sectionAtParagraph && item.Name.LocalName == "sectPr")) == true
-            || paragraph.Elements().Any(item => !IsMathObject(item) && FigureChoice(item) is null && item.Name.LocalName is not ("pPr" or "r" or "proofErr" or "hyperlink" or "bookmarkStart" or "bookmarkEnd" or "fldSimple" or
+        var formatting = ReadWordParagraphProperties(properties, id, numbering, styleIds, part, notices, out bool unsupportedLayout,
+            current: true, sectionAtParagraph);
+        var changes = Items(properties, "pPrChange").ToArray();
+        if (changes.Length == 1 && Child(changes[0], "pPr") is { } previous)
+        {
+            var before = ReadWordParagraphProperties(previous, id, numbering, styleIds, part, notices, out bool unsupportedPrevious);
+            if (unsupportedPrevious || !revisions.AddStructure(changes[0], (revisionId, author, at) =>
+                    new TextParagraphFormatRevision(revisionId, author, at, before)))
+                revisions.Loss();
+        }
+        else if (changes.Length != 0)
+            revisions.Loss();
+        if (unsupportedLayout || paragraph.Elements().Any(item => !IsMathObject(item) && FigureChoice(item) is null && item.Name.LocalName is not ("pPr" or "r" or "proofErr" or "hyperlink" or "bookmarkStart" or "bookmarkEnd" or "fldSimple" or
                 "commentRangeStart" or "commentRangeEnd" or "permStart" or "permEnd" or "ins" or "del" or "moveFrom" or "moveTo" or "sdt" or
                 "moveFromRangeStart" or "moveFromRangeEnd" or "moveToRangeStart" or "moveToRangeEnd")))
             notices.Add(Loss("DOC-PARAGRAPH", part, "部分段落格式、修订或域仅显示可提取的文字。"));
@@ -656,29 +657,15 @@ internal static partial class OpenXmlFormat
         if (runs.Count == 0)
             runs.Add(new TextRun(""));
         revisionPositions.Complete();
-        var typography = new TextTypography(ParagraphFlag("kinsoku"), ParagraphFlag("autoSpaceDE"), ParagraphFlag("autoSpaceDN"))
+        return positions.Apply(formatting with
         {
-            SnapToGrid = ParagraphFlag("snapToGrid")
-        };
-        return positions.Apply(new TextParagraph(id, runs.ToImmutable(), role, alignment ?? ParagraphAlignment.Left)
-        {
-            StyleId = styleId,
+            Runs = runs.ToImmutable(),
             NativeParagraphId = uint.TryParse((string?)paragraph.Attribute(Word14 + "paraId"), System.Globalization.NumberStyles.AllowHexSpecifier,
                 System.Globalization.CultureInfo.InvariantCulture, out uint nativeParagraphId) && nativeParagraphId is > 0 and <= int.MaxValue
                 ? nativeParagraphId : null,
-            ExplicitAlignment = alignment == ParagraphAlignment.Left,
-            Numbering = list,
-            SuppressStyleNumbering = suppressStyleNumbering,
-            Typography = typography == new TextTypography() ? null : typography,
-            Pagination = ReadWordPagination(properties),
-            Layout = layout,
-            SuppressLineNumbering = ParagraphFlag("suppressLineNumbers") == true,
             Fields = fields.Complete(),
-            OutlineLevel = outlineLevel,
             Proofing = ReadWordParagraphProofing(paragraph, properties, part, notices)
         });
-
-        bool? ParagraphFlag(string name) => Child(properties, name) is { } flag ? PageFlag(flag) : null;
     }
 
     private static void WriteText(PackageWriter package, TextDocument document, DocumentFormat format)
@@ -740,7 +727,9 @@ internal static partial class OpenXmlFormat
                     properties = new XElement(W + "pPr");
                     element.AddFirst(properties);
                 }
-                properties.Add(WriteSection(sectionIndex++));
+                var section = WriteSection(sectionIndex++);
+                if (Child(properties, "pPrChange") is { } change) change.AddBeforeSelf(section);
+                else properties.Add(section);
             }
             if (figureGroups.Contains(paragraph.Id)) element.Add(figureGroups[paragraph.Id].Select(figureWriter.Write));
             content.Add(element);
@@ -815,6 +804,7 @@ internal static partial class OpenXmlFormat
     {
         var properties = WriteWordParagraphProperties(paragraph, numbering.WriteParagraphStyle(paragraph),
             numbering.WriteNumbering(paragraph));
+        if (navigation.Revisions.ParagraphFormat(paragraph.Id, numbering) is { } format) properties.Add(format);
         var result = new XElement(W + "p", navigation.NativeParagraphIdentity(paragraph), properties.HasElements ? properties : null);
         int pictureIndex = 0, equationIndex = 0, controlIndex = 0;
         if (paragraph.Links.IsEmpty && paragraph.Bookmarks.IsEmpty && paragraph.Fields.IsEmpty && !navigation.HasAnnotations(paragraph.Id))
@@ -876,17 +866,20 @@ internal static partial class OpenXmlFormat
             new XElement(W + "tblLayout", new XAttribute(W + "type", isFixed ? "fixed" : "autofit")),
             WriteWordTableMargins("tblCellMar", table.CellMargins), WriteWordTableLook(table.Design?.Look));
         var grid = new XElement(W + "tblGrid", table.ColumnWidths.Select(width => new XElement(W + "gridCol", new XAttribute(W + "w", Twips(width)))));
-        var slots = new TextTableGrid(table);
-        var rows = table.Rows.Select((row, rowIndex) =>
+        var physical = TextStructureRevisions.PhysicalRows(table, navigation.Revisions.TableRows(table.Id)).ToArray();
+        var slots = new TextTableGrid(physical.Length == table.Rows.Length ? table : table with { Rows = [.. physical.Select(item => item.Row)] });
+        var rows = physical.Select((entry, rowIndex) =>
         {
+            var (row, revision) = entry;
             string rowKey = $"{key}:row:{rowIndex}";
             package.Identity(rowKey, row.Id);
             var margins = WriteWordTableMargins("tblCellMar", row.CellMargins);
             var borders = WriteWordTableBorders("tblBorders", row.Borders);
             return new XElement(W + "tr", margins is null && borders is null ? null : new XElement(W + "tblPrEx", borders, margins),
-                row.KeepTogether.HasValue || row.Header ? new XElement(W + "trPr",
+                row.KeepTogether.HasValue || row.Header || revision is not null ? new XElement(W + "trPr",
                     WriteWordTableRowKeep(row.KeepTogether),
-                    row.Header ? new XElement(W + "tblHeader") : null) : null,
+                    row.Header ? new XElement(W + "tblHeader") : null,
+                    revision is null ? null : navigation.Revisions.RowMark(revision)) : null,
                 slots.Row(rowIndex).Select(slot =>
                 {
                     var cell = slot.Cell;

@@ -31,6 +31,7 @@ internal sealed record WordBodySave(ImmutableArray<WordParagraphTextChange> Para
                 SectionBreaks = ReuseUnchanged(before.SectionBreaks, after.SectionBreaks),
                 Notes = ReuseUnchanged(before.Notes, after.Notes),
                 Revisions = ReuseUnchanged(before.Revisions, after.Revisions),
+                StructureRevisions = ReuseUnchanged(before.StructureRevisions, after.StructureRevisions),
                 CommentThreads = ReuseUnchanged(before.CommentThreads, after.CommentThreads),
                 EditableRanges = ReuseUnchanged(before.EditableRanges, after.EditableRanges)
             } != before)

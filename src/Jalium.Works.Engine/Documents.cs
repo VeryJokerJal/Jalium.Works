@@ -170,6 +170,12 @@ public sealed record TextDocument(Guid Id, ImmutableArray<TextParagraph> Paragra
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public TextNoteSettings? NoteSettings { get; init; }
     public ImmutableArray<TextRevision> Revisions { get; init; } = [];
+    private readonly ImmutableArray<TextStructureRevision> _structureRevisions = [];
+    public ImmutableArray<TextStructureRevision> StructureRevisions
+    {
+        get => _structureRevisions;
+        init => _structureRevisions = value.IsDefault ? [] : value;
+    }
     public bool TrackTextRevisions { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public TextEditingProtection? EditingProtection { get; init; }

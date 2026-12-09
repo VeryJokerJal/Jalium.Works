@@ -84,10 +84,12 @@ internal static partial class OpenXmlFormat
     {
         private readonly List<TextRevision> _items = [];
         private readonly Dictionary<Guid, int> _indices = [];
+        private readonly Dictionary<Guid, TextStructureRevision> _structure = [];
         private bool _loss;
         private int _stored;
 
         internal ParagraphReader StartParagraph(Guid id) => new(this, id);
+        internal ImmutableArray<TextStructureRevision> Structure => [.. _structure.Values];
 
         internal void Loss() => _loss = true;
 
@@ -97,7 +99,7 @@ internal static partial class OpenXmlFormat
                 .Where(group => group.Count() == 2 && group.Select(item => item.Kind).Distinct().Count() == 2)
                 .Select(group => group.Key).ToHashSet();
             var items = _items.Select(item => item.MoveId is { } move && !validMoves.Contains(move) ? Unmatched(item) : item).ToImmutableArray();
-            if (_loss) notices.Add(OpenXmlFormat.Loss("DOC-REVISION", part, "跨段、嵌套或复杂对象修订以可提取的文字显示。请保留源文件。"));
+            if (_loss) notices.Add(OpenXmlFormat.Loss("DOC-REVISION", part, "部分段落标记、复杂表格或嵌套修订以可提取的内容显示。请保留源文件。"));
             return items;
         }
 
@@ -109,15 +111,12 @@ internal static partial class OpenXmlFormat
 
         private void Add(XElement revision, Guid paragraph, int at, int length, TextRevisionKind kind, ImmutableArray<TextRun> before, string? moveName)
         {
-            if (Attr(revision, "id") is not { Length: > 0 and <= 64 } nativeId || !TextRevisions.IsAuthor(Attr(revision, "author")))
+            if (Metadata(revision) is not { } meta || _structure.ContainsKey(meta.Id))
             {
                 Loss();
                 return;
             }
-            var id = package.Identity(RevisionKey(nativeId));
-            string author = Attr(revision, "author")!;
-            DateTimeOffset? time = DateTimeOffset.TryParse(Attr(revision, "date"), CultureInfo.InvariantCulture,
-                DateTimeStyles.AssumeUniversal, out var parsed) ? parsed.ToUniversalTime() : null;
+            var (id, author, time) = meta;
             if ((kind is TextRevisionKind.MoveFrom or TextRevisionKind.MoveTo) && moveName is not { Length: > 0 and <= 255 })
             {
                 Loss();
@@ -144,6 +143,47 @@ internal static partial class OpenXmlFormat
                 _items.Add(new(id, kind, paragraph, at, length, author, time, before, move));
             }
             _stored += stored;
+        }
+
+        private (Guid Id, string Author, DateTimeOffset? At)? Metadata(XElement revision)
+        {
+            if (Attr(revision, "id") is not { Length: > 0 and <= 64 } nativeId || Attr(revision, "author") is not { } author ||
+                !TextRevisions.IsAuthor(author)) return null;
+            DateTimeOffset? time = DateTimeOffset.TryParse(Attr(revision, "date"), CultureInfo.InvariantCulture,
+                DateTimeStyles.AssumeUniversal, out var parsed) ? parsed.ToUniversalTime() : null;
+            return (package.Identity(RevisionKey(nativeId)), author, time);
+        }
+
+        internal bool AddStructure(XElement revision, Func<Guid, string, DateTimeOffset?, TextStructureRevision> create)
+        {
+            if (Metadata(revision) is not { } meta || _indices.ContainsKey(meta.Id) || _structure.ContainsKey(meta.Id) ||
+                _structure.Count >= TextRevisions.Maximum) return false;
+            _structure.Add(meta.Id, create(meta.Id, meta.Author, meta.At));
+            return true;
+        }
+
+        internal ImmutableArray<TextTableRow> ProjectRows(Guid table, ImmutableArray<TextTableRow> rows,
+            List<(int Index, XElement Element)> marks)
+        {
+            if (marks.Count == 0) return rows;
+            var pending = new Dictionary<Guid, TextTableRowRevision>();
+            foreach (var (index, element) in marks)
+            {
+                var row = rows[index];
+                if (Metadata(element) is not { } meta || _indices.ContainsKey(meta.Id) || _structure.ContainsKey(meta.Id) ||
+                    pending.ContainsKey(meta.Id) || !TextStructureRevisions.Independent(row) ||
+                    _structure.Count + pending.Count >= TextRevisions.Maximum)
+                {
+                    Loss();
+                    return rows;
+                }
+                bool removed = element.Name.LocalName == "del";
+                pending.Add(meta.Id, new(meta.Id, meta.Author, meta.At, table, row.Id, removed ? row : null, removed ? index : null));
+            }
+            var deleted = pending.Values.Where(mark => mark.Removed is not null).Select(mark => mark.RowId).ToHashSet();
+            if (deleted.Count == rows.Length) { Loss(); return rows; }
+            foreach (var item in pending) _structure.Add(item.Key, item.Value);
+            return deleted.Count == 0 ? rows : [.. rows.Where(row => !deleted.Contains(row.Id))];
         }
 
         internal sealed class ParagraphReader(WordRevisionReader owner, Guid paragraph)
@@ -236,22 +276,43 @@ internal static partial class OpenXmlFormat
     {
         private readonly PackageWriter _package = package;
         private readonly ILookup<Guid, TextRevision> _items = document.Revisions.ToLookup(item => item.ParagraphId);
+        private readonly Dictionary<Guid, TextParagraphFormatRevision> _formats = document.StructureRevisions
+            .OfType<TextParagraphFormatRevision>().ToDictionary(item => item.ParagraphId);
+        private readonly ILookup<Guid, TextTableRowRevision> _rows = document.StructureRevisions
+            .OfType<TextTableRowRevision>().ToLookup(item => item.TableId);
         private int _nextId;
         internal bool HasRevisions(Guid paragraph) => _items.Contains(paragraph);
+        internal bool HasParagraphFormat(Guid paragraph) => _formats.ContainsKey(paragraph);
         internal ParagraphWriter At(Guid paragraph) => new(this, _items[paragraph]);
 
+        internal XElement? ParagraphFormat(Guid paragraph, WordNumberingWriter numbering)
+        {
+            if (!_formats.TryGetValue(paragraph, out var format)) return null;
+            var prior = format.Previous;
+            var change = Mark("pPrChange", format.Id, format.Author, format.At);
+            change.Add(WriteWordParagraphProperties(prior, numbering.WriteParagraphStyle(prior), numbering.WriteNumbering(prior)));
+            return change;
+        }
+
+        internal IEnumerable<TextTableRowRevision> TableRows(Guid table) => _rows[table];
+        internal XElement RowMark(TextTableRowRevision mark) =>
+            Mark(mark.Removed is null ? "ins" : "del", mark.Id, mark.Author, mark.At);
+
         private XElement Mark(string name, TextRevision revision)
+            => Mark(name, revision.Id, revision.Author, revision.At);
+
+        private XElement Mark(string name, Guid revision, string author, DateTimeOffset? at)
         {
             string id = NewId();
-            _package.Identity(RevisionKey(id), revision.Id);
-            return Change(name, id, revision);
+            _package.Identity(RevisionKey(id), revision);
+            return Change(name, id, author, at);
         }
 
         private string NewId() => (++_nextId).ToString(CultureInfo.InvariantCulture);
 
-        private static XElement Change(string name, string id, TextRevision revision) => new(W + name,
-            new XAttribute(W + "id", id), new XAttribute(W + "author", revision.Author),
-            revision.At is { } at ? new XAttribute(W + "date", at.UtcDateTime.ToString("O", CultureInfo.InvariantCulture)) : null);
+        private static XElement Change(string name, string id, string author, DateTimeOffset? at) => new(W + name,
+            new XAttribute(W + "id", id), new XAttribute(W + "author", author),
+            at is { } time ? new XAttribute(W + "date", time.UtcDateTime.ToString("O", CultureInfo.InvariantCulture)) : null);
 
         internal sealed class ParagraphWriter(WordRevisionWriter owner, IEnumerable<TextRevision> revisions)
         {
@@ -341,7 +402,7 @@ internal static partial class OpenXmlFormat
             {
                 string id = owner.NewId(), name = $"move{revision.MoveId:N}";
                 owner._package.Identity(MoveKey(name), revision.MoveId!.Value);
-                var start = Change(tag + "RangeStart", id, revision);
+                var start = Change(tag + "RangeStart", id, revision.Author, revision.At);
                 start.Add(new XAttribute(W + "name", name));
                 return (start, new XElement(W + (tag + "RangeEnd"), new XAttribute(W + "id", id)));
             }

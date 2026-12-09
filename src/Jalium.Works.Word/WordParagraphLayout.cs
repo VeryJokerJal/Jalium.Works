@@ -28,7 +28,8 @@ public static partial class WordSdk
     /// <summary>Updates the paragraph's direct geometry and optional alignment in one undoable edit.</summary>
     public static EditResult SetParagraphLayout(WorksSession session, Guid paragraphId, TextParagraphLayout? layout,
         ParagraphAlignment? alignment = null, long? expectedRevision = null, bool inheritAlignment = false) =>
-        ApplyParagraphLayout(session, new SetTextParagraphLayout(paragraphId, layout, alignment, inheritAlignment), expectedRevision);
+        ApplyParagraphLayout(session, new SetTextParagraphLayout(paragraphId, layout, alignment, inheritAlignment)
+            { RevisionAuthor = "Works SDK", RevisionTime = DateTimeOffset.UtcNow }, expectedRevision);
 
     /// <summary>Sets the document-wide interval for automatic tab stops, in points.</summary>
     public static EditResult SetDefaultTabWidth(WorksSession session, double? width, long? expectedRevision = null) =>

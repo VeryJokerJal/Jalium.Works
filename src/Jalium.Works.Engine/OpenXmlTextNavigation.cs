@@ -156,7 +156,9 @@ internal static partial class OpenXmlFormat
         internal XAttribute? NativeParagraphIdentity(TextParagraph paragraph) => paragraph.NativeParagraphId is > 0 and <= int.MaxValue &&
             _paragraphIds.Add(paragraph.NativeParagraphId.Value)
             ? new XAttribute(Word14 + "paraId", paragraph.NativeParagraphId.Value.ToString("X8", CultureInfo.InvariantCulture)) : null;
-        internal bool HasAnnotations(Guid paragraph) => comments.HasAnchors(paragraph) || revisions.HasRevisions(paragraph) ||
+        internal WordRevisionWriter Revisions => revisions;
+
+        internal bool HasAnnotations(Guid paragraph) => comments.HasAnchors(paragraph) || revisions.HasRevisions(paragraph) || revisions.HasParagraphFormat(paragraph) ||
             notes.HasNotes(paragraph) || permissions.Cuts(paragraph).Any() || Ending.Contains(paragraph) ||
             _openingFields.Contains(paragraph) || _closingFields.Contains(paragraph);
         internal void EquationIdentity(Guid paragraph, int index, Guid equation) => package.Identity(EquationKey(paragraph, index), equation);

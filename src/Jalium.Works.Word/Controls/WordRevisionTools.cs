@@ -79,10 +79,11 @@ public partial class WordEditor
         panel.Status = "";
         if (action.Kind == WordRevisionActionKind.Locate)
         {
-            var item = document.Revisions.FirstOrDefault(item => action.Ids.Contains(item.Id));
-            if (item is null) return;
+            if (action.Ids.IsDefaultOrEmpty) return;
+            Guid id = action.Ids[0];
+            if (WordSdk.RevisionTarget(document, id) is not { } item) return;
             _revisionLocation.Cancel();
-            if (IsPageViewOpen || !NavigateTo(item.ParagraphId, item.Start, item.Length)) _ = LocateRevisionPageAsync(snapshot, item.Id);
+            if (IsPageViewOpen || !NavigateTo(item.ParagraphId, item.Start, item.Length)) _ = LocateRevisionPageAsync(snapshot, id);
             return;
         }
         if (!panel.CanModify) return;
@@ -131,13 +132,13 @@ public partial class WordEditor
         if (request is null) return;
         try
         {
-            var location = await WordSdk.LocateRevisionAsync(snapshot, id, request.Token).ConfigureAwait(false);
+            var location = await WordSdk.LocateRevisionPageAsync(snapshot, id, request.Token).ConfigureAwait(false);
             await UiState.PublishAsync(Dispatcher, request, () =>
             {
                 if (_revisions is not { } panel || Session?.Snapshot != snapshot) return;
-                if (location is null) { panel.Status = "无法在当前版式定位修订。"; return; }
+                if (location is not { } page) { panel.Status = "无法在当前版式定位修订。"; return; }
                 if (!IsPageViewOpen) OpenPageView();
-                _pageView?.NavigateOutlinePage(location.PageNumber);
+                _pageView?.NavigateOutlinePage(page.Page);
             }).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (request.Token.IsCancellationRequested) { }

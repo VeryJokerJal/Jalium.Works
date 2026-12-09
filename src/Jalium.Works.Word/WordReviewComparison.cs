@@ -14,7 +14,10 @@ internal static class WordReviewComparison
         var after = new WordReviewContent(revised.Document);
         var changes = ImmutableArray.CreateBuilder<WordReviewChange>();
         var revisions = after.Document.Revisions.ToBuilder();
+        var structure = after.Document.StructureRevisions.ToBuilder();
+        var formats = structure.OfType<TextParagraphFormatRevision>().ToDictionary(item => item.ParagraphId);
         var started = options.At ?? DateTimeOffset.UtcNow;
+        var rowReview = new WordReviewRows(before, after, options.IncomingAuthor, started, structure, token);
         long stored = revisions.Sum(item => (long)TextRevisions.RunText(item.PreviousRuns).Length);
         var paragraphs = WordReviewAlignment.Paragraphs(before.Document.Paragraphs, after.Document.Paragraphs, token);
         CompareParagraphs(before.Document.Paragraphs, after.Document.Paragraphs, paragraphs);
@@ -33,8 +36,9 @@ internal static class WordReviewComparison
             changes.Add(new(WordReviewPart.Comment, DocumentChangeKind.Modified,
                 before.DocumentLayout() with { Summary = $"{before.Document.CommentThreads.Length} 个批注线程" },
                 after.DocumentLayout() with { Summary = $"{after.Document.CommentThreads.Length} 个批注线程" }));
-        var copy = after.Document with { Revisions = revisions.ToImmutable(), TrackTextRevisions = false };
+        var copy = after.Document with { Revisions = revisions.ToImmutable(), StructureRevisions = structure.ToImmutable(), TrackTextRevisions = false };
         TextRevisions.Validate(copy);
+        TextStructureRevisions.Validate(copy);
         return new(original, revised, new("比较结果", copy), changes.ToImmutable());
 
         void CompareParagraphs(ImmutableArray<TextParagraph> oldParagraphs, ImmutableArray<TextParagraph> newParagraphs,
@@ -44,10 +48,24 @@ internal static class WordReviewComparison
 
         void CompareParagraph(TextParagraph previous, TextParagraph current)
         {
-            if (!WordReviewContent.Same(before.ParagraphProperties(previous), after.ParagraphProperties(current)) ||
+            bool format = !WordReviewContent.Same(before.ParagraphProperties(previous), after.ParagraphProperties(current));
+            if (format ||
                 (!WordReviewInline.IsPlain(previous) || !WordReviewInline.IsPlain(current)) &&
                     !WordReviewContent.Same(WordReviewContent.ParagraphValue(previous), WordReviewContent.ParagraphValue(current)))
-                changes.Add(new(WordReviewPart.ParagraphFormat, DocumentChangeKind.Modified, before.Paragraph(previous), after.Paragraph(current)));
+            {
+                bool tracked = false;
+                if (format && before.TransferParagraphProperties(previous, current.Id, after) is { } properties)
+                {
+                    if (formats.TryGetValue(current.Id, out var existing))
+                        tracked = TextStructureRevisions.SameProperties(existing.Previous, properties);
+                    else if (structure.Count < TextRevisions.Maximum)
+                    {
+                        structure.Add(new TextParagraphFormatRevision(Guid.NewGuid(), options.IncomingAuthor, started, properties));
+                        tracked = true;
+                    }
+                }
+                changes.Add(new(WordReviewPart.ParagraphFormat, DocumentChangeKind.Modified, before.Paragraph(previous), after.Paragraph(current), tracked));
+            }
             foreach (var change in WordReviewInline.Find(previous, current))
             {
                 token.ThrowIfCancellationRequested();
@@ -75,11 +93,15 @@ internal static class WordReviewComparison
                 (previous.AfterParagraphId is null && current.AfterParagraphId is not null ||
                     previous.AfterParagraphId is { } anchor && bodyMap.TryGetValue(anchor, out var expected) && current.AfterParagraphId != expected))
                 changes.Add(new(WordReviewPart.TableStructure, DocumentChangeKind.Moved, before.Table(previous), after.Table(current)));
-            if (!WordReviewContent.SameGrid(previous, current))
+            var rows = WordReviewAlignment.Rows(previous.Rows, current.Rows, token);
+            if (previous.ColumnWidths.Length != current.ColumnWidths.Length || !previous.VerticalMerges.SequenceEqual(current.VerticalMerges) ||
+                rows.Any(pair => !previous.Rows[pair.Before].Cells.Select(cell => cell.ColumnSpan)
+                    .SequenceEqual(current.Rows[pair.After].Cells.Select(cell => cell.ColumnSpan))))
                 changes.Add(new(WordReviewPart.TableStructure, DocumentChangeKind.Modified, before.Table(previous), after.Table(current)));
             if (!WordReviewContent.Same(WordReviewContent.TableProperties(previous), WordReviewContent.TableProperties(current)))
                 changes.Add(new(WordReviewPart.TableFormat, DocumentChangeKind.Modified, before.Table(previous), after.Table(current)));
-            foreach (var pair in WordReviewAlignment.Rows(previous.Rows, current.Rows, token))
+            rowReview.Compare(previous, current, rows, changes);
+            foreach (var pair in rows)
             {
                 var oldRow = previous.Rows[pair.Before];
                 var newRow = current.Rows[pair.After];

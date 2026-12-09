@@ -389,13 +389,15 @@
     </Setter>
   </Style>
   <DataTemplate x:Key="Works.WordRevisionRow">
-    <StackPanel>
+    <StackPanel Margin="0,1,0,1">
       <DockPanel>
-        <TextBlock DockPanel.Dock="Right" Style="{StaticResource Works.SecondaryText}" Text="{Binding Time}" Margin="6,0,0,0" />
-        <TextBlock DockPanel.Dock="Left" Style="{StaticResource Works.GroupLabel}" Text="{Binding Kind}" Margin="0,0,8,0" />
+        <TextBlock DockPanel.Dock="Right" Style="{StaticResource Works.GroupLabel}" Text="{Binding Kind}"
+                   Foreground="{DynamicResource Works.Accent}" Margin="10,0,0,0" VerticalAlignment="Center" />
         <TextBlock Style="{StaticResource Works.BodyText}" Text="{Binding Author}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
       </DockPanel>
-      <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Excerpt}" TextTrimming="CharacterEllipsis" Margin="0,4,0,0" />
+      <TextBlock Style="{StaticResource Works.BodyText}" Text="{Binding Excerpt}" TextTrimming="CharacterEllipsis"
+                 ToolTip="{Binding Excerpt}" Margin="0,4,0,0" />
+      <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Time}" Margin="0,3,0,0" />
     </StackPanel>
   </DataTemplate>
   <Style TargetType="{x:Type works:WordRevisionsPanel}">

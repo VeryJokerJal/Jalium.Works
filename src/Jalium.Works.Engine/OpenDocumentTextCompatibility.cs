@@ -13,7 +13,7 @@ internal static partial class OpenDocumentText
             document.DocumentGrid is not null || document.LineNumbering is not null)
             Loss("EXPORT-ODT-PAGE-LAYOUT", "版面", "ODT 导出采用首节的页幅、边距和页眉页脚。独立分节、栏和页面装饰会简化。");
         if (document.EditingProtection is { IsActive: true } || !document.EditableRanges.IsEmpty || document.TrackTextRevisions ||
-            !document.Revisions.IsEmpty || !document.CommentThreads.IsEmpty)
+            !document.Revisions.IsEmpty || !document.StructureRevisions.IsEmpty || !document.CommentThreads.IsEmpty)
             Loss("EXPORT-ODT-REVIEW", "审阅", "修订、批注和编辑权限会随源文件保留，ODT 副本写入可编辑文字。");
         if (!document.Notes.IsEmpty || !document.Figures.IsEmpty || !document.CustomXmlItems.IsEmpty || document.NativeGlossaryXml is not null)
             Loss("EXPORT-ODT-ATTACHMENTS", "附属内容", "脚注、浮动图形、自定义数据和原生词汇表需要源文件保留。");

@@ -11,7 +11,7 @@ namespace Jalium.Works.Word;
 public enum WordRevisionActionKind { ToggleTracking, Locate, Accept, Reject, Move }
 public sealed record WordRevisionAction(WordRevisionActionKind Kind, ImmutableArray<Guid> Ids, string Author);
 
-/// <summary>Provides review commands and a replaceable template for Word text revisions.</summary>
+/// <summary>Provides review commands and a replaceable template for Word revisions.</summary>
 public sealed class WordRevisionsPanel : Control
 {
     private readonly ReviewModel _model;
@@ -42,15 +42,9 @@ public sealed class WordRevisionsPanel : Control
         if (GetTemplateChild("PART_ReviewSurface") is FrameworkElement surface) surface.DataContext = _model;
     }
 
-    private sealed record RevisionRow(TextRevision Item, string Excerpt)
+    private sealed record RevisionRow(Guid Id, string Kind, string Author, DateTimeOffset? At, string Excerpt)
     {
-        public string Kind => Item.Kind switch
-        {
-            TextRevisionKind.Insertion => "插入", TextRevisionKind.Deletion => "删除", TextRevisionKind.Formatting => "字符格式",
-            TextRevisionKind.MoveFrom => "移出", _ => "移入"
-        };
-        public string Author => Item.Author;
-        public string Time => Item.At is { } timestamp ? timestamp.ToLocalTime().ToString("g", CultureInfo.CurrentCulture) : "时间未记录";
+        public string Time => At is { } timestamp ? timestamp.ToLocalTime().ToString("g", CultureInfo.CurrentCulture) : "时间未记录";
     }
 
     private sealed class ReviewModel : Bindable
@@ -97,19 +91,39 @@ public sealed class WordRevisionsPanel : Control
 
         internal void Refresh()
         {
-            Guid? selected = Selected?.Item.Id;
+            Guid? selected = Selected?.Id;
             Items.Clear();
-            if (_owner.Document is { } document && !document.Revisions.IsEmpty)
+            if (_owner.Document is { } document && (!document.Revisions.IsEmpty || !document.StructureRevisions.IsEmpty))
             {
-                var paragraphs = TextComments.Paragraphs(document).ToDictionary(item => item.Id, item => item.Text);
-                foreach (var item in document.Revisions.Where(item => item.Author.Contains(Filter.Trim(), StringComparison.CurrentCultureIgnoreCase)))
+                string filter = Filter.Trim();
+                var paragraphs = TextComments.Paragraphs(document).ToDictionary(item => item.Id);
+                foreach (var item in document.Revisions.Where(item => Matches(item.Author)))
                 {
-                    string excerpt = item.Length == 0 ? TextRevisions.RunText(item.PreviousRuns) : paragraphs[item.ParagraphId].Substring(item.Start, item.Length);
-                    if (excerpt.Length > 120) excerpt = excerpt[..(char.IsHighSurrogate(excerpt[119]) ? 119 : 120)] + "…";
-                    Items.Add(new(item, excerpt.ReplaceLineEndings(" ").Replace('\t', ' ')));
+                    string kind = item.Kind switch
+                    {
+                        TextRevisionKind.Insertion => "插入", TextRevisionKind.Deletion => "删除", TextRevisionKind.Formatting => "字符格式",
+                        TextRevisionKind.MoveFrom => "移出", _ => "移入"
+                    };
+                    string text = item.Length == 0 ? TextRevisions.RunText(item.PreviousRuns) : paragraphs[item.ParagraphId].Text.Substring(item.Start, item.Length);
+                    Items.Add(new(item.Id, kind, item.Author, item.At, Excerpt(text)));
                 }
+                var rows = document.StructureRevisions.Any(item => item is TextTableRowRevision)
+                    ? document.Tables.SelectMany(table => table.Rows).ToDictionary(row => row.Id) : null;
+                foreach (var item in document.StructureRevisions.Where(item => Matches(item.Author)))
+                {
+                    if (item is TextParagraphFormatRevision format)
+                        Items.Add(new(item.Id, "段落格式", item.Author, item.At, Excerpt(paragraphs[format.ParagraphId].Text)));
+                    else if (item is TextTableRowRevision row)
+                    {
+                        var content = row.Removed ?? rows![row.RowId];
+                        string text = string.Join(" · ", content.Cells.Select(cell => string.Join(" ", cell.Paragraphs.Select(paragraph => paragraph.Text))));
+                        Items.Add(new(item.Id, row.Removed is null ? "插入表格行" : "删除表格行", item.Author, item.At, Excerpt(text)));
+                    }
+                }
+
+                bool Matches(string author) => author.Contains(filter, StringComparison.CurrentCultureIgnoreCase);
             }
-            Selected = Items.FirstOrDefault(item => item.Item.Id == selected) ?? Items.FirstOrDefault();
+            Selected = Items.FirstOrDefault(item => item.Id == selected) ?? Items.FirstOrDefault();
             Notify(nameof(Count)); Notify(nameof(EmptyVisibility)); Notify(nameof(IsTracking)); Notify(nameof(TrackingText));
             Requery();
         }
@@ -119,8 +133,14 @@ public sealed class WordRevisionsPanel : Control
             ToggleTracking.Requery(); Move.Requery(); Locate.Requery(); Accept.Requery(); Reject.Requery(); AcceptList.Requery(); RejectList.Requery();
         }
 
-        private ImmutableArray<Guid> Ids() => Items.Select(row => row.Item.Id).ToImmutableArray();
-        private void SendSelected(WordRevisionActionKind kind) { if (Selected is { } row) Send(kind, [row.Item.Id]); }
+        private static string Excerpt(string text)
+        {
+            if (text.Length > 120) text = text[..(char.IsHighSurrogate(text[119]) ? 119 : 120)] + "…";
+            return text.ReplaceLineEndings(" ").Replace('\t', ' ');
+        }
+
+        private ImmutableArray<Guid> Ids() => Items.Select(row => row.Id).ToImmutableArray();
+        private void SendSelected(WordRevisionActionKind kind) { if (Selected is { } row) Send(kind, [row.Id]); }
         private void Send(WordRevisionActionKind kind, ImmutableArray<Guid> ids) => _owner.ActionRequested?.Invoke(_owner, new(kind, ids, _owner.Author));
     }
 }

@@ -74,6 +74,12 @@ public sealed record TextParagraphLayout(
 public sealed record SetTextParagraphLayout(Guid ParagraphId, TextParagraphLayout? Layout, ParagraphAlignment? Alignment = null,
     bool InheritAlignment = false) : DocumentEdit
 {
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? RevisionAuthor { get; init; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public DateTimeOffset? RevisionTime { get; init; }
+
     public override ImmutableArray<Guid> Targets => [ParagraphId];
 
     internal override OfficeDocument Apply(OfficeDocument document)
@@ -94,8 +100,7 @@ public sealed record SetTextParagraphLayout(Guid ParagraphId, TextParagraphLayou
         };
         if (paragraph == updated) return text;
         int index = text.Paragraphs.IndexOf(paragraph);
-        if (index >= 0) return text with { Paragraphs = text.Paragraphs.SetItem(index, updated) };
-        return text with
+        var result = index >= 0 ? text with { Paragraphs = text.Paragraphs.SetItem(index, updated) } : text with
         {
             Tables = text.Tables.Select(table => table with { Rows = table.Rows.Select(row => row with
             {
@@ -103,6 +108,7 @@ public sealed record SetTextParagraphLayout(Guid ParagraphId, TextParagraphLayou
                     { Paragraphs = cell.Paragraphs.Replace(paragraph, updated) } : cell).ToImmutableArray()
             }).ToImmutableArray() }).ToImmutableArray()
         };
+        return TextStructureRevisions.TrackFormat(text, result, paragraph, RevisionAuthor, RevisionTime);
     }
 }
 

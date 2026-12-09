@@ -12,7 +12,7 @@ internal static partial class RichTextFormat
             document.DocumentGrid is not null || document.LineNumbering is not null || document.PageBackgroundColor is not null)
             Loss("EXPORT-RTF-PAGE", "版面", "RTF 副本使用首节的页幅和页眉页脚。独立分节、分栏、网格与页面装饰会简化。");
         if (document.EditingProtection is { IsActive: true } || !document.EditableRanges.IsEmpty || document.TrackTextRevisions ||
-            !document.Revisions.IsEmpty || !document.CommentThreads.IsEmpty)
+            !document.Revisions.IsEmpty || !document.StructureRevisions.IsEmpty || !document.CommentThreads.IsEmpty)
             Loss("EXPORT-RTF-REVIEW", "审阅", "RTF 副本写入可编辑文字。修订记录、批注与编辑权限随源文件保留。");
         if (!document.Notes.IsEmpty || !document.Figures.IsEmpty || !document.CustomXmlItems.IsEmpty ||
             document.NativeGlossaryXml is not null)

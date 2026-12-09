@@ -38,5 +38,49 @@ internal static class WordRevisionsExample
         if (!WordSdk.GetRevisions(copy).IsEmpty || !WordSdk.GetDocument(copy).Paragraphs.Select(item => item.Text).SequenceEqual(new[] { source.Text, target.Text }))
             throw new InvalidDataException("Rejecting all revisions did not restore the original text.");
         Console.WriteLine("Verified DOCX text revisions and undoable review.");
+        await VerifyStructureAsync(token);
+    }
+
+    private static async Task VerifyStructureAsync(CancellationToken token)
+    {
+        var title = TextParagraph.Create("Paragraph layout") with { Layout = new(16) };
+        TextTableRow Row(string text) => new(Guid.NewGuid(), [new(Guid.NewGuid(), [TextParagraph.Create(text)])]);
+        var table = new TextTable(Guid.NewGuid(), title.Id, [120], [Row("Heading"), Row("Restore"), Row("Keep")]);
+        var original = new TextDocument(Guid.NewGuid(), [title], new()) { Tables = [table] };
+        await using var word = WordSdk.FromDocument(original);
+        WordSdk.SetRevisionTracking(word, true);
+        WordSdk.SetParagraphLayout(word, title.Id, new(36), ParagraphAlignment.Center);
+        WordSdk.DeleteTableRow(word, table.Id, 1);
+        WordSdk.InsertTableRow(word, table.Id, 2);
+        WordSdk.SetTableCellText(word, table.Id, new(2, 0), "New");
+
+        using var native = new MemoryStream();
+        await word.SaveCopyAsync(native, DocumentFormat.Docx, cancellationToken: token);
+        native.Position = 0;
+        await using var reopened = await WordSdk.OpenAsync(native, new WorksOpenOptions("structure.docx"), token);
+        var revisions = WordSdk.GetStructureRevisions(reopened);
+        var deletion = revisions.OfType<TextTableRowRevision>().Single(item => item.Removed is not null);
+        if (revisions.Length != 3 || !Labels(WordSdk.GetDocument(reopened)).SequenceEqual(new[] { "Heading", "Keep", "New" }) ||
+            (await WordSdk.LocateStructureRevisionAsync(reopened, deletion.Id, cancellationToken: token))?.PageNumber != 1)
+            throw new InvalidDataException("The native DOCX did not retain structural revisions and their final view.");
+
+        using var project = new MemoryStream();
+        await reopened.SaveCopyAsync(project, DocumentFormat.Works, cancellationToken: token);
+        project.Position = 0;
+        await using var copy = await WordSdk.OpenAsync(project, new WorksOpenOptions("structure.jwork"), token);
+        var ids = WordSdk.GetStructureRevisions(copy).Select(item => item.Id)
+            .Concat(WordSdk.GetRevisions(copy).Select(item => item.Id)).ToImmutableArray();
+        WordSdk.ReviewRevisions(copy, ids, accept: false);
+        var rejected = WordSdk.GetDocument(copy);
+        if (!Labels(rejected).SequenceEqual(Labels(original)) || rejected.Paragraphs[0].Layout?.LeftIndent != 16 ||
+            rejected.Paragraphs[0].Alignment != ParagraphAlignment.Left || !rejected.StructureRevisions.IsEmpty || !copy.Undo())
+            throw new InvalidDataException("Review did not restore the original table rows and paragraph layout.");
+        WordSdk.ReviewRevisions(copy, ids, accept: true);
+        if (!Labels(WordSdk.GetDocument(copy)).SequenceEqual(new[] { "Heading", "Keep", "New" }) ||
+            WordSdk.GetDocument(copy).Paragraphs[0].Layout?.LeftIndent != 36 || !WordSdk.GetStructureRevisions(copy).IsEmpty)
+            throw new InvalidDataException("Accepted structural revisions did not retain the final table and layout.");
+        Console.WriteLine("Verified native table row and paragraph layout revisions through DOCX and JWORK.");
+
+        static IEnumerable<string> Labels(TextDocument document) => document.Tables[0].Rows.Select(row => row.Cells[0].Paragraphs[0].Text);
     }
 }

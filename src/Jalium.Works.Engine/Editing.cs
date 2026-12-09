@@ -203,6 +203,7 @@ public abstract record DocumentEdit
                 current = TextNavigation.RemapBookmarks(previous, current);
             if (current.Paragraphs != previous.Paragraphs || current.Tables != previous.Tables)
                 TextNavigation.ValidateBookmarkEnds(current);
+            TextStructureRevisions.CheckEdit(previous, current);
             return TextEditingProtectionPolicy.AfterEdit(previous, current, this);
         }
         if (document is not WorkbookDocument before || result is not WorkbookDocument after) return result;
@@ -840,6 +841,7 @@ internal static class DocumentValidation
                 TextProofing.Validate(text.Proofing);
                 TextNotes.Validate(text);
                 TextRevisions.Validate(text);
+                TextStructureRevisions.Validate(text);
                 TextEditingProtectionPolicy.Validate(text);
                 Page(text.Page);
                 HeaderFooter(text.HeaderFooter);

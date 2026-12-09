@@ -16,7 +16,8 @@ internal sealed class WordReviewAlignment
         Align(before, after, item => item.Id, null, TableText, (left, right) => Related(TableText(left), TableText(right)), token);
 
     internal static Match[] Rows(ImmutableArray<TextTableRow> before, ImmutableArray<TextTableRow> after, CancellationToken token) =>
-        Align(before, after, item => item.Id, null, RowText, (left, right) => Related(RowText(left), RowText(right)), token);
+        Align(before, after, item => item.Id, item => item.Cells[0].Paragraphs[0].NativeParagraphId?.ToString("X8", CultureInfo.InvariantCulture),
+            RowText, (left, right) => Related(RowText(left), RowText(right)), token);
 
     internal static Match[] Cells(ImmutableArray<TextTableCell> before, ImmutableArray<TextTableCell> after, CancellationToken token) =>
         Align(before, after, item => item.Id, null, CellText, (left, right) => Related(CellText(left), CellText(right)), token);

@@ -44,8 +44,19 @@ public sealed record MoveTextWithRevision(Guid SourceParagraphId, int Start, int
 public sealed record ReviewTextRevisions(ImmutableArray<Guid> RevisionIds, bool Accept) : DocumentEdit
 {
     public override ImmutableArray<Guid> Targets => RevisionIds;
-    internal override OfficeDocument Apply(OfficeDocument document) => document is TextDocument text
-        ? TextRevisions.Review(text, RevisionIds, Accept) : throw new InvalidOperationException("当前文档不支持文字修订。");
+    internal override OfficeDocument Apply(OfficeDocument document)
+    {
+        if (document is not TextDocument text) throw new InvalidOperationException("当前文档不支持文字修订。");
+        if (text.StructureRevisions.IsEmpty) return TextRevisions.Review(text, RevisionIds, Accept);
+        if (RevisionIds.IsDefault || RevisionIds.Length > 2 * TextRevisions.Maximum)
+            throw new InvalidDataException("所选修订数量无效。");
+        var requested = RevisionIds.ToHashSet();
+        var inlines = text.Revisions.Where(item => requested.Contains(item.Id)).Select(item => item.Id).ToImmutableArray();
+        if (inlines.Length + text.StructureRevisions.Count(item => requested.Contains(item.Id)) != requested.Count)
+            throw new EditConflictException("所选修订已发生变化，请刷新审阅列表。");
+        var reviewed = TextRevisions.Review(text, inlines, Accept);
+        return TextStructureRevisions.Review(reviewed, requested, Accept);
+    }
 }
 
 internal static class TextRevisions
@@ -162,7 +173,7 @@ internal static class TextRevisions
             throw new InvalidOperationException("请先审阅该段落中的修订，再删除或合并段落。");
         if (tracking && (previous.Count != next.Count || previous.Keys.Any(id => !next.ContainsKey(id)) ||
             !before.Paragraphs.Select(item => item.Id).SequenceEqual(after.Paragraphs.Select(item => item.Id))))
-            throw new InvalidOperationException("追踪修订时支持段内编辑。请关闭追踪后再改变段落结构。");
+            after = TextStructureRevisions.TrackRows(before, after, author!, at);
 
         var result = after;
         foreach (var (id, old) in previous)

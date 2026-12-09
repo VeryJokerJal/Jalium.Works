@@ -291,7 +291,7 @@ public partial class WordEditor
             var list = _formatScope == 1 ? paragraph.Numbering : null;
             if (reset)
             {
-                _owner.Execute(list is null ? new SetTextParagraphLayout(paragraph.Id, null, InheritAlignment: true) :
+                _owner.Execute(list is null ? ParagraphLayoutEdit(null, null) :
                     WordSdk.CreateListLevelLayoutEdit(document, list.ListId, list.Level, null, null, restoreStyle: true));
                 RefreshParagraphLayout(reload: true);
                 return;
@@ -315,13 +315,20 @@ public partial class WordEditor
             }
             var alignment = FormatAlignment > 0 ? (ParagraphAlignment?)(FormatAlignment - 1) : null;
             DocumentEdit edit = list is null
-                ? new SetTextParagraphLayout(paragraph.Id, layout, alignment, InheritAlignment: alignment is null)
+                ? ParagraphLayoutEdit(layout, alignment)
                 : WordSdk.CreateListLevelLayoutEdit(document, list.ListId, list.Level, layout, alignment, restoreStyle: false);
             if (interval != document.DefaultTabWidth || IgnoreHangingIndentForNumberingTab != document.IgnoreHangingIndentForNumberingTab)
                 edit = new EditBatch([edit, new SetTextDefaultTabWidth(interval)
                     { IgnoreHangingIndentForNumberingTab = IgnoreHangingIndentForNumberingTab }]);
             _owner.Execute(edit);
             RefreshParagraphLayout(reload: true);
+
+            SetTextParagraphLayout ParagraphLayoutEdit(TextParagraphLayout? direct, ParagraphAlignment? align) =>
+                new(paragraph.Id, direct, align, InheritAlignment: align is null)
+                {
+                    RevisionAuthor = _owner.CurrentRevisionAuthor,
+                    RevisionTime = DateTimeOffset.UtcNow
+                };
         }
 
         private static string Format(double? value) => value is { } amount ? Measure(amount) : "";

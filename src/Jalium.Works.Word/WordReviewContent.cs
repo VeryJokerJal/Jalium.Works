@@ -102,6 +102,19 @@ internal sealed class WordReviewContent
         Numbering = paragraph.Numbering is { } numbering ? numbering with { ListId = ListKey(numbering.ListId) } : null
     };
 
+    internal TextParagraph? TransferParagraphProperties(TextParagraph paragraph, Guid id, WordReviewContent destination)
+    {
+        if (paragraph.StyleId is { } style && destination.Document.Styles?.ParagraphStyles.Any(item => item.Id == style) != true)
+            return null;
+        var numbering = paragraph.Numbering;
+        if (numbering is not null && !destination._listIds.ContainsKey(numbering.ListId))
+        {
+            if (!destination._nativeListIds.TryGetValue(ListKey(numbering.ListId), out Guid native)) return null;
+            numbering = numbering with { ListId = native };
+        }
+        return TextStructureRevisions.Properties(paragraph) with { Id = id, Numbering = numbering };
+    }
+
     internal TextListAssignment? PlaceNumbering(TextListAssignment? numbering, WordReviewContent destination)
     {
         if (numbering is null || destination._listIds.ContainsKey(numbering.ListId)) return numbering;
@@ -141,7 +154,7 @@ internal sealed class WordReviewContent
         return Document with
         {
             Id = Guid.Empty, Paragraphs = [], Tables = [], Assets = ImmutableDictionary<Guid, RasterAsset>.Empty,
-            Revisions = [], CommentThreads = [], TrackTextRevisions = false,
+            Revisions = [], StructureRevisions = [], CommentThreads = [], TrackTextRevisions = false,
             SectionBreaks = [.. Document.SectionBreaks.Select(section => section with { AfterParagraphId = Paragraph(section.AfterParagraphId) })],
             FieldSpans = [.. Document.FieldSpans.Select(field => field with { Id = Guid.Empty, Start = Point(field.Start), End = Point(field.End) })],
             EditableRanges = [.. Document.EditableRanges.Select(range => range with { Id = Guid.Empty, Start = Point(range.Start), End = Point(range.End) })],

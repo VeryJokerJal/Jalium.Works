@@ -211,14 +211,11 @@ internal static partial class OpenXmlFormat
             Paragraphs = document.Paragraphs.Select(UpdateParagraph).ToImmutableArray(),
             Tables = document.Tables.Select(table => table with
             {
-                Rows = table.Rows.Select(row => row with
-                {
-                    Cells = row.Cells.Select(cell => cell with
-                    {
-                        Paragraphs = cell.Paragraphs.Select(UpdateParagraph).ToImmutableArray()
-                    }).ToImmutableArray()
-                }).ToImmutableArray()
+                Rows = table.Rows.Select(UpdateRow).ToImmutableArray()
             }).ToImmutableArray(),
+            StructureRevisions = document.StructureRevisions.IsEmpty ? document.StructureRevisions :
+                [.. document.StructureRevisions.Select(item => item is TextTableRowRevision { Removed: { } row } revision
+                    ? revision with { Removed = UpdateRow(row) } : item)],
             Revisions = document.Revisions.Select(revision =>
             {
                 var updated = UpdateRuns(revision.PreviousRuns);
@@ -228,6 +225,11 @@ internal static partial class OpenXmlFormat
         if (missing)
             notices.Add(Loss("DOC-CHARACTER-STYLE-REFERENCE", location, "部分文字引用了无法使用的字符样式。编辑副本保留直接指定的格式。"));
         return result;
+
+        TextTableRow UpdateRow(TextTableRow row) => row with
+        {
+            Cells = [.. row.Cells.Select(cell => cell with { Paragraphs = [.. cell.Paragraphs.Select(UpdateParagraph)] })]
+        };
 
         TextParagraph UpdateParagraph(TextParagraph paragraph)
         {
