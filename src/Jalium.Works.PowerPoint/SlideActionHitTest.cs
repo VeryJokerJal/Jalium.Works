@@ -1,3 +1,4 @@
+using System.Numerics;
 using Jalium.Works.Engine;
 using Jalium.Works.Output;
 
@@ -7,35 +8,49 @@ internal static class SlideActionHitTest
 {
     internal readonly record struct Hit(SlideObject Root, SlideObject Object, SlideObject? Action);
 
-    internal static SlideObject? ObjectAt(Slide slide, double x, double y, double lineTolerance, Func<Guid, bool>? isVisible = null)
+    internal static SlideObject? ObjectAt(Slide slide, double x, double y, double lineTolerance, Func<Guid, bool>? isVisible = null,
+        IReadOnlyDictionary<Guid, SlideAnimationTransform>? transforms = null)
     {
-        var hit = Find(slide, x, y, lineTolerance, isVisible);
+        var hit = Find(slide, x, y, lineTolerance, isVisible, transforms: transforms);
         return hit?.Action ?? hit?.Object;
     }
 
     internal static Hit? Find(Slide slide, double x, double y, double lineTolerance, Func<Guid, bool>? isVisible = null,
-        bool boundsForRoot = false)
+        bool boundsForRoot = false, IReadOnlyDictionary<Guid, SlideAnimationTransform>? transforms = null)
     {
         for (int index = slide.Objects.Length - 1; index >= 0; index--)
         {
             var root = slide.Objects[index];
-            if (Visit(root, root) is { } hit) return hit;
+            if (Visit(root, root, x, y, Matrix3x2.Identity) is { } hit) return hit;
         }
         return null;
 
-        Hit? Visit(SlideObject root, SlideObject item)
+        Hit? Visit(SlideObject root, SlideObject item, double localX, double localY, Matrix3x2 toSlide)
         {
             if (isVisible?.Invoke(item.Id) == false) return null;
+            var fitted = DocumentOutput.FitSlideTextFrame(item);
+            if (transforms?.TryGetValue(item.Id, out var pose) == true && pose != SlideAnimationTransform.Identity)
+            {
+                var transform = SlideAnimationGeometry.Matrix(fitted, pose);
+                if (!Matrix3x2.Invert(transform, out var inverse)) return null;
+                var local = Vector2.Transform(new Vector2((float)localX, (float)localY), inverse);
+                localX = local.X;
+                localY = local.Y;
+                toSlide = transform * toSlide;
+            }
+
             if (item.Group is { } group)
             {
                 for (int index = group.Children.Length - 1; index >= 0; index--)
-                    if (Visit(root, SlideObjectTree.Place(item, group.Children[index])) is { } hit)
-                        return hit.Action is null && item.ClickAction is not null ? hit with { Action = item } : hit;
+                    if (Visit(root, SlideObjectTree.Place(item, group.Children[index]), localX, localY, toSlide) is { } hit)
+                        return hit.Action is null && item.ClickAction is not null
+                            ? hit with { Action = SlideAnimationGeometry.Project(item, toSlide) } : hit;
                 return null;
             }
-            var fitted = DocumentOutput.FitSlideTextFrame(item);
-            if (!Contains(fitted, x, y, lineTolerance, boundsForRoot && root.Id == item.Id)) return null;
-            return new(root.Id == item.Id ? fitted : root, fitted, fitted.ClickAction is not null || fitted.Media is not null ? fitted : null);
+            if (!Contains(fitted, localX, localY, lineTolerance, boundsForRoot && root.Id == item.Id)) return null;
+            var displayed = SlideAnimationGeometry.Project(fitted, toSlide);
+            return new(root.Id == item.Id ? displayed : root, displayed,
+                displayed.ClickAction is not null || displayed.Media is not null ? displayed : null);
         }
     }
 

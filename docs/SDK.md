@@ -1702,7 +1702,11 @@ Resources.MergedDictionaries.Add(WordSdk.CreateTheme());
 
 - `WordSdk.AddNote` 接收段落标识及 UTF-16 锚点。`SetNoteSettings` 配置脚注和尾注编号，`LocateNoteAsync` 返回固定页面中的引用和注释位置。宿主可更新、删除及撤销。[Word 脚注与尾注示例](../samples/Jalium.Works.Sdk.Headless/WordNotesExample.cs)
 - `WorksheetPrintSettings.PageBands` 配置首页、奇偶页及常规页的页眉页脚。每个页带含左中右三区和可选图像。一次固定页任务使用同一分页与时间，XLSX 保留支持的字段、格式和图像。[Excel 页眉页脚示例](../samples/Jalium.Works.Sdk.Headless/ExcelHeaderFooterExample.cs)
-- `PowerPointSdk.SetAnimations` 按顺序提交单页对象动画，`EvaluateAnimations` 给定绝对时间及单击时点后返回对象播放状态。求值保持编辑态对象属性。[PowerPoint 对象动画示例](../samples/Jalium.Works.Sdk.Headless/SlideAnimationExample.cs)
+- `PowerPointSdk.SetAnimations` 按顺序提交单页对象动画，`EvaluateAnimations` 给定绝对时间及单击时点后返回透明度、位移、缩放和旋转。求值保持编辑态对象属性。 [PowerPoint 对象动画示例](../samples/Jalium.Works.Sdk.Headless/SlideAnimationExample.cs)
+
+PowerPoint 动画面板支持飞入、飞出、旋转、放大缩小及运动路径。可在画布绘制折线或平滑曲线，拖动路径节点与控制点，并拖动预览进度检查任意时刻。正式放映与演讲者视图使用同一时间线。
+
+`SlideMotionPath` 的起点、终点及控制点以目标对象中心为基准，分别按幻灯片宽高的比例表示。可混合直线和三次贝塞尔曲线，闭合路径回到起点。`SlideAnimationEasing` 分别设置加速和减速的时段比例。PPTX 和 JWORK 保留这些效果和参数。 [运动路径 SDK 示例](../samples/Jalium.Works.Sdk.Headless/SlideMotionAnimationExample.cs)
 
 ## Word 样式与主题
 

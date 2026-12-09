@@ -222,6 +222,7 @@ await SlideChartExample.VerifyAsync(token);
 await SlideRehearsalExample.VerifyAsync(token);
 await SlideCustomShowsExample.VerifyAsync(token);
 await SlideZoomExample.VerifyAsync(token);
+await SlideMotionAnimationExample.VerifyAsync(token);
 await SlideAccessibilityExample.VerifyAsync(token);
 await SlideMediaExample.VerifyAsync(token);
 await SlideRichTextExample.VerifyAsync(token);

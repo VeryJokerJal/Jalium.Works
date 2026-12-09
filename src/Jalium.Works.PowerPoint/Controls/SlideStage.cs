@@ -45,6 +45,8 @@ public partial class SlideStage : Control
 
     public SlideStage() => Unloaded += (_, _) =>
     {
+        StopAnimationPreview();
+        CancelAnimationPathInput();
         CancelPictureCrop();
         if (IsDragging) CancelDrag();
     };
@@ -97,6 +99,7 @@ public partial class SlideStage : Control
         set
         {
             if (_zoom == value) return;
+            CancelAnimationPathInput();
             if (IsDragging) CancelDrag();
             _zoom = value;
             DrawScene();
@@ -106,6 +109,8 @@ public partial class SlideStage : Control
     public override void OnApplyTemplate()
     {
         StopMorphPreview();
+        StopAnimationPreview();
+        CancelAnimationPathInput();
         CancelPictureCrop();
         if (IsDragging) CancelDrag();
         if (_artwork is not null) _artwork.SizeChanged -= ViewportChanged;
@@ -127,7 +132,12 @@ public partial class SlideStage : Control
         IReadOnlyDictionary<Guid, SlideVisualAsset>? visualAssets = null)
     {
         var previousSlide = _slide;
-        if (!ReferenceEquals(previousSlide, slide)) StopMorphPreview();
+        if (!ReferenceEquals(previousSlide, slide))
+        {
+            StopMorphPreview();
+            StopAnimationPreview();
+            CancelAnimationPathInput();
+        }
         var previousSelection = _selected;
         var previousSet = _selection;
         if (!ReferenceEquals(_slide, slide) || !_selection.SetEquals(selection) || readOnly || _width != width || _height != height || _view != view)
@@ -174,6 +184,7 @@ public partial class SlideStage : Control
         RefreshGuideOverlay();
         RefreshTransformHandles();
         RefreshPictureOutlineOverlay();
+        DrawAnimationPathGuide();
         _artwork.InvalidateVisual();
     }
 
@@ -192,8 +203,9 @@ public partial class SlideStage : Control
         if (e.Handled || _slide is null || _artwork is null)
             return;
         StopMorphPreview();
+        StopAnimationPreview();
         var point = e.GetPosition(_artwork);
-        if (StartPictureOutlinePoint(point, e.ClickCount) || StartPictureCropGrip(point, e.ClickCount))
+        if (BeginAnimationPathInput(point) || StartPictureOutlinePoint(point, e.ClickCount) || StartPictureCropGrip(point, e.ClickCount))
         {
             e.Handled = true;
             return;
@@ -253,6 +265,12 @@ public partial class SlideStage : Control
     protected override void OnMouseMove(MouseEventArgs e)
     {
         base.OnMouseMove(e);
+        if (_animationPathDrag is not null && _artwork is not null)
+        {
+            MoveAnimationPathInput(e.GetPosition(_artwork));
+            e.Handled = true;
+            return;
+        }
         if (IsDrawingPictureOutline && _artwork is not null)
         {
             MovePictureOutlinePointer(e.GetPosition(_artwork));
@@ -290,6 +308,12 @@ public partial class SlideStage : Control
     protected override void OnMouseLeftButtonUp(MouseButtonEventArgs e)
     {
         base.OnMouseLeftButtonUp(e);
+        if (_animationPathDrag is not null && _artwork is not null)
+        {
+            FinishAnimationPathInput(e.GetPosition(_artwork));
+            e.Handled = true;
+            return;
+        }
         if (IsDrawingPictureOutline && _artwork is not null)
         {
             EndPictureOutlineDrag(e.GetPosition(_artwork));
@@ -348,6 +372,7 @@ public partial class SlideStage : Control
     protected override void OnLostMouseCapture()
     {
         base.OnLostMouseCapture();
+        CancelAnimationPathInput();
         if (IsDragging)
             CancelDrag();
     }
@@ -365,6 +390,16 @@ public partial class SlideStage : Control
         base.OnKeyDown(e);
         if (e.Handled)
             return;
+        if (e.Key == Key.Escape && CancelAnimationPathInput())
+        {
+            e.Handled = true;
+            return;
+        }
+        if (_stopAnimationPreview is not null)
+        {
+            StopAnimationPreview();
+            if (e.Key == Key.Escape) { e.Handled = true; return; }
+        }
         if (IsCroppingPicture)
         {
             if (e.Key == Key.Escape)
@@ -481,9 +516,11 @@ public partial class SlideStage : Control
 }
 
 internal readonly record struct SlideMotion(Slide Outgoing, ImmutableDictionary<Guid, double> OutgoingOpacity, Guid Incoming,
-    SlideTransition Transition, double Progress, SlideMorphFrame? Morph = null, SlideZoomFrame? Zoom = null);
+    SlideTransition Transition, double Progress, SlideMorphFrame? Morph = null, SlideZoomFrame? Zoom = null,
+    ImmutableDictionary<Guid, SlideAnimationTransform>? OutgoingTransforms = null);
 internal readonly record struct SlideActionInvocation(SlideAction Action, LogicalBounds Bounds, double Rotation);
-internal readonly record struct SlideObjectFrame(Guid SlideId, ImmutableDictionary<Guid, double> Opacities);
+internal readonly record struct SlideObjectFrame(Guid SlideId, ImmutableDictionary<Guid, double> Opacities,
+    ImmutableDictionary<Guid, SlideAnimationTransform> Transforms);
 
 /// <summary>Presentation drawing primitive shared by thumbnails, the edit stage and playback.</summary>
 public sealed partial class SlideArtwork : FrameworkElement
@@ -605,7 +642,7 @@ public sealed partial class SlideArtwork : FrameworkElement
         var local = frame.DocumentPoint(point);
         if (_objects is { } objects && objects.SlideId == scene.Id)
             return SlideActionHitTest.ObjectAt(scene, local.X, local.Y, 5 / frame.Scale,
-                id => objects.Opacities.GetValueOrDefault(id, 1) > 0);
+                id => objects.Opacities.GetValueOrDefault(id, 1) > 0, objects.Transforms);
         return SlideActionHitTest.ObjectAt(scene, local.X, local.Y, 5 / frame.Scale);
     }
 
@@ -635,6 +672,7 @@ public sealed partial class SlideArtwork : FrameworkElement
         else
             DrawSlide(context, slide, area, scale);
         DrawPresence(context, slide, area, scale);
+        DrawPathGuide(context, area, scale);
         context.Pop();
         if (EditingView?.ShowRulers == true) DrawRulers(context, area, scale);
         context.Pop();
@@ -662,13 +700,13 @@ public sealed partial class SlideArtwork : FrameworkElement
                     SlideTransitionDirection.Down => new Vector(0, area.Height),
                     _ => new Vector(-area.Width, 0)
                 };
-                DrawSlide(context, motion.Outgoing, Shift(progress), scale, motion.OutgoingOpacity);
+                DrawSlide(context, motion.Outgoing, Shift(progress), scale, motion.OutgoingOpacity, motion.OutgoingTransforms);
                 DrawSlide(context, slide, Shift(progress - 1), scale);
 
                 Rect Shift(double step) => new(area.X + movement.X * step, area.Y + movement.Y * step, area.Width, area.Height);
                 break;
             case SlideTransitionKind.Wipe:
-                DrawSlide(context, motion.Outgoing, area, scale, motion.OutgoingOpacity);
+                DrawSlide(context, motion.Outgoing, area, scale, motion.OutgoingOpacity, motion.OutgoingTransforms);
                 var reveal = motion.Transition.Direction switch
                 {
                     SlideTransitionDirection.Right => new Rect(area.Left, area.Top, area.Width * progress, area.Height),
@@ -681,13 +719,13 @@ public sealed partial class SlideArtwork : FrameworkElement
                 context.Pop();
                 break;
             case SlideTransitionKind.FadeThroughBlack:
-                if (progress < .5) DrawSlide(context, motion.Outgoing, area, scale, motion.OutgoingOpacity);
+                if (progress < .5) DrawSlide(context, motion.Outgoing, area, scale, motion.OutgoingOpacity, motion.OutgoingTransforms);
                 else DrawSlide(context, slide, area, scale);
                 byte alpha = (byte)Math.Round((1 - Math.Abs(progress * 2 - 1)) * 255);
                 context.DrawRectangle(new SolidColorBrush(Color.FromArgb(alpha, 0, 0, 0)), null, area);
                 break;
             default:
-                DrawSlide(context, motion.Outgoing, area, scale, motion.OutgoingOpacity);
+                DrawSlide(context, motion.Outgoing, area, scale, motion.OutgoingOpacity, motion.OutgoingTransforms);
                 context.PushOpacity(progress);
                 DrawSlide(context, slide, area, scale);
                 context.Pop();
@@ -698,7 +736,8 @@ public sealed partial class SlideArtwork : FrameworkElement
     private void DrawZoomMotion(DrawingContext context, Slide slide, Rect area, double scale, SlideMotion motion, SlideZoomFrame frame)
     {
         bool returning = frame.Travel.Returning;
-        DrawSlide(context, returning ? slide : motion.Outgoing, area, scale, returning ? null : motion.OutgoingOpacity);
+        DrawSlide(context, returning ? slide : motion.Outgoing, area, scale, returning ? null : motion.OutgoingOpacity,
+            returning ? null : motion.OutgoingTransforms);
         var card = frame.Travel.Origin.Bounds;
         double amount = frame.Amount;
         double x = area.X + card.X * scale * (1 - amount);
@@ -710,16 +749,21 @@ public sealed partial class SlideArtwork : FrameworkElement
         context.PushTransform(new TranslateTransform(x, y));
         context.PushTransform(new ScaleTransform(width / area.Width, height / area.Height));
         DrawSlide(context, returning ? motion.Outgoing : slide, new Rect(0, 0, area.Width, area.Height), scale,
-            returning ? motion.OutgoingOpacity : null);
+            returning ? motion.OutgoingOpacity : null, returning ? motion.OutgoingTransforms : null);
         context.Pop();
         context.Pop();
         context.Pop();
         context.Pop();
     }
 
-    private void DrawSlide(DrawingContext context, Slide slide, Rect area, double scale, ImmutableDictionary<Guid, double>? opacities = null)
+    private void DrawSlide(DrawingContext context, Slide slide, Rect area, double scale, ImmutableDictionary<Guid, double>? opacities = null,
+        ImmutableDictionary<Guid, SlideAnimationTransform>? transforms = null)
     {
-        if (opacities is null && _objects is { } frame && frame.SlideId == slide.Id) opacities = frame.Opacities;
+        if (opacities is null && _objects is { } frame && frame.SlideId == slide.Id)
+        {
+            opacities = frame.Opacities;
+            transforms = frame.Transforms;
+        }
         context.DrawRectangle(ColorOf(slide.Background, DefaultPaper), null, area);
         context.PushClip(new RectangleGeometry(area));
         foreach (var item in slide.InheritedArtwork) DrawObject(context, item, area, scale, 1, false, null, null);
@@ -743,7 +787,7 @@ public sealed partial class SlideArtwork : FrameworkElement
             bool selected = SelectedObjects.Contains(item.Id);
             var drawing = PictureOpacityPreview is { } preview && preview.Picture == item.Id
                 ? item with { PictureOpacity = preview.Opacity } : item;
-            DrawObject(context, drawing, area, scale, opacity, selected, selected ? PreviewTransform : null, null, opacities);
+            DrawObject(context, drawing, area, scale, opacity, selected, selected ? PreviewTransform : null, null, opacities, transforms);
         }
         if (EditingView is { } view) DrawGuides(context, area, scale, view, PreviewTransform);
         context.Pop();
@@ -789,18 +833,29 @@ public sealed partial class SlideArtwork : FrameworkElement
         else
             foreach (var item in incoming) DrawObject(context, item, area, scale, 1, false, null, null);
         foreach (var layer in morph.Layers)
-            DrawObject(context, layer.Object, area, scale, layer.Opacity, false, null, layer.CornerFraction);
+            DrawObject(context, layer.Object, area, scale, layer.Opacity, false, null, layer.CornerFraction, transforms: layer.AnimationTransforms);
     }
 
     private void DrawObject(DrawingContext context, SlideObject item, Rect area, double scale, double opacity,
-        bool selected, SlideTranslation? preview, double? corner, ImmutableDictionary<Guid, double>? opacities = null)
+        bool selected, SlideTranslation? preview, double? corner, ImmutableDictionary<Guid, double>? opacities = null,
+        ImmutableDictionary<Guid, SlideAnimationTransform>? transforms = null)
     {
         if (opacity <= 0) return;
+        item = DocumentOutput.FitSlideTextFrame(item);
+        var pose = transforms?.GetValueOrDefault(item.Id, SlideAnimationTransform.Identity) ?? SlideAnimationTransform.Identity;
+        bool animated = pose != SlideAnimationTransform.Identity;
+        if (animated)
+        {
+            var matrix = SlideAnimationGeometry.Matrix(item, pose);
+            context.PushTransform(new MatrixTransform(new Matrix(matrix.M11, matrix.M12, matrix.M21, matrix.M22,
+                area.X + scale * matrix.M31 - area.X * matrix.M11 - area.Y * matrix.M21,
+                area.Y + scale * matrix.M32 - area.X * matrix.M12 - area.Y * matrix.M22)));
+        }
         if (item.Group is { } group)
         {
             foreach (var child in group.Children)
                 DrawObject(context, SlideObjectTree.Place(item, child), area, scale,
-                    opacity * (opacities?.GetValueOrDefault(child.Id, 1) ?? 1), false, preview, null, opacities);
+                    opacity * (opacities?.GetValueOrDefault(child.Id, 1) ?? 1), false, preview, null, opacities, transforms);
             if (selected)
             {
                 var frame = ScreenBounds();
@@ -810,9 +865,9 @@ public sealed partial class SlideArtwork : FrameworkElement
                 DocumentDrawing.DrawRectangle(context, null, pen, frame);
                 if (rotated) context.Pop();
             }
+            if (animated) context.Pop();
             return;
         }
-        item = DocumentOutput.FitSlideTextFrame(item);
         bool fade = opacity < 1 && item.Kind != SlideObjectKind.Image;
         if (fade) context.PushOpacity(opacity);
         var bounds = ScreenBounds();
@@ -870,6 +925,7 @@ public sealed partial class SlideArtwork : FrameworkElement
         if (selected) DocumentDrawing.DrawRectangle(context, null, new Pen(SelectionBrush, 1.5), bounds);
         if (transform is not null) context.Pop();
         if (fade) context.Pop();
+        if (animated) context.Pop();
 
         Rect ScreenBounds() => new(area.X + (item.Bounds.X + (preview?.X ?? 0)) * scale,
             area.Y + (item.Bounds.Y + (preview?.Y ?? 0)) * scale, item.Bounds.Width * scale, item.Bounds.Height * scale);

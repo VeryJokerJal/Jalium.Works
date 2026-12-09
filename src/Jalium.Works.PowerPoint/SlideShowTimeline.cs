@@ -8,11 +8,14 @@ internal sealed class SlideShowTimeline
     private static readonly SlideTransition Default = new();
     private readonly ImmutableArray<Slide> _slides;
     private readonly bool _rehearsing;
+    private readonly double _width, _height;
     private readonly long[] _clicks = new long[SlideAnimations.MaximumEffects];
     private SlideAnimationPlan _animations;
     private int _clickCount;
     internal int Outgoing { get; private set; } = -1;
     internal ImmutableDictionary<Guid, double> OutgoingOpacity { get; private set; } = ImmutableDictionary<Guid, double>.Empty;
+    internal ImmutableDictionary<Guid, SlideAnimationTransform> OutgoingTransforms { get; private set; } =
+        ImmutableDictionary<Guid, SlideAnimationTransform>.Empty;
     private long _enteredAt;
     private long _effectDuration;
     private SlideZoomTravel? _zoom;
@@ -20,14 +23,16 @@ internal sealed class SlideShowTimeline
 
     internal SlideShowTimeline(ImmutableArray<Slide> slides, int selected, bool rehearsing = false,
         ImmutableArray<PresentationCustomShow> shows = default, Guid? initialShow = null,
-        ImmutableArray<PresentationSection> sections = default)
+        ImmutableArray<PresentationSection> sections = default, double width = 960, double height = 540)
     {
         _slides = slides;
         _rehearsing = rehearsing;
+        _width = width;
+        _height = height;
         Navigation = new(slides, selected, shows, initialShow, sections);
         var current = slides[Navigation.Current];
         Settings = current.Transition ?? Default;
-        _animations = new(current.Animations);
+        _animations = new(current, width, height);
     }
 
     internal SlideShowNavigation Navigation { get; }
@@ -87,6 +92,7 @@ internal sealed class SlideShowTimeline
     {
         Outgoing = -1;
         OutgoingOpacity = ImmutableDictionary<Guid, double>.Empty;
+        OutgoingTransforms = ImmutableDictionary<Guid, SlideAnimationTransform>.Empty;
         _enteredAt = now;
         _effectDuration = 0;
         _zoom = null;
@@ -141,7 +147,9 @@ internal sealed class SlideShowTimeline
     private bool Move(bool moved, int previous, long now)
     {
         if (!moved) return false;
-        OutgoingOpacity = Frame(now).Opacities;
+        var outgoing = Frame(now);
+        OutgoingOpacity = outgoing.Opacities;
+        OutgoingTransforms = outgoing.Transforms;
         var previousZoom = ZoomFrame(now);
         bool reverses = IsAnimating(now) && Outgoing == Navigation.Current;
         Outgoing = previous;
@@ -160,7 +168,7 @@ internal sealed class SlideShowTimeline
                 _zoomStart = running.Amount;
             _effectDuration = (long)Math.Round(duration * (travel.Returning ? _zoomStart : 1 - _zoomStart));
         }
-        _animations = new(current.Animations);
+        _animations = new(current, _width, _height);
         return true;
     }
 }

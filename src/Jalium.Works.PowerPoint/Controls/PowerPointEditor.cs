@@ -830,7 +830,7 @@ public partial class PowerPointEditor : DocumentPane
         private bool OtherInspectorOpen => Review.IsOpen || Comments.IsOpen || Animations.IsOpen || Charts.IsOpen || ReadingOrder.IsOpen || Media.IsOpen || RichText.IsOpen || Layout.IsOpen;
         public Visibility EditorInspectorVisibility => UiState.Visible(!CustomShows.IsOpen && !ZoomNavigation.IsOpen && !OtherInspectorOpen && !Equations.IsOpen);
         public double InspectorWidth => CustomShows.IsOpen || ZoomNavigation.IsOpen ? 326 : RichText.IsOpen || Layout.IsOpen || Equations.IsOpen ? 336 :
-            ReadingOrder.IsOpen || Media.IsOpen ? 320 : Charts.IsOpen ? 298 : 236;
+            ReadingOrder.IsOpen || Media.IsOpen || Animations.IsOpen ? 320 : Charts.IsOpen ? 298 : 236;
         public Visibility SelectedChartVisibility => UiState.Visible(_owner.SelectedObject?.Chart is not null);
         public Visibility SelectedMediaVisibility => UiState.Visible(_owner.SelectedObject?.Media is not null);
         public Visibility SelectedRichTextVisibility => UiState.Visible(_owner.SelectedRichTextTarget);

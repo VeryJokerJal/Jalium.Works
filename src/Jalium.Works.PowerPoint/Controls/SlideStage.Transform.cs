@@ -152,7 +152,8 @@ public partial class SlideStage
         _rotationArea = Rect.Empty;
         Array.Fill(_resizeAreas, Rect.Empty);
         if (_transformLayer is not { } layer) return;
-        if (_readOnly || TransformCompleted is null || IsMorphPreviewRunning || _selection.IsEmpty || _guideDrag is not null || ActiveGuide() is not null ||
+        if (_readOnly || TransformCompleted is null || IsMorphPreviewRunning || _stopAnimationPreview is not null ||
+            _selection.IsEmpty || _guideDrag is not null || ActiveGuide() is not null ||
             _slide is not { } slide || _artwork is not { } artwork || artwork.Frame() is not { Scale: > 0 } view)
         {
             foreach (var part in _resizeParts) SetVisible(part, false);

@@ -614,23 +614,39 @@
   <Style TargetType="{x:Type works:SlideAnimationPane}">
     <Setter Property="Template">
       <ControlTemplate TargetType="{x:Type works:SlideAnimationPane}">
-        <Grid x:Name="PART_AnimationSurface" Margin="12,14,12,12">
-          <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="*" /><RowDefinition Height="Auto" /></Grid.RowDefinitions>
+        <Grid x:Name="PART_AnimationSurface" Margin="13,14,13,12">
+          <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" /><RowDefinition Height="Auto" /><RowDefinition Height="*" /><RowDefinition Height="Auto" />
+          </Grid.RowDefinitions>
           <DockPanel LastChildFill="True" Margin="0,0,0,9">
-            <sdk:WorkButton DockPanel.Dock="Right" Style="{StaticResource Works.Outline}" Content="新建" Command="{Binding Add}" Height="29"
-                            Margin="5,0,0,0" Visibility="{Binding EditableVisibility}" automation:AutomationProperties.Name="新建动画效果" />
+            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Top">
+              <sdk:WorkButton Style="{StaticResource Works.Outline}" Content="{Binding PreviewLabel}" Command="{Binding Preview}" Height="31"
+                              automation:AutomationProperties.Name="播放或暂停动画预览" />
+              <sdk:WorkButton Style="{StaticResource Works.Outline}" Content="新建" Command="{Binding Add}" Height="31"
+                              Margin="6,0,0,0" Visibility="{Binding EditableVisibility}" automation:AutomationProperties.Name="新建动画效果" />
+            </StackPanel>
             <StackPanel>
               <TextBlock Style="{StaticResource Works.SectionTitle}" Text="对象动画" FontSize="17" />
               <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Summary}" Margin="0,4,0,0" />
             </StackPanel>
           </DockPanel>
-          <ListBox Grid.Row="1" ItemsSource="{Binding Rows}" ItemTemplate="{StaticResource Works.SlideAnimationRow}"
+          <Border Grid.Row="1" Visibility="{Binding PreviewVisibility}" Background="{DynamicResource Works.Rail}"
+                  BorderBrush="{DynamicResource Works.Line}" BorderThickness="1" CornerRadius="8" Padding="8,4" Margin="0,0,0,8">
+            <DockPanel>
+              <TextBlock DockPanel.Dock="Right" Style="{StaticResource Works.SecondaryText}" Text="{Binding PreviewTime}"
+                         VerticalAlignment="Center" Margin="7,0,0,0" />
+              <Slider Value="{Binding PreviewPosition, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Minimum="0" Maximum="1000"
+                      SmallChange="10" LargeChange="100" automation:AutomationProperties.Name="动画预览位置" />
+            </DockPanel>
+          </Border>
+          <ListBox Grid.Row="2" ItemsSource="{Binding Rows}" ItemTemplate="{StaticResource Works.SlideAnimationRow}"
                    Background="Transparent" BorderThickness="0" HorizontalContentAlignment="Stretch"
                    ScrollViewer.HorizontalScrollBarVisibility="Disabled" automation:AutomationProperties.Name="动画播放顺序">
             <ListBox.ItemsPanel><ItemsPanelTemplate><VirtualizingStackPanel /></ItemsPanelTemplate></ListBox.ItemsPanel>
           </ListBox>
-          <Border Grid.Row="2" Background="{DynamicResource Works.Paper}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="1"
-                  CornerRadius="8" Padding="8" Margin="0,9,0,0" Visibility="{Binding EditableVisibility}">
+          <Border Grid.Row="3" Background="{DynamicResource Works.Paper}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="1"
+                  CornerRadius="9" Padding="9" Margin="0,9,0,0" Visibility="{Binding EditableVisibility}">
+            <ScrollViewer MaxHeight="408" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
             <StackPanel>
               <TextBlock Style="{StaticResource Works.GroupLabel}" Text="{Binding EditorTitle}" Margin="0,0,0,5" />
               <ComboBox ItemsSource="{Binding Targets}" SelectedIndex="{Binding Target, Mode=TwoWay}" Height="30"
@@ -639,6 +655,45 @@
                         automation:AutomationProperties.Name="动画效果" />
               <ComboBox ItemsSource="{Binding StartNames}" SelectedIndex="{Binding Trigger, Mode=TwoWay}" Height="30" Margin="0,5,0,0"
                         automation:AutomationProperties.Name="动画开始方式" />
+              <DockPanel Visibility="{Binding DirectionVisibility}" Margin="0,7,0,0">
+                <TextBlock DockPanel.Dock="Left" Style="{StaticResource Works.SecondaryText}" Text="方向" Width="48" VerticalAlignment="Center" />
+                <ComboBox ItemsSource="{Binding DirectionNames}" SelectedIndex="{Binding DirectionIndex, Mode=TwoWay}" Height="29"
+                          automation:AutomationProperties.Name="飞入或飞出的方向" />
+              </DockPanel>
+              <DockPanel Visibility="{Binding RotationVisibility}" Margin="0,7,0,0">
+                <TextBlock DockPanel.Dock="Left" Style="{StaticResource Works.SecondaryText}" Text="旋转角度（°）" Width="88" VerticalAlignment="Center" />
+                <TextBox Style="{StaticResource Works.Field}" Height="28" MaxLength="12" Text="{Binding Angle, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                         automation:AutomationProperties.Name="旋转角度，负值逆时针" />
+              </DockPanel>
+              <Grid Visibility="{Binding ScaleVisibility}" Margin="0,7,0,0">
+                <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                <StackPanel Margin="0,0,3,0">
+                  <TextBlock Style="{StaticResource Works.SecondaryText}" Text="横向比例（%）" Margin="0,0,0,3" />
+                  <TextBox Style="{StaticResource Works.Field}" Height="28" MaxLength="12" Text="{Binding GrowX, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                           automation:AutomationProperties.Name="横向比例" />
+                </StackPanel>
+                <StackPanel Grid.Column="1" Margin="3,0,0,0">
+                  <TextBlock Style="{StaticResource Works.SecondaryText}" Text="纵向比例（%）" Margin="0,0,0,3" />
+                  <TextBox Style="{StaticResource Works.Field}" Height="28" MaxLength="12" Text="{Binding GrowY, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                           automation:AutomationProperties.Name="纵向比例" />
+                </StackPanel>
+              </Grid>
+              <Border Visibility="{Binding PathVisibility}" Background="{DynamicResource Works.Rail}" BorderBrush="{DynamicResource Works.Line}"
+                      BorderThickness="1" CornerRadius="7" Padding="7" Margin="0,8,0,3">
+                <StackPanel>
+                  <DockPanel>
+                    <TextBlock DockPanel.Dock="Right" Style="{StaticResource Works.SecondaryText}" Text="{Binding PathSummary}" VerticalAlignment="Center" />
+                    <TextBlock Style="{StaticResource Works.GroupLabel}" Text="运动路径" />
+                  </DockPanel>
+                  <CheckBox Content="平滑曲线" IsChecked="{Binding SmoothPath, Mode=TwoWay}" Height="28" />
+                  <UniformGrid Columns="2" Margin="0,0,0,3">
+                    <sdk:WorkButton Style="{StaticResource Works.Outline}" Content="在画布绘制" Command="{Binding DrawPath}" Height="30" Margin="0,0,3,0" />
+                    <sdk:WorkButton Style="{StaticResource Works.Outline}" Content="重置直线" Command="{Binding ResetPath}" Height="30" Margin="3,0,0,0" />
+                  </UniformGrid>
+                  <TextBlock Visibility="{Binding DrawingVisibility}" Style="{StaticResource Works.SecondaryText}"
+                             Text="按住鼠标绘制，松开完成。Esc 取消。" TextWrapping="Wrap" />
+                </StackPanel>
+              </Border>
               <Grid Margin="0,6,0,0">
                 <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
                 <StackPanel Margin="0,0,3,0">
@@ -646,13 +701,13 @@
                   <TextBox Style="{StaticResource Works.Field}" Height="28" MaxLength="8"
                            Text="{Binding Delay, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" automation:AutomationProperties.Name="动画延迟" />
                 </StackPanel>
-                <StackPanel Grid.Column="1" Margin="3,0,0,0" Visibility="{Binding FadeVisibility}">
+                <StackPanel Grid.Column="1" Margin="3,0,0,0" Visibility="{Binding TimedVisibility}">
                   <TextBlock Style="{StaticResource Works.SecondaryText}" Text="时长（毫秒）" Margin="0,0,0,3" />
                   <TextBox Style="{StaticResource Works.Field}" Height="28" MaxLength="6"
                            Text="{Binding Duration, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" automation:AutomationProperties.Name="动画持续时长" />
                 </StackPanel>
               </Grid>
-              <Grid Visibility="{Binding FadeVisibility}" Margin="0,6,0,0">
+              <Grid Visibility="{Binding TimedVisibility}" Margin="0,6,0,0">
                 <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
                 <StackPanel Margin="0,0,3,0">
                   <TextBlock Style="{StaticResource Works.SecondaryText}" Text="重复次数" Margin="0,0,0,3" />
@@ -662,8 +717,21 @@
                 <CheckBox Grid.Column="1" Content="自动倒放" IsChecked="{Binding Reverse, Mode=TwoWay}" Height="27" Margin="3,0,0,0"
                           VerticalAlignment="Bottom" automation:AutomationProperties.Name="动画自动倒放" />
               </Grid>
+              <Grid Visibility="{Binding TimedVisibility}" Margin="0,6,0,0">
+                <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                <StackPanel Margin="0,0,3,0">
+                  <TextBlock Style="{StaticResource Works.SecondaryText}" Text="加速（%）" Margin="0,0,0,3" />
+                  <TextBox Style="{StaticResource Works.Field}" Height="28" MaxLength="12"
+                           Text="{Binding Acceleration, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" automation:AutomationProperties.Name="加速时段比例" />
+                </StackPanel>
+                <StackPanel Grid.Column="1" Margin="3,0,0,0">
+                  <TextBlock Style="{StaticResource Works.SecondaryText}" Text="减速（%）" Margin="0,0,0,3" />
+                  <TextBox Style="{StaticResource Works.Field}" Height="28" MaxLength="12"
+                           Text="{Binding Deceleration, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" automation:AutomationProperties.Name="减速时段比例" />
+                </StackPanel>
+              </Grid>
               <WrapPanel Margin="0,8,0,0">
-                <sdk:WorkButton Style="{StaticResource Works.Primary}" Content="{Binding ApplyLabel}" Command="{Binding Apply}" Height="30" />
+                <sdk:WorkButton Style="{StaticResource Works.Primary}" Content="{Binding ApplyLabel}" Command="{Binding Apply}" Height="32" />
                 <sdk:WorkButton Style="{StaticResource Works.IconButton}" Icon="&#xE74A;" Command="{Binding Earlier}" Height="30"
                                 ToolTip="前移动画" automation:AutomationProperties.Name="前移动画" />
                 <sdk:WorkButton Style="{StaticResource Works.IconButton}" Icon="&#xE74B;" Command="{Binding Later}" Height="30"
@@ -672,6 +740,7 @@
                                 automation:AutomationProperties.Name="删除动画" />
               </WrapPanel>
             </StackPanel>
+            </ScrollViewer>
           </Border>
         </Grid>
       </ControlTemplate>

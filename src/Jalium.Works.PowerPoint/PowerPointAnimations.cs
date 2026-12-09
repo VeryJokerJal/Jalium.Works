@@ -4,14 +4,24 @@ using Jalium.Works.Sdk;
 
 namespace Jalium.Works.PowerPoint;
 
-/// <summary>The transient object opacities and timing status at one instant on a slide.</summary>
+/// <summary>A temporary displacement in points, size factors and clockwise angle around an object's center.</summary>
+public readonly record struct SlideAnimationTransform(double OffsetX, double OffsetY, double ScaleX, double ScaleY, double RotationDegrees)
+{
+    public static SlideAnimationTransform Identity { get; } = new(0, 0, 1, 1, 0);
+}
+
+/// <summary>The transient object appearance and timing status at one instant on a slide.</summary>
 public sealed record SlideAnimationFrame(ImmutableDictionary<Guid, double> Opacities, int RemainingClicks,
-    long? CompletionTime, long? NextChangeAt, bool IsInterpolating);
+    long? CompletionTime, long? NextChangeAt, bool IsInterpolating)
+{
+    public ImmutableDictionary<Guid, SlideAnimationTransform> Transforms { get; init; } =
+        ImmutableDictionary<Guid, SlideAnimationTransform>.Empty;
+}
 
 public static partial class PowerPointSdk
 {
     public static ImmutableArray<SlideAnimation> GetAnimations(WorksSession session, Guid slideId, long? revision = null) =>
-        AnimationSlide(session, slideId, revision).Animations;
+        AnimationSlide(GetDocument(session, revision), slideId).Animations;
 
     public static EditResult SetAnimations(WorksSession session, Guid slideId, ImmutableArray<SlideAnimation> animations,
         long? expectedRevision = null)
@@ -28,9 +38,10 @@ public static partial class PowerPointSdk
     public static SlideAnimationFrame EvaluateAnimations(WorksSession session, Guid slideId, long elapsedMilliseconds,
         ImmutableArray<long> clickTimes = default, long? revision = null)
     {
-        var slide = AnimationSlide(session, slideId, revision);
+        var deck = GetDocument(session, revision);
+        var slide = AnimationSlide(deck, slideId);
         if (elapsedMilliseconds < 0) throw new ArgumentOutOfRangeException(nameof(elapsedMilliseconds));
-        var plan = new SlideAnimationPlan(slide.Animations);
+        var plan = new SlideAnimationPlan(slide, deck.Width, deck.Height);
         if (clickTimes.IsDefault) clickTimes = [];
         if (clickTimes.Length > plan.ClickCount) throw new ArgumentException("单击记录多于此页的触发组。", nameof(clickTimes));
         for (int index = 0; index < clickTimes.Length; index++)
@@ -42,8 +53,8 @@ public static partial class PowerPointSdk
         return plan.Evaluate(elapsedMilliseconds, clickTimes.AsSpan());
     }
 
-    private static Slide AnimationSlide(WorksSession session, Guid slideId, long? revision) =>
-        GetDocument(session, revision).Slides.FirstOrDefault(item => item.Id == slideId)
+    private static Slide AnimationSlide(PresentationDocument deck, Guid slideId) =>
+        deck.Slides.FirstOrDefault(item => item.Id == slideId)
         ?? throw new ArgumentException("找不到动画所在的幻灯片。", nameof(slideId));
 }
 
@@ -55,18 +66,28 @@ internal sealed class SlideAnimationPlan
     private static readonly SlideAnimationFrame EmptyFrame = new(ImmutableDictionary<Guid, double>.Empty, 0, 0, null, false);
     private readonly ImmutableArray<SlideAnimationStep> _steps;
     private readonly ImmutableDictionary<Guid, double> _initial;
+    private readonly Dictionary<Guid, MotionPathPlan> _paths = [];
+    private readonly Dictionary<Guid, SlideMotionPoint> _flyOffsets = [];
     private readonly long[] _groupEnds;
 
-    internal SlideAnimationPlan(ImmutableArray<SlideAnimation> effects)
+    internal SlideAnimationPlan(Slide slide, double width, double height)
     {
-        _steps = SlideAnimations.Schedule(effects);
+        _steps = SlideAnimations.Schedule(slide.Animations);
+        var bounds = _steps.Any(step => SlideAnimations.IsFly(step.Effect.Kind))
+            ? SlideObjectTree.Project(PowerPointSdk.FitTextFrames(slide).Objects, includeGroups: true)
+                .ToDictionary(item => item.Id, FlyBounds) : null;
         ClickCount = _steps.IsEmpty ? 0 : _steps[^1].ClickGroup;
         _groupEnds = new long[ClickCount + 1];
         var initial = ImmutableDictionary.CreateBuilder<Guid, double>();
         foreach (var step in _steps)
         {
             _groupEnds[step.ClickGroup] = Math.Max(_groupEnds[step.ClickGroup], step.End);
-            initial.TryAdd(step.Effect.ObjectId, SlideAnimations.IsEntrance(step.Effect.Kind) ? 0 : 1);
+            var effect = step.Effect;
+            if (SlideAnimations.IsEntrance(effect.Kind) || SlideAnimations.IsExit(effect.Kind))
+                initial.TryAdd(effect.ObjectId, SlideAnimations.IsEntrance(effect.Kind) ? 0 : 1);
+            if (effect.Path is { } path) _paths.Add(effect.Id, new(path, width, height));
+            if (SlideAnimations.IsFly(effect.Kind) && bounds!.TryGetValue(effect.ObjectId, out var frame))
+                _flyOffsets.Add(effect.Id, FlyOffset(effect.Direction, frame, width, height));
         }
         _initial = initial.ToImmutable();
     }
@@ -82,6 +103,7 @@ internal sealed class SlideAnimationPlan
         int activeClicks = 0;
         while (activeClicks < clicks.Length && clicks[activeClicks] <= elapsed) activeClicks++;
         var opacities = _initial.ToBuilder();
+        ImmutableDictionary<Guid, SlideAnimationTransform>.Builder? transforms = null;
         long? next = null;
         bool interpolating = false;
         foreach (var step in _steps)
@@ -95,24 +117,89 @@ internal sealed class SlideAnimationPlan
                 next = Minimum(next, start);
                 continue;
             }
-            bool entrance = SlideAnimations.IsEntrance(effect.Kind);
-            double progress = 1;
-            if (SlideAnimations.IsFade(effect.Kind))
+            bool active = !reduceMotion && SlideAnimations.IsTimed(effect.Kind) && elapsed < end;
+            double progress = effect.AutoReverse ? 0 : 1;
+            if (active)
             {
                 long length = effect.DurationMilliseconds;
-                if (!reduceMotion && elapsed < end)
-                {
-                    long phase = (elapsed - start) % (effect.AutoReverse ? 2L * length : length);
-                    progress = phase <= length ? (double)phase / length : (double)(2 * length - phase) / length;
-                    interpolating = true;
-                    next = Minimum(next, end);
-                }
-                else if (effect.AutoReverse) progress = 0;
+                long phase = (elapsed - start) % (effect.AutoReverse ? 2L * length : length);
+                progress = (double)Math.Min(phase, 2 * length - phase) / length;
+                progress = effect.Easing?.Map(progress) ?? progress;
+                interpolating = true;
+                next = Minimum(next, end);
             }
-            opacities[effect.ObjectId] = entrance ? progress : 1 - progress;
+
+            var target = effect.ObjectId;
+            switch (effect.Kind)
+            {
+                case SlideAnimationKind.Appear:
+                case SlideAnimationKind.FadeIn:
+                    opacities[target] = progress;
+                    break;
+                case SlideAnimationKind.Disappear:
+                case SlideAnimationKind.FadeOut:
+                    opacities[target] = 1 - progress;
+                    break;
+                case SlideAnimationKind.FlyIn:
+                case SlideAnimationKind.FlyOut:
+                    bool entrance = SlideAnimations.IsEntrance(effect.Kind);
+                    opacities[target] = active || entrance != effect.AutoReverse ? 1 : 0;
+                    var edge = _flyOffsets.GetValueOrDefault(effect.Id);
+                    double distance = entrance ? 1 - progress : progress;
+                    Move(new(edge.X * distance, edge.Y * distance));
+                    break;
+                case SlideAnimationKind.MotionPath:
+                    Move(_paths[effect.Id].At(progress));
+                    break;
+                case SlideAnimationKind.Spin:
+                    WriteTransform(Current() with { RotationDegrees = (effect.RotationDegrees ?? SlideAnimations.DefaultRotation) * progress });
+                    break;
+                case SlideAnimationKind.GrowShrink:
+                    double x = effect.Scale?.X ?? SlideAnimations.DefaultScale;
+                    double y = effect.Scale?.Y ?? SlideAnimations.DefaultScale;
+                    WriteTransform(Current() with { ScaleX = 1 + (x - 1) * progress, ScaleY = 1 + (y - 1) * progress });
+                    break;
+            }
+
+            SlideAnimationTransform Current() => transforms?.GetValueOrDefault(target, SlideAnimationTransform.Identity) ?? SlideAnimationTransform.Identity;
+            void WriteTransform(SlideAnimationTransform pose)
+            {
+                if (pose == SlideAnimationTransform.Identity) transforms?.Remove(target);
+                else (transforms ??= ImmutableDictionary.CreateBuilder<Guid, SlideAnimationTransform>())[target] = pose;
+            }
+            void Move(SlideMotionPoint position) => WriteTransform(Current() with { OffsetX = position.X, OffsetY = position.Y });
         }
         if (activeClicks < clicks.Length) next = Minimum(next, clicks[activeClicks]);
-        return new(opacities.ToImmutable(), ClickCount - activeClicks, CompletionTime(clicks), next, interpolating);
+        return new(opacities.ToImmutable(), ClickCount - activeClicks, CompletionTime(clicks), next, interpolating)
+        {
+            Transforms = transforms?.ToImmutable() ?? ImmutableDictionary<Guid, SlideAnimationTransform>.Empty
+        };
+    }
+
+    private static LogicalBounds FlyBounds(SlideObject item)
+    {
+        var bounds = item.Bounds;
+        double radians = item.Rotation * Math.PI / 180;
+        double cosine = Math.Abs(Math.Cos(radians)), sine = Math.Abs(Math.Sin(radians));
+        double width = bounds.Width * cosine + bounds.Height * sine, height = bounds.Width * sine + bounds.Height * cosine;
+        return new(bounds.X + (bounds.Width - width) / 2, bounds.Y + (bounds.Height - height) / 2, width, height);
+    }
+
+    private static SlideMotionPoint FlyOffset(SlideAnimationDirection direction, LogicalBounds bounds, double width, double height)
+    {
+        double x = direction switch
+        {
+            SlideAnimationDirection.Left or SlideAnimationDirection.TopLeft or SlideAnimationDirection.BottomLeft => -bounds.X - bounds.Width,
+            SlideAnimationDirection.Right or SlideAnimationDirection.TopRight or SlideAnimationDirection.BottomRight => width - bounds.X,
+            _ => 0
+        };
+        double y = direction switch
+        {
+            SlideAnimationDirection.Top or SlideAnimationDirection.TopRight or SlideAnimationDirection.TopLeft => -bounds.Y - bounds.Height,
+            SlideAnimationDirection.Bottom or SlideAnimationDirection.BottomRight or SlideAnimationDirection.BottomLeft => height - bounds.Y,
+            _ => 0
+        };
+        return new(x, y);
     }
 
     private static long Minimum(long? previous, long value) => previous is { } earlier ? Math.Min(earlier, value) : value;

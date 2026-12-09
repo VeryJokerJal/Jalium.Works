@@ -15,6 +15,8 @@ internal static partial class OpenXmlFormat
         bool limited = slide.Elements().Where(item => item.Name.LocalName == "AlternateContent")
             .Any(item => item.Descendants(ns + "timing").Any());
         var supported = ImmutableArray.CreateBuilder<SlideAnimation>();
+        var unsupportedGroups = new List<string>();
+        int pathSegments = 0;
         if (timing is not null)
         {
             var nodes = timing.Descendants(ns + "cTn").ToArray();
@@ -40,21 +42,36 @@ internal static partial class OpenXmlFormat
                 var sequence = main[0].Parent!;
                 limited |= Attr(root, "nodeType") != "tmRoot" || rootChildren?.SequenceEqual([sequence]) != true;
                 int ordinal = 0;
-                bool firstGroup = true;
+                int groupIndex = 0;
                 foreach (var group in Child(main[0], "childTnLst")?.Elements() ?? [])
                 {
                     package.CheckCancellation();
-                    var batch = Group(group, firstGroup, ref ordinal);
-                    firstGroup = false;
-                    if (batch.IsDefaultOrEmpty || supported.Count + batch.Length > SlideAnimations.MaximumEffects)
+                    var batch = Group(group, groupIndex++ == 0, ref ordinal);
+                    int segments = batch.IsDefaultOrEmpty ? 0 : batch.Sum(item => item.Path?.Segments.Length ?? 0);
+                    if (batch.IsDefaultOrEmpty || supported.Count + batch.Length > SlideAnimations.MaximumEffects ||
+                        pathSegments + segments > SlideAnimations.MaximumPathSegmentsPerSlide)
+                    {
                         limited = true;
-                    else supported.AddRange(batch);
+                        if (unsupportedGroups.Count < 12)
+                        {
+                            var targets = group.Descendants(ns + "spTgt").Select(target => Attr(target, "spid"))
+                                .Where(value => uint.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out _)).Distinct().Take(6);
+                            string ids = string.Join("、", targets);
+                            unsupportedGroups.Add(ids.Length == 0 ? $"第 {groupIndex} 组" : $"第 {groupIndex} 组（对象 {ids}）");
+                        }
+                        continue;
+                    }
+                    pathSegments += segments;
+                    supported.AddRange(batch);
                 }
             }
         }
         if (limited)
+        {
+            string groups = unsupportedGroups.Count == 0 ? "" : $"涉及{string.Join("、", unsupportedGroups)}。";
             notices.Add(Loss("PPT-ANIMATION", part,
-                "部分动画组、触发条件或分段效果只随未改动的原 PPTX 保留。受支持的独立动画组可放映和编辑。"));
+                "部分动画组、触发条件或分段效果只随未改动的原 PPTX 保留。受支持的独立动画组可放映和编辑。" + groups));
+        }
         return supported.ToImmutable();
 
         bool IsMediaNode(XElement element) => element.Name.LocalName is "audio" or "video" &&
@@ -103,49 +120,53 @@ internal static partial class OpenXmlFormat
         bool ReadEffect(XElement node, SlideAnimationTrigger trigger, uint delay, Guid id, out SlideAnimation effect)
         {
             effect = null!;
-            string? category = Attr(node, "presetClass"), preset = Attr(node, "presetID");
-            if (category is not ("entr" or "exit") || preset is not ("1" or "10") ||
-                Attr(node, "presetSubtype") is not (null or "0") || !KnownTiming(node, effectRoot: true))
+            if (!TryAnimationPreset(node, out var kind, out var direction) || !KnownTiming(node, effectRoot: true))
                 return false;
-            var children = Child(node, "childTnLst")?.Elements().ToArray() ?? [];
-            if (children.Length is < 1 or > 3 || children.Any(item => item.Name != ns + "set" && item.Name != ns + "animEffect")) return false;
+            var children = Child(node, "childTnLst")?.Elements().Take(5).ToArray() ?? [];
+            if (children.Length is < 1 or > 4) return false;
+
             Guid target = Guid.Empty;
-            uint duration = 1, repeats = 1;
-            bool reverse = false;
-            var opacity = children.Where(item => item.Name == ns + "animEffect").ToArray();
-            bool enters = category == "entr";
-            if (preset == "10")
+            var timing = new AnimationTiming(1, 1, false, null);
+            var motion = children.Where(item => item.Name != ns + "set").ToArray();
+            bool enters = SlideAnimations.IsEntrance(kind), exits = SlideAnimations.IsExit(kind);
+            bool timed = SlideAnimations.IsTimed(kind);
+            if (timed)
             {
-                if (opacity.Length != 1 || Attr(opacity[0], "filter") != "fade" ||
-                    Attr(opacity[0], "transition") != (enters ? "in" : "out") ||
-                    !Behavior(opacity[0], out target, out var time) || !TryDelay(time, out long behaviorDelay) || behaviorDelay != 0 ||
-                    !uint.TryParse(Attr(time, "dur"), NumberStyles.None, CultureInfo.InvariantCulture, out duration) ||
-                    !Repeat(node, time, out repeats, out reverse)) return false;
+                if (motion.Length != (SlideAnimations.IsFly(kind) ? 2 : 1)) return false;
+                for (int index = 0; index < motion.Length; index++)
+                {
+                    if (!Behavior(motion[index], out Guid shape, out var time) ||
+                        !ReadEffectTiming(node, time, out var properties) ||
+                        (index != 0 && (shape != target || properties != timing))) return false;
+                    target = shape;
+                    timing = properties;
+                }
             }
-            else if (opacity.Length != 0 || children.Length != 1 || Attr(node, "repeatCount") is not null || Attr(node, "autoRev") is not (null or "0" or "false"))
-                return false;
+            else if (motion.Length != 0 || children.Length != 1 || Attr(node, "repeatCount") is not null ||
+                Attr(node, "autoRev") is not (null or "0" or "false") ||
+                Attr(node, "accel") is not null || Attr(node, "decel") is not null) return false;
+
             var sets = new HashSet<string>();
             foreach (var set in children.Where(item => item.Name == ns + "set"))
             {
-                if (!Behavior(set, out Guid setTarget, out var time) ||
+                if (!enters && !exits || !Behavior(set, out Guid setTarget, out var time) ||
                     target != Guid.Empty && target != setTarget || Attr(time, "dur") != "1" ||
                     !TryDelay(time, out long offset) || Attr(time, "repeatCount") is not null ||
                     Attr(time, "autoRev") is not (null or "0" or "false") ||
-                    Items(Child(Child(set, "cBhvr"), "attrNameLst"), "attrName").Select(item => item.Value)
-                        .SequenceEqual(["style.visibility"]) != true)
+                    !BehaviorAttributes(set).SequenceEqual(["style.visibility"]))
                     return false;
                 string? value = Attr(Child(Child(set, "to"), "strVal"), "val");
-                long finish = (long)duration * repeats * (reverse ? 2 : 1);
+                long finish = (long)timing.Duration * timing.Repeats * (timing.Reverse ? 2 : 1);
                 if (value is not ("visible" or "hidden") || !sets.Add(value) ||
-                    (value == "visible" ? !enters || offset != 0
-                        : preset == "1" ? enters || offset != 0 : enters && !reverse || offset is < 0 || offset < finish - 1 || offset > finish))
+                    (value == "visible" ? !enters || offset != 0 : !timed ? enters || offset != 0 :
+                        enters != timing.Reverse || offset < finish - 1 || offset > finish))
                     return false;
                 target = setTarget;
             }
-            effect = new(id, target, enters ? preset == "10" ? SlideAnimationKind.FadeIn : SlideAnimationKind.Appear
-                : preset == "10" ? SlideAnimationKind.FadeOut : SlideAnimationKind.Disappear,
-                trigger, duration, delay, repeats, reverse);
-            return SlideAnimations.IsValid(effect);
+
+            effect = new(id, target, kind, trigger, timing.Duration, delay, timing.Repeats, timing.Reverse)
+                { Direction = direction, Easing = timing.Easing };
+            return (!timed || TryReadAnimationBehavior(motion, ref effect)) && SlideAnimations.IsValid(effect);
         }
 
         bool Behavior(XElement leaf, out Guid target, out XElement time)
@@ -165,7 +186,7 @@ internal static partial class OpenXmlFormat
         node.Elements().All(item => item.Name.LocalName is "stCondLst" or "childTnLst");
 
     private static bool KnownTiming(XElement node, bool effectRoot) =>
-        node.Attributes().Where(item => !item.IsNamespaceDeclaration).All(item => item.Name.LocalName is "id" or "dur" or "fill" or "repeatCount" or "autoRev" ||
+        node.Attributes().Where(item => !item.IsNamespaceDeclaration).All(item => item.Name.LocalName is "id" or "dur" or "fill" or "repeatCount" or "autoRev" or "accel" or "decel" ||
             effectRoot && item.Name.LocalName is "presetClass" or "presetID" or "presetSubtype" or "grpId" or "nodeType") &&
         node.Elements().All(item => item.Name.LocalName == "stCondLst" || effectRoot && item.Name.LocalName == "childTnLst");
 
@@ -249,24 +270,27 @@ internal static partial class OpenXmlFormat
             var animation = step.Effect;
             int shape = shapes[animation.ObjectId].Number;
             bool fade = SlideAnimations.IsFade(animation.Kind), entrance = SlideAnimations.IsEntrance(animation.Kind);
+            bool timed = SlideAnimations.IsTimed(animation.Kind), exit = SlideAnimations.IsExit(animation.Kind);
             var behaviors = new XElement(P + "childTnLst");
-            if (entrance || !fade) behaviors.Add(Visibility(shape, entrance, 0));
-            if (fade)
+            if (entrance || !timed) behaviors.Add(Visibility(shape, entrance, 0));
+            if (timed)
             {
-                behaviors.Add(new XElement(P + "animEffect", new XAttribute("transition", entrance ? "in" : "out"),
-                    new XAttribute("filter", "fade"), new XElement(P + "cBhvr", new XElement(P + "cTn",
-                        new XAttribute("id", ++id), new XAttribute("dur", animation.DurationMilliseconds),
-                        animation.RepeatCount > 1 ? new XAttribute("repeatCount", animation.RepeatCount * 1000) : null,
-                        animation.AutoReverse ? new XAttribute("autoRev", 1) : null), Target(shape))));
-                if (entrance == animation.AutoReverse)
+                behaviors.Add(WriteAnimationBehavior(animation, shape, ref id));
+                if ((entrance || exit) && entrance == animation.AutoReverse)
                     behaviors.Add(Visibility(shape, false, SlideAnimations.TotalDuration(animation) - 1));
             }
             string trigger = animation.Trigger switch
             {
                 SlideAnimationTrigger.WithPrevious => "withEffect", SlideAnimationTrigger.AfterPrevious => "afterEffect", _ => "clickEffect"
             };
-            return Parallel(new XElement(P + "cTn", new XAttribute("id", effectId), new XAttribute("presetID", fade ? 10 : 1),
-                new XAttribute("presetClass", entrance ? "entr" : "exit"), new XAttribute("presetSubtype", 0),
+            var (category, preset, subtype) = AnimationPreset(animation);
+            bool repeatOnEffect = timed && !fade && !SlideAnimations.IsFly(animation.Kind);
+            return Parallel(new XElement(P + "cTn", new XAttribute("id", effectId), new XAttribute("presetID", preset),
+                new XAttribute("presetClass", category), new XAttribute("presetSubtype", subtype),
+                animation.Easing is { } ease ? new XAttribute("accel", AnimationPercentage(ease.Accelerate)) : null,
+                animation.Easing is { } easeOut ? new XAttribute("decel", AnimationPercentage(easeOut.Decelerate)) : null,
+                repeatOnEffect && animation.RepeatCount > 1 ? new XAttribute("repeatCount", animation.RepeatCount * 1000) : null,
+                repeatOnEffect && animation.AutoReverse ? new XAttribute("autoRev", 1) : null,
                 new XAttribute("fill", "hold"), new XAttribute("grpId", 0), new XAttribute("nodeType", trigger), Condition(delay), behaviors));
         }
 

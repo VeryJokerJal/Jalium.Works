@@ -234,7 +234,7 @@ internal sealed partial class SlideShowSession : IDisposable
         _mediaAssets = deck.MediaAssets;
         _rehearsalCommit = commitRehearsal;
         _slides = deck.Slides.Select((slide, index) => new ShowSlide(index + 1, slide)).ToImmutableArray();
-        _timeline = new SlideShowTimeline(deck.Slides, selected, Rehearsing, deck.CustomShows, customShowId, deck.Sections);
+        _timeline = new SlideShowTimeline(deck.Slides, selected, Rehearsing, deck.CustomShows, customShowId, deck.Sections, deck.Width, deck.Height);
         _navigation = _timeline.Navigation;
         _report = report;
         _displays = split && !Rehearsing ? PresentationDisplays.List() : [];
@@ -446,7 +446,7 @@ internal sealed partial class SlideShowSession : IDisposable
         SlideMotion? motion = animating && _outgoing is { } outgoing
             ? CreateMotion(outgoing, frame, _timeline.Progress(now), _timeline.ZoomFrame(now))
             : null;
-        SlideObjectFrame? objects = frame.Opacities.IsEmpty ? null : new(Current.Slide.Id, frame.Opacities);
+        SlideObjectFrame? objects = frame.Opacities.IsEmpty && frame.Transforms.IsEmpty ? null : new(Current.Slide.Id, frame.Opacities, frame.Transforms);
         _player.ShowFrame(motion, objects);
         _speaker?.ShowFrame(motion, objects);
         _presenterModel?.UpdateAnimations(frame.RemainingClicks);
@@ -468,7 +468,8 @@ internal sealed partial class SlideShowSession : IDisposable
     private SlideMotion CreateMotion(Slide outgoing, SlideAnimationFrame incoming, double progress, SlideZoomFrame? zoom) =>
         new(outgoing, _timeline.OutgoingOpacity, Current.Slide.Id, _timeline.Settings, progress,
             zoom is null && _timeline.Settings.Kind == SlideTransitionKind.Morph
-                ? _morph?.Frame(progress, _timeline.OutgoingOpacity, incoming.Opacities) : null, zoom);
+                ? _morph?.Frame(progress, _timeline.OutgoingOpacity, incoming.Opacities, _timeline.OutgoingTransforms) : null,
+            zoom, _timeline.OutgoingTransforms);
 
     private void PublishSlide()
     {
