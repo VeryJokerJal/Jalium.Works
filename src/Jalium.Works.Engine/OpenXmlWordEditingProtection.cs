@@ -23,10 +23,9 @@ internal static partial class OpenXmlFormat
         if (protection.Mode == TextEditingMode.Unsupported)
             notices.Add(new CompatibilityNotice("DOC-EDIT-PROTECTION-NATIVE", part, CompatibilityImpact.Information,
                 "原生编辑限制已保留。启用期间未识别的规则会阻止编辑。"));
-        else if (protection.RequiresNativeUnlock)
+        else if (protection.RequiresNativeUnlock && !protection.CanVerifyPassword)
             notices.Add(new CompatibilityNotice("DOC-EDIT-PROTECTION-PASSWORD", part, CompatibilityImpact.Information,
-                protection.CanVerifyPassword ? "原生密码保护已保留。可在编辑限制窗格输入密码后解除。" :
-                    "原生密码保护已保留。当前版本无法验证其校验格式。"));
+                "原生密码保护已保留。当前版本无法验证其校验格式。"));
         return protection;
     }
 

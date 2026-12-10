@@ -320,6 +320,7 @@ public sealed class WordEditingProtectionTests
             var original = Parts(path);
             await using var session = await WordSdk.OpenAsync(path);
             Assert.True(WordSdk.GetEditingProtection(session) is { IsActive: true, CanVerifyPassword: true });
+            Assert.DoesNotContain(session.Compatibility, notice => notice.Code.StartsWith("DOC-EDIT-PROTECTION-", StringComparison.Ordinal));
             Assert.Equal(strict, WordSdk.GetDocument(session).TrackTextRevisions);
             await AssertPasswordError("WORD_EDIT_PASSWORD_INCORRECT", () => WordSdk.RemoveEditingProtectionAsync(session, "example"));
             Assert.True((await WordSdk.RemoveEditingProtectionAsync(session, password)).Changed);
