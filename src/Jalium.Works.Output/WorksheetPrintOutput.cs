@@ -1,3 +1,4 @@
+using System.Collections.Immutable;
 using System.Globalization;
 using Jalium.Works.Engine;
 
@@ -90,7 +91,8 @@ public static partial class DocumentOutput
 
         private void DrawWorksheetPrintPage(WorksheetPageDrawing drawing, Worksheet sheet, WorkbookCalculation calculator,
             WorksheetPrintSettings settings, int[] rows, int[] columns, float headingWidth, float headingHeight,
-            WorksheetPrintSpills spills, float[]? rowStops = null, float[]? columnStops = null)
+            WorksheetPrintSpills spills, float[]? rowStops = null, float[]? columnStops = null,
+            WorksheetPrintMergeLayout? mergeLayout = null)
         {
             var line = settings.Monochrome ? FixedPageColor.Rgb(184, 184, 184) : FixedPageColor.Rgb(201, 212, 206);
             var headers = settings.Monochrome || settings.Draft ? FixedPageColor.White : FixedPageColor.Rgb(232, 241, 234);
@@ -136,19 +138,23 @@ public static partial class DocumentOutput
                     else DrawValue(address, style, new FixedPageRect(bounds.Left + inset, bounds.Top, bounds.Right, bounds.Bottom), column);
                 }
             }
+            Func<int, int>? rowRank = mergeLayout is null ? null : mergeLayout.Grid.RowRank;
+            Func<int, int>? columnRank = mergeLayout is null ? null : mergeLayout.Grid.ColumnRank;
             foreach (var merge in sheet.Merges)
             {
                 int anchorRow = Array.IndexOf(rows, merge.Anchor.Row), anchorColumn = Array.IndexOf(columns, merge.Anchor.Column);
                 var appearance = calculator.GetCellAppearance(sheet.Id, merge.Anchor);
                 var style = appearance.Style;
-                foreach (var row in VisibleRuns(rows, merge.Range.Top, merge.Range.Bottom))
-                foreach (var column in VisibleRuns(columns, merge.Range.Left, merge.Range.Right))
+                foreach (var row in VisibleRuns(rows, merge.Range.Top, merge.Range.Bottom, rowRank))
+                foreach (var column in VisibleRuns(columns, merge.Range.Left, merge.Range.Right, columnRank))
                 {
                     var bounds = Bounds(row.Start, column.Start, row.Length, column.Length);
-                    DrawSurface(style, bounds, diagonal: anchorRow >= row.Start && anchorRow < row.Start + row.Length &&
-                        anchorColumn >= column.Start && anchorColumn < column.Start + column.Length);
-                    if (anchorRow >= row.Start && anchorRow < row.Start + row.Length &&
-                        anchorColumn >= column.Start && anchorColumn < column.Start + column.Length)
+                    bool containsAnchor = anchorRow >= row.Start && anchorRow < row.Start + row.Length &&
+                        anchorColumn >= column.Start && anchorColumn < column.Start + column.Length;
+                    DrawSurface(style, bounds, diagonal: mergeLayout is null && containsAnchor);
+                    if (mergeLayout is not null)
+                        DrawMergedFragment(merge, appearance, rows[row.Start], columns[column.Start], bounds, mergeLayout);
+                    else if (containsAnchor)
                     {
                         if (!settings.Draft)
                             DrawPrintedSparkline(drawing, calculator.CalculateSparkline(sheet.Id, merge.Anchor), bounds, settings.Monochrome);
@@ -198,10 +204,55 @@ public static partial class DocumentOutput
                 return settings.Monochrome || settings.Draft ? FixedPageColor.Grayscale(rgb) : rgb;
             }
 
+            void DrawMergedFragment(WorksheetMerge merge, WorksheetCellAppearance appearance, int row, int column,
+                FixedPageRect fragment, WorksheetPrintMergeLayout layout)
+            {
+                const double point = WorksheetGridLayout.PointsPerPixel;
+                var grid = layout.Grid;
+                var anchor = merge.Anchor;
+                double left = grid.ColumnPosition(anchor.Column), top = grid.RowPosition(anchor.Row);
+                if (grid.ColumnPosition(anchor.Column + 1) <= left || grid.RowPosition(anchor.Row + 1) <= top) return;
+                float width = (float)((grid.ColumnPosition(merge.Range.Right + 1) - left) * point);
+                float height = (float)((grid.RowPosition(merge.Range.Bottom + 1) - top) * point);
+                float x = fragment.Left - (float)((grid.ColumnPosition(column) - left) * point);
+                float y = fragment.Top - (float)((grid.RowPosition(row) - top) * point);
+                var full = FixedPageRect.Create(x, y, width, height);
+                bool hasCell = sheet.Cells.ContainsKey(anchor);
+                float inset = settings.Draft || appearance.Icon is null ? 0 : WorksheetIconTextInset(width);
+                drawing.Save();
+                drawing.ClipRect(fragment);
+                WorksheetCellDecorationDrawing.Diagonals(appearance.Style, full, palette, 1, .25f, stroke);
+                if (!settings.Draft)
+                {
+                    DrawPrintedSparkline(drawing, calculator.CalculateSparkline(sheet.Id, anchor), full, settings.Monochrome);
+                    if (hasCell) DrawWorksheetDecorations(drawing, full, appearance, settings.Monochrome);
+                }
+                drawing.Restore();
+                if (!hasCell || !appearance.ShowValue && !settings.Draft) return;
+
+                if (!layout.Labels.TryGetValue(merge.Id, out var label))
+                {
+                    var value = calculator.Inspect(sheet.Id, anchor).DisplayValue;
+                    label = ArrangeWorksheetPrintLabel(calculator, sheet, anchor, value, appearance.Style,
+                        FixedPageRect.Create(width - inset, height), ValueColor(appearance.Style), settings.Monochrome || settings.Draft);
+                    if (label is { } arranged) label = arranged with { ShapedRuns = [.. ShapeWorksheetPrintRuns(arranged)] };
+                    layout.Labels.Add(merge.Id, label);
+                }
+                float clipLeft = Math.Max(fragment.Left, x + inset);
+                if (label is { } content && clipLeft < fragment.Right)
+                    DrawWorksheetPlan(drawing, content with
+                    {
+                        Bounds = new FixedPageRect(x + inset, y, full.Right, full.Bottom),
+                        Clip = fragment with { Left = clipLeft }
+                    });
+            }
+
+            uint ValueColor(CellStyle? style) =>
+                settings.Monochrome || settings.Draft ? ink : FixedPageColor.Parse(style?.Color, ink);
+
             void DrawValue(CellAddress address, CellStyle? style, FixedPageRect bounds, int column = -1, FixedPageRect? clip = null)
             {
-                var color = settings.Monochrome || settings.Draft ? ink : FixedPageColor.Parse(style?.Color, ink);
-                DrawWorksheetPrintValue(drawing, calculator, sheet, address, style, bounds, color, overflow, column,
+                DrawWorksheetPrintValue(drawing, calculator, sheet, address, style, bounds, ValueColor(style), overflow, column,
                     suppressFormatColor: settings.Monochrome || settings.Draft, clip: clip);
             }
 
@@ -244,16 +295,24 @@ public static partial class DocumentOutput
         {
             if (bounds.Width <= 0 || bounds.Height <= 0) return;
             var value = calculator.Inspect(sheet.Id, address).DisplayValue;
+            if (ArrangeWorksheetPrintLabel(calculator, sheet, address, value, style, bounds, color, suppressFormatColor) is not { } label) return;
+            if (clip is { } explicitClip) label = label with { Clip = explicitClip };
+            if (clip is null && (label.Plan.TextLeft < 0 || label.Plan.TextRight > bounds.Width) &&
+                WorksheetCellTextLayout.PermitsOverflow(label.Style, value.Kind) && overflow.TryQueue(address, column, label)) return;
+            DrawWorksheetPlan(drawing, label);
+        }
+
+        private WorksheetPrintLabel? ArrangeWorksheetPrintLabel(WorkbookCalculation calculator, Worksheet sheet, CellAddress address,
+            FormulaValue value, CellStyle? style, FixedPageRect bounds, uint color, bool suppressFormatColor)
+        {
+            if (bounds.Width <= 0 || bounds.Height <= 0) return null;
             var presented = value.Present(style, culture, calculator.DateSystem);
-            if (presented.Text.Length == 0) return;
+            if (presented.Text.Length == 0) return null;
             if (!suppressFormatColor && presented.Color is { } sectionColor)
                 color = FixedPageColor.Parse(calculator.GetCellAppearance(sheet.Id, address).ConditionalColor ?? sectionColor, color);
             style = ResolveWorksheetFont(style, calculator.GridFont);
             var plan = ArrangeWorksheetCell(presented, value.Kind, style, bounds.Width, bounds.Height, WorksheetRichInput(sheet, calculator, address));
-            var label = new WorksheetPrintLabel(plan, style, color, bounds, clip ?? bounds, suppressFormatColor);
-            if (clip is null && (plan.TextLeft < 0 || plan.TextRight > bounds.Width) && WorksheetCellTextLayout.PermitsOverflow(style, value.Kind) &&
-                overflow.TryQueue(address, column, label)) return;
-            DrawWorksheetPlan(drawing, label);
+            return new(plan, style, color, bounds, bounds, suppressFormatColor);
         }
 
         private void DrawWorksheetOverflow(WorksheetPageDrawing drawing, WorksheetPrintOverflow overflow)
@@ -273,26 +332,54 @@ public static partial class DocumentOutput
             if (plan.Rotation != 0) drawing.Rotate(plan.Rotation, 0, 0);
             var cellClip = new FixedPageRect(label.Clip.Left - originX, label.Clip.Top - originY,
                 label.Clip.Right - originX, label.Clip.Bottom - originY);
-            foreach (var run in plan.Runs)
+            var runs = label.ShapedRuns.IsDefault ? ShapeWorksheetPrintRuns(label) : label.ShapedRuns;
+            foreach (var run in runs)
             {
+                var footprint = run.Footprint;
+                if (footprint.Left >= cellClip.Right || footprint.Right <= cellClip.Left ||
+                    footprint.Top >= cellClip.Bottom || footprint.Bottom <= cellClip.Top) continue;
                 drawing.ReserveText(run.Text);
-                float points = run.Points ?? plan.Points;
-                uint color = label.SuppressFormatColor ? label.Color : FixedPageColor.Parse(run.Format?.Color, label.Color);
-                var type = WorksheetFont(run.Format ?? label.Style, points, color);
-                var line = Lines([type with { Text = run.Text }], float.PositiveInfinity, points).First();
-                float left = run.Baseline.X, top = run.Baseline.Y - line.Ascent;
-                var clip = plan.Rotation == 0 ? cellClip : FixedPageRect.Create(left - 4, top - 4, line.Width + 8, line.Height + 8);
-                if (plan.Rotation == 0 && (top >= clip.Bottom || top + line.Height <= clip.Top)) continue;
-                drawing.DrawLine(line, left, top, line.Width, ParagraphAlignment.Left,
-                    clip);
+                drawing.DrawLine(run.Line, run.Left, run.Top, run.Line.Width, ParagraphAlignment.Left,
+                    plan.Rotation == 0 ? cellClip : run.InkClip);
             }
             foreach (var rule in WorksheetCellTextLayout.DecorationRules(plan, label.Style, label.Bounds.Width))
                 drawing.Line(rule.Start, rule.End, label.SuppressFormatColor ? label.Color : FixedPageColor.Parse(rule.Color, label.Color), rule.Width);
             drawing.Restore();
         }
 
+        private IEnumerable<WorksheetPrintRun> ShapeWorksheetPrintRuns(WorksheetPrintLabel label)
+        {
+            var (sin, cos) = MathF.SinCos(label.Plan.Rotation * MathF.PI / 180);
+            foreach (var run in label.Plan.Runs)
+            {
+                float points = run.Points ?? label.Plan.Points;
+                uint color = label.SuppressFormatColor ? label.Color : FixedPageColor.Parse(run.Format?.Color, label.Color);
+                var type = WorksheetFont(run.Format ?? label.Style, points, color);
+                var line = Lines([type with { Text = run.Text }], float.PositiveInfinity, points).First();
+                float left = run.Baseline.X, top = run.Baseline.Y - line.Ascent;
+                var ink = FixedPageRect.Create(left - 4, top - 4, line.Width + 8, line.Height + 8);
+                var footprint = label.Plan.Rotation == 0 ? new FixedPageRect(ink.Left, top, ink.Right, top + line.Height) : Rotate(ink);
+                yield return new(run.Text, line, left, top, ink, footprint);
+            }
+
+            FixedPageRect Rotate(FixedPageRect rect) => new(
+                Math.Min(cos * rect.Left, cos * rect.Right) - Math.Max(sin * rect.Top, sin * rect.Bottom),
+                Math.Min(sin * rect.Left, sin * rect.Right) + Math.Min(cos * rect.Top, cos * rect.Bottom),
+                Math.Max(cos * rect.Left, cos * rect.Right) - Math.Min(sin * rect.Top, sin * rect.Bottom),
+                Math.Max(sin * rect.Left, sin * rect.Right) + Math.Max(cos * rect.Top, cos * rect.Bottom));
+        }
+
+        private readonly record struct WorksheetPrintRun(string Text, TextLine Line, float Left, float Top,
+            FixedPageRect InkClip, FixedPageRect Footprint);
+
         private readonly record struct WorksheetPrintLabel(WorksheetTextPlan Plan, CellStyle? Style, uint Color,
-            FixedPageRect Bounds, FixedPageRect Clip, bool SuppressFormatColor);
+            FixedPageRect Bounds, FixedPageRect Clip, bool SuppressFormatColor, ImmutableArray<WorksheetPrintRun> ShapedRuns = default);
+
+        private sealed class WorksheetPrintMergeLayout(WorksheetGridLayout grid)
+        {
+            internal WorksheetGridLayout Grid { get; } = grid;
+            internal Dictionary<Guid, WorksheetPrintLabel?> Labels { get; } = [];
+        }
 
         private readonly record struct WorksheetPrintSpill(CellAddress Address, int Left, int Right);
 
@@ -372,20 +459,18 @@ public static partial class DocumentOutput
             }
         }
 
-        private static IEnumerable<(int Start, int Length)> VisibleRuns(int[] indices, int first, int last)
+        private static IEnumerable<(int Start, int Length)> VisibleRuns(int[] indices, int first, int last, Func<int, int>? rank)
         {
             int start = -1;
             for (int index = 0; index <= indices.Length; index++)
             {
-                if (index < indices.Length && indices[index] >= first && indices[index] <= last)
-                {
-                    if (start < 0) start = index;
-                }
-                else if (start >= 0)
+                bool included = index < indices.Length && indices[index] >= first && indices[index] <= last;
+                if (start >= 0 && (!included || rank is not null && rank(indices[index]) != rank(indices[index - 1]) + 1))
                 {
                     yield return (start, index - start);
                     start = -1;
                 }
+                if (included && start < 0) start = index;
             }
         }
 

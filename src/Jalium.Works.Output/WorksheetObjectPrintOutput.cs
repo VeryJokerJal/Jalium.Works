@@ -19,6 +19,7 @@ public static partial class DocumentOutput
         {
             const double point = WorksheetGridLayout.PointsPerPixel;
             var layout = CreateWorksheetGeometry(sheet, calculation, visibility, columnVisibility, token);
+            var mergeLayout = sheet.Merges.IsEmpty ? null : new WorksheetPrintMergeLayout(layout);
             var objects = settings.Draft ? [] : sheet.Charts.Where(chart => chart.PrintWithSheet)
                 .Select(chart => new WorksheetPrintObject(chart.DrawingOrder, layout.ChartBounds(chart.Anchor), Chart: chart))
                 .Concat(sheet.Drawings.Where(drawing => drawing.PrintWithSheet)
@@ -90,7 +91,7 @@ public static partial class DocumentOutput
                     drawing.Translate((float)left, (float)top);
                     drawing.Scale((float)scale);
                     DrawWorksheetPrintPage(drawing, sheet, calculation, settings, ranks.Select(visibility.RowAt).ToArray(),
-                        cols.Select(columnVisibility.ColumnAt).ToArray(), headingWidth, headingHeight, spills, rowStops, colStops);
+                        cols.Select(columnVisibility.ColumnAt).ToArray(), headingWidth, headingHeight, spills, rowStops, colStops, mergeLayout);
                     foreach (var y in rows.Runs(ranks, rowStops, headingHeight))
                     foreach (var x in columns.Runs(cols, colStops, headingWidth))
                     {

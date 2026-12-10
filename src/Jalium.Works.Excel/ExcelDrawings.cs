@@ -1,5 +1,6 @@
 using System.Collections.Immutable;
 using Jalium.Works.Engine;
+using Jalium.Works.Output;
 using Jalium.Works.Sdk;
 
 namespace Jalium.Works.Excel;
@@ -29,7 +30,8 @@ public static partial class ExcelSdk
         var workbook = GetDocument(session, revision);
         var sheet = SheetForOutline(workbook, sheetId);
         var calculation = new WorkbookCalculation(workbook);
-        return WorksheetDrawings.HitTest(sheet,
-            new WorksheetGridLayout(sheet, calculation.GetRowVisibility(sheetId), calculation.GetColumnVisibility(sheetId)), x, y);
+        var layout = DocumentOutput.CreateWorksheetGeometry(sheet, calculation, calculation.GetRowVisibility(sheetId),
+            calculation.GetColumnVisibility(sheetId));
+        return WorksheetDrawings.HitTest(sheet, layout, x, y);
     }
 }

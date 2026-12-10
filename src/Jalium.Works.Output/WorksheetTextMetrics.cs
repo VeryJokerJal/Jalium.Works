@@ -63,7 +63,7 @@ public static partial class DocumentOutput
         var sheets = RowHeightCache.GetValue(calculation, _ => new());
         if (!sheets.TryGetValue(sheet.Id, out var heights))
         {
-            heights = CalculateRowHeights(sheet, calculation, raw, rows, columns, token);
+            heights = CalculateRowHeights(sheet, calculation, raw, rows, columns, digitWidth, token);
             sheets.TryAdd(sheet.Id, heights);
         }
         return heights.Count == 0 ? raw : new WorksheetGridLayout(sheet, rows, columns, heights, digitWidth);
@@ -112,34 +112,109 @@ public static partial class DocumentOutput
     }
 
     private static IReadOnlyDictionary<int, double> CalculateRowHeights(Worksheet sheet, WorkbookCalculation calculation,
-        WorksheetGridLayout layout, WorksheetRowVisibility rows, WorksheetColumnVisibility columns, CancellationToken token)
+        WorksheetGridLayout layout, WorksheetRowVisibility rows, WorksheetColumnVisibility columns, int digitWidth, CancellationToken token)
     {
         var heights = new Dictionary<int, double>();
+        var merged = new List<(int Start, int End, double Height)>();
         double baseHeight = sheet.DefaultRowHeight ?? WorksheetGridLayout.DefaultRowHeightPoints;
+        var culture = CultureInfo.CurrentCulture;
         foreach (var (address, cell) in sheet.Cells)
         {
             token.ThrowIfCancellationRequested();
-            if (sheet.RowHeights.ContainsKey(address.Row) || !rows.IsVisible(address.Row)) continue;
+            if (!rows.IsVisible(address.Row) || cell.RichText is null && cell.Style is null) continue;
+            bool fixedRow = sheet.RowHeights.ContainsKey(address.Row);
+            if (fixedRow && sheet.Merges.IsEmpty) continue;
             var style = calculation.BaseCellStyle(sheet.Id, address);
-            if (cell.RichText is null && (cell.Style is null || !WorksheetCellTextLayout.NeedsAutoHeight(style))) continue;
+            if (cell.RichText is null && !WorksheetCellTextLayout.NeedsAutoHeight(style)) continue;
             var merge = sheet.MergeAt(address);
-            if (merge is { } joined && (joined.Range.Start != address || joined.Range.Top != joined.Range.Bottom)) continue;
+            if (merge is { } joined && joined.Anchor != address) continue;
+            bool spansRows = merge is { } range && range.Range.Bottom > address.Row;
+            if (spansRows ? !columns.IsVisible(address.Column) : fixedRow) continue;
             int lastColumn = merge?.Range.Right ?? address.Column;
             float width = (float)((layout.ColumnPosition(lastColumn + 1) - layout.ColumnPosition(address.Column)) *
                 WorksheetGridLayout.PointsPerPixel);
-            if (width <= 0 || merge is null && !columns.IsVisible(address.Column)) continue;
+            if (width <= 0) continue;
             var value = calculation.Inspect(sheet.Id, address).DisplayValue;
-            var display = value.Present(style, CultureInfo.CurrentCulture, calculation.DateSystem);
+            var display = value.Present(style, culture, calculation.DateSystem);
             if (display.Text.Length == 0) continue;
             var text = WorksheetCellTextLayout.Arrange(display, ResolveWorksheetFont(style, calculation.GridFont), value.Kind,
                 width, 0, MeasureWorksheetText, preview: true, rich: WorksheetRichInput(sheet, calculation, address),
                 measureRich: MeasureRichWorksheetText);
-            double required = Math.Clamp(Math.Ceiling(text.RequiredHeight / WorksheetGridLayout.PointsPerPixel) *
-                WorksheetGridLayout.PointsPerPixel, Math.Min(409, baseHeight), 409);
+            double required = Math.Ceiling(text.RequiredHeight / WorksheetGridLayout.PointsPerPixel) * WorksheetGridLayout.PointsPerPixel;
+            if (spansRows && merge is { } vertical)
+            {
+                merged.Add((layout.RowRank(address.Row), layout.RowRank(vertical.Range.Bottom + 1), required));
+                continue;
+            }
+            required = Math.Clamp(required, baseHeight, 409);
             double imported = cell.IsFormula ? 0 : sheet.AutomaticRowHeights?.GetValueOrDefault(address.Row) ?? 0;
             heights[address.Row] = Math.Max(heights.GetValueOrDefault(address.Row), Math.Max(required, imported));
         }
+
+        if (merged.Count > 0)
+        {
+            var baseline = heights.Count == 0 ? layout :
+                new WorksheetGridLayout(sheet, rows, columns, heights, digitWidth);
+            FitMergedRowHeights(sheet, rows, baseline, heights, merged, token);
+        }
         return heights;
+    }
+
+    private static void FitMergedRowHeights(Worksheet sheet, WorksheetRowVisibility rows, WorksheetGridLayout baseline,
+        Dictionary<int, double> heights, List<(int Start, int End, double Height)> merged, CancellationToken token)
+    {
+        const double tolerance = 1e-7;
+        const double maxHeight = 409;
+        var growth = new Dictionary<int, double>();
+        var previousAvailable = new Dictionary<int, int>();
+
+        // Satisfy earlier-ending spans first and grow from the bottom so overlapping spans can share the added height.
+        foreach (var (start, end, required) in merged.OrderBy(span => span.End).ThenByDescending(span => span.Start).ThenByDescending(span => span.Height))
+        {
+            token.ThrowIfCancellationRequested();
+            double baselineHeight = (baseline.VisibleRowPosition(end) - baseline.VisibleRowPosition(start)) * WorksheetGridLayout.PointsPerPixel;
+            double deficit = required - baselineHeight - (AddedBefore(end) - AddedBefore(start));
+            for (int rank = FindAvailable(end - 1); rank >= start && deficit > tolerance; rank = previousAvailable[rank])
+            {
+                token.ThrowIfCancellationRequested();
+                int row = rows.RowAt(rank);
+                if (!sheet.RowHeights.ContainsKey(row))
+                {
+                    if (!heights.TryGetValue(row, out double height))
+                        height = (baseline.VisibleRowPosition(rank + 1) - baseline.VisibleRowPosition(rank)) * WorksheetGridLayout.PointsPerPixel;
+                    double added = Math.Min(deficit, maxHeight - height);
+                    if (added > tolerance)
+                    {
+                        heights[row] = height + added;
+                        deficit -= added;
+                        for (int index = rank + 1; index <= baseline.VisibleRows; index += index & -index)
+                            growth[index] = growth.GetValueOrDefault(index) + added;
+                        if (heights[row] < maxHeight - tolerance) break;
+                    }
+                }
+                previousAvailable[rank] = FindAvailable(rank - 1);
+            }
+        }
+
+        // Sparse prefix sums keep large merged ranges from allocating or visiting every covered row.
+        double AddedBefore(int rank)
+        {
+            double added = 0;
+            for (int index = rank; index > 0; index -= index & -index)
+                added += growth.GetValueOrDefault(index);
+            return added;
+        }
+
+        int FindAvailable(int rank)
+        {
+            while (previousAvailable.TryGetValue(rank, out int previous))
+            {
+                if (previousAvailable.TryGetValue(previous, out int earlier))
+                    previousAvailable[rank] = earlier;
+                rank = previousAvailable[rank];
+            }
+            return rank;
+        }
     }
 
     private static IEnumerable<WorksheetMeasuredLine> MeasureWorksheetText(string text, float width, float points, CellStyle style)

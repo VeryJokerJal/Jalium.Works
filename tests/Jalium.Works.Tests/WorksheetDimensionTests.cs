@@ -79,6 +79,7 @@ public sealed class WorksheetDimensionTests
         Assert.True(ExcelSdk.AutoFitRows(session, sheet.Id, selected).Changed);
         Assert.True(ExcelSdk.GetEffectiveRowHeight(session, sheet.Id, 1) > 35);
         Assert.Equal(WorksheetGridLayout.DefaultRowHeightPoints, ExcelSdk.GetEffectiveRowHeight(session, sheet.Id, 4));
+        Assert.True(ExcelSdk.GetEffectiveRowHeight(session, sheet.Id, 5) > WorksheetGridLayout.DefaultRowHeightPoints);
         Assert.True(session.Undo());
         Assert.Equal(12, ExcelSdk.GetEffectiveRowHeight(session, sheet.Id, 4));
         Assert.True(session.Undo());

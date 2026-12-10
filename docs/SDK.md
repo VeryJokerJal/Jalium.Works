@@ -2499,7 +2499,7 @@ ExcelSdk.RestoreAutomaticRowHeight(excel, sheetId, range);
 double rowHeightInPoints = ExcelSdk.GetEffectiveRowHeight(excel, sheetId, range.Top);
 ```
 
-网格、PDF 和 PNG 共用文字换行、字号、旋转及自动行高计算。打印预览显示该 PDF 的版式。XLSX 保存原生对齐属性和明确设置的行高，JWORK 可重开继续编辑。自动行高基于显示值和当前列宽，显式行高与纵向合并区域可决定可见范围。不同字体和 Excel 的行距算法会影响跨应用的精确行高。 [Excel 单元格换行与自动行高](https://support.microsoft.com/en-us/excel/wrap-text-in-a-cell-in-excel)
+网格、PDF 和 PNG 共用文字换行、字号、旋转及自动行高计算。纵向合并格跨页时按整个可见区域排版，按各页的交集裁剪。打印预览显示该 PDF 的版式。XLSX 保存原生对齐属性和明确设置的行高，JWORK 可重开继续编辑。自动行高基于显示值和可见列宽。纵向合并格先使用可见行的现有空间，再从底部的可见自动行向上补足高度，每行最高 409 磅。手动指定的行高保持原值，隐藏行不占高度。在 Works 中重新打开 XLSX 或 JWORK 会重新测量。不同字体和 Excel 的行距算法会影响跨应用的精确行高。 [Excel 单元格换行与自动行高](https://support.microsoft.com/en-us/excel/wrap-text-in-a-cell-in-excel)
 
 ## Excel 边框与填充
 

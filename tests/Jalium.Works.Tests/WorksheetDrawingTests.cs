@@ -218,6 +218,31 @@ public sealed class WorksheetDrawingTests
         }
     }
 
+    [Fact]
+    public async Task DrawingHitTestUsesTheAutomaticHeightOfRowsAboveItsAnchor()
+    {
+        const double drawingSize = 24;
+        var caption = new Cell(string.Join('\n', Enumerable.Repeat("Wrapped note", 8)), Style: new CellStyle { WrapText = true });
+        var anchor = Anchor("B3") with { Width = Emu(drawingSize), Height = Emu(drawingSize) };
+        var drawing = Graphic(WorksheetDrawingKind.Rectangle, "Below merged text", anchor);
+        var sheet = Worksheet.Create("Drawings and merged rows") with
+        {
+            Cells = ImmutableDictionary<CellAddress, Cell>.Empty.Add(Address("A1"), caption),
+            Merges = [new(Guid.NewGuid(), new(Address("A1"), Address("A2")))],
+            Drawings = [drawing]
+        };
+        await using var session = ExcelSdk.FromDocument(new(Guid.NewGuid(), [sheet]));
+
+        var original = new WorksheetGridLayout(sheet).ChartBounds(anchor);
+        double x = original.X + drawingSize / 2;
+        double measuredTop = (ExcelSdk.GetEffectiveRowHeight(session, sheet.Id, 0) +
+            ExcelSdk.GetEffectiveRowHeight(session, sheet.Id, 1)) / WorksheetGridLayout.PointsPerPixel;
+
+        Assert.True(measuredTop > original.Y + drawingSize);
+        Assert.Equal(drawing.Id, ExcelSdk.HitTestDrawing(session, sheet.Id, x, measuredTop + drawingSize / 2)?.Id);
+        Assert.Null(ExcelSdk.HitTestDrawing(session, sheet.Id, x, original.Y + drawingSize / 2));
+    }
+
     private static RasterAsset Bitmap(SKColor color)
     {
         using var pixels = new SKBitmap(16, 16);
