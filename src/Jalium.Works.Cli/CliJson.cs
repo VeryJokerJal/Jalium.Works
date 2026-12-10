@@ -45,3 +45,7 @@ internal sealed record CliFailure(string Error, string Message);
 [JsonSerializable(typeof(CompatibilityFailure))]
 [JsonSerializable(typeof(CliFailure))]
 internal sealed partial class CliJson : JsonSerializerContext;
+
+[JsonSourceGenerationOptions(JsonSerializerDefaults.Web, GenerationMode = JsonSourceGenerationMode.Metadata)]
+[JsonSerializable(typeof(WorksDocumentValidationReport))]
+internal sealed partial class CliValidationJson : JsonSerializerContext;

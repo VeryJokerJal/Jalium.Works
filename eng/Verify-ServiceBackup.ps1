@@ -264,6 +264,26 @@ try {
         throw 'The source PNG conversion did not preserve its receipt or artifact.'
     }
 
+    $validationHeaders = $jobHeaders.Clone()
+    $validationHeaders['Idempotency-Key'] = [guid]::NewGuid().ToString('D')
+    $validationHeaders['X-Works-Filename'] = 'header-only.pdf'
+    $validationUpload = $jobUpload.Clone()
+    $validationUpload.Uri = "$origin/v1/validation-jobs"
+    $validationUpload.Headers = $validationHeaders
+    $validationUpload.Body = [Text.Encoding]::ASCII.GetBytes("%PDF-1.7`n")
+    $validationJob = Invoke-RestMethod @validationUpload
+    $validationUrl = "$origin/v1/jobs/$($validationJob.id)"
+    for ($i = 0; $i -lt 100; $i++) {
+        $validationBeforeBackup = Get-Json $validationUrl
+        if ($validationBeforeBackup.state -notin @('Queued', 'Running')) { break }
+        Start-Sleep -Milliseconds 100
+    }
+    if ($validationBeforeBackup.state -ne 'SucceededWithWarnings' -or
+        $validationBeforeBackup.validation.status -ne 'Invalid' -or
+        (Download-Hash "$validationUrl/artifact" (Join-Path $run 'original-validation.json')) -ne $validationBeforeBackup.sha256) {
+        throw 'The source validation did not preserve its document findings or artifact.'
+    }
+
     Stop-Isolated $child
     $child = $null
     $publicConfig = Join-Path $run 'backup without principals.zip'
@@ -273,7 +293,8 @@ try {
     $entries = Get-Files $bundle
     $inboxPath = 'documents/{0:N}/inbox/{1:N}.json' -f $reader.Key.tenantId, $reader.Key.subjectId
     $pngArtifactPath = '{0:N}/{1:N}/result-{2}.png' -f $owner.Key.tenantId, ([guid]$pngJob.id), $pngBeforeBackup.attempt
-    if ($pngArtifactPath -notin $entries -or $inboxPath -notin $entries -or 'configuration/principals.json' -notin $entries -or 'audit/integrity.key' -notin $entries -or
+    $validationArtifactPath = '{0:N}/{1:N}/result-{2}.json' -f $owner.Key.tenantId, ([guid]$validationJob.id), $validationBeforeBackup.attempt
+    if ($validationArtifactPath -notin $entries -or $pngArtifactPath -notin $entries -or $inboxPath -notin $entries -or 'configuration/principals.json' -notin $entries -or 'audit/integrity.key' -notin $entries -or
         'unrelated.secret' -in $entries -or '.queue.lock' -in $entries -or 'manifest.json' -notin $entries) {
         throw 'Backup inventory leaked unrelated files or omitted required recovery state.'
     }
@@ -386,6 +407,14 @@ try {
         throw 'Restored PNG job, idempotency, receipt or artifact changed.'
     }
     Write-Output 'WORKS_SERVICE_BACKUP_PNG_OK'
+    $validationRestored = Get-Json $validationUrl
+    $validationRepeated = Invoke-RestMethod @validationUpload
+    if ($validationRestored.state -ne $validationBeforeBackup.state -or $validationRepeated.id -ne $validationJob.id -or
+        ($validationRestored.validation | ConvertTo-Json -Depth 5 -Compress) -cne ($validationBeforeBackup.validation | ConvertTo-Json -Depth 5 -Compress) -or
+        (Download-Hash "$validationUrl/artifact" (Join-Path $run 'restored-validation.json')) -ne $validationBeforeBackup.sha256) {
+        throw 'Restored document validation changed its verdict, findings, idempotency or artifact.'
+    }
+    Write-Output 'WORKS_SERVICE_BACKUP_VALIDATION_OK'
     $audit = Get-Json "$($url)/audit?limit=100"
     if ($audit.integrity -ne 'HMAC-SHA256' -or @($audit.events | Where-Object { $_.id -eq $event.id -and $_.traceId -eq $event.traceId }).Count -ne 1) {
         throw 'Restored audit event identity or integrity changed.'

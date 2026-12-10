@@ -42,7 +42,7 @@ function Stop-QueueService([Diagnostics.Process]$Process) {
     } finally { $Process.Dispose() }
 }
 
-function Start-QueueService([string]$Name) {
+function Start-QueueService([string]$Name, [string]$WorkerPath = $worker) {
     $launch = @{
         FilePath = $binary
         WorkingDirectory = Split-Path $binary
@@ -50,7 +50,7 @@ function Start-QueueService([string]$Name) {
         Environment = @{
             JALIUM_WORKS_SERVICE_KEYS = $keys
             JALIUM_WORKS_SERVICE_DATA = $store
-            JALIUM_WORKS_WORKER = $worker
+            JALIUM_WORKS_WORKER = $WorkerPath
             JALIUM_WORKS_WORKERS = '1'
             Logging__LogLevel__Default = 'Warning'
         }
@@ -191,7 +191,7 @@ function Assert-QueueSuccess($Job, $Status, [int]$Attempt) {
     }
 }
 
-function New-QueuePngInput {
+function New-TwoPageWordInput {
     $parts = @{
         '[Content_Types].xml' = @'
 <Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
@@ -275,7 +275,7 @@ function Test-QueuePng($Owner, $Foreign) {
     $key = [guid]::NewGuid()
     $request = @{
         Principal = $Owner; Method = 'Post'; Key = $key
-        Filename = 'two-pages.docx'; Payload = New-QueuePngInput
+        Filename = 'two-pages.docx'; Payload = New-TwoPageWordInput
     }
     foreach ($invalid in 'page=0', 'page=1001', 'dpi=NaN', 'dpi=601', 'crop=12,12,0,92', 'crop=12,12,240',
         'background=2', 'at=2026-01-01', 'culture=%21', 'page=1&page=2', 'unknown=true') {
@@ -323,6 +323,112 @@ function Test-QueuePng($Owner, $Foreign) {
     @{ Job = $job; Sha256 = $finished.sha256; Request = $secondPath; Key = $key; Input = $request.Payload }
 }
 
+function Assert-QueueValidationArtifact {
+    param(
+        $Job,
+        $Status,
+        [string]$Verdict,
+        [string]$Format,
+        [string]$Kind,
+        [int]$PageCount,
+        [string]$Finding,
+        [string]$PrivateMarker
+    )
+
+    $validation = $Status.validation
+    if ($Status.state -cnotin @('Succeeded', 'SucceededWithWarnings') -or $Status.format -cne 'Validation' -or
+        $Status.attempt -ne 1 -or $Status.error -or $Status.nextAttemptAt -or $Status.deadLettered -or
+        $validation.status -cne $Verdict -or ($Format -and $validation.format -cne $Format) -or
+        ($Kind -and $validation.kind -cne $Kind) -or ($PageCount -gt 0 -and $validation.pageCount -ne $PageCount)) {
+        throw "Wrong queued validation result. $($Status | ConvertTo-Json -Depth 8 -Compress)"
+    }
+    if ($Finding -and @($validation.findings | Where-Object { $_.severity -ceq 'Error' }).code -cnotcontains $Finding) {
+        throw "The validation report did not explain $Verdict with $Finding."
+    }
+    if ($Verdict -ceq 'Valid' -and @($validation.findings | Where-Object { $_.severity -ceq 'Error' }).Count) {
+        throw 'A valid document has error findings.'
+    }
+
+    $path = Join-Path $run "$($Job.Id).json"
+    $response = Invoke-WebRequest "$origin/v1/jobs/$($Job.Id)/artifact" -Headers $Job.Principal.Headers -TimeoutSec 5 -OutFile $path -PassThru
+    $file = [IO.File]::ReadAllBytes($path)
+    $attemptPath = Join-Path $store "$($Job.Principal.Registration.tenantId.ToString('N'))/$(([guid]$Job.Id).ToString('N'))/result-1.json"
+    $contentType = [string](@($response.Headers['Content-Type'])[0])
+    if ($contentType.Split(';')[0].Trim() -cne 'application/json' -or $file.Length -ne $Status.bytes -or
+        (Get-ProofDigest $file) -cne $Status.sha256 -or
+        (Get-FileHash -LiteralPath $attemptPath -Algorithm SHA256).Hash -cne $Status.sha256) {
+        throw 'Status, stored attempt and downloaded validation report did not match.'
+    }
+    $body = [Text.Encoding]::UTF8.GetString($file)
+    $report = $body | ConvertFrom-Json
+    foreach ($property in 'status', 'format', 'kind', 'pageCount') {
+        if ($report.$property -cne $validation.$property) {
+            throw "The validation artifact and status disagree on $property."
+        }
+    }
+    $artifactFindings = ConvertTo-Json -InputObject @($report.findings) -Depth 5 -Compress
+    $statusFindings = ConvertTo-Json -InputObject @($validation.findings) -Depth 5 -Compress
+    if ($artifactFindings -cne $statusFindings) { throw 'Validation findings changed between status and artifact.' }
+    if ($PrivateMarker -and ($body.Contains($PrivateMarker, [StringComparison]::Ordinal) -or
+        ($Status | ConvertTo-Json -Depth 8 -Compress).Contains($PrivateMarker, [StringComparison]::Ordinal))) {
+        throw 'Validation returned part of the uploaded payload.'
+    }
+}
+
+function Test-QueuedDocumentValidation($Owner, $Sibling, $Foreign, [byte[]]$Pdf) {
+    $route = '/v1/validation-jobs'
+    $query = "$($route)?priority=High&maximumAttempts=2"
+    $request = @{
+        Principal = $Owner; Method = 'Post'; Key = [guid]::NewGuid()
+        Filename = 'two-pages.docx'; Payload = New-TwoPageWordInput
+    }
+    foreach ($badQuery in 'priority=8', 'maximumAttempts=0', 'priority=High&priority=Low', 'format=Pdf') {
+        $null = Invoke-QueueRequest "$($route)?$badQuery" @request -Expected 400 -Code 'INVALID_ARGUMENT'
+    }
+    $response = Invoke-QueueRequest $query @request -Expected 202
+    $accepted = $response.Content | ConvertFrom-Json
+    if ($accepted.format -cne 'Validation' -or $accepted.state -cne 'Queued' -or $accepted.validation -or
+        $accepted.priority -cne 'High' -or $accepted.maximumAttempts -ne 2 -or
+        @($response.Headers['Location'])[0] -cne "/v1/jobs/$($accepted.id)") {
+        throw 'The service did not accept a scheduled document validation job.'
+    }
+    $same = (Invoke-QueueRequest "$($route)?maximumAttempts=2&priority=high" @request -Expected 202).Content | ConvertFrom-Json
+    if ($same.id -ne $accepted.id) { throw 'Equivalent validation requests produced multiple jobs.' }
+    $null = Invoke-QueueRequest '/v1/render-jobs?format=Pdf&priority=High&maximumAttempts=2' @request -Expected 409 -Code 'IDEMPOTENCY_CONFLICT'
+    $changed = $request.Clone()
+    $changed.Payload = $Pdf
+    $null = Invoke-QueueRequest $query @changed -Expected 409 -Code 'IDEMPOTENCY_CONFLICT'
+
+    $job = @{ Id = $accepted.id; Principal = $Owner }
+    foreach ($principal in $Sibling, $Foreign) {
+        $null = Invoke-QueueRequest "/v1/jobs/$($job.Id)" $principal -Expected 404 -Code 'JOB_NOT_FOUND'
+        $null = Invoke-QueueRequest "/v1/jobs/$($job.Id)/artifact" $principal -Expected 404 -Code 'JOB_NOT_FOUND'
+    }
+    $result = Wait-QueueTerminal $job
+    Assert-QueueValidationArtifact -Job $job -Status $result -Verdict Valid -Format Docx -Kind Text
+
+    $marker = 'PRIVATE-QUEUED-VALIDATION-PAYLOAD'
+    $cases = @(
+        @{ Name = 'proper.pdf'; Payload = $Pdf; Verdict = 'Valid'; Format = 'Pdf'; Kind = 'Pdf'; PageCount = 1 },
+        @{ Name = 'header-only.pdf'; Payload = [Text.Encoding]::ASCII.GetBytes("%PDF-1.7$([char]10)$marker")
+            Verdict = 'Invalid'; Format = 'Pdf'; Kind = 'Pdf'; Finding = 'PDF_INVALID'; PrivateMarker = $marker },
+        @{ Name = 'broken.docx'; Payload = [byte[]](@(0x50, 0x4b, 3, 4) + [Text.Encoding]::ASCII.GetBytes($marker))
+            Verdict = 'Invalid'; Format = 'Docx'; Finding = 'DOCUMENT_INVALID'; PrivateMarker = $marker },
+        @{ Name = 'unknown.bin'; Payload = [Text.Encoding]::ASCII.GetBytes($marker)
+            Verdict = 'Unsupported'; Finding = 'DOCUMENT_UNSUPPORTED'; PrivateMarker = $marker }
+    )
+    foreach ($case in $cases) {
+        $submitted = (Invoke-QueueRequest $route $Owner -Method Post -Expected 202 -Key ([guid]::NewGuid()) -Filename $case.Name -Payload $case.Payload).Content |
+            ConvertFrom-Json
+        $one = @{ Id = $submitted.id; Principal = $Owner }
+        $checks = $case.Clone()
+        $checks.Remove('Name')
+        $checks.Remove('Payload')
+        Assert-QueueValidationArtifact -Job $one -Status (Wait-QueueTerminal $one) @checks
+    }
+    @{ Job = $job; Query = $query; Request = $request; Sha256 = $result.sha256 }
+}
+
 try {
     $owner = New-ProofPrincipal ([guid]::NewGuid())
     $neighbor = New-ProofPrincipal $owner.Registration.tenantId
@@ -366,6 +472,8 @@ try {
         $previous = [DateTimeOffset]$status.updatedAt
     }
     $png = Test-QueuePng $owner $foreign
+    $validPdf = [IO.File]::ReadAllBytes((Join-Path $run "$($normal.Id).pdf"))
+    $validated = Test-QueuedDocumentValidation $owner $neighbor $foreign $validPdf
     $process = $child
     $child = $null
     Stop-QueueService $process
@@ -379,6 +487,8 @@ try {
     # An interrupted worker may have moved its file before the job record was committed.
     $orphan = Join-Path $interrupted.Folder 'result-4.pdf'
     [IO.File]::WriteAllBytes($orphan, $proofInput)
+    $atomicStage = Join-Path $interrupted.Folder ('.jalium-' + [guid]::NewGuid().ToString('N') + '.tmp')
+    [IO.File]::WriteAllBytes($atomicStage, $proofInput)
     $child = Start-QueueService 'recover'
     $deferred = Read-QueueStatus $interrupted
     if ($deferred.state -cne 'Queued' -or $deferred.attempt -ne 4 -or
@@ -392,7 +502,9 @@ try {
         throw 'The recovered delay or diagnostic was not persisted.'
     }
     $null = Invoke-QueueRequest "/v1/jobs/$($interrupted.Id)/artifact" $owner -Expected 409 -Code 'ARTIFACT_NOT_READY'
-    if (Test-Path -LiteralPath $orphan) { throw 'Startup kept an orphaned unpublished attempt artifact.' }
+    if ((Test-Path -LiteralPath $orphan) -or (Test-Path -LiteralPath $atomicStage)) {
+        throw 'Startup kept an orphaned attempt or atomic worker staging file.'
+    }
     $delayedStatus = Read-QueueStatus $delayed
     if ($delayedStatus.state -cne 'Queued' -or $delayedStatus.attempt -ne 1 -or [DateTimeOffset]$delayedStatus.nextAttemptAt -ne $due) {
         throw 'Startup spent a retry before its persisted deadline.'
@@ -499,6 +611,27 @@ try {
         Filename = 'two-pages.docx'; Payload = $png.Input }
     $repeated = (Invoke-QueueRequest $png.Request @repeatRequest).Content | ConvertFrom-Json
     if ($repeated.id -ne $png.Job.Id) { throw 'Restart lost the PNG request idempotency record.' }
+    $validationStatus = Read-QueueStatus $validated.Job
+    if ($validationStatus.sha256 -cne $validated.Sha256) { throw 'Restart lost the validation artifact hash.' }
+    Assert-QueueValidationArtifact -Job $validated.Job -Status $validationStatus -Verdict Valid -Format Docx -Kind Text
+    $validationRequest = $validated.Request
+    $repeatValidation = (Invoke-QueueRequest $validated.Query @validationRequest -Expected 202).Content | ConvertFrom-Json
+    if ($repeatValidation.id -ne $validated.Job.Id) { throw 'Restart lost validation request idempotency.' }
+    $process = $child
+    $child = $null
+    Stop-QueueService $process
+    $unavailableWorker = Join-Path $run 'unavailable-worker.exe'
+    [IO.File]::WriteAllText($unavailableWorker, 'This fixture is deliberately non-executable.')
+    $child = Start-QueueService 'unavailable-worker' $unavailableWorker
+    $unavailable = (Invoke-QueueRequest '/v1/validation-jobs?maximumAttempts=2' $owner -Method Post -Expected 202 `
+        -Key ([guid]::NewGuid()) -Filename 'valid.pdf' -Payload $validPdf).Content | ConvertFrom-Json
+    $failedValidation = Wait-QueueTerminal @{ Id = $unavailable.id; Principal = $owner }
+    if ($failedValidation.state -cne 'Failed' -or $failedValidation.attempt -ne 2 -or !$failedValidation.deadLettered -or
+        $failedValidation.error.code -cne 'WORKER_UNAVAILABLE' -or $failedValidation.validation) {
+        throw 'An unavailable worker was treated as a verdict about the uploaded PDF.'
+    }
+    $null = Invoke-QueueRequest "/v1/jobs/$($unavailable.id)/artifact" $owner -Expected 409 -Code 'ARTIFACT_NOT_READY'
+    Write-Output 'WORKS_SERVICE_QUEUE_VALIDATION_OK'
     Write-Output 'WORKS_SERVICE_QUEUE_PNG_OK'
     Write-Output 'WORKS_SERVICE_QUEUE_OK'
 } catch {

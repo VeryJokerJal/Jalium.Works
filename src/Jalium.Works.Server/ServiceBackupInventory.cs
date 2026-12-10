@@ -206,7 +206,7 @@ internal sealed class ServiceBackupInventory(string root)
         int extension = file.IndexOf('.');
         if (extension < 0 || extension != 6 && !ConversionQueue.IsAttemptArtifactStem(file.AsSpan(0, extension))) return false;
         var suffix = file.AsSpan(extension);
-        return suffix.SequenceEqual(".png") && extension > 6 ||
+        return extension > 6 && (suffix.SequenceEqual(".png") || suffix.SequenceEqual(".json")) ||
             Enum.GetValues<DocumentFormat>().Any(format => file.AsSpan(extension).SequenceEqual(DocumentStore.Extension(format)));
     }
 

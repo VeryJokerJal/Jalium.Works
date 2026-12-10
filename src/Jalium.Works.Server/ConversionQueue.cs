@@ -22,7 +22,10 @@ internal sealed record JobRecord(WorksJob Status, Guid TenantId, Guid SubjectId,
     public Guid? AuditTraceId { get; init; }
     public int? PublishedAttempt { get; init; }
 
-    internal string OutputExtension() => OutputFormat is { } format ? DocumentStore.Extension(format) : ".png";
+    internal bool IsValidation => Status.Format == "Validation";
+
+    internal string OutputExtension() => IsValidation ? ".json" :
+        OutputFormat is { } format ? DocumentStore.Extension(format) : ".png";
 
     internal string ArtifactFileName() => PublishedAttempt is { } attempt
         ? "result-" + attempt.ToString(CultureInfo.InvariantCulture) + OutputExtension()
@@ -30,6 +33,20 @@ internal sealed record JobRecord(WorksJob Status, Guid TenantId, Guid SubjectId,
 
     internal bool HasValidOutput()
     {
+        if (IsValidation)
+        {
+            if (OutputFormat is not null || AllowLoss || ReplayEnvironment is not null ||
+                Status.PngOptions is not null || Status.PngPage is not null || Status.ReplayedFromJobId is not null ||
+                Status.RenderEnvironment is not null || Status.Conversion is not null || Status.PdfTextRecovery is not null)
+                return false;
+            if (Status.State is not (WorksJobState.Succeeded or WorksJobState.SucceededWithWarnings))
+                return Status.Validation is null;
+            return Status.Validation is { } validation && PublishedAttempt is not null &&
+                Status.Bytes is > 0 and <= ValidationJobReport.MaximumBytes &&
+                ValidationJobReport.IsValid(validation) && Status.PageCount == validation.PageCount &&
+                (Status.State == WorksJobState.SucceededWithWarnings) == ValidationJobReport.HasWarnings(validation);
+        }
+        if (Status.Validation is not null) return false;
         if (Status.PngOptions is not { } options)
             return OutputFormat is { } format && Enum.IsDefined(format) && Status.PngPage is null;
         if (OutputFormat is not null || AllowLoss || Status.Format != "Png" || ReplayEnvironment is not null ||
@@ -137,6 +154,10 @@ internal sealed partial class ConversionQueue : BackgroundService
         return SubmitCore(principal, input, key, extension, null, pngOptions, false, token, auditTraceId: auditTraceId, options: options);
     }
 
+    internal Task<WorksJob> SubmitValidationAsync(ServicePrincipal principal, Stream input, Guid key, string extension,
+        CancellationToken token, Guid? auditTraceId = null, WorksJobOptions? options = null) =>
+        SubmitCore(principal, input, key, extension, null, null, false, token, auditTraceId: auditTraceId, options: options);
+
     private async Task<WorksJob> SubmitCore(ServicePrincipal principal, Stream input, Guid key, string extension,
         DocumentFormat? outputFormat, PngPageOptions? pngOptions, bool allowLoss, CancellationToken token,
         JobRecord? replayedJob = null, Guid? auditTraceId = null, WorksJobOptions? options = null, JobRecord? retriedJob = null)
@@ -175,8 +196,9 @@ internal sealed partial class ConversionQueue : BackgroundService
                 if (_jobs.Values.Count(IsActive) >= MaximumActive || _jobs.Values.Count(job => job.IsOwnedBy(principal) && IsActive(job)) >= MaximumPerPrincipal)
                     throw Failure(429, "QUEUE_FULL", "待处理作业已达到队列预算。", "等候当前作业或取消不需要的作业。", true);
                 var time = DateTimeOffset.UtcNow;
-                var status = new WorksJob(Guid.NewGuid(), WorksJobState.Queued, outputFormat?.ToString() ?? "Png", time, time,
-                    pngOptions is null ? "等待转换" : "等待渲染图像", 0)
+                string format = outputFormat?.ToString() ?? (pngOptions is null ? "Validation" : "Png");
+                string stage = format switch { "Validation" => "等待验证文档", "Png" => "等待渲染图像", _ => "等待转换" };
+                var status = new WorksJob(Guid.NewGuid(), WorksJobState.Queued, format, time, time, stage, 0)
                 {
                     ReplayedFromJobId = replayedJob?.Status.Id,
                     RetriedFromJobId = retriedJob?.Status.Id,
@@ -365,7 +387,8 @@ internal sealed partial class ConversionQueue : BackgroundService
             var (job, next) = _scheduling.Select(_jobs.Values.Where(item =>
                 item.Status.State != WorksJobState.Queued || !_active.ContainsKey(item.Status.Id)), DateTimeOffset.UtcNow);
             if (job is null) return (null, next);
-            var running = With(job, WorksJobState.Running, job.Status.PngOptions is null ? "转换中" : "渲染图像中");
+            string stage = job.Status.Format switch { "Validation" => "验证文档中", "Png" => "渲染图像中", _ => "转换中" };
+            var running = With(job, WorksJobState.Running, stage);
             running = running with { Status = running.Status with
             {
                 Attempt = running.Status.Attempt + 1,
@@ -452,7 +475,8 @@ internal sealed partial class ConversionQueue : BackgroundService
                 else
                 {
                     var state = converted.Warning ? WorksJobState.SucceededWithWarnings : WorksJobState.Succeeded;
-                    updated = With(current, state, converted.PngPage is null ? "转换完成" : "图像已渲染") with { PublishedAttempt = current.Status.Attempt };
+                    string stage = current.Status.Format switch { "Validation" => "文档已验证", "Png" => "图像已渲染", _ => "转换完成" };
+                    updated = With(current, state, stage) with { PublishedAttempt = current.Status.Attempt };
                     updated = updated with { Status = updated.Status with
                     {
                         PageCount = converted.PageCount,
@@ -461,7 +485,8 @@ internal sealed partial class ConversionQueue : BackgroundService
                         RenderEnvironment = converted.Environment,
                         PdfTextRecovery = converted.PdfTextRecovery,
                         Conversion = converted.Conversion,
-                        PngPage = converted.PngPage
+                        PngPage = converted.PngPage,
+                        Validation = converted.Validation
                     } };
                     try { File.Move(temporary, Output(updated)); }
                     catch (Exception error) when (error is IOException or UnauthorizedAccessException)
@@ -480,7 +505,11 @@ internal sealed partial class ConversionQueue : BackgroundService
         {
             Clean(temporary);
             await _gate.WaitAsync();
-            try { _active.Remove(id); }
+            try
+            {
+                CleanUncommittedAttempts(_jobs[id]);
+                _active.Remove(id);
+            }
             finally { _gate.Release(); }
         }
     }
@@ -548,7 +577,7 @@ internal sealed partial class ConversionQueue : BackgroundService
         foreach (var name in new[] { "JALIUM_WORKS_SERVICE_KEYS", "JALIUM_WORKS_SERVICE_DATA", "ASPNETCORE_URLS" })
             start.Environment.Remove(name);
         var png = entry.Status.PngOptions;
-        start.ArgumentList.Add(png is null ? "convert" : "render-png");
+        start.ArgumentList.Add(entry.IsValidation ? "validate-document" : png is null ? "convert" : "render-png");
         start.ArgumentList.Add(Input(entry));
         start.ArgumentList.Add(temporary);
         if (png is not null)
@@ -580,8 +609,12 @@ internal sealed partial class ConversionQueue : BackgroundService
         var outputText = await report;
         if (process.ExitCode is < 0 or >= 128 and <= 159)
             throw Failure(503, "WORKER_TERMINATED", "转换工作进程意外终止。", "检查服务是否稳定后重试。", true);
+        if (entry.IsValidation && process.ExitCode != 0)
+            throw Failure(503, "VALIDATION_WORKER_FAILED", "验证进程未能完成文档检查。", "检查工作进程状态后重试。", true);
         if (process.ExitCode == 4)
             throw Failure(409, "EXPORT_LOSS_BLOCKED", "输入文件存在格式差异。", "检查兼容性，确认后允许转换。");
+        if (entry.IsValidation && !File.Exists(temporary))
+            throw Failure(422, "WORKER_REPORT_INVALID", "验证进程未返回文档验证报告。", "使用与服务匹配的工作进程。");
         if (process.ExitCode != 0 || !File.Exists(temporary))
             throw Failure(422, "WORKER_INPUT_FAILED", "转换进程无法处理该输入。", "核对格式、兼容性及当前输入预算。");
         var info = new FileInfo(temporary);
@@ -596,6 +629,13 @@ internal sealed partial class ConversionQueue : BackgroundService
         WorksConversionReport? conversion = null;
         try
         {
+            if (entry.IsValidation)
+            {
+                source.Position = 0;
+                var validation = await ValidationJobReport.ReadAsync(source, token);
+                return new WorkerReceipt(digest, info.Length, validation.PageCount, ValidationJobReport.HasWarnings(validation),
+                    null, null, null, Validation: validation);
+            }
             using var json = JsonDocument.Parse(outputText);
             if (json.RootElement.ValueKind != JsonValueKind.Object) throw new JsonException("Invalid worker report root.");
             warnings = json.RootElement.TryGetProperty("notices", out var notices) && notices.ValueKind == JsonValueKind.Array && notices.GetArrayLength() > 0;
@@ -699,9 +739,15 @@ internal sealed partial class ConversionQueue : BackgroundService
         string? published = IsSuccessful(entry) ? entry.ArtifactFileName() : null;
         try
         {
-            foreach (string path in Directory.EnumerateFiles(Folder(entry), "*result-*"))
+            foreach (string path in Directory.EnumerateFiles(Folder(entry)))
             {
                 string name = Path.GetFileName(path);
+                if (name.Length == 44 && name.StartsWith(".jalium-", StringComparison.Ordinal) &&
+                    name.EndsWith(".tmp", StringComparison.Ordinal) && Guid.TryParseExact(name.AsSpan(8, 32), "N", out _))
+                {
+                    Clean(path);
+                    continue;
+                }
                 if (name == published || !name.EndsWith(extension, StringComparison.Ordinal)) continue;
                 var stem = name.AsSpan(0, name.Length - extension.Length);
                 if (stem.StartsWith(".result-", StringComparison.Ordinal) && Guid.TryParseExact(stem[8..], "N", out _) ||
@@ -755,5 +801,5 @@ internal sealed partial class ConversionQueue : BackgroundService
 
     private readonly record struct WorkerReceipt(string Digest, long Length, int? PageCount, bool Warning,
         FixedPageEnvironment? Environment, PdfTextRecoveryReport? PdfTextRecovery, WorksConversionReport? Conversion,
-        PngPageReceipt? PngPage = null);
+        PngPageReceipt? PngPage = null, WorksDocumentValidationReport? Validation = null);
 }

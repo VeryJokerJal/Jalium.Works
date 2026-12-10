@@ -283,6 +283,22 @@ app.MapPost("/v1/render-jobs/png", async (HttpContext ctx, ConversionQueue queue
     return TypedResults.Accepted($"/v1/jobs/{job.Id:D}", job);
 }).WithAudit(RemoteServiceOperation.SubmitJob);
 
+app.MapPost("/v1/validation-jobs", async (HttpContext ctx, ConversionQueue queue, CancellationToken token) =>
+{
+    var upload = ctx.Request;
+    var key = JobRequestKey(upload);
+    string extension = JobUploadExtension(upload);
+    if (upload.Query.Keys.Any(name => !name.Equals("priority", StringComparison.OrdinalIgnoreCase) &&
+        !name.Equals("maximumAttempts", StringComparison.OrdinalIgnoreCase)))
+        throw ConversionQueue.Failure(400, "INVALID_ARGUMENT", "文档验证作业包含未知的查询参数。",
+            "使用 priority 和 maximumAttempts 设置作业调度。");
+    var options = ReadJobOptions(upload.Query);
+    var job = await queue.SubmitValidationAsync(Principal(ctx), upload.Body, key, extension, token,
+        auditTraceId: ServiceAuditScope.GetTraceId(ctx), options: options);
+    ServiceAuditScope.SetResource(ctx, job.Id);
+    return TypedResults.Accepted($"/v1/jobs/{job.Id:D}", job);
+}).WithAudit(RemoteServiceOperation.SubmitJob);
+
 app.MapGet("/v1/jobs/{id:guid}", async (HttpContext ctx, ConversionQueue queue, Guid id, CancellationToken token)
     => TypedResults.Ok(await queue.GetAsync(Principal(ctx), id, token))).WithAudit(RemoteServiceOperation.ReadJob);
 app.MapDelete("/v1/jobs/{id:guid}", async (HttpContext ctx, ConversionQueue queue, Guid id, CancellationToken token)
@@ -303,7 +319,11 @@ app.MapGet("/v1/jobs/{id:guid}/artifact", async (HttpContext ctx, ConversionQueu
     string path = await queue.ArtifactAsync(Principal(ctx), id, token);
     var contentType = Path.GetExtension(path) switch
     {
-        ".pdf" => "application/pdf", ".png" => "image/png", ".rtf" => "application/rtf", _ => "application/octet-stream"
+        ".pdf" => "application/pdf",
+        ".png" => "image/png",
+        ".rtf" => "application/rtf",
+        ".json" => "application/json",
+        _ => "application/octet-stream"
     };
     return Results.File(path, contentType,
         $"works-{id:N}{Path.GetExtension(path)}", enableRangeProcessing: true);

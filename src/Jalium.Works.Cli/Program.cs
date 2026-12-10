@@ -30,6 +30,7 @@ try
             export-tagged-pdf <input.docx> <output.pdf> --language <tag> [--allow-loss] [--overwrite]
             validate-pdf <file.pdf> <2b|ua1> [--report output.json]
                          本地验证须设置 JALIUM_WORKS_VERAPDF_JAR，可选 JALIUM_WORKS_JAVA。
+            validate-document <input> <output.json>
             render-png <input> <output.png> [--page n] [--dpi n] [--crop x,y,width,height]
                        [--background document|white|transparent] [--at ISO-8601] [--culture name] [--overwrite]
             """);
@@ -173,6 +174,15 @@ try
                 await result.SaveAsync(report, cancellationToken: token);
             Json(result, json.PdfValidationReport);
             return result.IsCompliant ? 0 : 5;
+        }
+        case ["validate-document", var input, var output]:
+        {
+            if (!string.Equals(Path.GetExtension(output), ".json", StringComparison.OrdinalIgnoreCase))
+                throw new ArgumentException("请使用 .json 作为验证报告扩展名。");
+            var report = await DocumentOutput.ValidateDocumentAsync(input, token);
+            var bytes = JsonSerializer.SerializeToUtf8Bytes(report, CliValidationJson.Default.WorksDocumentValidationReport);
+            await AtomicFile.WriteAsync(output, bytes, overwrite: false, token);
+            return 0;
         }
         case ["render-png", var input, var output, .. var flags]:
         {

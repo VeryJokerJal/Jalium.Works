@@ -1497,6 +1497,16 @@ var pendingPng = await jobs.SubmitPngAsync(input, "report.docx", pngOptions,
 
 用 `pendingPng.Id` 调用 `GetAsync` 查询作业。成功后，`WorksJob.PngPage` 提供真实像素尺寸、裁剪和色彩空间，`DownloadAsync` 将 PNG 写入目标流。保留 `idempotencyKey` 可安全地重试同一次提交。 [PNG 参数与作业状态](Service.md#v1-接口)
 
+使用 `SubmitValidationAsync` 提交文档结构验证。以下示例沿用上面的已认证客户端，使用普通优先级及默认尝试预算。
+
+```csharp
+await using var candidate = File.OpenRead("incoming.pdf");
+var pendingValidation = await jobs.SubmitValidationAsync(candidate, "incoming.pdf",
+    idempotencyKey, cancellationToken: cancellationToken);
+```
+
+用作业 ID 查询状态。验证完成后，读取 `WorksJob.Validation.Status` 判断文档是否可读、损坏、需要密码或不受支持。通过 `WorksJob.Validation.Findings` 读取诊断，或调用 `DownloadAsync` 获取同一份 JSON。 [验证作业 HTTP 接口](Service.md#v1-接口)
+
 ## 版本化文档
 
 `WorksDocumentClient` 使用同一服务。以下代码对上传的文字文档设置 Letter 页幅并下载确认的版本。示例中的 `http` 和 `credentials` 使用上述宿主配置。

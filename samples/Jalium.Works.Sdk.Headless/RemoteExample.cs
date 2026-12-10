@@ -6,6 +6,7 @@ using System.Text.Json;
 using Jalium.Works.Engine;
 using Jalium.Works.Excel;
 using Jalium.Works.Output;
+using Jalium.Works.Pdf;
 using Jalium.Works.Sdk;
 
 internal static class RemoteExample
@@ -92,7 +93,9 @@ internal static class RemoteExample
         Console.WriteLine("WORKS_SDK_QUEUE_OPTIONS_OK");
         source.Position = 0;
         await VerifyQueuedPngAsync(jobs, source, conversion.Token);
-        using var sourcePdf = new MemoryStream(PdfTextRecoveryExample.CreateSource().Bytes.ToArray());
+        var recoverySource = PdfTextRecoveryExample.CreateSource();
+        await VerifyQueuedValidationAsync(jobs, recoverySource, conversion.Token);
+        using var sourcePdf = new MemoryStream(recoverySource.Bytes.ToArray());
         var recovered = await jobs.SubmitAsync(sourcePdf, "handover.pdf", DocumentFormat.Docx, Guid.NewGuid(),
             allowLoss: true, cancellationToken: conversion.Token);
         recovered = await WaitForConversionAsync(jobs, recovered, conversion.Token);
@@ -527,6 +530,43 @@ internal static class RemoteExample
             Convert.ToHexString(SHA256.HashData(bytes)) != result.Sha256)
             throw new InvalidDataException("The downloaded PNG bytes did not match the published hash.");
         Console.WriteLine("WORKS_SDK_QUEUE_PNG_OK");
+    }
+
+    private static async Task VerifyQueuedValidationAsync(WorksJobClient client, PdfDocument source, CancellationToken token)
+    {
+        using var input = new MemoryStream(source.Bytes.ToArray(), writable: false);
+        var pending = await client.SubmitValidationAsync(input, "handover.pdf", Guid.NewGuid(),
+            new WorksJobOptions(WorksJobPriority.Low, MaximumAttempts: 2), token);
+        var result = await WaitForConversionAsync(client, pending, token);
+        if (result.State is not (WorksJobState.Succeeded or WorksJobState.SucceededWithWarnings) ||
+            result.Format != "Validation" || result.Priority != WorksJobPriority.Low || result.MaximumAttempts != 2 ||
+            result.Validation is not
+                { Status: WorksDocumentValidationStatus.Valid, Format: DocumentFormat.Pdf, Kind: DocumentKind.Pdf, PageCount: 2 })
+            throw new InvalidDataException("The service did not validate the two-page PDF.");
+
+        using var body = new MemoryStream();
+        await client.DownloadAsync(result.Id, body, token);
+        byte[] bytes = body.ToArray();
+        using var report = JsonDocument.Parse(bytes);
+        if (Convert.ToHexString(SHA256.HashData(bytes)) != result.Sha256 ||
+            report.RootElement.GetProperty("status").GetString() != nameof(WorksDocumentValidationStatus.Valid) ||
+            report.RootElement.GetProperty("pageCount").GetInt32() != result.Validation.PageCount)
+            throw new InvalidDataException("The validation report artifact did not match the job status.");
+
+        await using var plaintext = PdfSdk.FromDocument(source);
+        var protectedPdf = await PdfSdk.ProtectCopyAsync(plaintext, "sample-view".AsMemory(), "sample-owner".AsMemory(),
+            new(PdfEncryptionAlgorithm.Aes128), cancellationToken: token);
+        using var protectedInput = new MemoryStream(protectedPdf.Bytes.ToArray(), writable: false);
+        var protectedJob = await client.SubmitValidationAsync(protectedInput, "protected-handover.pdf", Guid.NewGuid(),
+            cancellationToken: token);
+        var protectedResult = await WaitForConversionAsync(client, protectedJob, token);
+        if (protectedResult.State != WorksJobState.SucceededWithWarnings || protectedResult.Error is not null ||
+            protectedResult.Validation is not
+                { Status: WorksDocumentValidationStatus.PasswordRequired, Format: DocumentFormat.Pdf, Kind: DocumentKind.Pdf, PageCount: null } restriction ||
+            !restriction.Findings.Any(finding => finding.Code == "PDF_PASSWORD_REQUIRED"))
+            throw new InvalidDataException("The encrypted PDF did not return a password-required validation report.");
+
+        Console.WriteLine("WORKS_SDK_QUEUE_VALIDATION_OK");
     }
 
     private static async Task<WorksJob> WaitForConversionAsync(WorksJobClient client, WorksJob job, CancellationToken token)

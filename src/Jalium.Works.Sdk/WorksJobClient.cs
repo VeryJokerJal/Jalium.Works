@@ -54,6 +54,8 @@ public sealed record WorksJob(Guid Id, WorksJobState State, string Format, DateT
     public PngPageOptions? PngOptions { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public PngPageReceipt? PngPage { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public WorksDocumentValidationReport? Validation { get; init; }
 }
 
 /// <summary>The source snapshot and compatibility diagnostics for an editable-format conversion.</summary>
@@ -106,6 +108,14 @@ public sealed class WorksJobClient
         if (png.CultureName is { Length: > 0 } culture)
             query.Add("culture=" + Uri.EscapeDataString(culture));
         return SubmitUploadAsync(input, fileName, idempotencyKey, "v1/render-jobs/png?" + string.Join('&', query), cancellationToken);
+    }
+
+    /// <summary>Queues a read-only validation of an uploaded document and produces a JSON report.</summary>
+    public Task<WorksJob> SubmitValidationAsync(Stream input, string fileName, Guid idempotencyKey,
+        WorksJobOptions? options = null, CancellationToken cancellationToken = default)
+    {
+        string query = ScheduleQuery(options ?? new WorksJobOptions());
+        return SubmitUploadAsync(input, fileName, idempotencyKey, $"v1/validation-jobs?{query}", cancellationToken);
     }
 
     private static string ScheduleQuery(WorksJobOptions options)
