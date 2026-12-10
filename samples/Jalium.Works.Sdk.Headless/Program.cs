@@ -26,6 +26,8 @@ if (args is ["--word-editing-protection-sample", var wordProtectionOutput])
     return await WordEditingProtectionExample.RunAsync(wordProtectionOutput, token);
 if (args is ["--word-mail-merge-sample", var mailMergeOutput])
     return await WordMailMergeExample.RunAsync(mailMergeOutput, token);
+if (args is ["--word-mailing-sample", var mailingOutput])
+    return await WordMailingExample.RunAsync(mailingOutput, token);
 if (args is ["--word-chart-sample", var chartOutput])
     return await WordChartExample.RunAsync(chartOutput, token);
 if (args is ["--excel-chart-format-sample", var excelChartOutput])
@@ -217,6 +219,7 @@ await WordPageBandExample.VerifyAsync(token);
 await WordNotesExample.VerifyAsync(token);
 await WordDocumentFontsExample.RunAsync(null, token);
 await WordDocumentHtmlExample.RunAsync(null, token);
+await WordMailingExample.RunAsync(null, token);
 await ExcelChartExample.VerifyAsync(token);
 await ExcelChartPrintExample.VerifyAsync(token);
 await ExcelNotesExample.VerifyAsync(token);

@@ -1886,6 +1886,14 @@ await WordSdk.InsertDirectoryAsync(session, WordDirectoryKind.TableOfAuthorities
 
 `ReadMailMergeSourceAsync` 读取 CSV、TSV 或 XLSX 的收件人数据，`BindMailMergeSource` 将数据快照写入模板修订。`InsertMailMergeField` 插入 `MERGEFIELD` 或可选的原生 `IF` 条件域。`PreviewMailMerge` 按原始数据行返回可分页的单条结果，`ExportMailMergeAsync` 使用同一规则按组生成独立 DOCX，并返回每个错误行的详情。预览和生成支持正文、4×6 英寸单张标签和 #10 信封尺寸。[合并示例](../samples/Jalium.Works.Sdk.Headless/WordMailMergeExample.cs)
 
+## Word 标签与信封
+
+`CreateAddressLabels` 按行从左到右放置不同地址，`CreateRepeatedAddressLabels` 在多个位置复用同一地址。首页起始标签从 1 编号，后续各页从第一枚开始。`CreateLabelCalibration` 为纸型上的所有位置生成一页编号样张。信封通过 `CreateEnvelopes` 生成，每封可在独立的区域放置寄件与收件地址。 [Avery 5160 纸型尺寸](https://www.avery.com/templates/5160)
+
+`WordLabelStock` 和 `WordEnvelopeStock` 以磅描述纸幅、区域及节距。`WordMailingOffset` 的正值向右或向下平移，`MailingPoints` 可将毫米换算成磅。布局会检查纸幅、地址区交叠及文字溢出。单次最多处理 1,000 条地址，一张标签纸最多 256 个位置。`GetMailingAddresses` 将 `ReadMailMergeSourceAsync` 读取的所选列按指定顺序组合为地址行，并保留数据源行号。
+
+`WordMailingDocument` 返回可编辑文档、页数和每个地址的可印区域及段落标识。将 `Document` 传给 `WordSdk.FromDocument` 后，可保存为 DOCX 和 JWORK，也可用常规分页预览及打印接口。标签与信封地址保存为按页定位的表格。嵌入时可通过 `WordEditor.MailingOpenRequested` 接收生成结果，并在宿主中打开。 [标签与信封示例](../samples/Jalium.Works.Sdk.Headless/WordMailingExample.cs)
+
 ## Word 章节
 
 `WordSdk.GetChapters` 按修订返回标题标识、父标题、标题级别和正文范围。`MoveChapterAsync` 将一个章节移到同级章节之前或之后，原有段落及其脚注、表格、图片和书签一起移动。`SetChapterLevelAsync` 调整选中章节及子标题，级别范围为 1–9。桌面折叠属于视图状态，编辑可见正文时保留隐藏章节。[章节示例](../samples/Jalium.Works.Sdk.Headless/WordChaptersExample.cs)

@@ -94,6 +94,7 @@ public partial class WordEditor
             if (!tools.PageBands.Close() || !tools.Pictures.Close()) return;
             tools.Navigation.Close(); tools.Sections.Close(); tools.Equations.Close(); tools.ContentControls.Close();
             tools.MailMerge.Close();
+            tools.Mailing.Close();
             tools.TablesVisible = false;
             _owner.CloseReferences();
             Refresh(document);

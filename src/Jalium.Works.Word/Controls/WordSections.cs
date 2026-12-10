@@ -202,6 +202,7 @@ public partial class WordEditor
             tools.ContentControls.Close();
             tools.Protection.Close();
             tools.MailMerge.Close();
+            tools.Mailing.Close();
             _owner.CloseReferences();
             _pane = pane;
             IsOpen = true;

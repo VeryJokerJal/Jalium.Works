@@ -64,6 +64,7 @@ public partial class WordEditor
             !_tools.PageBands.Close() || !_tools.Pictures.Close())
             return;
         _tools.Sections.Close(); _tools.Navigation.Close(); _tools.Figures.Close(); _tools.Protection.Close(); _tools.MailMerge.Close();
+        _tools.Mailing.Close();
         CloseComments(); CloseRevisions(); CloseProofing(); CloseDecorations(); CloseNotes(); CloseReferences();
         _tools.TablesVisible = false;
         ClosePageView(restoreFocus: false);

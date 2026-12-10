@@ -53,6 +53,8 @@ public partial class WordEditor : DocumentPane
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(ContentControlTools))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(ProtectionTools))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(MailMergeTools))]
+    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(MailingTools))]
+    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(MailingField))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(SearchTools))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(SearchRow))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(StatisticsTools))]
@@ -212,6 +214,7 @@ public partial class WordEditor : DocumentPane
         CloseOutline();
         _tools.Protection.Close();
         _tools.MailMerge.ChangeSession();
+        _tools.Mailing.ChangeSession();
         _tools.Figures.Reset();
         ResetChapters();
         ClosePageView(restoreFocus: false);
@@ -1010,6 +1013,7 @@ public partial class WordEditor : DocumentPane
         DisposeOutline();
         _tools.Equations.Dispose();
         _tools.MailMerge.Dispose();
+        _tools.Mailing.Dispose();
         _tools.Figures.Dispose();
         _tools.Search.Dispose();
         _searchLocation.Dispose();
@@ -1057,6 +1061,7 @@ public partial class WordEditor : DocumentPane
             ContentControls = new ContentControlTools(owner);
             Protection = new ProtectionTools(owner);
             MailMerge = new MailMergeTools(owner);
+            Mailing = new MailingTools(owner);
             PageBands = new HeaderFooterTools(owner, () =>
             {
                 if (!Pictures.Close()) return false;
@@ -1067,6 +1072,7 @@ public partial class WordEditor : DocumentPane
                 ContentControls.Close();
                 Protection.Close();
                 MailMerge.Close();
+                Mailing.Close();
                 owner.CloseReferences();
                 return true;
             });
@@ -1143,6 +1149,7 @@ public partial class WordEditor : DocumentPane
         public ContentControlTools ContentControls { get; }
         public ProtectionTools Protection { get; }
         public MailMergeTools MailMerge { get; }
+        public MailingTools Mailing { get; }
         public WorksCommand PaperCommand { get; }
         public WorksCommand InsertTableCommand { get; }
         public WorksCommand ToggleTablesCommand { get; }
@@ -1160,6 +1167,7 @@ public partial class WordEditor : DocumentPane
                     Sections.Close();
                     Protection.Close();
                     MailMerge.Close();
+                    Mailing.Close();
                     _owner.CloseReferences();
                     if (_owner._selectedBodyCell is { } selected)
                         _owner._tables?.SelectInlineCell(selected, focus: false);
@@ -1206,6 +1214,7 @@ public partial class WordEditor : DocumentPane
             ContentControls.Requery();
             Protection.Requery();
             MailMerge.Requery();
+            Mailing.Requery();
         }
     }
 }

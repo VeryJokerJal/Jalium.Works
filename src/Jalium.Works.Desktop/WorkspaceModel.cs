@@ -652,6 +652,19 @@ internal sealed partial class WorkspaceModel : Bindable, IDisposable
         if (result.Editor is WordEditor word) word.ShowReviewPosition(args.Fragment, args.ShowRevisions);
     }
 
+    internal void OpenWordMailing(WordMailingOpenEventArgs args)
+    {
+        args.Handled = true;
+        if (_group.Quitting || _group.Restoring) return;
+        if (Tabs.Count == MaximumTabs)
+        {
+            Inform("标签页空间不足。关闭一张文档标签后可重新生成。");
+            return;
+        }
+        AddSession(DocumentSession.FromDocument(args.Document), args.Title);
+        if (ActiveTab?.Editor is WordEditor word) word.ShowMailingPage();
+    }
+
     private void AddSession(DocumentSession session, string title, bool activate = true) =>
         AddSession(new WorkspaceDocument(session, title, Storage.RecoveryPath(Guid.NewGuid())), activate);
 

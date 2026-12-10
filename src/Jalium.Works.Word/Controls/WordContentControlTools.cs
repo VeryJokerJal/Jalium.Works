@@ -185,6 +185,7 @@ public partial class WordEditor
             tools.Navigation.Close(); tools.Sections.Close(); tools.Equations.Close();
             tools.Protection.Close();
             tools.MailMerge.Close();
+            tools.Mailing.Close();
             tools.TablesVisible = false;
             _owner.CloseReferences();
             if (Set(ref _open, true, nameof(IsOpen))) Notify(nameof(Visibility));

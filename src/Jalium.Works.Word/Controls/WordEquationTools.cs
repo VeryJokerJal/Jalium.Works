@@ -158,6 +158,7 @@ public partial class WordEditor
             tools.ContentControls.Close();
             tools.Protection.Close();
             tools.MailMerge.Close();
+            tools.Mailing.Close();
             tools.Navigation.Close();
             tools.TablesVisible = false;
             _owner.CloseReferences();

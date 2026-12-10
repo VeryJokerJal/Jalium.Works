@@ -1,15 +1,39 @@
+using System.Collections.Immutable;
 using Jalium.Works.Engine;
 
 namespace Jalium.Works.Output;
 
 public static partial class DocumentOutput
 {
+    internal static ImmutableArray<(double Height, bool TextFitsWidth)> MeasurePageRelativeWordTables(TextDocument document, CancellationToken token)
+    {
+        using var renderer = new PageRenderer(new(0, document), token);
+        return renderer.MeasurePageRelativeWordTables(document);
+    }
+
     private sealed partial class PageRenderer
     {
         private sealed record WordFloatingTableFlow(TextTableFloatingPosition Position, TextPictureAnchor Wrap,
             WordNestedTable Content, float Width);
 
         private sealed record WordFloatingTableCursor(WordFloatingTableFlow Flow, int Column, WordNestedCursor? Cursor = null);
+
+        internal ImmutableArray<(double Height, bool TextFitsWidth)> MeasurePageRelativeWordTables(TextDocument document)
+        {
+            // These tables are generated against one paper size and positioned relative to the page.
+            var context = new WordParagraphContext(document, TextNotes.Resolve(document).ToLookup(entry => entry.Note.ParagraphId));
+            var result = ImmutableArray.CreateBuilder<(double Height, bool TextFitsWidth)>(document.Tables.Length);
+            foreach (var table in document.Tables)
+            {
+                token.ThrowIfCancellationRequested();
+                var flow = PrepareFloatingWordTable(context, table, (float)document.Page.Width, (float)document.Page.Height);
+                bool fitsWidth = flow.Content.Groups.SelectMany(group => group.Rows).SelectMany(row => row.Cells).All(cell =>
+                    cell.Items.All(item => item.Line is not { } line ||
+                        line.Indent + line.Body.Width + line.RightIndent <= cell.TextWidth + .01));
+                result.Add((flow.Content.TailHeights[0], fitsWidth));
+            }
+            return result.MoveToImmutable();
+        }
 
         private WordFloatingTableFlow PrepareFloatingWordTable(WordParagraphContext context, TextTable table,
             float availableWidth, float bodyHeight)

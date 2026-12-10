@@ -153,6 +153,7 @@ public partial class WordEditor
             if (_owner.Session?.Snapshot.Document is not TextDocument document) return;
             var tools = _owner._tools;
             if (!tools.PageBands.Close() || !tools.Pictures.Close()) return;
+            tools.Mailing.Close();
             tools.Navigation.Close(); tools.Sections.Close(); tools.Equations.Close(); tools.ContentControls.Close(); tools.Protection.Close();
             tools.TablesVisible = false;
             _owner.CloseReferences();

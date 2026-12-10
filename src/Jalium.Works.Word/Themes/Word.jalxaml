@@ -24,6 +24,13 @@
       </StackPanel>
     </Border>
   </DataTemplate>
+  <DataTemplate x:Key="Works.WordMailingDimension">
+    <StackPanel Margin="0,0,6,7">
+      <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Title}" Margin="0,0,0,3" />
+      <TextBox Style="{StaticResource Works.Field}" Height="33" MaxLength="16"
+               automation:AutomationProperties.Name="{Binding Title}" Text="{Binding Value, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
+    </StackPanel>
+  </DataTemplate>
   <DataTemplate x:Key="Works.TextNavigationRow">
     <StackPanel>
       <TextBlock Style="{StaticResource Works.BodyText}" Text="{Binding Title}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
@@ -1368,6 +1375,8 @@
                     <sdk:WorkButton Content="更新域" Command="{Binding UpdateFieldsCommand}" Height="30" Padding="8,0" />
                     <sdk:WorkButton Content="邮件合并" Icon="&#xE715;" Command="{Binding MailMerge.Toggle}" IsCurrent="{Binding MailMerge.IsOpen}"
                                     Height="30" Padding="8,0" AccessibleName="邮件合并" />
+                    <sdk:WorkButton x:Name="PART_MailingOpen" Content="标签与信封" Icon="&#xE8EC;" Command="{Binding Mailing.Toggle}"
+                                    IsCurrent="{Binding Mailing.IsOpen}" Height="30" Padding="8,0" AccessibleName="标签与信封" />
                   </StackPanel>
                 </WrapPanel>
               </Grid>
@@ -1684,6 +1693,127 @@
                   </StackPanel>
                 </Border>
               </Grid>
+            </Border>
+            <Border DockPanel.Dock="Right" Width="374" Background="{DynamicResource Works.Surface}" BorderBrush="{DynamicResource Works.Line}"
+                    BorderThickness="1,0,0,0" Visibility="{Binding Mailing.Visibility}" x:Name="PART_MailingPane">
+              <DockPanel Margin="16,14,16,15">
+                <DockPanel DockPanel.Dock="Top" Margin="0,0,0,13">
+                  <sdk:WorkButton DockPanel.Dock="Right" Style="{StaticResource Works.IconButton}" Width="31" Icon="&#xE711;"
+                                  Command="{Binding Mailing.Toggle}" AccessibleName="关闭标签与信封" />
+                  <TextBlock Style="{StaticResource Works.SectionTitle}" Text="标签与信封" FontSize="18" VerticalAlignment="Center" />
+                </DockPanel>
+                <StackPanel DockPanel.Dock="Bottom" Margin="0,10,0,0">
+                  <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Mailing.Status}" TextWrapping="Wrap"
+                             Margin="0,0,0,8" Visibility="{Binding Mailing.StatusVisibility}" automation:AutomationProperties.AutomationId="WordMailingStatus" />
+                  <UniformGrid Columns="2">
+                    <sdk:WorkButton x:Name="PART_MailingCalibration" Style="{StaticResource Works.Outline}" Content="打开校准样张"
+                                    Command="{Binding Mailing.Calibration}" Height="37" Margin="0,0,4,0" HorizontalContentAlignment="Center" />
+                    <sdk:WorkButton x:Name="PART_MailingGenerate" Style="{StaticResource Works.Primary}" Content="{Binding Mailing.GenerateLabel}"
+                                    Command="{Binding Mailing.Generate}" Height="37" Margin="4,0,0,0" HorizontalContentAlignment="Center" />
+                  </UniformGrid>
+                </StackPanel>
+                <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" IsEnabled="{Binding Mailing.CanConfigure}">
+                  <StackPanel>
+                    <Border Background="{DynamicResource Works.Paper}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="1"
+                            CornerRadius="9" Padding="12" Margin="0,0,0,10">
+                      <StackPanel>
+                        <TextBlock Style="{StaticResource Works.GroupLabel}" Text="纸型与尺寸" Margin="0,0,0,7" />
+                        <UniformGrid Columns="2">
+                          <ComboBox Style="{StaticResource Works.PictureSelect}" Height="33" Margin="0,0,4,0"
+                                    SelectedIndex="{Binding Mailing.KindIndex, Mode=TwoWay}" automation:AutomationProperties.Name="邮寄版式">
+                            <ComboBoxItem Content="地址标签" /><ComboBoxItem Content="信封" />
+                          </ComboBox>
+                          <ComboBox Style="{StaticResource Works.PictureSelect}" Height="33" Margin="4,0,0,0"
+                                    ItemsSource="{Binding Mailing.PaperPresets}" SelectedIndex="{Binding Mailing.StockIndex, Mode=TwoWay}"
+                                    automation:AutomationProperties.Name="标签或信封纸型" />
+                        </UniformGrid>
+                        <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Mailing.PaperSummary}" Margin="0,6,0,0" />
+                        <ItemsControl Margin="0,8,-6,0" ItemsSource="{Binding Mailing.CustomFields}" Visibility="{Binding Mailing.CustomVisibility}"
+                                      ItemTemplate="{StaticResource Works.WordMailingDimension}">
+                          <ItemsControl.ItemsPanel><ItemsPanelTemplate><UniformGrid Columns="2" /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+                        </ItemsControl>
+                        <UniformGrid Columns="2" Margin="0,8,0,0" Visibility="{Binding Mailing.LabelVisibility}">
+                          <StackPanel Margin="0,0,4,0">
+                            <TextBlock Style="{StaticResource Works.SecondaryText}" Text="首页起始标签" Margin="0,0,0,3" />
+                            <TextBox Style="{StaticResource Works.Field}" Height="33" MaxLength="4" automation:AutomationProperties.Name="首页起始标签"
+                                     Text="{Binding Mailing.First, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
+                          </StackPanel>
+                          <StackPanel Margin="4,0,0,0" Visibility="{Binding Mailing.RepeatVisibility}">
+                            <TextBlock Style="{StaticResource Works.SecondaryText}" Text="重复份数" Margin="0,0,0,3" />
+                            <TextBox Style="{StaticResource Works.Field}" Height="33" MaxLength="4" automation:AutomationProperties.Name="重复份数"
+                                     Text="{Binding Mailing.Copies, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
+                          </StackPanel>
+                        </UniformGrid>
+                      </StackPanel>
+                    </Border>
+                    <Border Background="{DynamicResource Works.Paper}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="1"
+                            CornerRadius="9" Padding="12" Margin="0,0,0,10">
+                      <StackPanel>
+                        <TextBlock Style="{StaticResource Works.GroupLabel}" Text="地址来源" Margin="0,0,0,7" />
+                        <ComboBox Style="{StaticResource Works.PictureSelect}" Height="33" SelectedIndex="{Binding Mailing.InputIndex, Mode=TwoWay}"
+                                  automation:AutomationProperties.Name="地址来源">
+                          <ComboBoxItem Content="同一地址" /><ComboBoxItem Content="不同地址" /><ComboBoxItem Content="导入地址表格" />
+                        </ComboBox>
+                        <StackPanel Visibility="{Binding Mailing.ManualVisibility}" Margin="0,7,0,0">
+                          <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Mailing.InputHint}" TextWrapping="Wrap" Margin="0,0,0,4" />
+                          <TextBox x:Name="PART_MailingAddress" Style="{StaticResource Works.Field}" Height="86" MaxLength="256000" AcceptsReturn="True"
+                                   VerticalContentAlignment="Top" TextWrapping="Wrap" PlaceholderText="输入收件地址" automation:AutomationProperties.Name="收件地址"
+                                   Text="{Binding Mailing.Address, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
+                        </StackPanel>
+                        <StackPanel Visibility="{Binding Mailing.SourceVisibility}" Margin="0,7,0,0">
+                          <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Mailing.SourceLabel}" TextTrimming="CharacterEllipsis" Margin="0,0,0,5" />
+                          <DockPanel Margin="0,0,0,6">
+                            <sdk:WorkButton DockPanel.Dock="Right" Content="选择表格" Height="33" Padding="8,0" Margin="6,0,0,0"
+                                            Command="{Binding Mailing.Load}" />
+                            <TextBox Style="{StaticResource Works.Field}" Height="33" MaxLength="128" PlaceholderText="工作表（可选）"
+                                     automation:AutomationProperties.Name="地址来源工作表" Text="{Binding Mailing.Worksheet, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
+                          </DockPanel>
+                          <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Mailing.AddressColumns}" TextWrapping="Wrap"
+                                     MaxHeight="48" TextTrimming="CharacterEllipsis" Margin="0,0,0,4" />
+                          <TextBlock Style="{StaticResource Works.SecondaryText}" Text="地址列顺序（每行一个列名）" Margin="0,0,0,3" />
+                          <TextBox Style="{StaticResource Works.Field}" Height="78" MaxLength="1600" AcceptsReturn="True" VerticalContentAlignment="Top"
+                                   automation:AutomationProperties.Name="地址列顺序" Text="{Binding Mailing.Columns, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
+                        </StackPanel>
+                        <StackPanel Visibility="{Binding Mailing.EnvelopeVisibility}" Margin="0,8,0,0">
+                          <TextBlock Style="{StaticResource Works.SecondaryText}" Text="寄件地址（可选）" Margin="0,0,0,3" />
+                          <TextBox Style="{StaticResource Works.Field}" Height="66" MaxLength="2048" AcceptsReturn="True" TextWrapping="Wrap"
+                                   VerticalContentAlignment="Top" automation:AutomationProperties.Name="寄件地址"
+                                   Text="{Binding Mailing.Sender, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
+                        </StackPanel>
+                      </StackPanel>
+                    </Border>
+                    <Border Background="{DynamicResource Works.Paper}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="1"
+                            CornerRadius="9" Padding="12">
+                      <StackPanel>
+                        <TextBlock Style="{StaticResource Works.GroupLabel}" Text="位置校准" Margin="0,0,0,5" />
+                        <TextBlock Style="{StaticResource Works.SecondaryText}" Text="按实际尺寸打印样张。正值向右或向下移动地址。" TextWrapping="Wrap" Margin="0,0,0,7" />
+                        <UniformGrid Columns="2">
+                          <StackPanel Margin="0,0,4,7">
+                            <TextBlock Style="{StaticResource Works.SecondaryText}" Text="横向补偿（毫米）" Margin="0,0,0,3" />
+                            <TextBox Style="{StaticResource Works.Field}" Height="33" MaxLength="16" automation:AutomationProperties.Name="横向补偿"
+                                     Text="{Binding Mailing.OffsetX, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
+                          </StackPanel>
+                          <StackPanel Margin="4,0,0,7">
+                            <TextBlock Style="{StaticResource Works.SecondaryText}" Text="纵向补偿（毫米）" Margin="0,0,0,3" />
+                            <TextBox Style="{StaticResource Works.Field}" Height="33" MaxLength="16" automation:AutomationProperties.Name="纵向补偿"
+                                     Text="{Binding Mailing.OffsetY, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
+                          </StackPanel>
+                          <StackPanel Margin="0,0,4,0">
+                            <TextBlock Style="{StaticResource Works.SecondaryText}" Text="地址留边（毫米）" Margin="0,0,0,3" />
+                            <TextBox Style="{StaticResource Works.Field}" Height="33" MaxLength="16" automation:AutomationProperties.Name="地址留边"
+                                     Text="{Binding Mailing.Inset, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
+                          </StackPanel>
+                          <StackPanel Margin="4,0,0,0">
+                            <TextBlock Style="{StaticResource Works.SecondaryText}" Text="字号（磅）" Margin="0,0,0,3" />
+                            <TextBox Style="{StaticResource Works.Field}" Height="33" MaxLength="10" automation:AutomationProperties.Name="地址字号"
+                                     Text="{Binding Mailing.FontSize, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
+                          </StackPanel>
+                        </UniformGrid>
+                      </StackPanel>
+                    </Border>
+                  </StackPanel>
+                </ScrollViewer>
+              </DockPanel>
             </Border>
             <Border DockPanel.Dock="Right" Width="350" Background="{DynamicResource Works.Surface}" BorderBrush="{DynamicResource Works.Line}"
                     BorderThickness="1,0,0,0" Visibility="{Binding MailMerge.Visibility}">
