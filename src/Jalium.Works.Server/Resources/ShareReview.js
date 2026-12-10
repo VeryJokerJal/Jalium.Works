@@ -5,11 +5,14 @@ function createSharedReview(byId, request, showPdfPage, refreshPreview) {
     const status = byId("review-status");
     const body = byId("review-body");
     const quote = byId("review-quote");
+    const repairQuote = byId("review-repair-quote");
     const position = byId("review-position");
     const cell = byId("review-cell");
-    const actions = ["prev", "next", "jump", "locate", "earlier", "later", "refresh", "post", "cancel"];
+    const actions = ["prev", "next", "jump", "locate", "earlier", "later", "refresh", "post", "cancel",
+        "detached", "start-repair", "repair-anchor", "cancel-repair"];
     const button = name => byId("review-" + name);
-    let documentId, session, board, reply, pending, preview, busy = false;
+    let documentId, session, board, reply, pending, preview, repairing, repairRequest;
+    let busy = false, documentPosition = 1;
 
     function setDocument(opened, revision) {
         const incomingId = opened?.document.documentId;
@@ -24,6 +27,8 @@ function createSharedReview(byId, request, showPdfPage, refreshPreview) {
         preview = revision;
         board = undefined;
         reply = undefined;
+        documentPosition = 1;
+        clearRepair();
         render();
         setVisible(false);
         button("toggle").hidden = !session;
@@ -40,6 +45,7 @@ function createSharedReview(byId, request, showPdfPage, refreshPreview) {
         busy = false;
         board = undefined;
         reply = undefined;
+        clearRepair();
         render();
         status.textContent = message ?? "";
         if (!message) setVisible(false);
@@ -48,7 +54,7 @@ function createSharedReview(byId, request, showPdfPage, refreshPreview) {
 
     function presencePosition() {
         const target = board?.target;
-        if (!session || panel.hidden || !target || board.revision !== preview) return undefined;
+        if (!session || panel.hidden || !target || board.isDetached || board.revision !== preview) return undefined;
         let location;
         switch (session.document.kind) {
             case 0:
@@ -84,14 +90,17 @@ function createSharedReview(byId, request, showPdfPage, refreshPreview) {
         if (!board) await run(() => load(1, null, 0));
     }
 
-    async function load(target, address, offset) {
+    async function load(target, address, offset, detached = board?.isDetached === true) {
         const active = session;
         const path = new URLSearchParams({ position: String(target), offset: String(offset) });
         if (address) path.set("cell", address);
+        if (detached) path.set("detached", "true");
         const next = await (await request(active, "/review?" + path)).json();
         if (active !== session) return;
-        if (board?.target?.id !== next.target?.id || board?.target?.cell !== next.target?.cell) reply = undefined;
+        if (board?.isDetached !== next.isDetached || board?.target?.id !== next.target?.id || board?.target?.cell !== next.target?.cell)
+            reply = undefined;
         board = next;
+        if (!board.isDetached) documentPosition = Math.max(1, board.position);
         if (next.target?.pdfPageNumber) showPdfPage(next.target.pdfPageNumber);
         render();
     }
@@ -144,9 +153,26 @@ function createSharedReview(byId, request, showPdfPage, refreshPreview) {
                 controls();
                 body.focus();
             });
+            const rowActions = document.createElement("div");
+            rowActions.className = "review-thread-actions";
+            if (message.canReply !== false) rowActions.append(respond);
+            if (board.canManageThreads && !board.isDetached && !message.isReply && target) {
+                const change = { baseRevision: board.revision, idempotencyKey: crypto.randomUUID(), targetId: target.id,
+                    threadId: message.threadId, resolved: !message.isResolved, cell: target.cell };
+                const resolve = document.createElement("button");
+                resolve.type = "button";
+                resolve.textContent = message.isResolved ? "重开线程" : "解决线程";
+                resolve.dataset.reviewThread = message.threadId;
+                resolve.addEventListener("click", async () => {
+                    await run(() => updateThread("/review/resolution", change, change.resolved ? "已解决线程" : "已重开线程"));
+                    Array.from(entries.querySelectorAll("[data-review-thread]"))
+                        .find(action => action.dataset.reviewThread === message.threadId)?.focus();
+                });
+                rowActions.append(resolve);
+            }
             article.append(author, meta);
             if (message.body) article.append(text);
-            if (message.canReply !== false) article.append(respond);
+            if (rowActions.childElementCount) article.append(rowActions);
             return article;
         }));
         controls();
@@ -154,7 +180,8 @@ function createSharedReview(byId, request, showPdfPage, refreshPreview) {
 
     function controls() {
         for (const action of actions) button(action).disabled = busy;
-        for (const respond of byId("review-messages").querySelectorAll("button")) respond.disabled = busy || !!pending;
+        for (const action of byId("review-messages").querySelectorAll("button"))
+            action.disabled = busy || !!pending || !!repairing;
         button("prev").disabled = busy || !!pending || !(board?.position > 1);
         button("next").disabled = busy || !!pending || !(board?.position < board?.targetCount);
         button("jump").disabled = busy || !!pending || !board?.targetCount;
@@ -164,10 +191,19 @@ function createSharedReview(byId, request, showPdfPage, refreshPreview) {
         button("earlier").disabled = button("later").disabled = busy || !!pending;
         button("cancel").hidden = !reply || session?.document.kind === 1;
         button("cancel").disabled = busy || !!pending;
+        byId("review-anchor-actions").hidden = !!repairing || !(board?.isDetached || board?.detachedThreadCount);
+        button("detached").disabled = busy || !!pending;
+        button("detached").textContent = board?.isDetached ? "返回文档位置" : "失去定位（" + (board?.detachedThreadCount ?? 0) + "）";
+        button("start-repair").hidden = !(board?.isDetached && board?.target && board.canManageThreads);
+        button("start-repair").disabled = busy || !!pending;
+        byId("review-repair").hidden = !repairing;
+        button("repair-anchor").disabled = busy || !repairing || !board?.canManageThreads || !board?.target ||
+            Number(position.value) !== board.position;
+        byId("review-form").hidden = !!(board?.isDetached || repairing);
         byId("review-reply").hidden = !thread();
         byId("review-body-label").textContent = board?.target?.pdfPageNumber && !thread() ? "本页便笺" : "批注内容";
         byId("review-quote-field").hidden = session?.document.kind !== 0 || !!thread() || !board?.target;
-        button("post").disabled = busy || !pending && (!board?.target?.canPost || !body.value.trim() ||
+        button("post").disabled = busy || !!repairing || !pending && (!board?.target?.canPost || !body.value.trim() ||
             Number(position.value) !== board.position || !!board.target.cell && cell.value.trim().toUpperCase() !== board.target.cell);
         button("post").textContent = pending ? "重试提交" : thread() ? "发送回复" : "发布批注";
     }
@@ -185,9 +221,10 @@ function createSharedReview(byId, request, showPdfPage, refreshPreview) {
                 pending = undefined;
                 board = undefined;
                 reply = undefined;
+                clearRepair();
                 render();
             }
-            status.textContent = error.message || "服务连接中断，草稿已保留。";
+            status.textContent = error.message || "服务连接中断。可重试或刷新批注确认当前状态。";
         } finally {
             if (session === active) {
                 busy = false;
@@ -229,6 +266,51 @@ function createSharedReview(byId, request, showPdfPage, refreshPreview) {
         }
     }
 
+    function clearRepair() {
+        repairing = undefined;
+        repairRequest = undefined;
+        repairQuote.value = "";
+    }
+
+    async function startRepair() {
+        const active = session;
+        const targetThread = board.target.id;
+        await load(documentPosition, null, 0, false);
+        if (active !== session) return;
+        repairing = targetThread;
+        controls();
+    }
+
+    function repairAnchor() {
+        const target = board.target.id;
+        const quote = repairQuote.value;
+        if (repairRequest?.baseRevision !== board.revision || repairRequest.targetId !== target ||
+            repairRequest.threadId !== repairing || repairRequest.quote !== quote)
+            repairRequest = { baseRevision: board.revision, idempotencyKey: crypto.randomUUID(),
+                targetId: target, threadId: repairing, quote };
+        return updateThread("/review/anchor", repairRequest, "已重新定位批注");
+    }
+
+    async function updateThread(path, change, confirmation) {
+        const active = session;
+        const boardAtSend = board;
+        const receipt = await (await request(active, path, { method: "POST",
+            headers: { "Content-Type": "application/json" }, body: JSON.stringify(change) })).json();
+        if (active !== session) return;
+        if (path === "/review/anchor") clearRepair();
+        try {
+            await load(boardAtSend.position, boardAtSend.target.cell, boardAtSend.offset);
+            if (active === session) status.textContent = confirmation + "，修订 " + receipt.revision + "。";
+        } catch (error) {
+            if (error.code === "SHARE_UNAVAILABLE" || error.code === "SHARE_PERMISSION_DENIED") throw error;
+            if (active === session) status.textContent = confirmation + "，修订 " + receipt.revision + "。请刷新列表。";
+        }
+    }
+
+    function hasDraft() {
+        return body.value.trim() || pending || repairRequest || repairQuote.value.trim();
+    }
+
     button("toggle").addEventListener("click", () => panel.hidden ? open() : setVisible(false));
     button("prev").addEventListener("click", () => run(() => load(board.position - 1, null, 0)));
     button("next").addEventListener("click", () => run(() => load(board.position + 1, null, 0)));
@@ -242,14 +324,25 @@ function createSharedReview(byId, request, showPdfPage, refreshPreview) {
     button("later").addEventListener("click", () => run(() => load(board.position, board.target.cell, board.nextOffset)));
     button("refresh").addEventListener("click", () => run(() => load(board?.position || 1, board?.target?.cell, board?.offset ?? 0)));
     button("cancel").addEventListener("click", () => { reply = undefined; controls(); });
+    button("detached").addEventListener("click", () => run(() =>
+        load(board.isDetached ? documentPosition : 1, null, 0, !board.isDetached)));
+    button("start-repair").addEventListener("click", async () => {
+        await run(startRepair);
+        if (repairing) repairQuote.focus();
+    });
+    button("cancel-repair").addEventListener("click", () => { clearRepair(); controls(); });
+    byId("review-repair").addEventListener("submit", event => {
+        event.preventDefault();
+        if (!button("repair-anchor").disabled) run(repairAnchor);
+    });
     byId("review-form").addEventListener("submit", event => {
         event.preventDefault();
         if (!button("post").disabled) run(post);
     });
     for (const input of [position, body, cell]) input.addEventListener("input", controls);
     window.addEventListener("beforeunload", event => {
-        if (body.value.trim() || pending) { event.preventDefault(); event.returnValue = ""; }
+        if (hasDraft()) { event.preventDefault(); event.returnValue = ""; }
     });
     return { setDocument, suspend, open, updatePreview, presencePosition,
-        confirmLeave: () => !(body.value.trim() || pending) || window.confirm("此文档有待提交的批注。要离开审阅吗？") };
+        confirmLeave: () => !hasDraft() || window.confirm("此文档有待提交的批注。要离开审阅吗？") };
 }

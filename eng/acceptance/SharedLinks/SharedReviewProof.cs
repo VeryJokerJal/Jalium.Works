@@ -95,14 +95,117 @@ internal static class SharedReviewProof
         await Change(new MoveRemoteFile(word.Id, null, null));
         await Denied("SHARE_UNAVAILABLE", () => file.ReadReviewAsync());
         await Denied("SHARE_UNAVAILABLE", () => file.PostReviewAsync(request));
+
+        var wordEditGrant = await owner.CreateLinkAsync(word.Id, new(RemoteLinkAudience.Organization, RemoteLinkAccess.Edit, expires));
+        var wordEditor = await reviewer.OpenAsync(Address(wordEditGrant));
+        var wordCycle = await VerifyResolutionAsync(wordEditor, wordReview, await wordEditor.ReadReviewAsync());
+        await VerifyWordRepairAsync(owner, word.Id, wordEditor, wordReview, wordCycle);
+        await owner.RevokeLinkAsync(word.Id, wordEditGrant.Link.Id);
+        await Denied("SHARE_UNAVAILABLE", () => wordEditor.ReadDetachedReviewAsync());
+        await Denied("SHARE_UNAVAILABLE", () => wordEditor.SetReviewThreadResolvedAsync(
+            new(wordCycle, Guid.NewGuid(), paragraph.Target.Id, thread, true)));
+
+        var sheetEditGrant = await owner.CreateLinkAsync(workbook.Id, new(RemoteLinkAudience.Organization, RemoteLinkAccess.Edit, expires));
+        var sheetEditor = await reviewer.OpenAsync(Address(sheetEditGrant));
+        var sheetPage = await sheetEditor.ReadReviewAsync(cell: "B2");
+        await Denied("INVALID_ARGUMENT", () => sheetEditor.SetReviewThreadResolvedAsync(
+            new(sheetPage.Revision, Guid.NewGuid(), sheet.Id, cellRoot.ThreadId, true, Cell: "B1")));
+        await VerifyResolutionAsync(sheetEditor, cellReview, sheetPage);
+
+        var slideEditGrant = await owner.CreateLinkAsync(presentation.Id, new(RemoteLinkAudience.Organization, RemoteLinkAccess.Edit, expires));
+        var slideEditor = await reviewer.OpenAsync(Address(slideEditGrant));
+        var slidePage = await slideEditor.ReadReviewAsync(position: 2);
+        await Denied("REVISION_CONFLICT", () => slideEditor.SetReviewThreadResolvedAsync(
+            new(slidePage.Revision, Guid.NewGuid(), concealed.Id, slideRoot.ThreadId, true)));
+        await VerifyResolutionAsync(slideEditor, slidesReview, slidePage);
+
         await owner.RevokeLinkAsync(word.Id, wordGrant.Link.Id);
         await Denied("SHARE_UNAVAILABLE", () => wordReview.ReadReviewAsync());
         await Denied("SHARE_UNAVAILABLE", () => wordReview.PostReviewAsync(request));
         Console.WriteLine("Verified Word quote anchors, visible Excel cells and PowerPoint slides, reviewer attribution, replies, conflicts, replay and revocation.");
+        Console.WriteLine("SHARED_REVIEW_WORKFLOW_OK");
 
         Uri Address(RemoteCreatedLink link) => WorksSharedDocumentClient.GetLinkAddress(origin, link);
         async Task<RemoteFileSpaceResult> Change(RemoteFileSpaceChange change) =>
             await space.ApplyAsync(new((await space.GetAsync()).Revision, change));
+    }
+
+    private static async Task<long> VerifyResolutionAsync(WorksSharedDocumentSession editor, WorksSharedDocumentSession reviewer, RemoteReviewPage before)
+    {
+        Require(before is { CanManageThreads: true, Target: not null } && before.Messages is [{ IsResolved: false }, { IsReply: true }],
+            "The editor could not manage the two-message review thread.");
+        var target = before.Target!;
+        var update = new RemoteReviewResolution(before.Revision, Guid.NewGuid(), target.Id, before.Messages[0].ThreadId, true, target.Cell);
+        await Denied("SHARE_PERMISSION_DENIED", () => reviewer.SetReviewThreadResolvedAsync(update));
+        await Denied("REVISION_CONFLICT", () => editor.SetReviewThreadResolvedAsync(update with { ThreadId = Guid.NewGuid() }));
+        var resolved = await editor.SetReviewThreadResolvedAsync(update);
+        var replay = await editor.SetReviewThreadResolvedAsync(update);
+        Require(resolved.Revision == before.Revision + 1 && replay.Revision == resolved.Revision && replay.Sha256 == resolved.Sha256,
+            "Resolving a thread did not return an idempotent revision.");
+        await Denied("IDEMPOTENCY_CONFLICT", () => editor.SetReviewThreadResolvedAsync(update with { Resolved = false }));
+        await Denied("REVISION_CONFLICT", () => editor.SetReviewThreadResolvedAsync(update with { IdempotencyKey = Guid.NewGuid() }));
+        var readerPage = await reviewer.ReadReviewAsync(before.Position, target.Cell);
+        Require(!readerPage.CanManageThreads && readerPage.Messages.AsSpan().SequenceEqual(
+            before.Messages.Select(message => message with { IsResolved = true }).ToArray()),
+            "Resolving a thread changed its messages or exposed workflow permission to the reviewer.");
+        var reopened = await editor.SetReviewThreadResolvedAsync(update with
+        {
+            BaseRevision = resolved.Revision, IdempotencyKey = Guid.NewGuid(), Resolved = false
+        });
+        var after = await editor.ReadReviewAsync(before.Position, target.Cell);
+        Require(reopened.Revision == resolved.Revision + 1 && after.Revision == reopened.Revision &&
+            after.Messages.AsSpan().SequenceEqual(before.Messages.AsSpan()), "Reopening changed the thread messages.");
+        return reopened.Revision;
+    }
+
+    private static async Task VerifyWordRepairAsync(WorksDocumentClient owner, Guid documentId, WorksSharedDocumentSession editor,
+        WorksSharedDocumentSession reviewer, long reopenedRevision)
+    {
+        using var saved = new MemoryStream();
+        await owner.DownloadAsync(documentId, saved);
+        saved.Position = 0;
+        await using var document = await WorksSdk.OpenAsync(saved, new("review.jwork"));
+        var original = (TextDocument)document.GetSnapshot().Document;
+        var thread = original.CommentThreads.Single();
+        Require(!thread.Resolved && thread.History is [{ Resolved: true }, { Resolved: false }] &&
+            thread.History.All(entry => entry.Author.StartsWith("审阅者 ", StringComparison.Ordinal)) &&
+            original.Paragraphs[0].Text == "The launch date is Thursday.",
+            "Word workflow did not retain editor attribution, status history or paragraph content.");
+
+        var removed = await owner.ApplyCommandsAsync(documentId, new(reopenedRevision, Guid.NewGuid(),
+            [new ReplaceParagraphs(original.Paragraphs.RemoveAt(0))]));
+        var current = await editor.ReadReviewAsync();
+        var detached = await editor.ReadDetachedReviewAsync();
+        Require(current.Revision == removed.Revision && current.DetachedThreadCount == 1 && current.Messages.IsEmpty &&
+            detached is { IsDetached: true, TargetCount: 1, Target: { CanPost: false, Excerpt: "launch date", Label: "原段落已删除" } } &&
+            detached.Target.Id == thread.Id && detached.Messages.Select(message => message.Id).SequenceEqual(thread.Messages.Select(message => message.Id)),
+            "Deleting the paragraph did not keep the thread and original quote in a separate review location.");
+        Require((await reviewer.ReadReviewAsync()).DetachedThreadCount == 0, "A reviewer could see the count of detached anchors.");
+        await Denied("SHARE_PERMISSION_DENIED", () => reviewer.ReadDetachedReviewAsync());
+        var repair = new RemoteReviewAnchorRepair(detached.Revision, Guid.NewGuid(), current.Target!.Id, thread.Id, "second paragraph");
+        await Denied("SHARE_PERMISSION_DENIED", () => reviewer.RepairReviewAnchorAsync(repair));
+        await Denied("INVALID_ARGUMENT", () => editor.RepairReviewAnchorAsync(repair with { Quote = "missing text" }));
+        var accepted = await editor.RepairReviewAnchorAsync(repair);
+        var replay = await editor.RepairReviewAnchorAsync(repair);
+        Require(replay.Revision == accepted.Revision && replay.Sha256 == accepted.Sha256,
+            "Repeating an anchor repair did not return the same revision.");
+        await Denied("REVISION_CONFLICT", () => editor.RepairReviewAnchorAsync(repair with
+        {
+            BaseRevision = accepted.Revision, IdempotencyKey = Guid.NewGuid()
+        }));
+        var attached = await editor.ReadReviewAsync();
+        Require(attached.DetachedThreadCount == 0 && attached.Messages.Select(message => message.Id).SequenceEqual(thread.Messages.Select(message => message.Id)) &&
+            (await editor.ReadDetachedReviewAsync()).TargetCount == 0, "A repaired thread did not return to the selected paragraph.");
+        using var repaired = new MemoryStream();
+        await owner.DownloadAsync(documentId, repaired);
+        repaired.Position = 0;
+        await using var reopened = await WorksSdk.OpenAsync(repaired, new("review.jwork"));
+        var after = (TextDocument)reopened.GetSnapshot().Document;
+        var restored = after.CommentThreads.Single();
+        Require(restored.Anchor is { CanLocate: true, OriginalQuote: "second paragraph" } &&
+            restored.Anchor.ParagraphId == original.Paragraphs[1].Id && restored.History.SequenceEqual(thread.History) &&
+            after.Paragraphs.Single().Text == original.Paragraphs[1].Text,
+            "The saved repair did not retain the explicit quote, thread history and document content.");
     }
 
     private static async Task<RemoteDocument> ImportWorksAsync(WorksDocumentClient owner, WorksSession source, string name)

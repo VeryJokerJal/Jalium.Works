@@ -17,16 +17,15 @@ internal static class SharedReviewComments
         {
             case TextDocument text:
             {
+                int detached = text.CommentThreads.Count(thread => !thread.Anchor.CanLocate);
                 var paragraphs = TextComments.Paragraphs(text).ToArray();
-                if (paragraphs.Length == 0) return Empty(revision);
+                if (paragraphs.Length == 0) return Empty(revision) with { DetachedThreadCount = detached };
                 int page = Math.Min(position, paragraphs.Length);
                 var paragraph = paragraphs[page - 1];
                 string label = page <= text.Paragraphs.Length ? $"正文第 {page} 段" : $"表格段落 {page - text.Paragraphs.Length}";
                 return Page(revision, page, paragraphs.Length, new(paragraph.Id, label, Excerpt(paragraph.Text)), offset,
                     text.CommentThreads.Where(thread => thread.Anchor.CanLocate && thread.Anchor.ParagraphId == paragraph.Id)
-                        .SelectMany(thread => thread.Messages.Select((message, index) =>
-                            new RemoteReviewMessage(thread.Id, message.Id, message.Author, message.Body,
-                                message.CreatedAt, index > 0, thread.Resolved))));
+                        .SelectMany(TextMessages)) with { DetachedThreadCount = detached };
             }
             case WorkbookDocument workbook:
             {
@@ -61,6 +60,97 @@ internal static class SharedReviewComments
             default:
                 throw Invalid("此文档类型不支持共享批注。");
         }
+    }
+
+    internal static RemoteReviewPage ReadDetached(OfficeDocument document, long revision, int position, int offset)
+    {
+        if (document is not TextDocument text) throw Invalid("仅文字文档支持查看失去定位的批注。");
+        var detached = text.CommentThreads.Where(thread => !thread.Anchor.CanLocate).ToArray();
+        if (detached.Length == 0) return Empty(revision) with { IsDetached = true };
+        int page = Math.Min(position, detached.Length);
+        var thread = detached[page - 1];
+        string label = thread.Anchor.State switch
+        {
+            TextCommentAnchorState.ParagraphRemoved => "原段落已删除",
+            TextCommentAnchorState.TextRemoved => "原文字已删除",
+            TextCommentAnchorState.AmbiguousEdit => "编辑后无法确定原位置",
+            _ => "原位置无法定位"
+        };
+        var target = new RemoteReviewTarget(thread.Id, label, thread.Anchor.OriginalQuote, CanPost: false);
+        return Page(revision, page, detached.Length, target, offset, TextMessages(thread, canReply: false))
+            with { IsDetached = true, DetachedThreadCount = detached.Length };
+    }
+
+    private static IEnumerable<RemoteReviewMessage> TextMessages(TextCommentThread thread) => TextMessages(thread, canReply: true);
+
+    private static IEnumerable<RemoteReviewMessage> TextMessages(TextCommentThread thread, bool canReply) =>
+        thread.Messages.Select((message, index) => new RemoteReviewMessage(thread.Id, message.Id, message.Author, message.Body,
+            message.CreatedAt, index > 0, thread.Resolved) { CanReply = canReply });
+
+    internal static void Validate(RemoteReviewResolution update)
+    {
+        ValidateThreadEdit(update.BaseRevision, update.IdempotencyKey, update.TargetId, update.ThreadId);
+        if (update.Cell is { Length: > 24 }) throw Invalid("单元格地址过长。");
+    }
+
+    internal static void Validate(RemoteReviewAnchorRepair repair)
+    {
+        ValidateThreadEdit(repair.BaseRevision, repair.IdempotencyKey, repair.TargetId, repair.ThreadId);
+        if (repair.Quote is { Length: > TextComments.MaximumQuoteLength }) throw Invalid("引用文字过长。");
+        try
+        {
+            if (repair.Quote is { Length: > 0 }) _ = XmlConvert.VerifyXmlChars(repair.Quote);
+        }
+        catch (XmlException) { throw Invalid("引用包含无法保存的字符。"); }
+    }
+
+    private static void ValidateThreadEdit(long revision, Guid key, Guid target, Guid thread)
+    {
+        if (revision < 0 || key == Guid.Empty || target == Guid.Empty || thread == Guid.Empty)
+            throw Invalid("请检查批注位置、线程和修订。");
+    }
+
+    internal static DocumentEdit CreateResolution(OfficeDocument document, RemoteReviewResolution update, string author,
+        CancellationToken token)
+    {
+        if (document is not WorkbookDocument && !string.IsNullOrWhiteSpace(update.Cell))
+            throw Invalid("只有工作表批注需要单元格地址。");
+        switch (document)
+        {
+            case TextDocument text when text.CommentThreads.Any(thread => thread.Id == update.ThreadId &&
+                thread.Anchor.CanLocate && thread.Anchor.ParagraphId == update.TargetId):
+                return new SetTextCommentResolved(update.ThreadId, new(Guid.NewGuid(), author, DateTimeOffset.UtcNow, update.Resolved));
+
+            case WorkbookDocument workbook when ReviewSheets(workbook).FirstOrDefault(sheet => sheet.Id == update.TargetId) is { } sheet:
+                if (string.IsNullOrWhiteSpace(update.Cell) || FindCell(workbook, sheet, update.Cell, token) is not { } address)
+                    throw Invalid("请输入可见的单元格地址。");
+                if (sheet.CommentThreads.GetValueOrDefault(address) is not { } thread || thread.Id != update.ThreadId)
+                    throw Stale();
+                return new SetWorksheetCommentThread(sheet.Id, address, thread with
+                {
+                    Root = thread.Root with { Resolved = update.Resolved }
+                });
+
+            case PresentationDocument deck when deck.Slides.Any(slide => slide.Id == update.TargetId && !slide.Hidden) &&
+                deck.CommentThreads.Any(thread => thread.Id == update.ThreadId && thread.Anchor.SlideId == update.TargetId):
+                return new SetSlideCommentResolved(update.ThreadId, update.Resolved);
+
+            case PdfDocument:
+                throw Invalid("PDF 批注不支持设置解决状态。");
+
+            default:
+                throw Stale();
+        }
+    }
+
+    internal static DocumentEdit CreateAnchorRepair(OfficeDocument document, RemoteReviewAnchorRepair repair)
+    {
+        if (document is not TextDocument text) throw Invalid("仅文字文档支持重新定位失去定位的批注。");
+        if (!text.CommentThreads.Any(thread => thread.Id == repair.ThreadId && !thread.Anchor.CanLocate) ||
+            TextComments.Paragraphs(text).FirstOrDefault(paragraph => paragraph.Id == repair.TargetId) is not { } target)
+            throw Stale();
+        var (start, length) = QuoteRange(target.Text, repair.Quote);
+        return new ReanchorTextComment(repair.ThreadId, target.Id, start, length);
     }
 
     internal static void Validate(RemoteReviewPost post)

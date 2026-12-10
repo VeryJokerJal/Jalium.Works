@@ -212,6 +212,21 @@
     </Setter>
   </Style>
 
+  <Style TargetType="{x:Type local:SharedLinkOpenPrompt}">
+    <Setter Property="Template">
+      <ControlTemplate TargetType="{x:Type local:SharedLinkOpenPrompt}">
+        <StackPanel Width="360">
+          <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{TemplateBinding Details}" />
+          <TextBlock Style="{StaticResource Works.GroupLabel}" Text="打开方式" Margin="0,12,0,5" />
+          <ComboBox x:Name="PART_Mode" SelectedIndex="0" Height="36" automation:AutomationProperties.Name="共享文档打开方式">
+            <ComboBoxItem Content="编辑文档" />
+            <ComboBoxItem Content="查看与批注" />
+          </ComboBox>
+        </StackPanel>
+      </ControlTemplate>
+    </Setter>
+  </Style>
+
   <Style TargetType="{x:Type local:OpenAccessLinkPrompt}">
     <Setter Property="Template">
       <ControlTemplate TargetType="{x:Type local:OpenAccessLinkPrompt}">

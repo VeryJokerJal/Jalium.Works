@@ -251,7 +251,8 @@ public sealed record EditBatch(ImmutableArray<DocumentEdit> Edits) : DocumentEdi
     }
 }
 
-public sealed record ReplaceParagraphs(ImmutableArray<TextParagraph> Paragraphs, ImmutableArray<TextTable> Tables = default,
+public sealed record ReplaceParagraphs(ImmutableArray<TextParagraph> Paragraphs,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] ImmutableArray<TextTable> Tables = default,
     bool UseSuppliedPictures = false, bool UseSuppliedFields = false, bool UseSuppliedNavigation = false,
     string? RevisionAuthor = null, DateTimeOffset? RevisionTime = null) : DocumentEdit
 {

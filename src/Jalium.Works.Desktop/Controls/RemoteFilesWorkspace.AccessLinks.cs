@@ -174,18 +174,20 @@ internal sealed partial class RemoteFilesWorkspace
             bool canEdit = file.Access == RemoteLinkAccess.Edit;
             bool canReview = file.Access != RemoteLinkAccess.View;
             string permission = canEdit ? "可编辑" : canReview ? "可查看与批注" : "可查看";
+            string details = $"{permission} · 当前修订 {file.Version.Revision}";
+            var openMode = canEdit ? new SharedLinkOpenPrompt { Details = details } : null;
             var dialog = new ContentDialog
             {
-                Title = file.Name, Content = $"{permission} · 当前修订 {file.Version.Revision}",
-                PrimaryButtonText = canEdit ? "编辑" : canReview ? "查看并批注" : "查看预览",
-                SecondaryButtonText = file.CanDownload ? "下载文件" : canEdit ? "查看预览" : "",
+                Title = file.Name, Content = (object?)openMode ?? details,
+                PrimaryButtonText = canEdit ? "打开" : canReview ? "查看并批注" : "查看预览",
+                SecondaryButtonText = file.CanDownload ? "下载文件" : "",
                 CloseButtonText = "关闭", DefaultButton = ContentDialogButton.Primary
             };
             var choice = await _owner.ShowLinkDialogAsync(dialog);
             if (choice is not (ContentDialogResult.Primary or ContentDialogResult.Secondary)) return false;
             if (choice == ContentDialogResult.Secondary && file.CanDownload)
                 await SaveSharedDownloadAsync(shared, token);
-            else if (choice == ContentDialogResult.Primary && canEdit)
+            else if (choice == ContentDialogResult.Primary && openMode is { ReviewSelected: false })
             {
                 var connection = new SharedDocumentConnection(http, shared, renew);
                 try { await _owner._openSharedEditor(connection, token); }

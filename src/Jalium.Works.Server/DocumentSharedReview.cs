@@ -11,23 +11,35 @@ namespace Jalium.Works.Server;
 internal sealed partial class DocumentArchive
 {
     internal async Task<RemoteReviewPage> ReadSharedReviewAsync(LinkTicket ticket, int position, string? cell, int offset,
-        CancellationToken token)
+        bool detached, CancellationToken token)
     {
-        if (position < 1 || offset < 0 || cell is { Length: > 24 }) throw Invalid("请检查审阅位置。");
-        var record = await Locked(() => RequireReviewer(ticket, token), token);
+        if (position < 1 || offset < 0 || cell is { Length: > 24 } || detached && !string.IsNullOrEmpty(cell))
+            throw Invalid("请检查审阅位置。");
+        var (record, _) = await Locked(() => RequireReviewer(ticket, detached, token), token);
+        if (detached && record.Kind != DocumentKind.Text) throw Invalid("仅文字文档支持查看失去定位的批注。");
         var version = record.Current;
         string temporary = await BeginWork(token);
         try
         {
             await using var session = await OpenAsync(Blob(record, version.Sha256), version.Name, true, token);
-            var page = record.Kind == DocumentKind.Pdf
-                ? await SharedPdfReview.ReadAsync(session, record.Id, version.Revision, position, offset, token)
-                : SharedReviewComments.Read(session.GetSnapshot().Document, version.Revision, position, cell, offset, token);
+            RemoteReviewPage page;
+            if (detached)
+                page = SharedReviewComments.ReadDetached(session.GetSnapshot().Document, version.Revision, position, offset);
+            else if (record.Kind == DocumentKind.Pdf)
+                page = await SharedPdfReview.ReadAsync(session, record.Id, version.Revision, position, offset, token);
+            else
+                page = SharedReviewComments.Read(session.GetSnapshot().Document, version.Revision, position, cell, offset, token);
             return await Locked(async () =>
             {
-                var current = await RequireReviewer(ticket, token);
+                var (current, access) = await RequireReviewer(ticket, detached, token);
                 RequireRevision(current, version.Revision);
-                return page;
+                bool canManage = access == RemoteLinkAccess.Edit &&
+                    current.Kind is DocumentKind.Text or DocumentKind.Workbook or DocumentKind.Presentation;
+                return page with
+                {
+                    CanManageThreads = canManage,
+                    DetachedThreadCount = canManage ? page.DetachedThreadCount : 0
+                };
             }, token);
         }
         finally { EndWork(temporary); }
@@ -40,9 +52,7 @@ internal sealed partial class DocumentArchive
         SharedReviewComments.Validate(request);
         var digest = Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(request, WorksProtocolJson.Default.RemoteReviewPost)));
         var principal = ticket.Principal;
-        var participant = SHA256.HashData(Encoding.UTF8.GetBytes($"shared-review/{principal.TenantId:N}/{principal.SubjectId:N}"));
-        var authorId = new Guid(participant.AsSpan(0, 16));
-        string author = (ticket.Subject == ticket.Identity.Link ? "访客 " : "审阅者 ") + Convert.ToHexString(participant.AsSpan(16, 4));
+        var (authorId, author) = ReviewAuthor(ticket);
         if (request.PdfPlacement is { } placement)
         {
             SharedPdfReview.Validate(request, placement);
@@ -68,14 +78,48 @@ internal sealed partial class DocumentArchive
                 return edits;
             }, token, ticket);
 
-        async Task<(ArchiveDocument, bool)> Authorize() => (await RequireReviewer(ticket, token), true);
+        async Task<(ArchiveDocument, bool)> Authorize() => ((await RequireReviewer(ticket, false, token)).Record, true);
     }
 
-    private async Task<ArchiveDocument> RequireReviewer(LinkTicket ticket, CancellationToken token)
+    internal Task<RemoteDocumentVersion> SetSharedReviewResolutionAsync(LinkTicket ticket, RemoteReviewResolution update,
+        CancellationToken token)
+    {
+        SharedReviewComments.Validate(update);
+        var digest = Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(update, WorksProtocolJson.Default.RemoteReviewResolution)));
+        return CommitReviewEditAsync(ticket, update.BaseRevision, update.IdempotencyKey, "review-resolution:" + digest,
+            document => SharedReviewComments.CreateResolution(document, update, ReviewAuthor(ticket).Name, token), token);
+    }
+
+    internal Task<RemoteDocumentVersion> RepairSharedReviewAnchorAsync(LinkTicket ticket, RemoteReviewAnchorRepair repair,
+        CancellationToken token)
+    {
+        SharedReviewComments.Validate(repair);
+        var digest = Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(repair, WorksProtocolJson.Default.RemoteReviewAnchorRepair)));
+        return CommitReviewEditAsync(ticket, repair.BaseRevision, repair.IdempotencyKey, "review-anchor:" + digest,
+            document => SharedReviewComments.CreateAnchorRepair(document, repair), token);
+    }
+
+    private Task<RemoteDocumentVersion> CommitReviewEditAsync(LinkTicket ticket, long revision, Guid key, string signature,
+        Func<OfficeDocument, DocumentEdit> edit, CancellationToken token) =>
+        CommitCommandsAsync(ticket.Principal, revision, key, signature, false,
+            async () => (await RequireSharedEditor(ticket, token), false), (document, _) => [edit(document)], token, ticket);
+
+    private async Task<(ArchiveDocument Record, RemoteLinkAccess Access)> RequireReviewer(LinkTicket ticket, bool detached,
+        CancellationToken token)
     {
         var (record, link) = await RequireLink(ticket, token);
         if (link.Public.Access == RemoteLinkAccess.View)
             throw LinkForbidden("此链接未授予审阅和批注权限。");
-        return record;
+        if (detached && link.Public.Access != RemoteLinkAccess.Edit)
+            throw LinkForbidden("查看失去定位的批注需要编辑权限。");
+        return (record, link.Public.Access);
+    }
+
+    private static (Guid Id, string Name) ReviewAuthor(LinkTicket ticket)
+    {
+        var principal = ticket.Principal;
+        var participant = SHA256.HashData(Encoding.UTF8.GetBytes($"shared-review/{principal.TenantId:N}/{principal.SubjectId:N}"));
+        string name = (ticket.Subject == ticket.Identity.Link ? "访客 " : "审阅者 ") + Convert.ToHexString(participant.AsSpan(16, 4));
+        return (new Guid(participant.AsSpan(0, 16)), name);
     }
 }

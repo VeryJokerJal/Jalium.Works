@@ -229,6 +229,19 @@ internal sealed class AccessLinkManager : Control, IDisposable
     private sealed record LinkRow(string Title, string Detail, WorksCommand Revoke);
 }
 
+[TemplatePart(Name = "PART_Mode", Type = typeof(ComboBox))]
+internal sealed class SharedLinkOpenPrompt : Control
+{
+    public static readonly DependencyProperty DetailsProperty = DependencyProperty.Register(nameof(Details), typeof(string),
+        typeof(SharedLinkOpenPrompt), new PropertyMetadata(""));
+
+    static SharedLinkOpenPrompt() => DefaultStyleKeyProperty.OverrideMetadata(typeof(SharedLinkOpenPrompt),
+        new FrameworkPropertyMetadata(typeof(SharedLinkOpenPrompt)));
+
+    public string Details { get => (string)GetValue(DetailsProperty)!; set => SetValue(DetailsProperty, value); }
+    internal bool ReviewSelected => GetTemplateChild("PART_Mode") is ComboBox { SelectedIndex: 1 };
+}
+
 [TemplatePart(Name = "PART_LinkAddress", Type = typeof(TextBox))]
 [TemplatePart(Name = "PART_LinkOpenPassword", Type = typeof(PasswordBox))]
 internal sealed class OpenAccessLinkPrompt : Control

@@ -1,6 +1,7 @@
 using System.Collections.Immutable;
 using System.Net.Http.Json;
 using System.Text.Json.Serialization;
+using System.Text.Json.Serialization.Metadata;
 
 namespace Jalium.Works.Sdk;
 
@@ -38,6 +39,18 @@ public sealed record RemoteReviewPage(long Revision, int Position, int TargetCou
 {
     public int? PreviousOffset => Offset > 0 ? Math.Max(0, Offset - SharedReviewComments.PageSize) : null;
     public int? NextOffset => Offset + Messages.Length < MessageCount ? Offset + Messages.Length : null;
+
+    /// <summary>Number of Word threads whose original text range can no longer be located, when available to the editor.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public int DetachedThreadCount { get; init; }
+
+    /// <summary>In this view, the target identifies the detached thread and carries its original quote.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool IsDetached { get; init; }
+
+    /// <summary>Whether the current grant allows workflow changes to these threads.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool CanManageThreads { get; init; }
 }
 
 /// <summary>Appends a comment or reply to a target obtained from the current review revision.</summary>
@@ -48,23 +61,47 @@ public sealed record RemoteReviewPost(long BaseRevision, Guid IdempotencyKey, Gu
     public RemotePdfReviewPlacement? PdfPlacement { get; init; }
 }
 
+/// <summary>Sets the status of a Word, Excel or PowerPoint thread at its current visible target.</summary>
+public sealed record RemoteReviewResolution(long BaseRevision, Guid IdempotencyKey, Guid TargetId, Guid ThreadId,
+    [property: JsonRequired] bool Resolved, string? Cell = null);
+
+/// <summary>Moves a detached Word thread to an explicitly selected paragraph or unique quote within it.</summary>
+public sealed record RemoteReviewAnchorRepair(long BaseRevision, Guid IdempotencyKey, Guid TargetId, Guid ThreadId, string? Quote = null);
+
 public sealed partial class WorksSharedDocumentSession
 {
     /// <summary>Reads visible review anchors and a bounded page of messages without retrieving an editing snapshot.</summary>
-    public Task<RemoteReviewPage> ReadReviewAsync(int position = 1, string? cell = null, int offset = 0, CancellationToken token = default)
+    public Task<RemoteReviewPage> ReadReviewAsync(int position = 1, string? cell = null, int offset = 0, CancellationToken token = default) =>
+        ReadReviewPageAsync(position, cell, offset, detached: false, token);
+
+    /// <summary>For a Word editing grant, reads one thread at its original, detached anchor.</summary>
+    public Task<RemoteReviewPage> ReadDetachedReviewAsync(int position = 1, int offset = 0, CancellationToken token = default) =>
+        ReadReviewPageAsync(position, null, offset, detached: true, token);
+
+    public Task<RemoteDocumentVersion> PostReviewAsync(RemoteReviewPost post, CancellationToken token = default) =>
+        WriteReviewAsync("/review", post, WorksProtocolJson.Default.RemoteReviewPost, token);
+
+    public Task<RemoteDocumentVersion> SetReviewThreadResolvedAsync(RemoteReviewResolution update, CancellationToken token = default) =>
+        WriteReviewAsync("/review/resolution", update, WorksProtocolJson.Default.RemoteReviewResolution, token);
+
+    public Task<RemoteDocumentVersion> RepairReviewAnchorAsync(RemoteReviewAnchorRepair repair, CancellationToken token = default) =>
+        WriteReviewAsync("/review/anchor", repair, WorksProtocolJson.Default.RemoteReviewAnchorRepair, token);
+
+    private Task<RemoteReviewPage> ReadReviewPageAsync(int position, string? cell, int offset, bool detached, CancellationToken token)
     {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(position);
         ArgumentOutOfRangeException.ThrowIfNegative(offset);
         string path = FormattableString.Invariant($"/review?position={position}&offset={offset}");
+        if (detached) path += "&detached=true";
         if (!string.IsNullOrWhiteSpace(cell)) path += "&cell=" + Uri.EscapeDataString(cell);
         return Read(Request(HttpMethod.Get, path), WorksProtocolJson.Default.RemoteReviewPage, token);
     }
 
-    public Task<RemoteDocumentVersion> PostReviewAsync(RemoteReviewPost post, CancellationToken token = default)
+    private Task<RemoteDocumentVersion> WriteReviewAsync<T>(string path, T update, JsonTypeInfo<T> json, CancellationToken token) where T : class
     {
-        ArgumentNullException.ThrowIfNull(post);
-        var request = Request(HttpMethod.Post, "/review");
-        request.Content = JsonContent.Create(post, WorksProtocolJson.Default.RemoteReviewPost);
+        ArgumentNullException.ThrowIfNull(update);
+        var request = Request(HttpMethod.Post, path);
+        request.Content = JsonContent.Create(update, json);
         return Read(request, WorksProtocolJson.Default.RemoteDocumentVersion, token);
     }
 }

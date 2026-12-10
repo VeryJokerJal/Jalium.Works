@@ -18,6 +18,9 @@
                               Visibility="{Binding ReplyVisibility}" AccessibleName="回复此批注" />
           <widgets:WorkButton DockPanel.Dock="Right" Content="定位" Command="{Binding Locate}" Height="28" Margin="0,0,4,0"
                               Visibility="{Binding LocateVisibility}" AccessibleName="定位 PDF 批注" />
+          <widgets:WorkButton DockPanel.Dock="Right" Style="{StaticResource Works.Outline}" Content="{Binding ResolutionLabel}"
+                              AccessibleName="{Binding ResolutionLabel}" Command="{Binding Resolve}" Height="28" Margin="0,0,4,0"
+                              Visibility="{Binding ResolutionVisibility}" />
           <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding State}" VerticalAlignment="Center" />
         </DockPanel>
       </StackPanel>
@@ -42,7 +45,9 @@
             <Border Grid.Row="1" Background="{DynamicResource Works.Paper}" CornerRadius="8" Padding="10" Margin="0,0,0,9">
               <StackPanel>
                 <TextBlock Style="{StaticResource Works.BodyText}" FontWeight="SemiBold" Text="{Binding TargetLabel}" TextTrimming="CharacterEllipsis" />
-                <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Excerpt}" TextWrapping="Wrap" MaxHeight="54" Margin="0,4,0,3" />
+                <ScrollViewer MaxHeight="69" Margin="0,4,0,3" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                  <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Excerpt}" TextWrapping="Wrap" />
+                </ScrollViewer>
                 <WrapPanel Margin="0,2,0,0">
                   <widgets:WorkButton Content="上一处" Height="28" Command="{Binding PreviousTarget}" />
                   <TextBox Width="44" Height="28" Style="{StaticResource Works.Field}" Text="{Binding Position, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
@@ -50,6 +55,13 @@
                   <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding PositionCount}" VerticalAlignment="Center" Margin="0,0,5,0" />
                   <widgets:WorkButton Content="跳转" Height="28" Command="{Binding Jump}" />
                   <widgets:WorkButton Content="下一处" Height="28" Command="{Binding NextTarget}" Margin="4,0,0,0" />
+                </WrapPanel>
+                <WrapPanel Margin="0,6,0,0" Visibility="{Binding DetachedNavVisibility}">
+                  <widgets:WorkButton Content="{Binding DetachedNavLabel}" Command="{Binding ToggleDetached}" Height="28"
+                                      AccessibleName="{Binding DetachedNavLabel}" />
+                  <widgets:WorkButton Style="{StaticResource Works.Outline}" Content="重新定位" Command="{Binding StartRepair}"
+                                      Visibility="{Binding StartRepairVisibility}" Height="28" Margin="4,0,0,0"
+                                      AccessibleName="重新定位此批注线程" />
                 </WrapPanel>
                 <DockPanel LastChildFill="True" Visibility="{Binding CellVisibility}" Margin="0,7,0,0">
                   <TextBlock DockPanel.Dock="Left" Style="{StaticResource Works.GroupLabel}" Text="单元格" VerticalAlignment="Center" Margin="0,0,7,0" />
@@ -72,34 +84,48 @@
               </ScrollViewer>
             </DockPanel>
             <StackPanel Grid.Row="3" Margin="0,7,0,0">
-              <DockPanel Visibility="{Binding ReplyVisibility}" LastChildFill="True" Margin="0,0,0,5">
-                <widgets:WorkButton DockPanel.Dock="Right" Content="取消回复" Command="{Binding CancelReply}" Height="27" Visibility="{Binding CancelReplyVisibility}" />
-                <TextBlock Style="{StaticResource Works.GroupLabel}" Text="{Binding ReplyLabel}" VerticalAlignment="Center" />
-              </DockPanel>
-              <TextBox Style="{StaticResource Works.Field}" Height="31" MaxLength="512" Margin="0,0,0,5" Visibility="{Binding QuoteVisibility}"
-                       PlaceholderText="引用段落中的文字（可选）" Text="{Binding Quote, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
-                       automation:AutomationProperties.Name="共享批注引用文字" />
-              <StackPanel Visibility="{Binding PdfComposerVisibility}" Margin="0,0,0,6">
-                <DockPanel LastChildFill="True">
-                  <widgets:WorkButton DockPanel.Dock="Right" Style="{StaticResource Works.Outline}" Content="清除"
-                                      Visibility="{Binding PdfClearVisibility}" Command="{Binding ClearPdfMark}" Height="29" Margin="5,0,0,0"
-                                      AccessibleName="清除 PDF 批注位置" />
-                  <widgets:WorkButton DockPanel.Dock="Right" Style="{StaticResource Works.Outline}" Content="在页面上标记"
-                                      Command="{Binding PlacePdfMark}" Height="29" Margin="5,0,0,0" />
-                  <ComboBox ItemsSource="{Binding PdfMarkupKinds}" SelectedIndex="{Binding PdfMarkupIndex, Mode=TwoWay}" Height="29"
-                            automation:AutomationProperties.Name="PDF 批注类型" />
+              <Border Background="{DynamicResource Works.Paper}" Padding="10" CornerRadius="8" Visibility="{Binding RepairVisibility}">
+                <StackPanel>
+                  <TextBlock Style="{StaticResource Works.GroupLabel}" Text="重新定位批注" />
+                  <TextBlock Style="{StaticResource Works.SecondaryText}" Text="选择目标段落，可引用其中一段文字。" TextWrapping="Wrap" Margin="0,3,0,6" />
+                  <TextBox Style="{StaticResource Works.Field}" Height="31" MaxLength="512" PlaceholderText="引用文字（可选）"
+                           Text="{Binding RepairQuote, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                           automation:AutomationProperties.Name="重新定位批注的引用文字" />
+                  <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,7,0,0">
+                    <widgets:WorkButton Content="取消" Height="31" Command="{Binding CancelRepair}" />
+                    <widgets:WorkButton Style="{StaticResource Works.Primary}" Content="确认位置" Height="31" Margin="5,0,0,0"
+                                        Command="{Binding RepairAnchor}" AccessibleName="确认批注的新位置" />
+                  </StackPanel>
+                </StackPanel>
+              </Border>
+              <StackPanel Visibility="{Binding ComposerVisibility}">
+                <DockPanel Visibility="{Binding ReplyVisibility}" LastChildFill="True" Margin="0,0,0,5">
+                  <widgets:WorkButton DockPanel.Dock="Right" Content="取消回复" Command="{Binding CancelReply}" Height="27" Visibility="{Binding CancelReplyVisibility}" />
+                  <TextBlock Style="{StaticResource Works.GroupLabel}" Text="{Binding ReplyLabel}" VerticalAlignment="Center" />
                 </DockPanel>
-                <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding PdfMarkLabel}" Visibility="{Binding PdfClearVisibility}"
-                           TextWrapping="Wrap" Margin="0,4,0,0" />
+                <TextBox Style="{StaticResource Works.Field}" Height="31" MaxLength="512" Margin="0,0,0,5" Visibility="{Binding QuoteVisibility}"
+                         PlaceholderText="引用段落中的文字（可选）" Text="{Binding Quote, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                         automation:AutomationProperties.Name="共享批注引用文字" />
+                <StackPanel Visibility="{Binding PdfComposerVisibility}" Margin="0,0,0,6">
+                  <DockPanel LastChildFill="True">
+                    <widgets:WorkButton DockPanel.Dock="Right" Style="{StaticResource Works.Outline}" Content="清除"
+                                        Visibility="{Binding PdfClearVisibility}" Command="{Binding ClearPdfMark}" Height="29" Margin="5,0,0,0"
+                                        AccessibleName="清除 PDF 批注位置" />
+                    <widgets:WorkButton DockPanel.Dock="Right" Style="{StaticResource Works.Outline}" Content="在页面上标记"
+                                        Command="{Binding PlacePdfMark}" Height="29" Margin="5,0,0,0" />
+                    <ComboBox ItemsSource="{Binding PdfMarkupKinds}" SelectedIndex="{Binding PdfMarkupIndex, Mode=TwoWay}" Height="29"
+                              automation:AutomationProperties.Name="PDF 批注类型" />
+                  </DockPanel>
+                  <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding PdfMarkLabel}" Visibility="{Binding PdfClearVisibility}"
+                             TextWrapping="Wrap" Margin="0,4,0,0" />
+                </StackPanel>
+                <TextBox Style="{StaticResource Works.Field}" Height="74" MaxLength="8192" AcceptsReturn="True" TextWrapping="Wrap"
+                         PlaceholderText="输入批注内容" Text="{Binding Body, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                         automation:AutomationProperties.Name="共享批注内容" />
+                <widgets:WorkButton Style="{StaticResource Works.Primary}" Height="33" HorizontalAlignment="Right"
+                                    Content="{Binding PostLabel}" Command="{Binding Post}" Margin="0,6,0,0" />
               </StackPanel>
-              <TextBox Style="{StaticResource Works.Field}" Height="74" MaxLength="8192" AcceptsReturn="True" TextWrapping="Wrap"
-                       PlaceholderText="输入批注内容" Text="{Binding Body, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
-                       automation:AutomationProperties.Name="共享批注内容" />
-              <DockPanel LastChildFill="True" Margin="0,6,0,0">
-                <widgets:WorkButton DockPanel.Dock="Right" Style="{StaticResource Works.Primary}" Height="33"
-                                    Content="{Binding PostLabel}" Command="{Binding Post}" Margin="8,0,0,0" />
-                <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Status}" TextWrapping="Wrap" VerticalAlignment="Center" />
-              </DockPanel>
+              <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Status}" TextWrapping="Wrap" Margin="0,5,0,0" />
             </StackPanel>
           </Grid>
         </Border>

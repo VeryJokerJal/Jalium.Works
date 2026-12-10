@@ -1524,6 +1524,20 @@ if (page.Target is { CanPost: true } target)
 
 新建 Word 批注时可传入段落中唯一匹配的 `Quote`。回复使用当前目标消息中的 `ThreadId`。同一评论请求遇到网络故障时，沿用原请求及幂等键重试。修订冲突后重新读取目标并核对内容，再用新幂等键提交。共享审阅接口返回定位信息、段落节选和批注线程，编辑快照仍由编辑权限控制。已有 Excel 传统备注的单元格会显示备注状态。 [共享审阅端点](Service.md#文件共享链接)
 
+具有编辑权限的会话可在 Word 段落、Excel 可见单元格和 PowerPoint 可见幻灯片上调用 `SetReviewThreadResolvedAsync`。传入当前批注页的修订、目标标识、线程标识和期望状态。Excel 还需传入批注所在的 `Cell`。`IsResolved` 反映完整线程的状态。评论权限仍可追加批注和回复。
+
+```csharp
+var current = await shared.ReadReviewAsync(token: token);
+if (current.CanManageThreads && current.Target is { } anchor && current.Messages.FirstOrDefault() is { } message)
+{
+    var update = new RemoteReviewResolution(current.Revision, Guid.NewGuid(), anchor.Id,
+        message.ThreadId, Resolved: true, Cell: anchor.Cell);
+    await shared.SetReviewThreadResolvedAsync(update, token);
+}
+```
+
+Word 编辑会话可在 `DetachedThreadCount` 大于零时调用 `ReadDetachedReviewAsync`。每个位置对应一个失去定位的线程，`Target.Id` 是线程标识，`Target.Excerpt` 是原引用。消息继续按偏移量分页。重新定位时，用普通审阅读取要指定的新段落，然后向 `RepairReviewAnchorAsync` 提交该段落标识和失去定位的线程标识。两次读取应使用同一修订；可选的 `Quote` 必须在新段落中唯一匹配。成功后消息及状态历史随线程移至选定位置。同一写入可用原请求和幂等键重试。 [远程 SDK 示例](../samples/Jalium.Works.Sdk.Headless/RemoteExample.cs)
+
 ### 协作会话
 
 `WorksSharedDocumentSession` 和 `WorksDocumentClient` 提供 `ReadPresenceAsync`、`PulsePresenceAsync` 和 `LeavePresenceAsync`。后者需要文档 ID 并按普通文档权限授权。读取只返回当前在线列表。发布从随机连接 ID 和序号零开始，随后递增。参与者列表返回会话期间有效的匿名别名和公开参与者 ID。

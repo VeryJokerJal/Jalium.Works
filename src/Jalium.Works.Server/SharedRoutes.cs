@@ -127,10 +127,10 @@ internal static partial class SharedRoutes
     private static void MapReview(RouteGroupBuilder shared)
     {
         shared.MapGet("/review", async (HttpContext context, DocumentArchive archive, int? position, string? cell,
-            int? offset, CancellationToken token) =>
+            int? offset, bool? detached, CancellationToken token) =>
         {
             var ticket = Ticket(context);
-            var page = await archive.ReadSharedReviewAsync(ticket, position ?? 1, cell, offset ?? 0, token);
+            var page = await archive.ReadSharedReviewAsync(ticket, position ?? 1, cell, offset ?? 0, detached == true, token);
             Record(context, ticket, page.Revision);
             return page;
         }).WithAudit(RemoteServiceOperation.ReadSharedReview);
@@ -144,6 +144,26 @@ internal static partial class SharedRoutes
             Record(context, ticket, version.Revision);
             return version;
         }).WithAudit(RemoteServiceOperation.PostSharedComment);
+
+        shared.MapPost("/review/resolution", async (HttpContext context, DocumentArchive archive, CancellationToken token) =>
+        {
+            var ticket = Ticket(context);
+            var update = await DocumentRoutes.ReadJson(context, WorksProtocolJson.Default.RemoteReviewResolution, token, 4096);
+            Record(context, ticket, update.BaseRevision);
+            var version = await archive.SetSharedReviewResolutionAsync(ticket, update, token);
+            Record(context, ticket, version.Revision);
+            return version;
+        }).WithAudit(RemoteServiceOperation.SetSharedReviewResolution);
+
+        shared.MapPost("/review/anchor", async (HttpContext context, DocumentArchive archive, CancellationToken token) =>
+        {
+            var ticket = Ticket(context);
+            var repair = await DocumentRoutes.ReadJson(context, WorksProtocolJson.Default.RemoteReviewAnchorRepair, token, 8192);
+            Record(context, ticket, repair.BaseRevision);
+            var version = await archive.RepairSharedReviewAnchorAsync(ticket, repair, token);
+            Record(context, ticket, version.Revision);
+            return version;
+        }).WithAudit(RemoteServiceOperation.RepairSharedReviewAnchor);
     }
 
     private static async Task RecordUnlockAsync(HttpContext context, ServiceAuditJournal audit, DocumentArchive.LinkTicket ticket,

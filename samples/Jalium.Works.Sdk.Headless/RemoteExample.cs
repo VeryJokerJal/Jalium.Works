@@ -107,7 +107,47 @@ internal static class RemoteExample
         await VerifyPivotCommandsAsync(client, token);
         await VerifyProtectedEditingAsync(client, token);
         await VerifyFixedArrayCommandsAsync(client, token);
+        await VerifySharedReviewAsync(client, new WorksSharedDocumentClient(http, credentials), endpoint, token);
         return 0;
+    }
+
+    private static async Task VerifySharedReviewAsync(WorksDocumentClient owner, WorksSharedDocumentClient shared, Uri endpoint,
+        CancellationToken token)
+    {
+        const string replacement = "Updated plan";
+        using var content = new MemoryStream(Encoding.UTF8.GetBytes("Initial plan\n" + replacement));
+        var imported = await owner.ImportAsync(content, "Review workflow.txt", Guid.NewGuid(), token);
+        var link = await owner.CreateLinkAsync(imported.Id,
+            new(RemoteLinkAudience.Organization, RemoteLinkAccess.Edit, DateTimeOffset.UtcNow.AddMinutes(15)), token);
+        try
+        {
+            var review = await shared.OpenAsync(WorksSharedDocumentClient.GetLinkAddress(endpoint, link), token: token);
+            var first = await review.ReadReviewAsync(token: token);
+            var second = await review.ReadReviewAsync(position: 2, token: token);
+            await review.PostReviewAsync(new(first.Revision, Guid.NewGuid(), first.Target!.Id, "Confirm the initial plan."), token);
+            var threadPage = await review.ReadReviewAsync(token: token);
+            var thread = threadPage.Messages.Single();
+            var resolved = await review.SetReviewThreadResolvedAsync(
+                new(threadPage.Revision, Guid.NewGuid(), threadPage.Target!.Id, thread.ThreadId, true), token);
+            if (!(await review.ReadReviewAsync(token: token)).Messages.Single().IsResolved)
+                throw new InvalidDataException("The shared comment did not retain its resolved state.");
+
+            var removed = await owner.ApplyCommandsAsync(imported.Id, new(resolved.Revision, Guid.NewGuid(),
+                [new ReplaceParagraphs([new TextParagraph(second.Target!.Id, [new TextRun(replacement)])])]), token);
+            var detached = await review.ReadDetachedReviewAsync(token: token);
+            if (detached.Revision != removed.Revision || detached.Target?.Excerpt != "Initial plan" ||
+                detached.Messages.Single().ThreadId != thread.ThreadId)
+                throw new InvalidDataException("The shared comment lost its original quote or identity.");
+            var repaired = await review.RepairReviewAnchorAsync(
+                new(detached.Revision, Guid.NewGuid(), second.Target.Id, thread.ThreadId, replacement), token);
+            var reopened = await review.SetReviewThreadResolvedAsync(
+                new(repaired.Revision, Guid.NewGuid(), second.Target.Id, thread.ThreadId, false), token);
+            var after = await review.ReadReviewAsync(token: token);
+            if (after.Revision != reopened.Revision || after.DetachedThreadCount != 0 || after.Messages.Single() != thread)
+                throw new InvalidDataException("The repaired and reopened comment changed its original message.");
+        }
+        finally { await owner.RevokeLinkAsync(imported.Id, link.Link.Id, token); }
+        Console.WriteLine("SHARED_REVIEW_WORKFLOW_OK");
     }
 
     private static async Task VerifyServiceAuditAsync(WorksDocumentClient client, RemoteDocument document,
