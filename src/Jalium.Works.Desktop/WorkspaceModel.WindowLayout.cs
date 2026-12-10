@@ -11,7 +11,7 @@ internal sealed partial class WorkspaceModel
         bool recoverable = tab.Document.SharedStorage is { } shared
             ? shared.Draft.StoredWorkingRevision.HasValue
             : tab.Session.IsDirty && !tab.Session.IsReadOnly && !tab.Session.IsPasswordProtected;
-        var recoveryId = keepRecovery && recoverable
+        var recoveryId = keepRecovery && recoverable && File.Exists(tab.Document.RecoveryPath)
             ? WorkspaceDocumentKey.ReadRecoveryId(tab) : null;
         return path is not null || recoveryId is not null ? new(path, recoveryId) : null;
     }

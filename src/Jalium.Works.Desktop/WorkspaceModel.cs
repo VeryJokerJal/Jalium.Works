@@ -1149,9 +1149,19 @@ internal sealed partial class WorkspaceModel : Bindable, IDisposable
             Inform("文件操作正在进行，请在完成后关闭窗口。");
             return false;
         }
-        foreach (var tab in Tabs.ToArray())
-            if (!await ConfirmClose(tab, !tab.Document.Views.Any(view => view.Workspace != this)))
+        var tabs = Tabs.ToArray();
+        if (tabs.Any(tab => !tab.Editor.TryCommitPendingInput())) return false;
+        var documents = tabs.DistinctBy(tab => tab.Document).ToArray();
+        var confirmed = new Dictionary<DocumentSession, long>();
+        foreach (var tab in documents)
+        {
+            bool lastView = !tab.Document.Views.Any(view => view.Workspace != this);
+            long revision = tab.Session.Snapshot.Revision;
+            if (!await ConfirmClose(tab, lastView))
                 return false;
+            if (lastView)
+                confirmed.Add(tab.Session, tab.Session.IsDirty ? revision : tab.Session.Snapshot.Revision);
+        }
         await FlushPersonalWorkspacesAsync();
         _closing = true;
         _recoveryTimer.Stop();
@@ -1160,18 +1170,26 @@ internal sealed partial class WorkspaceModel : Bindable, IDisposable
             await _group.RecoveryGate.WaitAsync(_lifetime.Token);
             try
             {
-                if (Tabs.Any(tab => !tab.Document.Views.Any() && !SharedDraftCloseReady(tab)))
+                if (!tabs.SequenceEqual(Tabs) || tabs.Any(tab => tab.Busy || tab.Editor.HasPendingInput) ||
+                    confirmed.Any(entry => entry.Key.Snapshot.Revision != entry.Value))
+                {
+                    Inform("关闭确认期间有文件发生更改，请检查后再次关闭窗口。");
+                    _closing = false;
+                    _recoveryTimer.Start();
+                    return false;
+                }
+                if (documents.Any(tab => !tab.Document.Views.Any() && !SharedDraftCloseReady(tab)))
                 {
                     _closing = false;
                     _recoveryTimer.Start();
                     return false;
                 }
                 await _group.PersistAsync(closing: this);
-                foreach (var tab in Tabs)
+                foreach (var tab in documents)
                     if (!tab.Document.Views.Any()) tab.Document.FinishRecoveryOnClose();
             }
             finally { _group.RecoveryGate.Release(); }
-            foreach (var tab in Tabs) CloseWorkbookView(tab);
+            foreach (var tab in tabs) CloseWorkbookView(tab);
             return true;
         }
         catch
@@ -1236,36 +1254,41 @@ internal sealed partial class WorkspaceModel : Bindable, IDisposable
         try
         {
             foreach (var tab in Tabs.ToArray())
-            {
-                if (tab.Session.IsReadOnly || tab.Session.IsPasswordProtected || tab.Busy)
-                    continue;
-                var document = tab.Document;
-                if (document.OfflineStorage is { } offline)
-                {
-                    await SaveOfflineEditorAsync(tab, offline, report: false);
-                    continue;
-                }
-                if (document.SharedStorage is { } shared)
-                {
-                    await CheckpointSharedDraftAsync(tab, shared);
-                    continue;
-                }
-                if (!tab.Session.IsDirty) continue;
-                document.CaptureWorkbookBounds();
-                var record = DocumentStore.CaptureRecovery(tab.Session, tab.Title);
-                var position = WorkspaceEditorView.Capture(tab);
-                var workbook = record.Document as WorkbookDocument;
-                var previous = document.RecoveryWorkbookView;
-                if (record.Revision != document.RecoveryRevision || !SameRecoveryView(workbook, previous))
-                {
-                    await DocumentStore.WriteRecoveryAsync(document.RecoveryPath, record, _lifetime.Token);
-                    document.RecoveryRevision = record.Revision;
-                    document.RecoveryWorkbookView = workbook;
-                }
-                _group.CaptureRecoveryView(tab, position);
-            }
+                if (ReferenceEquals(tab.Workspace, this) && Tabs.Contains(tab) && CanCheckpoint(tab))
+                    await WriteTabRecoveryAsync(tab);
         }
         finally { _group.RecoveryGate.Release(); }
+    }
+
+    private bool CanCheckpoint(DocumentTab tab) => _initialized && !_closing && !_lifetime.IsCancellationRequested &&
+        Preferences.RecoveryEnabled && !tab.Busy && !tab.Session.IsReadOnly && !tab.Session.IsPasswordProtected;
+
+    private async Task WriteTabRecoveryAsync(DocumentTab tab, bool reportFailure = false)
+    {
+        var document = tab.Document;
+        if (document.OfflineStorage is { } offline)
+        {
+            await SaveOfflineEditorAsync(tab, offline, report: false, reportFailure: reportFailure);
+            return;
+        }
+        if (document.SharedStorage is { } shared)
+        {
+            await CheckpointSharedDraftAsync(tab, shared, reportFailure);
+            return;
+        }
+        if (!tab.Session.IsDirty) return;
+        document.CaptureWorkbookBounds();
+        var record = DocumentStore.CaptureRecovery(tab.Session, tab.Title);
+        var position = WorkspaceEditorView.Capture(tab);
+        var workbook = record.Document as WorkbookDocument;
+        if (record.Revision != document.RecoveryRevision || !SameRecoveryView(workbook, document.RecoveryWorkbookView) ||
+            !File.Exists(document.RecoveryPath))
+        {
+            await DocumentStore.WriteRecoveryAsync(document.RecoveryPath, record, _lifetime.Token);
+            document.RecoveryRevision = record.Revision;
+            document.RecoveryWorkbookView = workbook;
+        }
+        _group.CaptureRecoveryView(tab, position);
     }
 
     private static bool SameRecoveryView(WorkbookDocument? workbook, WorkbookDocument? previous) =>

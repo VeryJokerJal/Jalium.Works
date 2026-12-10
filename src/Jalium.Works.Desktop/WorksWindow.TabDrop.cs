@@ -16,9 +16,10 @@ public partial class WorksWindow
 
         internal bool SupportsFloatingPreview => OperatingSystem.IsWindows() || _hasX11Compositor;
 
-        internal WorksWindow? FindWindow(WorksWindow source, Point position, out Point local)
+        internal WorksWindow? FindWindow(WorksWindow source, Point position, out Point local, out bool allowSourceRail)
         {
             local = position;
+            allowSourceRail = true;
             if (OperatingSystem.IsWindows())
             {
                 var screen = source.PointToScreen(position);
@@ -31,19 +32,23 @@ public partial class WorksWindow
                     var window = workspace.Window;
                     if (window.Handle != handle) continue;
                     local = window.PointFromScreen(screen);
+                    allowSourceRail = false;
                     return window;
                 }
+                allowSourceRail = IsWindowsDesktop(handle) ||
+                    GetWindow(handle, GwOwner) == source.Handle && (GetWindowLong(handle, ExtendedStyle) & NoActivateStyle) != 0;
                 return null;
             }
             if (OperatingSystem.IsLinux())
-                return FindX11Window(source, position, out local);
+                return FindX11Window(source, position, out local, out allowSourceRail);
 
             return source;
         }
 
-        private WorksWindow? FindX11Window(WorksWindow source, Point position, out Point local)
+        private WorksWindow? FindX11Window(WorksWindow source, Point position, out Point local, out bool allowSourceRail)
         {
             local = position;
+            allowSourceRail = true;
             if (!_checkedX11)
             {
                 _checkedX11 = true;
@@ -63,6 +68,7 @@ public partial class WorksWindow
                 out _, out _, out nuint frame) == 0 || frame == 0) return null;
             if (IsInX11Frame((nuint)source.Handle, frame)) return source;
 
+            allowSourceRail = false;
             foreach (var workspace in windows)
             {
                 var window = workspace.Window;
@@ -78,6 +84,20 @@ public partial class WorksWindow
                 return window;
             }
             return null;
+        }
+
+        private static unsafe bool IsWindowsDesktop(nint handle)
+        {
+            var shell = GetShellWindow();
+            if (handle == GetDesktopWindow() || handle == shell) return true;
+            if (shell == 0 || GetWindowThreadProcessId(shell, out uint shellProcess) == 0 ||
+                GetWindowThreadProcessId(handle, out uint process) == 0 || process != shellProcess)
+                return false;
+
+            // Explorer sometimes hosts the desktop view under a WorkerW instead of its shell window.
+            char* name = stackalloc char[16];
+            int length = GetClassName(handle, name, 16);
+            return length == 7 && new ReadOnlySpan<char>(name, length).SequenceEqual("WorkerW");
         }
 
         private bool IsInX11Frame(nuint window, nuint frame)
@@ -107,6 +127,28 @@ public partial class WorksWindow
 
     [LibraryImport("user32.dll")]
     private static partial nint GetAncestor(nint window, uint flags);
+
+    private const uint GwOwner = 4;
+    private const int ExtendedStyle = -20;
+    private const int NoActivateStyle = 0x08000000;
+
+    [LibraryImport("user32.dll")]
+    private static partial nint GetWindow(nint window, uint relationship);
+
+    [LibraryImport("user32.dll", EntryPoint = "GetWindowLongW")]
+    private static partial int GetWindowLong(nint window, int index);
+
+    [LibraryImport("user32.dll")]
+    private static partial nint GetDesktopWindow();
+
+    [LibraryImport("user32.dll")]
+    private static partial nint GetShellWindow();
+
+    [LibraryImport("user32.dll")]
+    private static partial uint GetWindowThreadProcessId(nint window, out uint processId);
+
+    [LibraryImport("user32.dll", EntryPoint = "GetClassNameW")]
+    private static unsafe partial int GetClassName(nint window, char* name, int size);
 
     [LibraryImport(X11Library)]
     private static partial nuint XDefaultRootWindow(nint display);

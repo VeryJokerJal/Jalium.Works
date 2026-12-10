@@ -232,10 +232,9 @@ public partial class WorkspaceControl
     private TabDropTarget? FindTabDropTarget(TabDrag drag, Point position)
     {
         var source = drag.Model.Window;
-        var window = drag.HitTest.FindWindow(source, TranslatePoint(position, source), out var windowPosition);
-        // A popup can obscure the native source window while the pointer stays in its tab rail.
-        if (window is null || ReferenceEquals(window, source))
-            return TabTargetAt(position, isSourceRail: true);
+        var window = drag.HitTest.FindWindow(source, TranslatePoint(position, source), out var windowPosition, out bool allowSourceRail);
+        if (allowSourceRail) return TabTargetAt(position, isSourceRail: true);
+        if (window is null) return null;
 
         var workspace = window.WorkspaceView;
         return workspace.TabTargetAt(window.TranslatePoint(windowPosition, workspace));
@@ -285,7 +284,9 @@ public partial class WorkspaceControl
             destination = -1;
         else if (slot.Index >= 0)
             destination = slot.Index;
-        drag.ProjectReorder(destination, previewIsLeading: drag.Target is null || slot.Index == 0);
+        bool showMovingTab = drag.Target is null || slot.Index >= 0;
+        drag.ProjectReorder(destination, previewIsLeading: drag.Target is null || slot.Index == 0 || !showMovingTab && drag.SourceIndex == 0);
+        drag.Tab.IsDragging = showMovingTab;
 
         if (drag.PreviewWorkspace != workspace) drag.PreviewWorkspace?.HideTabDragPreview();
         drag.PreviewWorkspace = workspace;
@@ -326,7 +327,7 @@ public partial class WorkspaceControl
             if (visible)
             {
                 if (!ReferenceEquals(preview.DataContext, drag.Tab)) preview.DataContext = drag.Tab;
-                PlaceTabDragPreview(preview, drag, position, viewport, rowHeight, slot.Left, inlineDetach);
+                PlaceTabDragPreview(preview, drag, position, viewport, rowHeight, inlineDetach);
             }
         }
 
@@ -367,16 +368,16 @@ public partial class WorkspaceControl
     }
 
     private void PlaceTabDragPreview(FrameworkElement preview, TabDrag drag, Point position, Rect viewport,
-        double rowHeight, double slotLeft, bool detach)
+        double rowHeight, bool detach)
     {
-        // Measure the preview after changing the detach hint and before positioning it on the canvas.
+        // Keep the grab point under the pointer while the gap and marker indicate the insertion slot.
         preview.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
         var size = preview.DesiredSize;
-        double left = slotLeft;
+        double left = position.X - drag.Grab.X;
         double top = viewport.Top + Math.Max(0, (rowHeight - size.Height) / 2);
         if (detach)
         {
-            left = Math.Clamp(position.X - drag.Grab.X, 4, Math.Max(4, ActualWidth - size.Width - 4));
+            left = Math.Clamp(left, 4, Math.Max(4, ActualWidth - size.Width - 4));
             double bottom = Math.Max(4, ActualHeight - size.Height - 4);
             top = position.Y + 12;
             if (top > bottom) top = position.Y - size.Height - 12;
@@ -385,7 +386,7 @@ public partial class WorkspaceControl
         }
         else
         {
-            // Keep the preview in the actual insertion slot, including partially visible slots.
+            // Clip the moving tab at the rail edges as the insertion slot scrolls.
             double visibleLeft = Math.Max(viewport.Left, left);
             double visibleRight = Math.Min(viewport.Right, left + size.Width);
             preview.Clip = left < viewport.Left || left + size.Width > viewport.Right
@@ -417,8 +418,8 @@ public partial class WorkspaceControl
 
     private (int Index, double Left) FindTabSlot(TabDropTarget target, TabDrag drag)
     {
-        // In the source rail, choose the nearest slot to the dragged tab's leading edge.
-        double dragLeft = ReferenceEquals(target.Model, drag.Model) ? target.Position.X - drag.Grab.X : target.Position.X;
+        // Resolve the slot from the same leading edge used to draw the tab.
+        double dragLeft = target.Position.X - drag.Grab.X;
         int index = 0;
         double slot = target.Viewport.Left;
         double sourceWidth = 0;

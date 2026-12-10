@@ -32,10 +32,11 @@ public partial class WorksWindow
         if (workArea.IsEmpty) return position;
         double left = Math.Clamp(screen.X - grabX * scale, workArea.Left,
             Math.Max(workArea.Left, workArea.Right - preview.Width * scale));
-        double top = screen.Y + (gap + preview.Height) * scale <= workArea.Bottom
-            ? position.Y
-            : pointer.Y - gap - preview.Height;
-        return new Point(pointer.X + (left - screen.X) / scale, top);
+        double height = preview.Height * scale;
+        double below = screen.Y + gap * scale;
+        double top = below + height <= workArea.Bottom ? below : screen.Y - gap * scale - height;
+        top = Math.Clamp(top, workArea.Top, Math.Max(workArea.Top, workArea.Bottom - height));
+        return new Point(pointer.X + (left - screen.X) / scale, pointer.Y + (top - screen.Y) / scale);
     }
 
     internal void PlaceDetachedWindow(WorksWindow source, Point? windowPosition, Point? grabOffset = null)
@@ -53,14 +54,14 @@ public partial class WorksWindow
             double initialScale = dpi > 0 ? dpi / 96.0 : 1;
             var workArea = GetWindowsWorkArea(anchor, initialScale);
             PlaceWithin(workArea, anchor, preferred, minimum, initialScale, offset.X, offset.Y);
-            SourceInitialized += AlignAfterMonitorDpiIsKnown;
+            SourceInitialized += CompleteDetachedPlacement;
             return;
 
-            void AlignAfterMonitorDpiIsKnown(object? sender, EventArgs args)
+            void CompleteDetachedPlacement(object? sender, EventArgs args)
             {
-                SourceInitialized -= AlignAfterMonitorDpiIsKnown;
-                if (DpiScale > 0 && DpiScale != initialScale)
-                    PlaceWithin(workArea, anchor, preferred, minimum, DpiScale, offset.X, offset.Y);
+                SourceInitialized -= CompleteDetachedPlacement;
+                double scale = DpiScale > 0 ? DpiScale : initialScale;
+                PlaceWithin(workArea, anchor, preferred, minimum, scale, offset.X, offset.Y, completeWindowsPlacement: true);
             }
         }
 
@@ -73,8 +74,17 @@ public partial class WorksWindow
             if (!workArea.IsEmpty && scale > 0)
             {
                 PlaceWithin(workArea, anchor, preferred, minimum, scale, offset.X, offset.Y);
-                if (windowPosition.HasValue) SourceInitialized += MarkX11UserPosition;
+                SourceInitialized += CompleteX11Placement;
                 return;
+
+                void CompleteX11Placement(object? sender, EventArgs args)
+                {
+                    SourceInitialized -= CompleteX11Placement;
+                    // X11 creates the window at the system scale, then reports the scale at its actual monitor.
+                    double windowScale = DpiScale > 0 ? DpiScale : scale;
+                    PlaceWithin(workArea, anchor, preferred, minimum, windowScale, offset.X, offset.Y);
+                    if (windowPosition.HasValue) MarkX11UserPosition();
+                }
             }
         }
 
@@ -83,9 +93,8 @@ public partial class WorksWindow
         Height = preferred.Height;
     }
 
-    private void MarkX11UserPosition(object? sender, EventArgs args)
+    private void MarkX11UserPosition()
     {
-        SourceInitialized -= MarkX11UserPosition;
         if (Handle == 0) return;
         var display = XOpenDisplay(0);
         if (display == 0) return;
@@ -198,19 +207,38 @@ public partial class WorksWindow
         }
     }
 
-    private void PlaceWithin(Rect area, Point anchor, Size preferred, Size minimum, double scale, double offsetX = 108, double offsetY = 35)
+    private void PlaceWithin(Rect area, Point anchor, Size preferred, Size minimum, double scale,
+        double offsetX = 108, double offsetY = 35, bool completeWindowsPlacement = false)
     {
         WindowStartupLocation = WindowStartupLocation.Manual;
-        double availableWidth = area.Width / scale;
-        double availableHeight = area.Height / scale;
+        int frameWidth = 0, frameHeight = 0;
+        if (completeWindowsPlacement && GetWindowRect(Handle, out var outer) != 0 && GetClientRect(Handle, out var client) != 0)
+        {
+            frameWidth = Math.Max(0, (outer.Right - outer.Left) - (client.Right - client.Left));
+            frameHeight = Math.Max(0, (outer.Bottom - outer.Top) - (client.Bottom - client.Top));
+        }
+        double availableWidth = Math.Max(1, area.Width - frameWidth) / scale;
+        double availableHeight = Math.Max(1, area.Height - frameHeight) / scale;
         MinWidth = Math.Min(minimum.Width, availableWidth);
         MinHeight = Math.Min(minimum.Height, availableHeight);
-        Width = Math.Clamp(preferred.Width, MinWidth, availableWidth);
-        Height = Math.Clamp(preferred.Height, MinHeight, availableHeight);
+        double width = Math.Clamp(preferred.Width, MinWidth, availableWidth);
+        double height = Math.Clamp(preferred.Height, MinHeight, availableHeight);
         double left = area.Left / scale;
         double top = area.Top / scale;
-        Left = Math.Clamp(anchor.X / scale - offsetX, left, left + (availableWidth - Width));
-        Top = Math.Clamp(anchor.Y / scale - offsetY, top, top + (availableHeight - Height));
+        double x = Math.Clamp(anchor.X / scale - offsetX, left, left + (availableWidth - width));
+        double y = Math.Clamp(anchor.Y / scale - offsetY, top, top + (availableHeight - height));
+        if (completeWindowsPlacement)
+        {
+            // Win32 Width/Height assignments do not resize an initialized Jalium window.
+            _ = SetWindowPos(Handle, 0, (int)Math.Round(x * scale), (int)Math.Round(y * scale),
+                (int)Math.Round(width * scale) + frameWidth, (int)Math.Round(height * scale) + frameHeight,
+                NoZOrder | NoActivate);
+            return;
+        }
+        Width = width;
+        Height = height;
+        Left = x;
+        Top = y;
     }
 
     private Rect? TryGetWindowsRestoreBounds()
@@ -246,17 +274,25 @@ public partial class WorksWindow
     {
         // Monitor bounds use screen pixels, matching the native window creation coordinates.
         var fallback = Rect.Empty;
+        double nearest = double.PositiveInfinity;
         int count = GetPlatformMonitorCount();
         for (int index = 0; index < count; index++)
         {
-            if (GetPlatformMonitorInfo(index, out var monitor) != 0 || monitor.WorkWidth <= 0 || monitor.WorkHeight <= 0)
+            if (GetPlatformMonitorInfo(index, out var monitor) != 0 ||
+                monitor.Width <= 0 || monitor.Height <= 0 || monitor.WorkWidth <= 0 || monitor.WorkHeight <= 0)
                 continue;
 
             var workArea = new Rect(monitor.WorkX, monitor.WorkY, monitor.WorkWidth, monitor.WorkHeight);
-            if (new Rect(monitor.X, monitor.Y, monitor.Width, monitor.Height).Contains(anchor))
-                return workArea;
-            if (fallback.IsEmpty || monitor.IsPrimary != 0)
+            var bounds = new Rect(monitor.X, monitor.Y, monitor.Width, monitor.Height);
+            if (bounds.Contains(anchor)) return workArea;
+            double dx = anchor.X - Math.Clamp(anchor.X, bounds.Left, bounds.Right);
+            double dy = anchor.Y - Math.Clamp(anchor.Y, bounds.Top, bounds.Bottom);
+            double distance = dx * dx + dy * dy;
+            if (distance < nearest || distance == nearest && monitor.IsPrimary != 0)
+            {
+                nearest = distance;
                 fallback = workArea;
+            }
         }
         return fallback;
     }
@@ -283,6 +319,12 @@ public partial class WorksWindow
 
     [LibraryImport("user32.dll")]
     private static partial int SetWindowPos(nint window, nint insertAfter, int x, int y, int width, int height, uint flags);
+
+    [LibraryImport("user32.dll")]
+    private static partial int GetWindowRect(nint window, out ScreenRect bounds);
+
+    [LibraryImport("user32.dll")]
+    private static partial int GetClientRect(nint window, out ScreenRect bounds);
 
     [LibraryImport("user32.dll", EntryPoint = "GetMonitorInfoW")]
     private static partial int GetMonitorInfo(nint monitor, ref MonitorInfo info);

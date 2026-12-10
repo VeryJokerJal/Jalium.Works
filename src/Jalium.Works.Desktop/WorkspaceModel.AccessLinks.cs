@@ -120,7 +120,7 @@ internal sealed partial class WorkspaceModel
         !_closingTabs.Contains(tab) && Tabs.Contains(tab);
 
 
-    private async Task CheckpointSharedDraftAsync(DocumentTab tab, SharedDocumentStorage shared)
+    private async Task CheckpointSharedDraftAsync(DocumentTab tab, SharedDocumentStorage shared, bool reportFailure = false)
     {
         var document = tab.Document;
         bool dirty = shared.HasChanges(tab.Session);
@@ -145,6 +145,7 @@ internal sealed partial class WorkspaceModel
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException)
         {
             // The editor reports the local failure and continues to offer an editable copy.
+            if (reportFailure) throw;
         }
         finally { document.RefreshStorageViews(); }
     }

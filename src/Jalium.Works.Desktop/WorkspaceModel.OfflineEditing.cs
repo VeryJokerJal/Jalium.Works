@@ -82,7 +82,7 @@ internal sealed partial class WorkspaceModel
             "如需保留内容，请打开编辑副本后使用另存副本。") == ContentDialogResult.Secondary;
     }
 
-    private async Task SaveOfflineEditorAsync(DocumentTab tab, OfflineDocumentStorage offline, bool report)
+    private async Task SaveOfflineEditorAsync(DocumentTab tab, OfflineDocumentStorage offline, bool report, bool reportFailure = false)
     {
         if (!tab.Session.IsDirty) return;
         var document = tab.Document;
@@ -98,7 +98,7 @@ internal sealed partial class WorkspaceModel
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or WorksSdkException or CompatibilityException)
         {
             document.LocalSaveFailed = true;
-            if (report) throw;
+            if (report || reportFailure) throw;
         }
         finally { document.RefreshStorageViews(); }
     }

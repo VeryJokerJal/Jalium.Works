@@ -1,4 +1,6 @@
 using Jalium.UI;
+using Jalium.Works.Engine;
+using Jalium.Works.Sdk;
 
 namespace Jalium.Works.Desktop;
 
@@ -42,19 +44,50 @@ internal sealed partial class WorkspaceModel
             throw;
         }
         CloseEmptyDocumentWindow();
-        return PersistAsync();
+        return destination.Model.PersistTransferredTabAsync(tab);
     }
 
     internal Task MoveTabToWindowAsync(DocumentTab tab, WorkspaceModel target, int index)
     {
         if (!CanMoveTab(tab) || ReferenceEquals(this, target) || !ReferenceEquals(_group, target._group) ||
-            !target.CanReceiveTab || index < 0 || index > target.Tabs.Count || !tab.Editor.TryCommitPendingInput())
+            !target.CanReceiveTab || index < 0 || index > target.Tabs.Count)
             return Task.CompletedTask;
+
+        if (!tab.Editor.TryCommitPendingInput())
+            return Task.CompletedTask;
+        if (target.ActiveTab is { } active && !active.Editor.TryCommitPendingInput())
+        {
+            Inform("请先完成目标窗口中的编辑，再移动标签。");
+            return Task.CompletedTask;
+        }
 
         TransferTab(tab, target, index, showWindow: false);
         CloseEmptyDocumentWindow();
-        return PersistAsync();
+        return target.PersistTransferredTabAsync(tab);
     }
+
+    private Task PersistTransferredTabAsync(DocumentTab tab) => Run(async () =>
+    {
+        try
+        {
+            if (CanCheckpoint(tab) && (tab.Session.IsDirty || tab.Document.SharedStorage is not null))
+            {
+                await _group.RecoveryGate.WaitAsync(_lifetime.Token);
+                try
+                {
+                    if (Tabs.Contains(tab) && CanCheckpoint(tab))
+                        await WriteTabRecoveryAsync(tab, reportFailure: true);
+                }
+                finally { _group.RecoveryGate.Release(); }
+            }
+            await PersistAsync();
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException or
+            CompatibilityException or WorksSdkException)
+        {
+            Inform($"标签已移动，恢复状态未能保存。{error.Message}");
+        }
+    });
 
     private void CloseEmptyDocumentWindow()
     {

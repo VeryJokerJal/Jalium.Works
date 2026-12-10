@@ -82,9 +82,13 @@ set -eu
 ulimit -c 0
 unset WAYLAND_DISPLAY WAYLAND_SOCKET DBUS_SESSION_BUS_ADDRESS
 export NO_AT_BRIDGE=1 XDG_SESSION_TYPE=x11 JALIUM_WORKS_DATA="$3"
+budget="$3/workbook-budget.xlsx"
+neighbor="$3/workbook-neighbor.xlsx"
+cp -- "$2" "$budget"
+cp -- "$2" "$neighbor"
 openbox --sm-disable >/dev/null 2>&1 &
 window_manager=$!
-"$1" "$2" &
+"$1" "$budget" "$neighbor" &
 application=$!
 close_desktop() {
     kill "$application" "$window_manager" 2>/dev/null || true
@@ -98,21 +102,12 @@ close_desktop() {
     wait "$application" "$window_manager" 2>/dev/null || true
 }
 trap close_desktop EXIT
-for attempt in $(seq 1 100); do
-    kill -0 "$application"
-    window=$(xdotool search --onlyvisible --name "^workbook-budget.*Jalium Works$" 2>/dev/null | head -n 1)
-    if [ -n "$window" ]; then
-        echo "Opened workbook-budget.xlsx in the native Linux desktop."
-        xdotool windowclose "$window"
-        exit 0
-    fi
-    sleep .3
-done
-exit 1
+python3 "$4" "$application" "$3" "$budget" "$neighbor"
 '
             $fixture = Join-Path $root 'eng/compatibility/fixtures/workbook-budget.xlsx'
-            & timeout --kill-after=5s 60s xvfb-run --auto-servernum '--server-args=-screen 0 1440x900x24' bash -c $probe desktop-smoke $desktop $fixture $profile
-            if ($LASTEXITCODE -ne 0) { throw 'The native Linux desktop workbook startup check failed.' }
+            $tabProbe = Join-Path $PSScriptRoot 'Verify-LinuxDesktopTabs.py'
+            & timeout --kill-after=5s 90s xvfb-run --auto-servernum '--server-args=-screen 0 1920x1080x24 -dpi 96' bash -c $probe desktop-smoke $desktop $fixture $profile $tabProbe
+            if ($LASTEXITCODE -ne 0) { throw 'The native Linux desktop tab drag check failed.' }
         }
         Write-Host 'Native AOT desktop verification passed.'
         return

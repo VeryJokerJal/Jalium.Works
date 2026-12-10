@@ -122,7 +122,7 @@
   </DataTemplate>
   <DataTemplate x:Key="Works.TabDragFace">
     <widgets:WorkButton Style="{StaticResource Works.DocumentTabButton}" Height="43" HorizontalAlignment="Left"
-                        Icon="{Binding Icon}" Content="{Binding ViewTitle}"
+                        Icon="{Binding Icon}" Content="{Binding ViewTitle}" IsCurrent="{Binding IsCurrent}"
                         Focusable="False" IsTabStop="False" />
   </DataTemplate>
   <DataTemplate x:Key="Works.TabDetachHint">
