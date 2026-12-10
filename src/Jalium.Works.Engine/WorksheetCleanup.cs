@@ -305,11 +305,11 @@ public static partial class WorksheetCleanup
         }
 
         internal WorksheetCleanupPreview Complete(bool allowOverwrite, ImmutableArray<int> duplicateRows = default,
-            CellRange? area = null)
+            CellRange? area = null, bool allowTableData = false)
         {
             var range = area ?? new CellRange(first, new CellAddress(_bottom, _right));
             CheckMerges(sheet, range);
-            if (_edits.Count != 0 && sheet.Tables.Any(table => _edits.Keys.Any(table.Range.Contains)))
+            if (!allowTableData && _edits.Count != 0 && sheet.Tables.Any(table => _edits.Keys.Any(table.Range.Contains)))
                 throw new InvalidOperationException("数据整理需要普通单元格区域。请调整目标范围。");
             SetCells? command = null;
             if (_edits.Count != 0 && (allowOverwrite || _overwriteCount == 0))

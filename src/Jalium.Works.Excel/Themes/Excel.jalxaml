@@ -873,6 +873,33 @@
     </Border>
   </DataTemplate>
 
+  <DataTemplate x:Key="Works.QuickFillChoice">
+    <StackPanel Margin="6,5">
+      <TextBlock Style="{StaticResource Works.BodyText}" Text="{Binding Caption}" TextWrapping="Wrap" FontWeight="SemiBold" />
+      <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Counts}" Margin="0,3,0,0" TextWrapping="Wrap" />
+    </StackPanel>
+  </DataTemplate>
+
+  <DataTemplate x:Key="Works.QuickFillSample">
+    <Border Padding="0,4" BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,0,0,1">
+      <Grid>
+        <Grid.ColumnDefinitions>
+          <ColumnDefinition Width="61" /><ColumnDefinition Width="*" /><ColumnDefinition Width="18" /><ColumnDefinition Width="*" />
+        </Grid.ColumnDefinitions>
+        <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /></Grid.RowDefinitions>
+        <sdk:WorkButton Grid.Column="0" Height="27" Padding="5,0" Margin="0,0,5,0" Content="{Binding Address}"
+                        Command="{Binding Locate}" ToolTip="在工作表上定位此单元格" />
+        <TextBlock Grid.Column="1" Style="{StaticResource Works.SecondaryText}" Text="{Binding Before}"
+                   VerticalAlignment="Center" TextTrimming="CharacterEllipsis" ToolTip="{Binding Before}" />
+        <TextBlock Grid.Column="2" Style="{StaticResource Works.SecondaryText}" Text="→" TextAlignment="Center" VerticalAlignment="Center" />
+        <TextBlock Grid.Column="3" Style="{StaticResource Works.BodyText}" Text="{Binding After}"
+                   VerticalAlignment="Center" TextTrimming="CharacterEllipsis" ToolTip="{Binding After}" />
+        <TextBlock Grid.Row="1" Grid.Column="1" Grid.ColumnSpan="3" Style="{StaticResource Works.SecondaryText}"
+                   Text="{Binding Note}" Visibility="{Binding NoteVisibility}" TextWrapping="Wrap" Margin="0,0,0,3" />
+      </Grid>
+    </Border>
+  </DataTemplate>
+
   <DataTemplate x:Key="Works.CleanupSample">
     <Border Padding="0,7" BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,0,0,1">
       <Grid>
@@ -1390,6 +1417,8 @@
                     <sdk:WorkButton Height="30" Padding="8,0" Content="高级筛选" IsCurrent="{Binding Filters.Advanced.Active}"
                                     Command="{Binding Filters.Advanced.Toggle}" AccessibleName="高级条件范围筛选" />
                     <sdk:WorkButton Height="30" Padding="8,0" Content="数据整理" IsCurrent="{Binding Cleanup.IsOpen}" Command="{Binding Cleanup.Toggle}" />
+                    <sdk:WorkButton Height="30" Padding="8,0" Content="快速填充" Command="{Binding Cleanup.OpenQuickFill}"
+                                    IsCurrent="{Binding Cleanup.QuickFillActive}" ToolTip="从样例推断填充规则（Ctrl+E）" />
                     <sdk:WorkButton Height="30" Padding="8,0" Content="从文本" Command="{Binding Cleanup.OpenImport}" AccessibleName="从分隔文本导入" />
                     <sdk:WorkButton Height="30" Padding="8,0" Content="导出文本" Command="{Binding Cleanup.OpenExport}" AccessibleName="导出当前工作表为文本" />
                   </StackPanel>
@@ -4711,14 +4740,14 @@
                 <StackPanel DockPanel.Dock="Bottom" Margin="0,10,0,0">
                   <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Cleanup.Status}" TextWrapping="Wrap" Margin="0,0,0,7" />
                   <DockPanel Visibility="{Binding Cleanup.PreviewActionsVisibility}">
-                    <sdk:WorkButton DockPanel.Dock="Right" Style="{StaticResource Works.Primary}" Content="应用整理" Command="{Binding Cleanup.Apply}"
+                    <sdk:WorkButton DockPanel.Dock="Right" Style="{StaticResource Works.Primary}" Content="{Binding Cleanup.ApplyLabel}" Command="{Binding Cleanup.Apply}"
                                     Height="36" Width="122" Margin="7,0,0,0" Visibility="{Binding Cleanup.ApplyVisibility}" />
                     <sdk:WorkButton Content="预览结果" Command="{Binding Cleanup.Preview}" Height="36"
                                     HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
                   </DockPanel>
                   <sdk:WorkButton Style="{StaticResource Works.Primary}" Height="36" Content="选择路径并导出" Command="{Binding Cleanup.SaveTextFile}"
                                   Visibility="{Binding Cleanup.ExportVisibility}" />
-                  <sdk:WorkButton Height="30" Margin="0,5,0,0" Content="取消文件操作" Command="{Binding Cleanup.CancelFile}"
+                  <sdk:WorkButton Height="30" Margin="0,5,0,0" Content="{Binding Cleanup.CancelLabel}" Command="{Binding Cleanup.CancelFile}"
                                   Visibility="{Binding Cleanup.CancelVisibility}" />
                 </StackPanel>
                 <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
@@ -4729,7 +4758,63 @@
                       <ComboBoxItem Content="工作表文本分列" /><ComboBoxItem Content="导入分隔文本" />
                       <ComboBoxItem Content="删除重复项" /><ComboBoxItem Content="查找重复项" />
                       <ComboBoxItem Content="导出当前工作表" /><ComboBoxItem Content="查看文本导入记录" />
+                      <ComboBoxItem Content="快速填充" />
                     </ComboBox>
+                    <StackPanel Visibility="{Binding Cleanup.QuickFillVisibility}">
+                      <TextBlock Style="{StaticResource Works.SecondaryText}" Text="目标区域" Margin="0,0,0,5" />
+                      <DockPanel Margin="0,0,0,10">
+                        <sdk:WorkButton DockPanel.Dock="Right" Content="使用选区" Height="33" Width="85" Margin="6,0,0,0"
+                                        Command="{Binding Cleanup.UseSelection}" />
+                        <TextBox Style="{StaticResource Works.Field}" Height="33" MaxLength="29" PlaceholderText="例如 C2:C30"
+                                 automation:AutomationProperties.Name="快速填充目标区域"
+                                 Text="{Binding Cleanup.QuickFillTarget, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
+                      </DockPanel>
+                      <Grid>
+                        <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                        <StackPanel Margin="0,0,5,0">
+                          <TextBlock Style="{StaticResource Works.SecondaryText}" Text="源列" Margin="0,0,0,5" />
+                          <TextBox Style="{StaticResource Works.Field}" Height="33" MaxLength="64" PlaceholderText="例如 A,B"
+                                   automation:AutomationProperties.Name="快速填充源列"
+                                   Text="{Binding Cleanup.QuickFillColumns, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
+                        </StackPanel>
+                        <StackPanel Grid.Column="1" Margin="5,0,0,0">
+                          <TextBlock Style="{StaticResource Works.SecondaryText}" Text="样例行（可选）" Margin="0,0,0,5" />
+                          <TextBox Style="{StaticResource Works.Field}" Height="33" MaxLength="260" PlaceholderText="例如 2,4"
+                                   automation:AutomationProperties.Name="快速填充样例行"
+                                   Text="{Binding Cleanup.QuickFillExampleRows, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
+                        </StackPanel>
+                      </Grid>
+                      <TextBlock Style="{StaticResource Works.SecondaryText}" Text="样例行留空时，使用目标区域开头连续有值的单元格。"
+                                 TextWrapping="Wrap" Margin="0,7,0,7" />
+                      <CheckBox Content="预览时纳入已有值的目标单元格" IsChecked="{Binding Cleanup.QuickFillOverwrite, Mode=TwoWay}" />
+                      <Border Visibility="{Binding Cleanup.QuickFillResultsVisibility}" Background="{DynamicResource Works.Paper}"
+                              BorderBrush="{DynamicResource Works.Line}" BorderThickness="1" CornerRadius="8" Padding="10,9" Margin="0,12,0,0">
+                        <StackPanel>
+                          <TextBlock Style="{StaticResource Works.BodyText}" Text="{Binding Cleanup.Summary}" FontWeight="SemiBold" TextWrapping="Wrap" />
+                          <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Cleanup.QuickFillExamplesUsed}"
+                                     Visibility="{Binding Cleanup.QuickFillExamplesVisibility}" TextWrapping="Wrap" Margin="0,3,0,0" />
+                          <ListBox Visibility="{Binding Cleanup.QuickFillChoicesVisibility}" ItemsSource="{Binding Cleanup.QuickFillChoices}"
+                                   SelectedIndex="{Binding Cleanup.QuickFillCandidateIndex, Mode=TwoWay}"
+                                   ItemTemplate="{StaticResource Works.QuickFillChoice}" MaxHeight="176" Margin="0,8,0,0"
+                                   automation:AutomationProperties.Name="快速填充候选规则" />
+                          <StackPanel Visibility="{Binding Cleanup.QuickFillSamplesVisibility}" Margin="0,9,0,0">
+                            <TextBlock Style="{StaticResource Works.BodyText}" Text="{Binding Cleanup.QuickFillSampleTitle}" FontWeight="SemiBold"
+                                       Margin="0,0,0,5" />
+                            <Grid>
+                              <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="61" /><ColumnDefinition Width="*" /><ColumnDefinition Width="18" /><ColumnDefinition Width="*" />
+                              </Grid.ColumnDefinitions>
+                              <TextBlock Style="{StaticResource Works.SecondaryText}" Text="单元格" />
+                              <TextBlock Grid.Column="1" Style="{StaticResource Works.SecondaryText}" Text="原值" />
+                              <TextBlock Grid.Column="3" Style="{StaticResource Works.SecondaryText}" Text="填充结果" />
+                            </Grid>
+                            <ItemsControl ItemsSource="{Binding Cleanup.QuickFillSamples}" ItemTemplate="{StaticResource Works.QuickFillSample}" />
+                          </StackPanel>
+                        </StackPanel>
+                      </Border>
+                      <CheckBox Visibility="{Binding Cleanup.QuickFillConfirmVisibility}" Margin="0,10,0,0"
+                                Content="已核对原值和填充结果，确认覆盖" IsChecked="{Binding Cleanup.QuickFillConfirmed, Mode=TwoWay}" />
+                    </StackPanel>
                     <StackPanel Visibility="{Binding Cleanup.RangeVisibility}">
                       <TextBlock Style="{StaticResource Works.SecondaryText}" Text="源区域" Margin="0,0,0,5" />
                       <DockPanel Margin="0,0,0,9">

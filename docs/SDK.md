@@ -2607,6 +2607,22 @@ ExcelSdk.MoveColumns(session, sheetId, firstColumn: 1, count: 1, insertBefore: 0
 
 `ExcelSdk.PreviewTextToColumns` 预览选区分列，`PreviewDelimitedBytes` 使用选择的 UTF 编码或 GB18030 解析分隔文本。`PreviewRemoveDuplicates` 按所选列查重或保留首次记录。检查预览中的类型转换、歧义值、覆盖区域和 `CanApply` 后，再用 `ApplyCleanup` 对原修订应用整组修改。每次写入有一个撤销点，与日常命令相同地执行编辑保护和数据验证。
 
+## Excel 快速填充
+
+在「数据 → 快速填充」中选择源列和单列目标区域。工作表网格支持 `Ctrl+E`。默认使用目标区域开头连续的可见常量值作为示例，也可明确指定任意有效示例行。支持从源文字提取前后缀或分隔字段、跨列组合、附加示例中的固定文字和调整大小写。推断先匹配所需源片段最少的规则，再比较规则中固定文字的长度。使用内容和长度不同的多行示例可以区分按长度截取和按分隔符提取，也可以区分两个可能的源列。
+
+`ExcelSdk.PreviewQuickFill` 使用固定修订，源列与示例行索引从零起。结果包含 `Status`、可选择的 `Candidates`、实际发生的写入及覆盖计数，以及显示不同预测的样本行。匹配规则若在整个可填写区域给出相同值，预览只保留一个结果。现有非示例值默认跳过。明确选择 `allowOverwrite: true` 后，已有值的覆盖也纳入预览。筛选或隐藏的行、示例单元格和缺少可用源文字的行保留原值。目标保留格式，输入作为文字写入，包括前导零和以等号开头的文字。
+
+```csharp
+var preview = ExcelSdk.PreviewQuickFill(workbook, sheetId,
+    new CellRange(new(0, 1), new(49, 1)), sourceColumns: [0], exampleRows: [0, 1]);
+
+if (preview.Status == WorksheetQuickFillStatus.Ready && preview.CreatePlan(0).CanApply)
+    ExcelSdk.ApplyQuickFill(workbook, preview, candidateIndex: 0);
+```
+
+`Ambiguous` 时，把候选样本交给用户选择，或补充示例后重新预览。`NoMatch` 与 `LimitReached` 提供 `Message`，可据此修改示例或缩小区域。一份预览最多处理 20,000 行、8 个源列和 32 个示例。应用经过编辑保护、数据验证和修订冲突检查，写入一次可撤销的命令。 [无界面 SDK 示例](../samples/Jalium.Works.Sdk.Headless/ExcelQuickFillExample.cs)
+
 ## Excel 分隔文本
 
 `ExcelSdk.PreviewDelimitedImport` 按指定修订预览源字节。编码为空时使用 BOM 或 UTF-8。可手选 UTF-8、UTF-16、GB18030 或 Windows-1252。分隔符为空时探测逗号、制表符、分号和竖线，也可指定单字符。解析保留引号中的分隔符、双引号和换行。

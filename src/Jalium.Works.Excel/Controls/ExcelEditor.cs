@@ -76,6 +76,8 @@ public partial class ExcelEditor : DocumentPane, ICellGridEditHost
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(CleanupTools))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(CleanupTools.DelimitedColumnRow))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(CleanupTools.DelimitedHistoryRow))]
+    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(CleanupTools.QuickFillChoice))]
+    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(CleanupTools.QuickFillSample))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(ChartTools))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(PivotChartTools))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(PivotChartFieldBarModel))]

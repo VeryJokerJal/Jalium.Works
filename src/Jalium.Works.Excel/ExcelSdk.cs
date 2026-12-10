@@ -165,6 +165,24 @@ public static partial class ExcelSdk
         WorksheetDuplicateOptions options, long? revision = null)
         => WorksheetCleanup.PreviewRemoveDuplicates(session.GetSnapshot(revision), sheetId, range, options);
 
+    /// <summary>Infers text fill rules from a single target column and explicit source columns at the given revision.</summary>
+    public static WorksheetQuickFillPreview PreviewQuickFill(WorksSession session, Guid sheetId, CellRange target,
+        ImmutableArray<int> sourceColumns, ImmutableArray<int> exampleRows = default, bool allowOverwrite = false,
+        long? revision = null, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(session);
+        return WorksheetCleanup.PreviewQuickFill(session.GetSnapshot(revision), sheetId, target, sourceColumns,
+            exampleRows, allowOverwrite, cancellationToken);
+    }
+
+    /// <summary>Applies one explicitly chosen rule as a single, revision-checked undoable change.</summary>
+    public static EditResult ApplyQuickFill(WorksSession session, WorksheetQuickFillPreview preview, int candidateIndex)
+    {
+        ArgumentNullException.ThrowIfNull(session);
+        ArgumentNullException.ThrowIfNull(preview);
+        return ApplyCleanup(session, preview.CreatePlan(candidateIndex), Guid.NewGuid(), "excel.quick-fill");
+    }
+
     /// <summary>Commits the exact cleanup preview as a single undoable command against its original revision.</summary>
     public static EditResult ApplyCleanup(WorksSession session, WorksheetCleanupPreview preview, Guid idempotencyKey, string actorId)
     {

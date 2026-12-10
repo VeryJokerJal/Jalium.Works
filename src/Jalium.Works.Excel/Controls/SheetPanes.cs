@@ -72,6 +72,7 @@ public partial class ExcelEditor
         grid.RangeDragCompleted += GridRangeDragged;
         grid.DimensionChanged += ChangeWorksheetDimension;
         grid.PreviewKeyDown += ClipboardShortcut;
+        grid.PreviewKeyDown += QuickFillShortcut;
         grid.DragOver += PictureDragOver;
         grid.Drop += PictureDrop;
         grid.ClearRequested += Clear;
@@ -112,6 +113,7 @@ public partial class ExcelEditor
             grid.RangeDragCompleted -= GridRangeDragged;
             grid.DimensionChanged -= ChangeWorksheetDimension;
             grid.PreviewKeyDown -= ClipboardShortcut;
+            grid.PreviewKeyDown -= QuickFillShortcut;
             grid.DragOver -= PictureDragOver;
             grid.Drop -= PictureDrop;
             grid.ClearRequested -= Clear;

@@ -23,9 +23,11 @@ public partial class ExcelEditor
             UseSelection = new(LoadSelection, () => owner._grid is not null);
             Browse = new(() => _owner.Dispatcher.BeginInvoke(ChooseFile));
             Preview = new(BuildPreview, () => !_fileBusy && owner.ActiveSheet is not null);
-            Apply = new(ApplyPreview, () => !_fileBusy && owner.CanEdit && _plan is { CanApply: true });
+            Apply = new(ApplyPreview, () => !_fileBusy && owner.CanEdit && _plan is { CanApply: true } &&
+                (Mode != QuickFillMode || !owner.HasSheetGroup && QuickFillHasConfirmation));
             OpenImport = new(() => ShowMode(1), () => owner.ActiveSheet is { IsChartSheet: false });
             OpenExport = new(() => ShowMode(4), () => owner.ActiveSheet is { IsChartSheet: false });
+            OpenQuickFill = new(() => ShowQuickFill(null, preview: false), () => owner.ActiveSheet is not null && owner._grid is not null);
             SaveTextFile = new(() => _owner.Dispatcher.BeginInvoke(ChooseExportFile),
                 () => !_fileBusy && owner.ActiveSheet is { IsChartSheet: false });
             CancelFile = new(CancelReading, () => _fileBusy);
@@ -40,7 +42,12 @@ public partial class ExcelEditor
         public bool IsOpen
         {
             get => _open;
-            private set { if (Set(ref _open, value)) Notify(nameof(Visibility)); }
+            private set
+            {
+                if (!Set(ref _open, value)) return;
+                Notify(nameof(Visibility));
+                Notify(nameof(QuickFillActive));
+            }
         }
         public Visibility Visibility => UiState.Visible(IsOpen);
         public Visibility RangeVisibility => UiState.Visible(Mode is 0 or 2 or 3);
@@ -48,8 +55,8 @@ public partial class ExcelEditor
         public Visibility FileVisibility => UiState.Visible(Mode == 1);
         public Visibility DuplicateVisibility => UiState.Visible(Mode is 2 or 3);
         public Visibility CustomVisibility => UiState.Visible(Delimiter == 4);
-        public Visibility ApplyVisibility => UiState.Visible(Mode is 0 or 1 or 2);
-        public Visibility PreviewVisibility => UiState.Visible(_plan is not null);
+        public Visibility ApplyVisibility => UiState.Visible(Mode is 0 or 1 or 2 or QuickFillMode);
+        public Visibility PreviewVisibility => UiState.Visible(Mode != QuickFillMode && _plan is not null);
         public Visibility DuplicateRowsVisibility => UiState.Visible(DuplicateRows.Length != 0);
         public Visibility SampleVisibility => UiState.Visible(_plan is { Sample.Length: > 0 });
         public ImmutableArray<WorksheetCleanupCell> Sample => _plan?.Sample ?? [];
@@ -75,7 +82,7 @@ public partial class ExcelEditor
             get => _mode;
             set
             {
-                if (value is < 0 or > 5 || !Set(ref _mode, value)) return;
+                if (value is < 0 or > QuickFillMode || !Set(ref _mode, value)) return;
                 if (value == 0 && Delimiter == 5) Delimiter = 0;
                 Notify(nameof(PanelTitle));
                 Notify(nameof(ExportVisibility));
@@ -90,7 +97,12 @@ public partial class ExcelEditor
                 Notify(nameof(FileVisibility));
                 Notify(nameof(DuplicateVisibility));
                 Notify(nameof(ApplyVisibility));
+                Notify(nameof(QuickFillActive));
+                Notify(nameof(QuickFillVisibility));
+                Notify(nameof(ApplyLabel));
+                Notify(nameof(CancelLabel));
                 ResetPreview();
+                if (value == QuickFillMode) LoadQuickFillSelection(_owner._grid);
             }
         }
         public int Delimiter
@@ -118,7 +130,9 @@ public partial class ExcelEditor
         internal void Refresh(DocumentSnapshot snapshot)
         {
             if (_plan is { } plan && (plan.DocumentId != snapshot.Document.Id ||
-                plan.Revision != snapshot.Revision || plan.SheetId != _owner._selectedSheet))
+                plan.Revision != snapshot.Revision || plan.SheetId != _owner._selectedSheet) ||
+                _quickFill is { } quick && (quick.DocumentId != snapshot.Document.Id ||
+                    quick.Revision != snapshot.Revision || quick.SheetId != _owner._selectedSheet))
             {
                 ResetPreview();
                 Status = "工作表已更新，请重新预览。";
@@ -139,6 +153,7 @@ public partial class ExcelEditor
             Apply.Requery();
             OpenImport.Requery();
             OpenExport.Requery();
+            OpenQuickFill.Requery();
             SaveTextFile.Requery();
             CancelFile.Requery();
         }
@@ -167,6 +182,7 @@ public partial class ExcelEditor
 
         private void LoadSelection()
         {
+            if (Mode == QuickFillMode) { LoadQuickFillSelection(_owner._grid); return; }
             if (_owner._grid is not { } grid) return;
             var selected = grid.Selection;
             Range = selected.ToString();
@@ -193,6 +209,7 @@ public partial class ExcelEditor
         private void BuildPreview()
         {
             if (Mode == 1) { _ = BuildDelimitedPreviewAsync(); return; }
+            if (Mode == QuickFillMode) { _ = BuildQuickFillPreviewAsync(); return; }
             ResetPreview();
             if (_owner.Session is not { } session || _owner.ActiveSheet is not { } sheet || !_owner.TryCommitPendingInput()) return;
             var snapshot = session.Snapshot;
@@ -241,7 +258,7 @@ public partial class ExcelEditor
 
         private void ApplyPreview()
         {
-            if (!_owner.RequireSingleWorksheet()) return;
+            if (!_owner.RequireSingleWorksheet() || Mode == QuickFillMode && !QuickFillHasConfirmation) return;
             if (_plan is not { Command: { } cells } plan || _owner.Session is not { IsReadOnly: false } session) return;
             DocumentEdit edit = _import?.CreateEdit() ?? cells;
             if (!_owner.TryCommitPendingInput()) return;
@@ -249,7 +266,9 @@ public partial class ExcelEditor
             {
                 var result = session.Execute(new EditCommand(Guid.NewGuid(), plan.DocumentId, plan.Revision, "local", edit, "Desktop"));
                 ResetPreview();
-                Status = result.Changed ? "已应用。可用撤销还原全部变更。" : "没有需要应用的变更。";
+                Status = result.Changed
+                    ? Mode == QuickFillMode ? "已填充。可以一次撤销还原。" : "已应用。可用撤销还原全部变更。"
+                    : "没有需要应用的变更。";
             }
             catch (EditConflictException)
             {
@@ -268,6 +287,7 @@ public partial class ExcelEditor
             StopFileWork();
             _plan = null;
             _import = null;
+            ClearQuickFillPreview();
             Summary = DuplicateRows = Status = "";
             NotifyPreview();
         }
@@ -282,13 +302,18 @@ public partial class ExcelEditor
             Apply.Requery();
         }
 
-        private CellRange ParseRange()
-        {
-            var parts = Range.Split(':', StringSplitOptions.TrimEntries);
-            if (parts.Length == 1 && CellAddress.TryParse(parts[0], out var one)) return new CellRange(one, one);
-            if (parts.Length == 2 && CellAddress.TryParse(parts[0], out var first) && CellAddress.TryParse(parts[1], out var last))
-                return new CellRange(first, last);
+        private CellRange ParseRange() => TryParseCleanupRange(Range, out var range) ? range :
             throw new ArgumentException("请输入源区域，例如 A1:A8。");
+
+        private static bool TryParseCleanupRange(string text, out CellRange range)
+        {
+            range = default;
+            var parts = text.Split(':', StringSplitOptions.TrimEntries);
+            if (!CellAddress.TryParse(parts[0], out var first) || parts.Length > 2) return false;
+            var last = first;
+            if (parts.Length == 2 && !CellAddress.TryParse(parts[1], out last)) return false;
+            range = new(first, last);
+            return true;
         }
 
         private CellAddress ParseDestination() => CellAddress.TryParse(Destination.Trim(), out var address) ? address
@@ -309,11 +334,13 @@ public partial class ExcelEditor
                 Overwrite);
         }
 
-        private ImmutableArray<int> ParseKeys()
+        private ImmutableArray<int> ParseKeys() => ParseCleanupColumns(Keys);
+
+        private static ImmutableArray<int> ParseCleanupColumns(string text)
         {
-            if (string.IsNullOrWhiteSpace(Keys)) return [];
+            if (string.IsNullOrWhiteSpace(text)) return [];
             var columns = ImmutableArray.CreateBuilder<int>();
-            foreach (string column in Keys.Split([',', '，', '、'], StringSplitOptions.TrimEntries))
+            foreach (string column in text.Split([',', '，', '、'], StringSplitOptions.TrimEntries))
             {
                 if (column.Length is < 1 or > 3 || !column.All(char.IsAsciiLetter) || !CellAddress.TryParse(column + "1", out var address))
                     throw new ArgumentException("请输入列字母，用逗号分隔，例如 A,C。");

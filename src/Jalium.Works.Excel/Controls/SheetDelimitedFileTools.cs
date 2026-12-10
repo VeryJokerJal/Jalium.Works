@@ -26,10 +26,13 @@ public partial class ExcelEditor
         public WorksCommand CancelFile { get; }
         public WorksCommand ToggleFileSettings { get; }
 
-        public string PanelTitle => Mode switch { 1 => "导入分隔文本", 4 => "导出分隔文本", 5 => "文本导入记录", _ => "数据整理" };
+        public string PanelTitle => Mode switch
+        {
+            1 => "导入分隔文本", 4 => "导出分隔文本", 5 => "文本导入记录", QuickFillMode => "快速填充", _ => "数据整理"
+        };
         public Visibility ExportVisibility => UiState.Visible(Mode == 4);
         public Visibility HistoryVisibility => UiState.Visible(Mode == 5);
-        public Visibility PreviewActionsVisibility => UiState.Visible(Mode < 4);
+        public Visibility PreviewActionsVisibility => UiState.Visible(Mode < 4 || Mode == QuickFillMode);
         public Visibility CancelVisibility => UiState.Visible(_fileBusy);
         public Visibility ColumnPreviewVisibility => UiState.Visible(Mode == 1 && !_showFileSettings && _columns.Length != 0);
         public Visibility FileSettingsVisibility => UiState.Visible(_showFileSettings);
@@ -110,7 +113,7 @@ public partial class ExcelEditor
         private void CancelReading()
         {
             StopFileWork();
-            Status = "已取消文件操作。";
+            Status = Mode == QuickFillMode ? "已取消填充分析。" : "已取消文件操作。";
         }
 
         private async Task BuildDelimitedPreviewAsync()
