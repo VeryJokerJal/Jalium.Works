@@ -51,6 +51,11 @@ internal static partial class SharedRoutes
             Record(context, ticket, document.Version.Revision);
             return document;
         }).WithAudit(RemoteServiceOperation.ReadSharedLink);
+        shared.MapDelete("/admission", async (HttpContext context, DocumentArchive archive, CancellationToken token) =>
+        {
+            await archive.ReleaseSharedCapacityAsync(Ticket(context), token);
+            return TypedResults.NoContent();
+        }).WithAudit(RemoteServiceOperation.ReleaseSharedCapacity);
         shared.MapGet("/artifact", async (HttpContext context, DocumentArchive archive, long? revision, CancellationToken token) =>
         {
             var ticket = Ticket(context);
@@ -76,6 +81,7 @@ internal static partial class SharedRoutes
             if (!long.TryParse(context.Request.Headers["X-Works-Base-Revision"], NumberStyles.None, CultureInfo.InvariantCulture, out long baseline) ||
                 !Guid.TryParse(context.Request.Headers["Idempotency-Key"], out Guid key) || key == Guid.Empty)
                 throw DocumentArchive.Invalid("请提供基线修订和幂等键。");
+            using var admittedWrite = await archive.CheckSharedOperationAsync(ticket, RemoteLinkAccess.Edit, token);
             var revision = await archive.SubmitSharedEditingAsync(ticket, baseline, key, context.Request.Body, token);
             Record(context, ticket, revision.Revision);
             return revision;
@@ -88,6 +94,7 @@ internal static partial class SharedRoutes
         {
             var ticket = Ticket(context);
             var request = await DocumentRoutes.ReadJson(context, WorksProtocolJson.Default.RemoteApplyRequest, token);
+            using var admittedWrite = await archive.CheckSharedOperationAsync(ticket, RemoteLinkAccess.Comment, token);
             var revision = await archive.ApplySharedAsync(ticket, request, token);
             Record(context, ticket, revision.Revision);
             return revision;
@@ -110,6 +117,7 @@ internal static partial class SharedRoutes
             if (!long.TryParse(context.Request.Headers["X-Works-Base-Revision"], NumberStyles.None, CultureInfo.InvariantCulture, out long baseline) ||
                 !Guid.TryParse(context.Request.Headers["Idempotency-Key"], out Guid key) || key == Guid.Empty)
                 throw DocumentArchive.Invalid("请提供合并基线和幂等键。");
+            using var admittedWrite = await archive.CheckSharedOperationAsync(ticket, RemoteLinkAccess.Edit, token);
             var version = await archive.MergeSharedAsync(ticket, kind, baseline, key, context.Request.Body, token);
             Record(context, ticket, version.Revision);
             return version;
@@ -147,6 +155,7 @@ internal static partial class SharedRoutes
             var ticket = Ticket(context);
             var request = await DocumentRoutes.ReadJson(context, WorksProtocolJson.Default.RemoteReviewPost, token, 192 * 1024);
             Record(context, ticket, request.BaseRevision);
+            using var admittedWrite = await archive.CheckSharedOperationAsync(ticket, RemoteLinkAccess.Comment, token);
             var version = await archive.PostSharedReviewAsync(ticket, request, token);
             Record(context, ticket, version.Revision);
             return version;
@@ -157,6 +166,7 @@ internal static partial class SharedRoutes
             var ticket = Ticket(context);
             var request = await DocumentRoutes.ReadJson(context, WorksProtocolJson.Default.RemoteReviewTaskAssignment, token, 4096);
             Record(context, ticket, request.BaseRevision);
+            using var admittedWrite = await archive.CheckSharedOperationAsync(ticket, RemoteLinkAccess.Comment, token);
             return await archive.AssignReviewTaskAsync(ticket, request, token);
         }).WithAudit(RemoteServiceOperation.AssignReviewTask);
 
@@ -165,6 +175,7 @@ internal static partial class SharedRoutes
             var ticket = Ticket(context);
             var update = await DocumentRoutes.ReadJson(context, WorksProtocolJson.Default.RemoteReviewResolution, token, 4096);
             Record(context, ticket, update.BaseRevision);
+            using var admittedWrite = await archive.CheckSharedOperationAsync(ticket, RemoteLinkAccess.Edit, token);
             var version = await archive.SetSharedReviewResolutionAsync(ticket, update, token);
             Record(context, ticket, version.Revision);
             return version;
@@ -175,6 +186,7 @@ internal static partial class SharedRoutes
             var ticket = Ticket(context);
             var repair = await DocumentRoutes.ReadJson(context, WorksProtocolJson.Default.RemoteReviewAnchorRepair, token, 8192);
             Record(context, ticket, repair.BaseRevision);
+            using var admittedWrite = await archive.CheckSharedOperationAsync(ticket, RemoteLinkAccess.Edit, token);
             var version = await archive.RepairSharedReviewAnchorAsync(ticket, repair, token);
             Record(context, ticket, version.Revision);
             return version;

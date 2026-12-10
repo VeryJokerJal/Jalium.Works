@@ -1617,6 +1617,12 @@ await inbox.SetPreferencesAsync(new(received.PreferencesVersion, preferences), t
 
 偏好按账户保存，`DocumentShares`、`ReviewMentions`、`ReviewTasks`、`Approvals` 和 `SyncConflicts` 可分别退订新通知。免打扰期间收到的新通知会在到期或恢复接收后出现。撤销文件访问权会移除对应通知，打开相关修订时服务会再次核对权限。 [服务接口](Service.md#通知收件箱)
 
+### 共享会话容量
+
+管理员对文档类型启用容量配置后，`WorksSharedDocumentSession.Document.Capacity` 提供申请的 `RequestedAccess` 和会话空闲秒数。`Document.Access` 表示实际授予的访问级别。编辑或批注席位已满时，服务可分配观看席位，应用应按实际授予的访问级别显示操作。
+
+复用同一个 `WorksSharedDocumentClient` 或 `WorksSharedFolderClient` 可申请续期。活跃会话沿用同一席位，读取状态也可以延长空闲期限。拿到观看席位的用户可先调用 `ReleaseCapacityAsync` 释放，再重新打开链接申请编辑。收到 `SHARE_SESSION_EXPIRED` 时可重新打开链接，并根据新授予的访问级别处理本机草稿。关闭已完成使用的文档后可调用 `ReleaseCapacityAsync`。 [容量配置与返回码](Service.md#共享会话容量)
+
 ### 协作会话
 
 `WorksSharedDocumentSession` 和 `WorksDocumentClient` 提供 `ReadPresenceAsync`、`PulsePresenceAsync` 和 `LeavePresenceAsync`。后者需要文档 ID 并按普通文档权限授权。读取只返回当前在线列表。发布从随机连接 ID 和序号零开始，随后递增。参与者列表返回会话期间有效的匿名别名和公开参与者 ID。

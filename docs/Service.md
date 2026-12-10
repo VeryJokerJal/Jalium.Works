@@ -139,6 +139,28 @@ PDF 到 DOCX 的任务使用 `format=Docx&allowLoss=true`，从文字层生成�
 
 提交时记录文档修订和 SHA-256。编辑或还原会生成新的修订。审批人通过后流转到下一位，全部通过即结案。服务在每次读取和决定时核对当前账户访问权，决定记录和通知在同一次存档更新内提交。备份包含审批历史及通知。 [版本审批 SDK](SDK.md#版本审批)
 
+### 共享会话容量
+
+可以按 `Text`、`Workbook`、`Presentation` 或 `Pdf` 配置文件或文件夹共享链接中的文档会话。为每种需要限制的类型设置对应的环境变量。以下示例把同一文档的编辑及批注席位设为 4、观看席位设为 24。
+
+```powershell
+$env:JALIUM_WORKS_SHARED_CAPACITY__Text__Editors = '4'
+$env:JALIUM_WORKS_SHARED_CAPACITY__Text__Viewers = '24'
+$env:JALIUM_WORKS_SHARED_CAPACITY__Text__WritesPerMinute = '60'
+$env:JALIUM_WORKS_SHARED_CAPACITY__Text__IdleSeconds = '90'
+```
+
+| 选项 | 取值范围 | 已配置类型的缺省值 |
+| --- | --- | --- |
+| `Editors` | 0–64 | 8 |
+| `Viewers` | 0–256 | 32 |
+| `WritesPerMinute` | 1–6000 | 60 |
+| `IdleSeconds` | 10–900 | 90 |
+
+两个席位配置至少有一个大于零。编辑和批注共用写入席位，写入席位满时可使用空余的观看席位。所有可用席位满时返回 `429 SHARE_CAPACITY_FULL`。超出写入速率时返回 `429 SHARE_OPERATION_RATE`。写入预算按账户和文档计算，同一链接的访客共享预算。重新进入沿用当前预算。读取、保活和释放席位可继续进行。直接以账户访问文档的接口沿用文档访问权限。未配置的文档类型沿用现有共享会话行为。
+
+服务为已入场的会话保留席位，空闲到期、关闭或权限失效后释放。写入在处理期间保留已获席位，提交时仍复核共享权限。客户端可调用 `DELETE /v1/shared/admission` 关闭启用容量管理的文档会话。 [共享容量 SDK](SDK.md#共享会话容量)
+
 ### 通知收件箱
 
 | 方法 | 路径 | 行为 |

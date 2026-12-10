@@ -115,7 +115,10 @@ internal sealed partial class DocumentPresenceWorkspace : Bindable
         string? code = null;
         try
         {
-            snapshot = await connection.UseAsync((session, token) => session.PulsePresenceAsync(pulse, token),
+            snapshot = await connection.UseAsync((session, token) => session.PulsePresenceAsync(
+                session.Document.IsCapacityReadOnly
+                    ? pulse with { Mode = RemotePresenceMode.Watching, Revision = null, Location = null }
+                    : pulse, token),
                 request.Token).ConfigureAwait(false);
         }
         catch (WorksSdkException error) { code = error.Diagnostic.Code; }
@@ -145,8 +148,13 @@ internal sealed partial class DocumentPresenceWorkspace : Bindable
                 else
                 {
                     _retryAfter = DateTimeOffset.UtcNow.AddSeconds(3);
-                    Clear(code is "SHARE_UNAVAILABLE" or "SHARE_PERMISSION_DENIED" ? "协作权限已失效"
-                        : code == "PRESENCE_FULL" ? "协作人数已达上限" : "协作连接暂不可用");
+                    Clear(code switch
+                    {
+                        "SHARE_UNAVAILABLE" or "SHARE_PERMISSION_DENIED" => "协作权限已失效",
+                        "SHARE_CAPACITY_FULL" => "可用协作名额已满 · 等待重新加入",
+                        "PRESENCE_FULL" => "协作面板人数已达上限",
+                        _ => "协作连接暂不可用"
+                    });
                 }
             });
         }
@@ -166,8 +174,10 @@ internal sealed partial class DocumentPresenceWorkspace : Bindable
                 target ?? DescribePreviewLocation(spot), target is not null, new(() => Locate(peer), () => target is not null));
         }).ToArray();
         if (!SameRows(Rows, rows)) Rows = rows;
-        Status = CurrentRevision is { } revision && revision < snapshot.Revision
-            ? $"服务已有修订 {snapshot.Revision}" : snapshot.Participants.Length <= 1 ? "暂无其他协作者" : "";
+        Status = _tab.Document.PresenceConnection?.Session.Document.IsCapacityReadOnly == true
+            ? "当前协作名额已满 · 只读访问"
+            : CurrentRevision is { } revision && revision < snapshot.Revision
+                ? $"服务已有修订 {snapshot.Revision}" : snapshot.Participants.Length <= 1 ? "暂无其他协作者" : "";
         NotifyState();
         RefreshSurface();
     }

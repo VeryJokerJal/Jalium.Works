@@ -9,11 +9,13 @@ internal sealed class SharedDocumentConnection(HttpClient client, WorksSharedDoc
 {
     private readonly SemaphoreSlim _renewing = new(1);
     private WorksSharedDocumentSession _session = session;
+    private int _disposed;
 
     internal WorksSharedDocumentSession Session => Volatile.Read(ref _session);
 
     internal Task<WorksSharedDocumentSession> AuthorizeAsync(CancellationToken token)
     {
+        ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
         var current = Session;
         return current.ExpiresAt <= DateTimeOffset.UtcNow.AddSeconds(30)
             ? RefreshAsync(current, token) : Task.FromResult(current);
@@ -36,6 +38,7 @@ internal sealed class SharedDocumentConnection(HttpClient client, WorksSharedDoc
         await _renewing.WaitAsync(token).ConfigureAwait(false);
         try
         {
+            ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
             if (ReferenceEquals(previous, Session))
                 Volatile.Write(ref _session, await renew(token).ConfigureAwait(false));
             return Session;
@@ -43,7 +46,34 @@ internal sealed class SharedDocumentConnection(HttpClient client, WorksSharedDoc
         finally { _renewing.Release(); }
     }
 
-    public void Dispose() => client.Dispose();
+    public void Dispose()
+    {
+        if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
+        if (Session.Document.Capacity is null) client.Dispose();
+        else _ = ReleaseAndDisposeAsync();
+    }
+
+    private async Task ReleaseAndDisposeAsync()
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+        try
+        {
+            await _renewing.WaitAsync(timeout.Token).ConfigureAwait(false);
+            try { await ReleaseCapacityAsync(Session, timeout.Token).ConfigureAwait(false); }
+            finally { _renewing.Release(); }
+        }
+        catch (OperationCanceledException) { }
+        finally { client.Dispose(); }
+    }
+
+    internal static async Task ReleaseCapacityAsync(WorksSharedDocumentSession? session, CancellationToken token = default)
+    {
+        if (session?.Document.Capacity is null) return;
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
+        timeout.CancelAfter(TimeSpan.FromSeconds(3));
+        try { await session.ReleaseCapacityAsync(timeout.Token).ConfigureAwait(false); }
+        catch (Exception error) when (error is HttpRequestException or IOException or InvalidOperationException or OperationCanceledException) { }
+    }
 }
 
 internal sealed class SharedDocumentStorage(WorksSharedDraft draft, SharedDocumentConnection? connection = null) : IDisposable
@@ -75,6 +105,10 @@ internal sealed class SharedDocumentStorage(WorksSharedDraft draft, SharedDocume
             return stored ? "协作者正在提交结构修改 · 已保存本地草稿" : "协作者正在提交结构修改 · 有未保存的修改";
         if (_failure == Failure.Access)
             return stored ? "共享链接不可用 · 已保存本地草稿" : "共享链接不可用 · 有未保存的修改";
+        if (_failure == Failure.Capacity || _connection?.Session.Document.IsCapacityReadOnly == true)
+            return stored ? "编辑名额已满 · 已保存本地草稿" : "编辑名额已满 · 有未保存的修改";
+        if (_failure == Failure.Rate)
+            return stored ? "提交过于频繁 · 已保存本地草稿" : "提交过于频繁 · 有未保存的修改";
         if (!IsConnected && !Draft.CanReconnect)
             return stored ? "本地草稿已保存 · 可另存为" : "本地草稿有未保存的修改";
         if (!IsConnected || _failure == Failure.Connection)
@@ -126,7 +160,12 @@ internal sealed class SharedDocumentStorage(WorksSharedDraft draft, SharedDocume
         {
             if (HasChanges(working) && (Draft.StoredWorkingRevision != working.Snapshot.Revision || !File.Exists(Draft.Path)))
                 await CheckpointAsync(working, token);
-            return await connection.UseAsync(transfer, token);
+            return await connection.UseAsync((session, cancellation) =>
+            {
+                if (session.Document.IsCapacityReadOnly)
+                    throw new SharedEditingCapacityException();
+                return transfer(session, cancellation);
+            }, token);
         }
         catch (WorksSdkException error)
         {
@@ -134,15 +173,19 @@ internal sealed class SharedDocumentStorage(WorksSharedDraft draft, SharedDocume
             {
                 "REVISION_CONFLICT" => Failure.Conflict,
                 "PRESENTATION_LOCKED" or "PRESENTATION_LOCK_LIMIT" => Failure.PresentationLocked,
+                "SHARE_CAPACITY_FULL" => Failure.Capacity,
+                "SHARE_OPERATION_RATE" => Failure.Rate,
                 "SHARE_UNAVAILABLE" or "SHARE_PERMISSION_DENIED" or "SHARE_AUTH_REQUIRED" => Failure.Access,
                 _ when error.Diagnostic.Retryable => Failure.Connection,
                 _ => Failure.Submission
             };
-            if (_failure == Failure.Access && ReferenceEquals(_connection, connection))
-            {
-                _connection?.Dispose();
-                _connection = null;
-            }
+            if (_failure is Failure.Access or Failure.Capacity) Disconnect(connection);
+            throw;
+        }
+        catch (SharedEditingCapacityException)
+        {
+            _failure = Failure.Capacity;
+            Disconnect(connection);
             throw;
         }
         catch (Exception error) when (error is (HttpRequestException or OperationCanceledException) && !token.IsCancellationRequested)
@@ -173,5 +216,16 @@ internal sealed class SharedDocumentStorage(WorksSharedDraft draft, SharedDocume
         Draft.Dispose();
     }
 
-    private enum Failure { None, LocalWrite, Connection, Conflict, Access, Submission, PresentationLocked }
+    private void Disconnect(SharedDocumentConnection connection)
+    {
+        if (!ReferenceEquals(_connection, connection)) return;
+        _connection = null;
+        connection.Dispose();
+    }
+
+    private sealed class SharedEditingCapacityException()
+        : InvalidOperationException("编辑名额已满。本地草稿已保留，稍后可重新打开链接继续同步。")
+    { }
+
+    private enum Failure { None, LocalWrite, Connection, Conflict, Access, Submission, PresentationLocked, Capacity, Rate }
 }

@@ -101,6 +101,8 @@ internal sealed partial class DocumentArchive
             foreach (var (id, lease) in room.ToArray())
             {
                 var available = PresenceAccess(record, fileSpace, lease.Authority, now);
+                if (available is { } allowed && lease.Authority.Ticket is { } shared)
+                    available = SharedAdmissionAccess(record, shared, allowed, now);
                 if (lease.ExpiresAt <= now || available is null)
                     room.Remove(id);
                 else if (available != lease.Participant.Access)
@@ -187,6 +189,6 @@ internal sealed partial class DocumentArchive
     {
         internal bool Matches(ServicePrincipal caller, LinkTicket? other) =>
             Caller == caller && Ticket?.Identity == other?.Identity && Ticket?.IsFolderGrant == other?.IsFolderGrant &&
-            Ticket?.FolderFileId == other?.FolderFileId && Ticket?.Subject == other?.Subject;
+            Ticket?.FolderFileId == other?.FolderFileId && Ticket?.Subject == other?.Subject && Ticket?.CapacityId == other?.CapacityId;
     }
 }

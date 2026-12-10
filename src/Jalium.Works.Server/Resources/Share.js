@@ -8,11 +8,13 @@ const key = folderLink ? fragment.slice("folder.".length) : fragment;
 history.replaceState(null, "", location.pathname);
 const api = new URL("../v1/shared", location.href);
 const folderApi = new URL("../v1/shared-folder", location.href);
+const sessionId = crypto.randomUUID();
 let grant;
 let folderGrant;
 let folderSnapshot;
 let path = [];
 let fileRequest = 0;
+let openingFile = false;
 let previewRequest = 0;
 let previewUrl;
 let previewRevision;
@@ -41,6 +43,7 @@ async function request(target, suffix, options = {}, ticket) {
     const response = await fetch(target.href + suffix, { ...options, headers, cache: "no-store", redirect: "error", referrerPolicy: "no-referrer" });
     if (response.ok) return response;
     const diagnostic = await response.json().catch(() => null);
+    const message = diagnostic?.message ?? (response.status === 429 ? "请求太频繁，请稍后重试。" : "无法打开共享文件。");
     const blockedFolder = ticket === folderGrant?.ticket && diagnostic?.code === "SHARE_UNAVAILABLE";
     if (ticket && ticket === grant?.ticket && diagnostic?.code === "SHARE_UNAVAILABLE") {
         previewRequest++;
@@ -60,8 +63,9 @@ async function request(target, suffix, options = {}, ticket) {
         byId("folder-viewer").hidden = true;
         byId("viewer").hidden = true;
         byId("unlock").hidden = false;
+        status(message);
     }
-    const error = new Error(diagnostic?.message ?? (response.status === 429 ? "请求太频繁，请稍后重试。" : "无法打开共享文件。"));
+    const error = new Error(message);
     error.code = diagnostic?.code;
     throw error;
 }
@@ -110,12 +114,37 @@ async function loadPreview() {
     status("预览仍在生成，可再次加载。");
 }
 
+function capacityReadOnly(document) {
+    return document?.access === 0 && document.capacity?.requestedAccess > 0;
+}
+
+function releaseAdmission(session) {
+    if (!session?.document.capacity) return Promise.resolve();
+    return request(api, "/admission", { method: "DELETE", keepalive: true, signal: AbortSignal.timeout(2500) },
+        session.ticket).catch(() => {});
+}
+
+async function closeDocument() {
+    const active = grant;
+    grant = undefined;
+    ++previewRequest;
+    review.setDocument(null, null);
+    presence.suspend();
+    clearPreview();
+    byId("viewer").hidden = true;
+    await releaseAdmission(active);
+}
+
 async function showDocument(session) {
     grant = session;
     pdfPage = 1;
     previewRevision = session.document.version.revision;
     review.setDocument(session, previewRevision);
     const item = session.document;
+    const limited = capacityReadOnly(item);
+    byId("capacity-note").hidden = !limited;
+    byId("capacity-note").textContent = limited ? "当前协作名额已满，已获得只读访问。" : "";
+    byId("capacity-retry").hidden = !limited;
     byId("title").textContent = item.name;
     byId("revision").textContent = "修订 " + item.version.revision;
     byId("download").hidden = !item.canDownload;
@@ -164,13 +193,7 @@ function renderFolder() {
     }
     for (const file of files.filter(entry => entry.folderId === current)) {
         const row = folderEntry(file.name, "修订 " + file.revision);
-        row.addEventListener("click", () => run(row, async () => {
-            const serial = ++fileRequest;
-            const owner = folderGrant;
-            const opened = await (await request(folderApi, "/files/" + encodeURIComponent(file.documentId),
-                { method: "POST" }, owner.ticket)).json();
-            if (serial === fileRequest && owner === folderGrant) await showDocument(opened);
-        }));
+        row.addEventListener("click", () => run(row, () => openFolderFile(file.documentId)));
         entries.append(row);
     }
     if (entries.childElementCount === 0) {
@@ -181,6 +204,19 @@ function renderFolder() {
     byId("unlock").hidden = true;
     byId("viewer").hidden = true;
     byId("folder-viewer").hidden = false;
+}
+
+async function openFolderFile(id) {
+    const owner = folderGrant;
+    if (!owner || openingFile) return;
+    const serial = ++fileRequest;
+    openingFile = true;
+    try {
+        const opened = await (await request(folderApi, "/files/" + encodeURIComponent(id),
+            { method: "POST" }, owner.ticket)).json();
+        if (serial === fileRequest && owner === folderGrant) await showDocument(opened);
+        else await releaseAdmission(opened);
+    } finally { openingFile = false; }
 }
 
 function folderEntry(name, detail) {
@@ -212,7 +248,7 @@ byId("unlock").addEventListener("submit", event => {
         byId("account").value = "";
         try {
             const session = await (await request(folderLink ? folderApi : api, "/open", {
-                method: "POST", headers, body: JSON.stringify({ key, password: password || null })
+                method: "POST", headers, body: JSON.stringify({ key, password: password || null, sessionId })
             })).json();
             if (folderLink) {
                 folderGrant = session;
@@ -252,17 +288,30 @@ byId("folder-up").addEventListener("click", () => {
 byId("folder-refresh").addEventListener("click", () => run(byId("folder-refresh"), refreshFolder));
 byId("folder-back").addEventListener("click", () => run(byId("folder-back"), async () => {
     if (!review.confirmLeave()) return;
-    review.setDocument(null, null);
-    presence.suspend();
-    grant = undefined;
-    clearPreview();
-    byId("viewer").hidden = true;
+    await closeDocument();
     await refreshFolder();
 }));
-window.addEventListener("pagehide", () => {
+byId("capacity-retry").addEventListener("click", () => run(byId("capacity-retry"), async () => {
+    const active = grant;
+    if (!capacityReadOnly(active?.document) || !review.confirmLeave()) return;
+    await closeDocument();
+    if (folderGrant) {
+        renderFolder();
+        await openFolderFile(active.document.documentId);
+    } else {
+        byId("unlock").hidden = false;
+        byId("continue").focus();
+    }
+}));
+window.addEventListener("pagehide", event => {
     previewRequest++;
     clearPreview();
     presence.suspend();
+    if (!event.persisted) {
+        const active = grant;
+        grant = undefined;
+        void releaseAdmission(active);
+    }
 });
 window.addEventListener("pageshow", event => {
     if (!event.persisted || !grant) return;

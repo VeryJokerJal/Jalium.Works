@@ -36,6 +36,9 @@ public sealed record RemoteSharedFolderFile(Guid DocumentId, Guid FolderId, stri
 public sealed record RemoteSharedFolderSnapshot(long FileSpaceRevision, RemoteSharedFolder Folder,
     ImmutableArray<RemoteSharedSubfolder> Subfolders, ImmutableArray<RemoteSharedFolderFile> Files);
 
+/// <summary>The original share rights and the inactivity allowance for a capacity-managed session.</summary>
+public sealed record RemoteSharedCapacity(RemoteLinkAccess RequestedAccess, int IdleSeconds);
+
 public sealed record RemoteSharedDocument(Guid DocumentId, string Name, DocumentKind Kind, RemoteLinkAccess Access,
     bool CanDownload, RemoteDocumentVersion Version)
 {
@@ -47,12 +50,22 @@ public sealed record RemoteSharedDocument(Guid DocumentId, string Name, Document
 
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public bool SupportsPresentationReconciliation { get; init; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public RemoteSharedCapacity? Capacity { get; init; }
+
+    /// <summary>Whether the service admitted this session as a viewer because active sharing is at capacity.</summary>
+    [JsonIgnore]
+    public bool IsCapacityReadOnly => Access == RemoteLinkAccess.View && Capacity is { RequestedAccess: not RemoteLinkAccess.View };
 }
 
 public sealed record RemoteSharedPreview(long Revision, WorksJobState State, WorksDiagnostic? Error = null);
 
 internal sealed record RemoteLinkUnlock(string Key, string? Password = null)
 {
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Guid? SessionId { get; init; }
+
     public override string ToString() => nameof(RemoteLinkUnlock);
 }
 

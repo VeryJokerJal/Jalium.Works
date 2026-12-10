@@ -21,6 +21,12 @@ var member = new WorksSharedDocumentClient(memberHttp);
 var foreign = new WorksSharedDocumentClient(foreignHttp);
 var anonymous = new WorksSharedDocumentClient(anonymousHttp);
 
+if (args.Contains("--capacity"))
+{
+    await SharedCapacityProof.VerifyAsync(origin, ownerHttp, memberHttp, foreignHttp);
+    return;
+}
+
 if (args.Contains("--version-history"))
 {
     await VersionHistoryProof.VerifyAsync(ownerHttp, memberHttp, foreignHttp, folder);

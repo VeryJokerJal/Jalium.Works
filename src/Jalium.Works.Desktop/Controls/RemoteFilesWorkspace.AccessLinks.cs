@@ -126,6 +126,7 @@ internal sealed partial class RemoteFilesWorkspace
             var http = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false })
             { BaseAddress = endpoint, Timeout = TimeSpan.FromSeconds(65) };
             bool editorOwnsConnection = false;
+            WorksSharedDocumentSession? opened = null;
             try
             {
                 var credentials = endpoint == _http?.BaseAddress ? _shareCredentials : null;
@@ -135,8 +136,8 @@ internal sealed partial class RemoteFilesWorkspace
                     var folder = await folders.OpenAsync(input.Link, input.Password, token);
                     var selected = resume?.Draft.DocumentId ?? await ChooseSharedFileAsync(folder, token);
                     if (selected is not { } fileId) return;
-                    var shared = await folder.OpenFileAsync(fileId, token);
-                    editorOwnsConnection = await OpenSharedFileAsync(http, shared, async ct =>
+                    opened = await folder.OpenFileAsync(fileId, token);
+                    editorOwnsConnection = await OpenSharedFileAsync(http, opened, async ct =>
                     {
                         var refreshed = await folders.OpenAsync(input.Link, input.Password, ct);
                         return await refreshed.OpenFileAsync(fileId, ct);
@@ -144,10 +145,17 @@ internal sealed partial class RemoteFilesWorkspace
                     return;
                 }
                 var documents = new WorksSharedDocumentClient(http, credentials);
-                var document = await documents.OpenAsync(input.Link, input.Password, token);
-                editorOwnsConnection = await OpenSharedFileAsync(http, document, ct => documents.OpenAsync(input.Link, input.Password, ct), token, resume);
+                opened = await documents.OpenAsync(input.Link, input.Password, token);
+                editorOwnsConnection = await OpenSharedFileAsync(http, opened, ct => documents.OpenAsync(input.Link, input.Password, ct), token, resume);
             }
-            finally { if (!editorOwnsConnection) http.Dispose(); }
+            finally
+            {
+                if (!editorOwnsConnection)
+                {
+                    await SharedDocumentConnection.ReleaseCapacityAsync(opened, token);
+                    http.Dispose();
+                }
+            }
         }
 
         private async Task<Guid?> ChooseSharedFileAsync(WorksSharedFolderSession folder, CancellationToken token)
@@ -167,6 +175,8 @@ internal sealed partial class RemoteFilesWorkspace
         {
             if (resume is not null)
             {
+                if (shared.Document.IsCapacityReadOnly)
+                    throw new InvalidOperationException("编辑名额已满。本地草稿已保留，稍后可重新打开链接。");
                 resume.Connect(new(http, shared, renew));
                 return true;
             }
@@ -175,6 +185,8 @@ internal sealed partial class RemoteFilesWorkspace
             bool canReview = file.Access != RemoteLinkAccess.View;
             string permission = canEdit ? "可编辑" : canReview ? "可查看与批注" : "可查看";
             string details = $"{permission} · 当前修订 {file.Version.Revision}";
+            if (file.IsCapacityReadOnly)
+                details += "\n当前协作名额已满，已获得只读访问。稍后可重新打开链接申请原权限。";
             var openMode = canEdit ? new SharedLinkOpenPrompt { Details = details } : null;
             var dialog = new ContentDialog
             {
@@ -183,7 +195,7 @@ internal sealed partial class RemoteFilesWorkspace
                 SecondaryButtonText = file.CanDownload ? "下载文件" : "",
                 CloseButtonText = "关闭", DefaultButton = ContentDialogButton.Primary
             };
-            var choice = await _owner.ShowLinkDialogAsync(dialog);
+            var choice = await ShowSharedAccessAsync(dialog, shared, token);
             if (choice is not (ContentDialogResult.Primary or ContentDialogResult.Secondary)) return false;
             if (choice == ContentDialogResult.Secondary && file.CanDownload)
                 await SaveSharedDownloadAsync(shared, token);
@@ -197,6 +209,31 @@ internal sealed partial class RemoteFilesWorkspace
             else
                 return await OpenSharedPreviewAsync(http, shared, renew, canReview, token);
             return false;
+        }
+
+        private async Task<ContentDialogResult> ShowSharedAccessAsync(ContentDialog dialog, WorksSharedDocumentSession shared,
+            CancellationToken token)
+        {
+            if (shared.Document.Capacity is not { } capacity) return await _owner.ShowLinkDialogAsync(dialog);
+            using var prompt = CancellationTokenSource.CreateLinkedTokenSource(token);
+            var keepAlive = KeepAdmissionAsync();
+            try { return await _owner.ShowLinkDialogAsync(dialog); }
+            finally
+            {
+                prompt.Cancel();
+                await keepAlive;
+            }
+
+            async Task KeepAdmissionAsync()
+            {
+                using var timer = new PeriodicTimer(TimeSpan.FromSeconds(Math.Clamp(capacity.IdleSeconds / 2, 1, 15)));
+                try
+                {
+                    while (await timer.WaitForNextTickAsync(prompt.Token))
+                        await shared.GetAsync(prompt.Token);
+                }
+                catch (Exception error) when (error is HttpRequestException or IOException or InvalidOperationException or OperationCanceledException) { }
+            }
         }
 
         private async Task<bool> OpenSharedPreviewAsync(HttpClient http, WorksSharedDocumentSession shared,
@@ -219,7 +256,9 @@ internal sealed partial class RemoteFilesWorkspace
                         ? new(connection, await shared.ReadReviewAsync(token: token), result.Revision) : null;
                     try { await _owner._openSharedPreview(preview, shared.Document.Name, new(connection, result.Revision, review), token); }
                     catch { review?.Dispose(); throw; }
-                    Status = $"已打开修订 {result.Revision} 的共享预览。";
+                    Status = shared.Document.IsCapacityReadOnly
+                        ? $"协作名额已满，已只读打开修订 {result.Revision}。"
+                        : $"已打开修订 {result.Revision} 的共享预览。";
                     return true;
                 }
                 await Task.Delay(TimeSpan.FromSeconds(1), token);

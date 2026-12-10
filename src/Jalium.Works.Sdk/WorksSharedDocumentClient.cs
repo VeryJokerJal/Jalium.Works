@@ -13,6 +13,7 @@ public sealed class WorksSharedDocumentClient
     internal const string Entry = "share/";
     private readonly Uri _service;
     private readonly WorksServiceTransport _unlock;
+    private readonly Guid _sessionId = Guid.NewGuid();
     private readonly WorksServiceTransport _transport;
 
     public WorksSharedDocumentClient(HttpClient client, WorksServiceCredentials? credentials = null)
@@ -56,7 +57,8 @@ public sealed class WorksSharedDocumentClient
             throw new ArgumentException("共享链接需要使用与其服务地址一致的连接。", nameof(link));
         var request = new HttpRequestMessage(HttpMethod.Post, Root + "/open")
         {
-            Content = JsonContent.Create(new RemoteLinkUnlock(link.Fragment[1..], password), WorksProtocolJson.Default.RemoteLinkUnlock)
+            Content = JsonContent.Create(new RemoteLinkUnlock(link.Fragment[1..], password) { SessionId = _sessionId },
+                WorksProtocolJson.Default.RemoteLinkUnlock)
         };
         var grant = await _unlock.ReadAsync(request, WorksProtocolJson.Default.RemoteLinkGrant, token).ConfigureAwait(false);
         return new(_transport, grant);
@@ -89,6 +91,10 @@ public sealed partial class WorksSharedDocumentSession
 
     public Task<RemoteSharedDocument> GetAsync(CancellationToken token = default) =>
         Read(Request(HttpMethod.Get, ""), WorksProtocolJson.Default.RemoteSharedDocument, token);
+
+    /// <summary>Releases this document's capacity slot. Services without a configured capacity policy need no release.</summary>
+    public Task ReleaseCapacityAsync(CancellationToken token = default) =>
+        Document.Capacity is null ? Task.CompletedTask : _transport.DeleteAsync(Request(HttpMethod.Delete, "/admission"), token);
 
     public Task<RemoteSharedPreview> PreparePreviewAsync(CancellationToken token = default) =>
         Read(Request(HttpMethod.Post, "/preview"), WorksProtocolJson.Default.RemoteSharedPreview, token);

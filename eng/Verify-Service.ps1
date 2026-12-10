@@ -49,6 +49,11 @@ $serviceEnvironment = @{
     JALIUM_WORKS_WORKER = $worker
     Logging__LogLevel__Default = 'Warning'
 }
+if ($sample) {
+    $serviceEnvironment.JALIUM_WORKS_SHARED_CAPACITY__Workbook__Editors = '1'
+    $serviceEnvironment.JALIUM_WORKS_SHARED_CAPACITY__Workbook__Viewers = '1'
+    $serviceEnvironment.JALIUM_WORKS_SHARED_CAPACITY__Workbook__WritesPerMinute = '2'
+}
 $listener = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 0)
 try {
     $listener.Start()
@@ -274,6 +279,7 @@ try {
                 JALIUM_WORKS_SAMPLE_TOKEN = $ownerKey
                 JALIUM_WORKS_SAMPLE_INBOX_RECIPIENT = $member.ToString('D')
                 JALIUM_WORKS_SAMPLE_INBOX_TOKEN = $memberKey
+                JALIUM_WORKS_SAMPLE_SHARED_CAPACITY = '1'
             }
             RedirectStandardOutput = (Join-Path $run.FullName 'sdk.out.txt')
             RedirectStandardError = (Join-Path $run.FullName 'sdk.err.txt')
@@ -298,7 +304,7 @@ try {
             }
             if ($client.ExitCode -ne 0) { throw "The packaged SDK sample exited with code $($client.ExitCode)." }
             $sampleOutput = Get-Content -LiteralPath $sampleArguments.RedirectStandardOutput
-            foreach ($marker in 'WORKS_INBOX_SDK_OK','WORKS_REVIEW_TASKS_SDK_OK','WORKS_APPROVALS_SDK_OK','WORKS_SYNC_CONFLICT_INBOX_SDK_OK') {
+            foreach ($marker in 'WORKS_INBOX_SDK_OK','WORKS_REVIEW_TASKS_SDK_OK','WORKS_APPROVALS_SDK_OK','WORKS_SYNC_CONFLICT_INBOX_SDK_OK','WORKS_SHARED_CAPACITY_SDK_OK') {
                 if ($marker -cnotin $sampleOutput) { throw "The remote SDK sample did not report $marker." }
                 Write-Output $marker
             }

@@ -112,8 +112,72 @@ internal static class RemoteExample
         await VerifySharedReviewAsync(client, shared, endpoint, token);
         if (Guid.TryParse(Environment.GetEnvironmentVariable("JALIUM_WORKS_SAMPLE_INBOX_RECIPIENT"), out var recipient) &&
             Environment.GetEnvironmentVariable("JALIUM_WORKS_SAMPLE_INBOX_TOKEN") is { Length: > 0 } receiverToken)
+        {
             await VerifyInboxAsync(client, shared, new WorksApprovalClient(http, credentials), endpoint, recipient, receiverToken, token);
+            if (Environment.GetEnvironmentVariable("JALIUM_WORKS_SAMPLE_SHARED_CAPACITY") == "1")
+                await VerifySharedCapacityAsync(client, shared, endpoint, receiverToken, token);
+        }
         return 0;
+    }
+
+    private static async Task VerifySharedCapacityAsync(WorksDocumentClient owner, WorksSharedDocumentClient ownerLinks,
+        Uri endpoint, string memberToken, CancellationToken token)
+    {
+        var sheet = Worksheet.Create("Planning");
+        await using var workbook = WorksSdk.FromDocument(new WorkbookDocument(Guid.NewGuid(), [sheet]));
+        using var source = new MemoryStream();
+        await workbook.SaveCopyAsync(source, DocumentFormat.Works, cancellationToken: token);
+        source.Position = 0;
+        var imported = await owner.ImportAsync(source, "Capacity fixture.jwork", Guid.NewGuid(), token);
+        var link = await owner.CreateLinkAsync(imported.Id,
+            new(RemoteLinkAudience.Organization, RemoteLinkAccess.Edit, DateTimeOffset.UtcNow.AddMinutes(15)), token);
+        try
+        {
+            using var memberHttp = new HttpClient { BaseAddress = endpoint };
+            memberHttp.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", memberToken);
+            var readerLinks = new WorksSharedDocumentClient(memberHttp);
+            var address = WorksSharedDocumentClient.GetLinkAddress(endpoint, link);
+            var editor = await ownerLinks.OpenAsync(address, token: token);
+            var viewer = await readerLinks.OpenAsync(address, token: token);
+            if (editor.Document is not { Access: RemoteLinkAccess.Edit, Capacity.RequestedAccess: RemoteLinkAccess.Edit } ||
+                viewer.Document is not { Access: RemoteLinkAccess.View, Capacity.RequestedAccess: RemoteLinkAccess.Edit })
+                throw new InvalidDataException("Shared workbook admission did not downgrade a second editor to read-only.");
+            await RequireDiagnosticAsync("SHARE_CAPACITY_FULL",
+                () => new WorksSharedDocumentClient(memberHttp).OpenAsync(address, token: token));
+            await RequireDiagnosticAsync("SHARE_PERMISSION_DENIED",
+                () => viewer.DownloadEditingSnapshotAsync(imported.CurrentVersion.Revision, Stream.Null, token));
+
+            var first = await editor.ApplyCommandsAsync(Change(imported.CurrentVersion.Revision, "12"), token);
+            var second = await editor.ApplyCommandsAsync(Change(first.Revision, "15"), token);
+            var excess = Change(second.Revision, "18");
+            await RequireDiagnosticAsync("SHARE_OPERATION_RATE", () => editor.ApplyCommandsAsync(excess, token));
+            if ((await viewer.GetAsync(token)).Version.Sha256 != second.Sha256 ||
+                (await ownerLinks.OpenAsync(address, token: token)).Document.Access != RemoteLinkAccess.Edit)
+                throw new InvalidDataException("Excess requests interrupted a workbook session that was already admitted.");
+
+            await editor.ReleaseCapacityAsync(token);
+            await RequireDiagnosticAsync("SHARE_SESSION_EXPIRED", () => editor.GetAsync(token));
+            var reopened = await ownerLinks.OpenAsync(address, token: token);
+            await RequireDiagnosticAsync("SHARE_OPERATION_RATE", () => reopened.ApplyCommandsAsync(excess, token));
+            await reopened.ReleaseCapacityAsync(token);
+            await viewer.ReleaseCapacityAsync(token);
+            var next = await readerLinks.OpenAsync(address, token: token);
+            if (next.Document.Access != RemoteLinkAccess.Edit || (await next.ApplyCommandsAsync(excess, token)).Revision != second.Revision + 1)
+                throw new InvalidDataException("A new workbook editor could not use the returned seat and write budget.");
+            await next.ReleaseCapacityAsync(token);
+            Console.WriteLine("WORKS_SHARED_CAPACITY_SDK_OK");
+        }
+        finally { await owner.RevokeLinkAsync(imported.Id, link.Link.Id, token); }
+
+        RemoteApplyRequest Change(long revision, string input) =>
+            new(revision, Guid.NewGuid(), [new SetCells(sheet.Id, ImmutableDictionary<CellAddress, Cell?>.Empty.Add(new(0, 0), new(input)))]);
+
+        static async Task RequireDiagnosticAsync(string code, Func<Task> action)
+        {
+            try { await action(); }
+            catch (WorksSdkException error) when (error.Diagnostic.Code == code) { return; }
+            throw new InvalidOperationException("Expected shared capacity diagnostic " + code + ".");
+        }
     }
 
     private static async Task VerifySharedReviewAsync(WorksDocumentClient owner, WorksSharedDocumentClient shared, Uri endpoint,

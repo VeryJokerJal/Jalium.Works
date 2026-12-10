@@ -62,7 +62,8 @@ internal sealed partial class DocumentArchive
         return await Locked(async () =>
         {
             var share = await FindActiveFolderLinkAsync(identity, actor, token);
-            var ticket = new LinkTicket(identity, actor, LinkSessionExpiry(share.Link), IsFolderGrant: true);
+            var ticket = new LinkTicket(identity, actor, LinkSessionExpiry(share.Link), IsFolderGrant: true,
+                CapacityId: request.SessionId == Guid.Empty ? null : request.SessionId);
             var grant = new RemoteFolderLinkGrant(DescribeFolder(share), ticket.ExpiresAt, Sign(ticket));
             return (grant, ticket);
         }, token);
@@ -94,9 +95,10 @@ internal sealed partial class DocumentArchive
     {
         if (!ticket.IsFolderGrant || ticket.FolderFileId.HasValue || fileId == Guid.Empty) throw LinkUnavailable();
         RequireLiveTicket(ticket);
-        var child = ticket with { FolderFileId = fileId };
+        var child = ticket with { FolderFileId = fileId, CapacityId = null };
         var (record, link) = await RequireFolderFileAsync(child, token);
-        return CreateDocumentGrant(record, link, child);
+        var admitted = await AdmitSharedAsync(record, link, child, ticket.CapacityId, token);
+        return CreateDocumentGrant(record, link, admitted);
     }, token);
 
     private Task<FolderShare> RequireFolderRootAsync(LinkTicket ticket, CancellationToken token)

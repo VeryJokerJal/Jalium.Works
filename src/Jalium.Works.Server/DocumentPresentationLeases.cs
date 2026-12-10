@@ -62,7 +62,10 @@ internal sealed partial class DocumentArchive
         if (active.Lease.ExpiresAt > now && active.Lease.BaseRevision == record.Current.Revision)
         {
             var space = active.Authority.Ticket is { IsFolderGrant: true } ? await ReadFileSpaceAsync(record.Tenant, token) : null;
-            if (PresenceAccess(record, space, active.Authority, now) == RemoteLinkAccess.Edit) return active;
+            var access = PresenceAccess(record, space, active.Authority, now);
+            if (access is { } allowed && active.Authority.Ticket is { } shared)
+                access = SharedAdmissionAccess(record, shared, allowed, now);
+            if (access == RemoteLinkAccess.Edit) return active;
         }
 
         _presentationLeases.Remove(scope);

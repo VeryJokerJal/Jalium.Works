@@ -62,12 +62,19 @@ function Stop-OwnedProcess($Child) {
     if ($Child -and !$Child.HasExited) { Stop-Process -Id $Child.Id; $Child.WaitForExit() }
 }
 
-function Start-Service([string] $Name) {
-    $child = Launch $server "--urls $origin" @{
+function Start-Service([string] $Name, [switch] $ConstrainCapacity) {
+    $environment = @{
         JALIUM_WORKS_SERVICE_KEYS = $keyFile; JALIUM_WORKS_SERVICE_DATA = $data
         JALIUM_WORKS_WORKER = $worker; Logging__LogLevel__Default = 'Warning'
         JALIUM_WORKS_UPLOAD_STORE_MIB = '768'; JALIUM_WORKS_UPLOAD_TENANT_MIB = '256'
-    } $Name
+    }
+    if ($ConstrainCapacity) {
+        $environment.JALIUM_WORKS_SHARED_CAPACITY__Text__Editors = '1'
+        $environment.JALIUM_WORKS_SHARED_CAPACITY__Text__Viewers = '1'
+        $environment.JALIUM_WORKS_SHARED_CAPACITY__Text__WritesPerMinute = '2'
+        $environment.JALIUM_WORKS_SHARED_CAPACITY__Text__IdleSeconds = '10'
+    }
+    $child = Launch $server "--urls $origin" $environment $Name
     for ($attempt = 0; $attempt -lt 100 -and !$child.HasExited; $attempt++) {
         try {
             if ((Invoke-RestMethod ($origin + 'healthz') -TimeoutSec 2).status -ceq 'ready') { return $child }
@@ -182,6 +189,9 @@ try {
     Stop-OwnedProcess $service
     $service = Start-Service 'sync-conflict-inbox-restart'
     Verify 'persisted-sync-conflict-inbox' '--sync-conflict-inbox-restart'
+    Stop-OwnedProcess $service
+    $service = Start-Service 'capacity-service' -ConstrainCapacity
+    Verify 'shared-capacity' '--capacity'
 }
 finally { Stop-OwnedProcess $service }
 
@@ -190,7 +200,7 @@ $folderSecret = ([uri](Get-Content -LiteralPath (Join-Path $proof 'restart-folde
 $delegation = Get-Content -LiteralPath (Join-Path $proof 'restart-delegation.txt')
 $delegatedFileSecret = ([uri]$delegation[2]).Fragment.Substring(1)
 $delegatedFolderSecret = ([uri]$delegation[5]).Fragment.Substring('#folder.'.Length)
-$needles = @($delegatedFileSecret, $delegatedFolderSecret, '本地委派验收-Password', $owner.Token, $member.Token, $approver.Token, $foreign.Token, $shareSecret, $folderSecret, '本地共享验收-Password', '本地目录验收-Password',
+$needles = @($delegatedFileSecret, $delegatedFolderSecret, '本地委派验收-Password', $owner.Token, $member.Token, $approver.Token, $foreign.Token, $shareSecret, $folderSecret, '本地共享验收-Password', '本地目录验收-Password', 'capacity-fixture',
     'A scoped comment on the launch date.')
 $records = @(Get-ChildItem -LiteralPath $data -Recurse -File -Include '*.json','*.jsonl')
 $records += @(Get-ChildItem -LiteralPath $proof -File | Where-Object Extension -In '.out','.err')

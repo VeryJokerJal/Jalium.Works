@@ -11,6 +11,7 @@ public sealed class WorksSharedFolderClient
     private const string Prefix = "folder.";
     private readonly Uri _service;
     private readonly WorksServiceTransport _unlock;
+    private readonly Guid _sessionId = Guid.NewGuid();
     private readonly WorksServiceTransport _transport;
 
     public WorksSharedFolderClient(HttpClient client, WorksServiceCredentials? credentials = null)
@@ -33,7 +34,7 @@ public sealed class WorksSharedFolderClient
             throw new ArgumentException("共享链接需要使用与其服务地址一致的连接。", nameof(link));
         var request = new HttpRequestMessage(HttpMethod.Post, Root + "/open")
         {
-            Content = JsonContent.Create(new RemoteLinkUnlock(link.Fragment[(1 + Prefix.Length)..], password),
+            Content = JsonContent.Create(new RemoteLinkUnlock(link.Fragment[(1 + Prefix.Length)..], password) { SessionId = _sessionId },
                 WorksProtocolJson.Default.RemoteLinkUnlock)
         };
         var grant = await _unlock.ReadAsync(request, WorksProtocolJson.Default.RemoteFolderLinkGrant, token).ConfigureAwait(false);

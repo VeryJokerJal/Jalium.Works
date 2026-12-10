@@ -1,17 +1,21 @@
+using System.Globalization;
 using System.Net.Http.Headers;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using Jalium.Works.Engine;
 
 namespace Jalium.Works.Server;
 
 internal sealed record ServicePrincipal(Guid TenantId, Guid SubjectId);
+internal sealed record SharedCapacityPolicy(int Editors, int Viewers, int WritesPerMinute, int IdleSeconds);
 
 internal sealed class ServiceConfiguration
 {
     private readonly Dictionary<string, ServicePrincipal> _principals;
     private readonly Dictionary<(Guid Tenant, Guid Subject), string?> _subjects;
+    private readonly Dictionary<DocumentKind, SharedCapacityPolicy> _sharedCapacity;
     public string Root { get; }
     public string Worker { get; }
     public int Parallelism { get; }
@@ -19,13 +23,15 @@ internal sealed class ServiceConfiguration
     internal long UploadTenantBytes { get; }
 
     private ServiceConfiguration(string root, string worker, int parallelism, Dictionary<string, ServicePrincipal> principals,
-        Dictionary<(Guid Tenant, Guid Subject), string?> subjects, long uploadStoreBytes, long uploadTenantBytes)
+        Dictionary<(Guid Tenant, Guid Subject), string?> subjects, long uploadStoreBytes, long uploadTenantBytes,
+        Dictionary<DocumentKind, SharedCapacityPolicy> sharedCapacity)
     {
         Root = root;
         Worker = worker;
         Parallelism = parallelism;
         _principals = principals;
         _subjects = subjects;
+        _sharedCapacity = sharedCapacity;
         UploadStoreBytes = uploadStoreBytes;
         UploadTenantBytes = Math.Min(uploadTenantBytes, uploadStoreBytes);
     }
@@ -48,7 +54,44 @@ internal sealed class ServiceConfiguration
         long Mebibytes(string name, int fallback) =>
             (int.TryParse(values[name], out int amount) ? Math.Clamp(amount, 1, 4096) : fallback) * 1024L * 1024;
         return new ServiceConfiguration(root, worker, concurrency, principals, subjects,
-            Mebibytes("JALIUM_WORKS_UPLOAD_STORE_MIB", 768), Mebibytes("JALIUM_WORKS_UPLOAD_TENANT_MIB", 256));
+            Mebibytes("JALIUM_WORKS_UPLOAD_STORE_MIB", 768), Mebibytes("JALIUM_WORKS_UPLOAD_TENANT_MIB", 256),
+            ReadSharedCapacity(values));
+    }
+
+    internal SharedCapacityPolicy? SharedCapacityFor(DocumentKind kind) => _sharedCapacity.GetValueOrDefault(kind);
+
+    private static Dictionary<DocumentKind, SharedCapacityPolicy> ReadSharedCapacity(IConfiguration values)
+    {
+        const string prefix = "JALIUM_WORKS_SHARED_CAPACITY";
+        var settings = values.GetSection(prefix);
+        if (settings.Value is not null)
+            throw new InvalidOperationException($"请按文档类型配置 {prefix}。");
+        var result = new Dictionary<DocumentKind, SharedCapacityPolicy>();
+        foreach (var section in settings.GetChildren())
+        {
+            if (!Enum.GetNames<DocumentKind>().Contains(section.Key, StringComparer.OrdinalIgnoreCase) ||
+                !Enum.TryParse<DocumentKind>(section.Key, ignoreCase: true, out var kind) ||
+                section.Value is not null || section.GetChildren().Any(setting => setting.Key.ToUpperInvariant() is not
+                    ("EDITORS" or "VIEWERS" or "WRITESPERMINUTE" or "IDLESECONDS") || setting.Value is null))
+                throw new InvalidOperationException($"共享容量配置无效。请检查 {prefix}__{section.Key}。");
+
+            int editors = CapacityValue(section, "Editors", 8, 0, 64);
+            int viewers = CapacityValue(section, "Viewers", 32, 0, 256);
+            if (editors == 0 && viewers == 0)
+                throw new InvalidOperationException($"共享容量需要至少一个会话席位。请检查 {prefix}__{section.Key}。");
+
+            result.Add(kind, new(editors, viewers, CapacityValue(section, "WritesPerMinute", 60, 1, 6000),
+                CapacityValue(section, "IdleSeconds", 90, 10, 900)));
+        }
+        return result;
+    }
+
+    private static int CapacityValue(IConfigurationSection section, string name, int fallback, int min, int max)
+    {
+        if (section[name] is not { } raw) return fallback;
+        if (!int.TryParse(raw, NumberStyles.None, CultureInfo.InvariantCulture, out var value) || value < min || value > max)
+            throw new InvalidOperationException($"请将 {section.Path.Replace(":", "__", StringComparison.Ordinal)}__{name} 设置为 {min} 至 {max}。");
+        return value;
     }
 
     internal static KeyEntry[] ReadKeyEntries(string authPath)
