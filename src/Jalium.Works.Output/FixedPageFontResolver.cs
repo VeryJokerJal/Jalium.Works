@@ -101,7 +101,7 @@ public static partial class DocumentOutput
                 if (fallback is null && _registered?.Values.FirstOrDefault()?.FirstOrDefault() is { } registered)
                     return new(registered, issues, []);
                 if (fallback is null)
-                    throw new NotSupportedException("固定版式输出需要已安装或已注册的静态 OpenType 字体。");
+                    throw new FixedPageFontsUnavailableException();
                 return new(fallback with { Source = FixedPageFontSource.PlatformDefault }, issues, []);
             }
 

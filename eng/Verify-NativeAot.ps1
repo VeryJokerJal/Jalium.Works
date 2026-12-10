@@ -2,10 +2,19 @@
 param(
     [Parameter(Mandatory)][ValidateSet('Desktop', 'SDK')][string] $Target,
     [string] $TemporaryRoot = [IO.Path]::GetTempPath(),
-    [switch] $CheckWaylandTabs
+    [switch] $CheckWaylandTabs,
+    [switch] $CheckHeadlessContainer
 )
 
 $ErrorActionPreference = 'Stop'
+if ($CheckHeadlessContainer) {
+    if (!$IsLinux -or $Target -ne 'SDK') { throw 'CheckHeadlessContainer requires the Linux SDK target.' }
+    $containerFont = @(
+        '/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf'
+        '/usr/share/fonts/truetype/liberation2/LiberationSans-Regular.ttf'
+    ) | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -First 1
+    if (!$containerFont) { throw 'CheckHeadlessContainer requires the Liberation Sans Regular font from fonts-liberation.' }
+}
 $root = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..')).ProviderPath
 $tempRoot = (Resolve-Path -LiteralPath $TemporaryRoot).ProviderPath
 $work = Join-Path $tempRoot ('jalium-works-aot-' + [Guid]::NewGuid().ToString('N'))
@@ -164,6 +173,16 @@ python3 "$4" "$application" "$3" "$budget" "$neighbor"
     & "$PSScriptRoot/Verify-ServiceQueue.ps1" -ServerPath $server -WorkerPath $worker -OutputDirectory $work
     $sharedLinks = Publish-NativeApplication 'eng/acceptance/SharedLinks' 'SharedLinks' @('-p:PublishAot=true') -UnlockedRestore
     & "$PSScriptRoot/Verify-ServiceAccessLinks.ps1" -ServerPath $server -WorkerPath $worker -ProbePath $sharedLinks -OutputDirectory $work -RequireNative -PdfPreviewOnly
+    if ($CheckHeadlessContainer) {
+        $container = @{
+            ServerPath = $server
+            WorkerPath = $worker
+            OutputDirectory = $work
+            FontPath = $containerFont
+            Image = 'mcr.microsoft.com/dotnet/runtime-deps@sha256:f80a5cfc950fa1efdc421c53d5f7fefffb372977a8ea4c91aa8472d0f5cba6dd'
+        }
+        & "$PSScriptRoot/Verify-HeadlessContainer.ps1" @container
+    }
     Write-Host 'Native AOT SDK and service verification passed.'
 } finally {
     Pop-Location

@@ -206,6 +206,11 @@ catch (CompatibilityException error)
     return 4;
 }
 catch (OperationCanceledException) when (token.IsCancellationRequested) { return 130; }
+catch (FixedPageFontsUnavailableException error)
+{
+    Console.Error.WriteLine(JsonSerializer.Serialize(new CliFailure("FIXED_PAGE_FONTS_UNAVAILABLE", error.Message), json.CliFailure));
+    return 7;
+}
 catch (Exception error)
 {
     Console.Error.WriteLine(JsonSerializer.Serialize(new CliFailure(error.GetType().Name, error.Message), json.CliFailure));

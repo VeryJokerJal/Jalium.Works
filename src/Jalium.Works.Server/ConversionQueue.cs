@@ -658,6 +658,8 @@ internal sealed partial class ConversionQueue : BackgroundService
             throw Failure(503, "VALIDATION_WORKER_FAILED", "验证进程未能完成文档检查。", "检查工作进程状态后重试。", true);
         if (process.ExitCode == 4)
             throw Failure(409, "EXPORT_LOSS_BLOCKED", "输入文件存在格式差异。", "检查兼容性，确认后允许转换。");
+        if (process.ExitCode == 7)
+            throw Failure(422, "FIXED_PAGE_FONTS_UNAVAILABLE", "工作进程缺少可用的固定版式字体。", "为工作进程安装支持文档文字的静态 OpenType 字体。");
         bool hasArtifact = File.Exists(temporary);
         if ((entry.IsValidation || previewMode is not null) && !hasArtifact)
             throw Failure(422, "WORKER_REPORT_INVALID", "工作进程未写入制品。", "使用与服务匹配的工作进程。");

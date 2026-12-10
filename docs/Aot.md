@@ -56,6 +56,16 @@ dotnet publish samples/Jalium.Works.Sdk.Headless -c Release -p:WorksNativeAot=tr
 
 服务环境变量 `JALIUM_WORKS_WORKER` 指向 Linux CLI 的可执行文件绝对路径。WSL 上的无窗口验证属于 Linux 软件环境验证。
 
+### Linux 容器验收
+
+在 Ubuntu 24.04 x64 上，使用 Docker、curl 和 `fonts-liberation` 运行完整的 SDK Native AOT 验收，并加入无窗口容器检查。
+
+```powershell
+./eng/Verify-NativeAot.ps1 -Target SDK -CheckHeadlessContainer
+```
+
+脚本复用本轮发布的服务和 CLI，通过临时 HTTPS 证书在宿主环回端口提交作业。容器使用按摘要锁定的 Ubuntu 24.04 amd64 官方 `.NET runtime-deps` 基础镜像，以非特权用户运行。只读挂载可执行文件和单份字体，可写状态位于验收临时目录。每轮记录镜像摘要和实际字体 SHA-256，并检查容器内无桌面显示、GPU 设备和 `dotnet`。验收包括可搜索 PDF、同环境重放、裁剪 PNG、有效与损坏输入的文档验证，以及无字体时明确失败且未发布文件。GitHub 的 Linux SDK 作业执行该检查。 [运行时依赖镜像](https://github.com/dotnet/dotnet-docker/blob/main/README.runtime-deps.md)
+
 ## 复现验收
 
 ```powershell

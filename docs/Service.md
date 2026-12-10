@@ -19,6 +19,12 @@ dotnet run --project src/Jalium.Works.Server --no-build -- --urls http://127.0.0
 
 `WorksDocumentClient.SearchAsync` 搜索当前有权读取的文档名称、正文和批注，可按产品类型、字段或文档筛选。结果包含当前修订和类型化 UTF-16 锚点。`ResolveSearchHitAsync` 重新验证文档权限和修订。服务在发出摘要和定位结果前分别校验权限，撤权和过期授权会阻止暖缓存继续提供文本。PDF 当前索引文件名，OCR 和跨进程索引待实施。
 
+## Linux 无窗口部署
+
+在 Ubuntu 24.04 x64 运行 Native AOT 服务时，分别挂载服务和 CLI 的完整发布目录，令 `JALIUM_WORKS_WORKER` 指向容器内的 CLI 可执行文件。以专用账户运行，单独挂载可写的数据目录，并将身份清单和 HTTPS 证书作为只读文件提供。可用静态 OpenType 字体放在 `/usr/local/share/fonts` 或任务配置的受控字体目录。
+
+含文字的 PDF 或 PNG 渲染找不到可用字体时，作业返回 `FIXED_PAGE_FONTS_UNAVAILABLE`，不发布制品。安装适用字体后可使用新的幂等键重新提交。CI 额外在干净的 Ubuntu 24.04 运行时容器中验证固定字体的文本 PDF、PNG 裁剪、文档验证和缺字体失败。 [容器验收](Aot.md#linux-容器验收)
+
 ## 停机备份与恢复
 
 先停止使用该数据目录的服务和工作进程。服务可执行文件提供 `backup` 和 `restore` 命令，使用同一份目录锁判断数据是否处于可备份状态。备份文件应写入数据目录之外的受控位置，恢复应使用尚不存在的新目录。

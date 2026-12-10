@@ -73,4 +73,5 @@ jobs:
         run: |
           $verification = @{ Target = $env:WORKS_AOT_TARGET; TemporaryRoot = $env:RUNNER_TEMP }
           if ($IsLinux -and $env:WORKS_AOT_TARGET -eq 'Desktop') { $verification.CheckWaylandTabs = $true }
+          if ($IsLinux -and $env:WORKS_AOT_TARGET -eq 'SDK') { $verification.CheckHeadlessContainer = $true }
           ./eng/Verify-NativeAot.ps1 @verification
