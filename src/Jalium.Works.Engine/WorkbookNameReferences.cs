@@ -76,6 +76,8 @@ public sealed partial class WorkbookCalculation
             if (expression is NameReference named) return context.ResolveName(named.Name, named.Sheet);
             if (expression is ReferenceUnion union) return union.Resolve(context);
             if (expression is SheetSpanReference span) return span.Resolve(context);
+            if (expression is Function { ReturnsReference: true } function && !context.TryBinding(function.Name, out _))
+                return function.ResolveLookupOrReference(context);
             var resolved = ResolveArea(expression, context);
             return new(resolved.Area, resolved.Error);
         }
@@ -104,7 +106,7 @@ public sealed partial class WorkbookCalculation
             }
             if (!size || result.AreaCount != 0) return result.Value.Kind == FormulaValueKind.Error
                 ? result.Value : FormulaValue.Error("#VALUE!");
-            var array = Arguments[0].EvaluateArray(context);
+            var array = result.Result ?? Arguments[0].EvaluateArray(context);
             return array.First.Kind == FormulaValueKind.Error && array.Values is null
                 ? array.First : FormulaValue.Numeric(rows ? array.Rows : array.Columns);
         }

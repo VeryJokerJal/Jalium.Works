@@ -34,6 +34,8 @@ public sealed partial class WorkbookCalculation
                     return WithChildren(call, new[] { call.Target }.Concat(call.Arguments).Select(child => (child, Rewrite(child, names))));
                 case Binary binary:
                     return WithChildren(binary, [(binary.Left, Rewrite(binary.Left, names)), (binary.Right, Rewrite(binary.Right, names))]);
+                case ComputedRange range:
+                    return WithChildren(range, [(range.First, Rewrite(range.First, names)), (range.Last, Rewrite(range.Last, names))]);
                 case Unary unary:
                     return WithChildren(unary, [(unary.Operand, Rewrite(unary.Operand, names))]);
                 default:
@@ -128,13 +130,16 @@ public sealed partial class WorkbookCalculation
                     return AreaResult.Reference(reference.AreaAt(context.Address));
                 case RangeExpression range:
                     return AreaResult.Reference(range.AreaAt(context.Address));
+                case ComputedRange range:
+                    return range.Resolve(context);
                 case StructuredTableReference table:
                     return table.Resolve(context);
                 case NameReference name:
                     var result = context.ResolveName(name.Name, name.Sheet);
                     return new(result.Area, result.Value.Kind == FormulaValueKind.Error ? result.Value : default);
                 case Function { ReturnsReference: true } function when !context.TryBinding(function.Name, out _):
-                    return function.ReferenceArea(context);
+                    var resolvedFunction = function.ResolveLookupOrReference(context);
+                    return new(resolvedFunction.Area, resolvedFunction.Value.Kind == FormulaValueKind.Error ? resolvedFunction.Value : default);
                 default:
                     return default;
             }
@@ -165,6 +170,11 @@ public sealed partial class WorkbookCalculation
     {
         protected override FormulaValue EvaluateCore(Evaluation context)
         {
+            if (Operand is Function { ReturnsReference: true } function && !context.TryBinding(function.Name, out _))
+            {
+                var resolved = function.ResolveLookupOrReference(context);
+                return resolved.Area is { } selected ? context.Intersect(selected) : resolved.Result?.First ?? resolved.Value;
+            }
             var reference = Operand.ArrayArea(context);
             if (reference.Area is not { } area)
                 return reference.Error.Kind == FormulaValueKind.Error ? reference.Error : Operand.EvaluateArray(context).First;

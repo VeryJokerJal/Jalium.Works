@@ -420,6 +420,9 @@ public sealed partial class WorkbookCalculation(WorkbookDocument document)
                     return Resolve(reference.AreaAt(address));
                 case RangeExpression range:
                     return Resolve(range.AreaAt(address));
+                case ComputedRange range:
+                    var computed = range.Resolve(this);
+                    return new(computed.Area, computed.Error);
                 case ReferenceUnion union:
                     return union.Resolve(this);
                 case SheetSpanReference span:
@@ -431,8 +434,8 @@ public sealed partial class WorkbookCalculation(WorkbookDocument document)
                     var spilled = spill.ArrayArea(this);
                     return new NameResolution(spilled.Area, spilled.Error);
                 case Function { ReturnsReference: true } function:
-                    var result = function.ReferenceArea(this);
-                    return result.Area is { } area ? Resolve(area) : new NameResolution(null, result.Error);
+                    var result = function.ResolveLookupOrReference(this);
+                    return result.Area is { } area ? Resolve(area) : result;
                 case NameReference named:
                     return ResolveName(named.Name, named.Sheet);
                 default:
@@ -677,6 +680,7 @@ public sealed partial class WorkbookCalculation(WorkbookDocument document)
                 "IF" or "IFERROR" => FormulaValue.Error("#VALUE!"),
                 "MATCH" or "XMATCH" or "XLOOKUP" or "VLOOKUP" or "HLOOKUP" or "LOOKUP" => Lookup(context),
                 "INDEX" or "OFFSET" or "INDIRECT" => ReferenceValue(context),
+                "ISREF" => IsReference(context),
                 "AREAS" => AreaCount(context),
                 "ROW" or "COLUMN" or "ROWS" or "COLUMNS" => AddressDimension(context),
                 "SUM" or "AVERAGE" or "MIN" or "MAX" or "COUNT" or "COUNTA" or "PRODUCT" => Aggregate(context),
@@ -730,6 +734,15 @@ public sealed partial class WorkbookCalculation(WorkbookDocument document)
             return result;
         }
 
+        private FormulaValue IsReference(Evaluation context)
+        {
+            if (Arguments.Count != 1) return FormulaValue.Error("#VALUE!");
+            var reference = ResolveReferences(Arguments[0], context);
+            if (reference.Value is { Kind: FormulaValueKind.Error, Text: "#LIMIT!" or "#CYCLE!" }) return reference.Value;
+            if (reference.Value.Kind == FormulaValueKind.Error) context.ClearHandledAuditErrors();
+            return FormulaValue.Boolean(reference.AreaCount != 0);
+        }
+
         private FormulaValue InformationValue(FormulaValue value) =>
             value is { Kind: FormulaValueKind.Error, Text: "#LIMIT!" or "#CYCLE!" } ? value : FormulaValue.Boolean(Name switch
             {
@@ -748,7 +761,22 @@ public sealed partial class WorkbookCalculation(WorkbookDocument document)
             for (int index = start; index < Arguments.Count; index++)
             {
                 var argument = Arguments[index];
-                if (argument.MayReturnArray || context.FixedArray && argument is Unary or Binary ||
+                if (argument is ComputedRange || argument is Function { ReturnsReference: true } function && !context.TryBinding(function.Name, out _))
+                {
+                    var selected = ResolveReferences(argument, context);
+                    if (selected.Area is { } area)
+                    {
+                        context.TraceArea(argument, area);
+                        foreach (var value in context.Range(area.Range, area.Sheet))
+                            yield return (value, true);
+                    }
+                    else if (selected.Result?.Values is { } values)
+                    {
+                        foreach (var value in values) yield return (value, true);
+                    }
+                    else yield return (selected.Value, false);
+                }
+                else if (argument.MayReturnArray || context.FixedArray && argument is Unary or Binary ||
                     argument is Function candidate && context.TryBinding(candidate.Name, out _))
                 {
                     var array = argument.EvaluateArray(context);
@@ -768,17 +796,6 @@ public sealed partial class WorkbookCalculation(WorkbookDocument document)
                 else if (argument is StructuredTableReference table)
                 {
                     var reference = table.Resolve(context);
-                    if (reference.Area is { } area)
-                    {
-                        context.TraceArea(argument, area);
-                        foreach (var value in context.Range(area.Range, area.Sheet))
-                            yield return (value, true);
-                    }
-                    else yield return (reference.Error, true);
-                }
-                else if (argument is Function { ReturnsReference: true } function)
-                {
-                    var reference = function.ReferenceArea(context);
                     if (reference.Area is { } area)
                     {
                         context.TraceArea(argument, area);
@@ -975,7 +992,7 @@ public sealed partial class WorkbookCalculation(WorkbookDocument document)
 
             while (true)
             {
-                if (precedence < 9 && Take("("))
+                if (precedence < 11 && Take("("))
                 {
                     value = new LambdaCall(value, ReadArguments(depth));
                     SetSpan(value, start);
@@ -991,6 +1008,7 @@ public sealed partial class WorkbookCalculation(WorkbookDocument document)
                     "#" when value is Reference reference => new SpillReference(reference),
                     "#" when value is Literal { Value.Kind: FormulaValueKind.Error } => value,
                     "#" => throw new FormulaSyntaxException(),
+                    ":" => new ComputedRange(value, ParseExpression(rank, depth + 1)),
                     _ => new Binary(op, value, ParseExpression(rank, depth + 1))
                 };
                 SetSpan(value, start);
@@ -1104,12 +1122,19 @@ public sealed partial class WorkbookCalculation(WorkbookDocument document)
                 return new Literal(FormulaValue.Error(sheet is null ? "#NAME?" : "#REF!"));
             if (!CellAddress.TryParse(token.Text, out var first))
             {
-                if (Take(":")) return WholeAxisRange(token, Consume(), sheet);
+                if (Is(":") && WorkbookReferences.TryRangeAxis(token.Text, out var axis, out _) &&
+                    _lexer.HasDirectEndpoint(endpoint => endpoint.Kind is TokenKind.Word or TokenKind.Number &&
+                        WorkbookReferences.TryRangeAxis(endpoint.Text, out var other, out _) && axis == other))
+                {
+                    Consume();
+                    return WholeAxisRange(token, Consume(), sheet);
+                }
                 if (token.Kind == TokenKind.Number) throw new FormulaSyntaxException();
                 return new NameReference(token.Text, sheet) { NameStart = nameStart };
             }
-            if (!Take(":"))
+            if (!Is(":") || !_lexer.HasDirectEndpoint(endpoint => endpoint.Kind == TokenKind.Word && CellAddress.TryParse(endpoint.Text, out _)))
                 return new Reference(first, sheet) { RelativeAxes = NameAxes(token.Text) };
+            Consume();
             var last = Consume();
             if (last.Kind != TokenKind.Word || !CellAddress.TryParse(last.Text, out var end))
                 throw new FormulaSyntaxException();
@@ -1242,7 +1267,7 @@ public sealed partial class WorkbookCalculation(WorkbookDocument document)
         private static int Rank(Token token) => token.Kind != TokenKind.Symbol ? 0 : token.Text switch
         {
             "=" or "<>" or "<" or ">" or "<=" or ">=" => 1,
-            "&" => 2, "+" or "-" => 3, "*" or "/" => 4, "^" => 5, "%" => 6, "#" => 9, _ => 0
+            "&" => 2, "+" or "-" => 3, "*" or "/" => 4, "^" => 5, "%" => 6, ":" => 9, "#" => 10, _ => 0
         };
     }
 }

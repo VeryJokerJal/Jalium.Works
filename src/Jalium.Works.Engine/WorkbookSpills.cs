@@ -22,7 +22,7 @@ public sealed class WorksheetSpillEditException(CellAddress address, WorksheetSp
 
 public sealed partial class WorkbookCalculation
 {
-    private static readonly Regex ArraySyntax = new(@"[#\{]|\b(?:FILTER|SORT|SORTBY|UNIQUE|SEQUENCE|RANDARRAY|TAKE|DROP|HSTACK|VSTACK|TOROW|TOCOL|ANCHORARRAY|LET|LAMBDA|MAP|REDUCE|SCAN|TRANSPOSE|MMULT)\s*\(",
+    private static readonly Regex ArraySyntax = new(@"[#\{]|\b(?:FILTER|SORT|SORTBY|UNIQUE|SEQUENCE|RANDARRAY|TAKE|DROP|HSTACK|VSTACK|TOROW|TOCOL|ANCHORARRAY|LET|LAMBDA|MAP|REDUCE|SCAN|TRANSPOSE|MMULT|XLOOKUP|XMATCH|VLOOKUP|HLOOKUP|LOOKUP|MATCH)\s*\(",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
     private static readonly ConditionalWeakTable<WorkbookDocument, SpillCandidate[]> SpillCandidateIndex = new();
     private SpillPlan? _spillPlan;
@@ -96,6 +96,7 @@ public sealed partial class WorkbookCalculation
             LambdaCall call => call.Target is NameReference name && names.Contains(name.Name) ||
                 ContainsCall(call.Target) || call.Arguments.Any(ContainsCall),
             Binary binary => ContainsCall(binary.Left) || ContainsCall(binary.Right),
+            ComputedRange range => ContainsCall(range.First) || ContainsCall(range.Last),
             Unary unary => ContainsCall(unary.Operand),
             _ => false
         };

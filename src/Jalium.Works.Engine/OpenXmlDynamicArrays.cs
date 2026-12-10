@@ -5,7 +5,8 @@ namespace Jalium.Works.Engine;
 internal static partial class OpenXmlFormat
 {
     private const string DynamicArrayType = "XLDAPR";
-    private const string DynamicArrayExtension = "{BDBB8CDC-FA1E-496E-A857-3C3F30C029C3}";
+    // Excel's metadata reader expects the lowercase extension URI used by its own writer.
+    private const string DynamicArrayExtension = "{bdbb8cdc-fa1e-496e-a857-3c3f30c029c3}";
     private static readonly XNamespace DynamicArrayNamespace = "http://schemas.microsoft.com/office/spreadsheetml/2017/dynamicarray";
 
     private static XElement WriteDynamicArrayMetadata() => new(S + "metadata",

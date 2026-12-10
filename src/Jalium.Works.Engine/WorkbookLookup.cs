@@ -31,164 +31,52 @@ public sealed partial class WorkbookCalculation
 
     private sealed partial record Function
     {
-        internal bool ReturnsReference => Name is "INDEX" or "OFFSET" or "INDIRECT";
+        internal bool ReturnsReference => Name is "INDEX" or "OFFSET" or "INDIRECT" or "XLOOKUP";
 
-        private FormulaValue Lookup(Evaluation context)
+        private bool IndexMayReturnArray => Name == "INDEX" && Arguments.Count is 2 or 3 &&
+            (IndexUsesArrayInput || Arguments[0] is ComputedRange or Function { Name: "XLOOKUP" });
+
+        private bool IndexUsesArrayInput => Arguments[0] is not (Reference or RangeExpression or ComputedRange or
+            StructuredTableReference or NameReference or ReferenceUnion or SheetSpanReference or SpillReference or
+            Function { ReturnsReference: true });
+
+        private LookupOperand EvaluateIndex(Evaluation context, bool allowSpill)
         {
-            var (minimum, maximum) = Name switch
+            if (Arguments.Count is < 2 or > 4) return LookupOperand.Failure("#VALUE!");
+            var indexed = Arguments.Count < 4 && IndexUsesArrayInput
+                ? new NameResolution(null, default, Arguments[0].EvaluateArray(context))
+                : ResolveReferences(Arguments[0], context);
+            if (indexed.AreaCount != 0)
             {
-                "XLOOKUP" => (3, 6), "XMATCH" => (2, 4), "MATCH" or "LOOKUP" => (2, 3), _ => (3, 4)
-            };
-            if (Arguments.Count < minimum || Arguments.Count > maximum)
-                return FormulaValue.Error("#VALUE!");
-            var key = Arguments[0].Evaluate(context);
-            if (key.Kind == FormulaValueKind.Error)
-                return key;
-            var reference = ResolveArea(Arguments[1], context);
-            if (reference.Area is not { } area)
-                return reference.Error;
-
-            return Name switch
-            {
-                "VLOOKUP" or "HLOOKUP" => TableLookup(context, key, area),
-                "LOOKUP" => ApproximateLookup(context, key, area),
-                _ => VectorLookup(context, key, area)
-            };
-        }
-
-        private FormulaValue VectorLookup(Evaluation context, FormulaValue key, CellArea source)
-        {
-            if (!source.IsVector)
-                return FormulaValue.Error("#VALUE!");
-            bool legacy = Name == "MATCH", returnsValue = Name == "XLOOKUP";
-            var modeError = ReadInteger(context, returnsValue ? 4 : 2, legacy ? 1 : 0, out int matchMode, exact: true);
-            if (modeError.Kind == FormulaValueKind.Error)
-                return modeError;
-            if (matchMode < -1 || matchMode > (legacy ? 1 : 2))
-                return FormulaValue.Error("#VALUE!");
-
-            int searchMode = 1;
-            if (legacy)
-            {
-                if (matchMode == 0)
-                    matchMode = key.Kind == FormulaValueKind.Text ? 2 : 0;
-                else
-                {
-                    searchMode = matchMode > 0 ? 2 : -2;
-                    matchMode = -matchMode;
-                }
+                var indexError = ReadInteger(context, 3, 1, out int index);
+                if (indexError.Kind == FormulaValueKind.Error) return LookupOperand.Scalar(indexError);
+                if (index < 1 || index > indexed.AreaCount) return LookupOperand.Failure("#REF!");
+                var selected = IndexArea(context, indexed.Area ?? indexed.Union[index - 1]);
+                return selected.Area is { } area ? LookupOperand.Reference(area) : LookupOperand.Scalar(selected.Error);
             }
-            else
-            {
-                var searchError = ReadInteger(context, returnsValue ? 5 : 3, 1, out searchMode, exact: true);
-                if (searchError.Kind == FormulaValueKind.Error)
-                    return searchError;
-            }
-
-            CellArea result = default;
-            if (returnsValue)
-            {
-                var target = ResolveArea(Arguments[2], context);
-                if (target.Area is not { } targetArea)
-                    return target.Error;
-                if (source.Rows != targetArea.Rows || source.Columns != targetArea.Columns)
-                    return FormulaValue.Error("#VALUE!");
-                result = targetArea;
-            }
-
-            var hit = Search(context, key, source, source.Columns == 1, matchMode, searchMode, legacy);
-            if (hit.Error.Kind == FormulaValueKind.Error)
-                return hit.Error;
-            if (hit.Index >= 0)
-                return returnsValue ? ResolvedValue(result.VectorAt(context, hit.Index)) : FormulaValue.Numeric(hit.Index + 1);
-            return returnsValue && IsPresent(3) ? Arguments[3].Evaluate(context) : FormulaValue.Error("#N/A");
-        }
-
-        private FormulaValue TableLookup(Evaluation context, FormulaValue key, CellArea source)
-        {
-            var indexError = ReadInteger(context, 2, 0, out int index);
-            if (indexError.Kind == FormulaValueKind.Error) return indexError;
-            bool vertical = Name == "VLOOKUP";
-            if (index < 1) return FormulaValue.Error("#VALUE!");
-            if (index > (vertical ? source.Columns : source.Rows)) return FormulaValue.Error("#REF!");
-            var approximation = IsPresent(3) ? Arguments[3].Evaluate(context) : FormulaValue.Boolean(true);
-            if (approximation.Kind == FormulaValueKind.Error) return approximation;
-            if (!approximation.TryNumber(out var approximate)) return FormulaValue.Error("#VALUE!");
-
-            int matchMode = approximate != 0 ? -1 : key.Kind == FormulaValueKind.Text ? 2 : 0;
-            int searchMode = approximate != 0 ? 2 : 1;
-            var hit = Search(context, key, source, vertical, matchMode, searchMode, lastExact: true);
-            if (hit.Error.Kind == FormulaValueKind.Error) return hit.Error;
-            return hit.Index < 0 ? FormulaValue.Error("#N/A") : ResolvedValue(vertical
-                ? source.At(context, hit.Index, index - 1) : source.At(context, index - 1, hit.Index));
-        }
-
-        private FormulaValue ApproximateLookup(Evaluation context, FormulaValue key, CellArea source)
-        {
-            bool vertical = source.Rows >= source.Columns;
-            if (IsPresent(2))
-            {
-                var target = ResolveArea(Arguments[2], context);
-                if (target.Area is not { } result) return target.Error;
-                if (!source.IsVector || !result.IsVector || source.Length != result.Length)
-                    return FormulaValue.Error("#VALUE!");
-                var position = Search(context, key, source, source.Columns == 1, -1, 2, lastExact: true);
-                if (position.Error.Kind == FormulaValueKind.Error) return position.Error;
-                return position.Index < 0 ? FormulaValue.Error("#N/A") : ResolvedValue(result.VectorAt(context, position.Index));
-            }
-            if (source.IsVector)
-            {
-                var position = Search(context, key, source, source.Columns == 1, -1, 2, lastExact: true);
-                if (position.Error.Kind == FormulaValueKind.Error) return position.Error;
-                return position.Index < 0 ? FormulaValue.Error("#N/A") : ResolvedValue(source.VectorAt(context, position.Index));
-            }
-            var hit = Search(context, key, source, vertical, -1, 2, lastExact: true);
-            if (hit.Error.Kind == FormulaValueKind.Error) return hit.Error;
-            return hit.Index < 0 ? FormulaValue.Error("#N/A") : ResolvedValue(vertical
-                ? source.At(context, hit.Index, source.Columns - 1) : source.At(context, source.Rows - 1, hit.Index));
-        }
-
-        private bool HasArrayIndexInput => Name == "INDEX" && Arguments.Count is 2 or 3 &&
-            Arguments[0] is not (Reference or RangeExpression or StructuredTableReference or NameReference or ReferenceUnion or
-                SpillReference or Function { ReturnsReference: true });
-
-        private ArrayResult IndexArray(Evaluation context, bool allowSpill)
-        {
-            var input = Arguments[0].EvaluateArray(context);
-            if (input.Callable is not null) return ArrayResult.Failure("#VALUE!");
-            if (ScalarError(input)) return input;
+            if (Arguments.Count == 4 || indexed.Result is not { Callable: null } input)
+                return indexed.Value.Kind == FormulaValueKind.Error ? LookupOperand.Scalar(indexed.Value) : LookupOperand.Failure("#VALUE!");
+            if (ScalarError(input)) return LookupOperand.Scalar(input.First);
             var error = ReadIndexPosition(context, input.Rows, input.Columns, out int row, out int column);
-            if (error.Kind == FormulaValueKind.Error) return ArrayResult.One(error);
+            if (error.Kind == FormulaValueKind.Error) return LookupOperand.Scalar(error);
             int rows = row == 0 ? input.Rows : 1;
             int columns = column == 0 ? input.Columns : 1;
             int top = Math.Max(row - 1, 0), left = Math.Max(column - 1, 0);
             return !allowSpill || rows == 1 && columns == 1
-                ? ArrayResult.One(ResolvedValue(input.At(top, left)))
-                : NewArray(context, rows, columns, (y, x) => ResolvedValue(input.At(top + y, left + x)));
+                ? LookupOperand.Scalar(ResolvedValue(input.At(top, left)))
+                : new(null, NewArray(context, rows, columns, (y, x) => ResolvedValue(input.At(top + y, left + x))));
         }
 
         private FormulaValue ReferenceValue(Evaluation context)
         {
-            if (HasArrayIndexInput) return IndexArray(context, allowSpill: false).First;
-            var result = ReferenceArea(context);
-            return result.Area is not { } area ? result.Error : ResolvedValue(context.ScalarReference(area));
+            var result = Name == "INDEX" ? EvaluateIndex(context, allowSpill: false).Resolved() : ResolveLookupOrReference(context);
+            return result.Area is not { } area ? result.Value : ResolvedValue(context.ScalarReference(area));
         }
 
-        internal AreaResult ReferenceArea(Evaluation context)
+        private AreaResult IndirectOrOffsetArea(Evaluation context)
         {
             if (Name == "INDIRECT")
                 return IndirectArea(context);
-            if (Name == "INDEX")
-            {
-                if (Arguments.Count is < 2 or > 4) return AreaResult.Failure("#VALUE!");
-                var indexed = ResolveReferences(Arguments[0], context);
-                if (indexed.AreaCount == 0)
-                    return indexed.Value.Kind == FormulaValueKind.Error ? new(null, indexed.Value) : AreaResult.Failure("#VALUE!");
-                var error = ReadInteger(context, 3, 1, out int index);
-                if (error.Kind == FormulaValueKind.Error) return new(null, error);
-                if (index < 1 || index > indexed.AreaCount) return AreaResult.Failure("#REF!");
-                return IndexArea(context, indexed.Area ?? indexed.Union[index - 1]);
-            }
             if (Arguments.Count is < 3 or > 5)
                 return AreaResult.Failure("#VALUE!");
             var reference = ResolveArea(Arguments[0], context);
@@ -236,12 +124,16 @@ public sealed partial class WorkbookCalculation
                 return AreaResult.Failure("#REF!");
             var style = IsPresent(1) ? Arguments[1].Evaluate(context) : FormulaValue.Boolean(true);
             if (style.Kind == FormulaValueKind.Error) return new(null, style);
-            if (!style.TryNumber(out double a1) || a1 == 0) return AreaResult.Failure("#REF!");
+            if (!style.TryNumber(out double a1)) return AreaResult.Failure("#REF!");
+            if (a1 == 0 && TryR1C1Area(text, context.Address ?? new CellAddress(0, 0), out var r1c1))
+                return !WorkbookExternalLinks.TryQualifier(r1c1.Sheet, out _, out _) && context.HasSheet(r1c1.Sheet)
+                    ? AreaResult.Reference(r1c1) : AreaResult.Failure("#REF!");
             try
             {
                 var input = new FormulaParser(text).Parse();
                 if (input is not (Reference or RangeExpression or NameReference or StructuredTableReference))
                     return AreaResult.Failure("#REF!");
+                if (a1 == 0 && input is Reference or RangeExpression) return AreaResult.Failure("#REF!");
                 // External workbooks are always closed in this evaluator, as in Excel's INDIRECT semantics.
                 if (input is Reference externalCell && WorkbookExternalLinks.TryQualifier(externalCell.Sheet, out _, out _) ||
                     input is RangeExpression externalRange && WorkbookExternalLinks.TryQualifier(externalRange.Sheet, out _, out _))
@@ -267,8 +159,14 @@ public sealed partial class WorkbookCalculation
             if (expression is SpillReference spill) return spill.ArrayArea(context);
             if (expression is StructuredTableReference table)
                 return table.Resolve(context);
+            if (expression is ComputedRange computed)
+                return computed.Resolve(context);
             if (expression is Function { ReturnsReference: true } function && !context.TryBinding(function.Name, out _))
-                return function.ReferenceArea(context);
+            {
+                var selected = function.ResolveLookupOrReference(context);
+                return selected.Area is { } reference ? AreaResult.Reference(reference) :
+                    selected.Value.Kind == FormulaValueKind.Error ? new(null, selected.Value) : AreaResult.Failure("#VALUE!");
+            }
             if (expression is NameReference named)
             {
                 var reference = context.ResolveName(named.Name, named.Sheet);
@@ -302,17 +200,18 @@ public sealed partial class WorkbookCalculation
             return default;
         }
 
-        private static FormulaValue ResolvedValue(FormulaValue value) => value.Kind == FormulaValueKind.Blank ? FormulaValue.Numeric(0) : value;
+        internal static FormulaValue ResolvedValue(FormulaValue value) => value.Kind == FormulaValueKind.Blank ? FormulaValue.Numeric(0) : value;
     }
 
-    private static LookupResult Search(Evaluation context, FormulaValue key, CellArea source, bool vertical,
+    private static LookupResult Search(Evaluation context, FormulaValue key, LookupOperand source, bool vertical,
         int matchMode, int searchMode, bool lastExact)
     {
         if (searchMode is not (-2 or -1 or 1 or 2) || (matchMode == 2 && searchMode is -2 or 2))
             return LookupResult.Failure("#VALUE!");
         int count = vertical ? source.Rows : source.Columns;
         if (searchMode is -2 or 2)
-            return BinarySearch(key, count, index => source.At(context, vertical ? index : 0, vertical ? 0 : index),
+            return BinarySearch(key, count, index => context.Charge()
+                ? source.At(context, vertical ? index : 0, vertical ? 0 : index) : FormulaValue.Error("#LIMIT!"),
                 matchMode, searchMode > 0, lastExact);
         if (count > RangeBudget)
             return LookupResult.Failure("#LIMIT!");
@@ -325,6 +224,7 @@ public sealed partial class WorkbookCalculation
         {
             while (scanned < count)
             {
+                if (!context.Charge()) return LookupResult.Failure("#LIMIT!");
                 int index = searchMode > 0 ? scanned : count - scanned - 1;
                 scanned++;
                 var candidate = source.At(context, vertical ? index : 0, vertical ? 0 : index, track: false);
@@ -350,11 +250,14 @@ public sealed partial class WorkbookCalculation
         }
         finally
         {
-            int first = searchMode > 0 ? 0 : count - scanned;
-            int last = searchMode > 0 ? scanned - 1 : count - 1;
-            var start = new CellAddress(source.Range.Top + (vertical ? first : 0), source.Range.Left + (vertical ? 0 : first));
-            var end = new CellAddress(source.Range.Top + (vertical ? last : 0), source.Range.Left + (vertical ? 0 : last));
-            context.TrackArea(new CellArea(new(start, end), source.Sheet));
+            if (source.Area is { } area && scanned > 0)
+            {
+                int first = searchMode > 0 ? 0 : count - scanned;
+                int last = searchMode > 0 ? scanned - 1 : count - 1;
+                var start = new CellAddress(area.Range.Top + (vertical ? first : 0), area.Range.Left + (vertical ? 0 : first));
+                var end = new CellAddress(area.Range.Top + (vertical ? last : 0), area.Range.Left + (vertical ? 0 : last));
+                context.TrackArea(new CellArea(new(start, end), area.Sheet));
+            }
         }
     }
 

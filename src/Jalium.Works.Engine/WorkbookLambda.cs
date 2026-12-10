@@ -94,7 +94,8 @@ public sealed partial class WorkbookCalculation
         internal bool IsNamedCall => !IsArrayFunction && !IsFinancialFunction && !IsExtendedDateFunction && !IsStatisticsFunction && !IsNormalDistributionFunction &&
             !IsInformationFunction && Name is not
             ("LAMBDA" or "LET" or "ISOMITTED" or "REDUCE" or "SUMPRODUCT" or "IF" or "IFERROR" or
-             "MATCH" or "XMATCH" or "XLOOKUP" or "VLOOKUP" or "HLOOKUP" or "LOOKUP" or "INDEX" or "OFFSET" or "INDIRECT" or "AREAS" or
+             "MATCH" or "XMATCH" or "XLOOKUP" or "VLOOKUP" or "HLOOKUP" or "LOOKUP" or "INDEX" or "OFFSET" or "INDIRECT" or
+             "AREAS" or "ISREF" or "ROW" or "ROWS" or "COLUMN" or "COLUMNS" or
              "SUM" or "AVERAGE" or "MIN" or "MAX" or "COUNT" or "COUNTA" or "PRODUCT" or "SUBTOTAL" or
              "SUMIF" or "SUMIFS" or "COUNTIF" or "COUNTIFS" or "AVERAGEIF" or "AVERAGEIFS" or "AND" or "OR" or "CONCAT" or "CONCATENATE" or
              "DATE" or "TIME" or "TODAY" or "NOW" or "YEAR" or "MONTH" or "DAY" or "HOUR" or "MINUTE" or "SECOND" or

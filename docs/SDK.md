@@ -838,7 +838,9 @@ PowerPointSdk.UngroupObject(deck, slideId, groupId);
 
 `InsertWorksheetAxis` 与 `DeleteWorksheetAxis` 使用工作表 ID、行列类型、从零开始的索引和数量。命令移动单元格，更新冻结位置及受影响的 A1 引用和命名区域。完全删除引用目标会生成 `#REF!`。插入导致已有数据超出工作表边界时，整批命令失败。
 
-计算引擎支持 `XLOOKUP`、`XMATCH`、`LOOKUP`、`VLOOKUP`、`HLOOKUP`、`INDEX`、`MATCH`、`OFFSET` 和 `INDIRECT` 的常用本地范围语义。`INDEX`、`OFFSET` 和 A1 形式的 `INDIRECT` 可向聚合函数提供连续区域。`XLOOKUP` 传回单个值。外部工作簿和 R1C1 引用待实施。[XLOOKUP 参考](https://support.microsoft.com/en-gb/excel/functions/xlookup-function) · [XMATCH 参考](https://support.microsoft.com/en-gb/excel/functions/xmatch-function) · [XLSX 函数规则](https://learn.microsoft.com/en-us/openspecs/office_standards/ms-xlsx/5d1b6d44-6fc1-4ecd-8fef-0b27406cc2bf)
+查找函数可读取工作表范围、数组常量和 `FILTER` 等公式生成的数组。`XLOOKUP` 可按一个键返回整行或整列，按一组键查找时保留键的行列形状并为每个键返回一个值。单键命中的工作表区域保有引用语义，可用于 `INDEX`、`ISREF`、`@` 和 `SUM(XLOOKUP(...):XLOOKUP(...))`。动态数组的锚点和范围随 XLSX 与 JWORK 保存。查找外部工作簿时从宿主提供的链接快照取值。 [无窗口查找示例](../samples/Jalium.Works.Sdk.Headless/ExcelLookupArraysExample.cs) · [XLOOKUP 参考](https://support.microsoft.com/en-gb/excel/functions/xlookup-function) · [XMATCH 参考](https://support.microsoft.com/en-us/excel/functions/xmatch-function)
+
+`INDIRECT` 可用 A1 文本解析当前工作簿的单元格及范围。第二参数为 `FALSE` 时可用 R1C1 文本，包括 `R2C4`、`R[-1]C[-1]`、带工作表名的连续区域及整行或整列。直接用 R1C1 编写工作表公式仍待支持。 [INDIRECT 参考](https://support.microsoft.com/en-us/excel/functions/indirect-function)
 
 `ExcelSdk.GetSpill(session, sheetId, address, revision)` 返回锚点、范围、行列数、阻塞类型及地址。向溢出目标格写入时整批返回 `SPILL_DESTINATION_READ_ONLY`。支持同工作簿的 `A1#` 和 `@` 引用，单个数组上限 100,000 个结果。函数包括 `FILTER`、`SORT`、`SORTBY`、`UNIQUE`、`SEQUENCE`、`RANDARRAY`、`TAKE`、`DROP`、`HSTACK`、`VSTACK`、`TOROW` 和 `TOCOL`。[溢出示例](../samples/Jalium.Works.Sdk.Headless/WorksheetSpillExample.cs)
 

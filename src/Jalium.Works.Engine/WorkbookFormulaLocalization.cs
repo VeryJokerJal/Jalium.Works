@@ -178,6 +178,10 @@ public sealed partial class WorkbookCalculation
                     Visit(binary.Left, scope);
                     Visit(binary.Right, scope);
                     break;
+                case ComputedRange range:
+                    Visit(range.First, scope);
+                    Visit(range.Last, scope);
+                    break;
                 case ImplicitIntersection intersection:
                     Visit(intersection.Operand, scope);
                     break;

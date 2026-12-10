@@ -155,6 +155,8 @@ public sealed class WorksheetSpillTests
         using var zip = new ZipArchive(new MemoryStream(bytes));
         var metadata = Read("xl/metadata.xml");
         Assert.Contains(metadata.Descendants(), item => item.Name.LocalName == "metadataType" && (string?)item.Attribute("name") == "XLDAPR");
+        Assert.Contains(metadata.Descendants(), item => item.Name.LocalName == "ext" &&
+            (string?)item.Attribute("uri") == "{bdbb8cdc-fa1e-496e-a857-3c3f30c029c3}");
         var worksheet = Read("xl/worksheets/sheet1.xml");
         var cells = worksheet.Descendants().Where(element => element.Name.LocalName == "c").ToDictionary(element => (string)element.Attribute("r")!);
         XElement AnchorFormula(string address) => cells[address].Elements().Single(element => element.Name.LocalName == "f");

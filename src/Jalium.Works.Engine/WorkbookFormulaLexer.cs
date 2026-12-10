@@ -13,14 +13,19 @@ public sealed partial class WorkbookCalculation
         internal int TokenStart { get; private set; }
         internal int Cursor => _cursor;
 
-        internal bool HasSheetEndpoint()
+        internal bool HasSheetEndpoint() => ReadEndpoint((endpoint, following) =>
+            endpoint.Kind is TokenKind.Word or TokenKind.SheetName or TokenKind.Number &&
+            following is { Kind: TokenKind.Symbol, Text: "!" });
+
+        internal bool HasDirectEndpoint(Func<Token, bool> accepts) => ReadEndpoint((endpoint, following) =>
+            accepts(endpoint) && following is not { Kind: TokenKind.Symbol, Text: "!" or "(" or "#" });
+
+        private bool ReadEndpoint(Func<Token, Token, bool> accepts)
         {
             int cursor = _cursor, tokens = _tokens, arrayDepth = _arrayDepth, start = TokenStart;
             try
             {
-                var endpoint = Next();
-                return endpoint.Kind is (TokenKind.Word or TokenKind.SheetName or TokenKind.Number) &&
-                    Next() is { Kind: TokenKind.Symbol, Text: "!" };
+                return accepts(Next(), Next());
             }
             finally
             {

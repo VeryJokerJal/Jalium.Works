@@ -32,6 +32,8 @@ if (args is ["--excel-chart-format-sample", var excelChartOutput])
     return await ExcelChartFormatExample.RunAsync(excelChartOutput, token);
 if (args is ["--excel-external-link-sample", var excelExternalOutput])
     return await ExcelExternalLinkExample.RunAsync(excelExternalOutput, token);
+if (args is ["--excel-lookup-arrays-sample", var excelLookupOutput])
+    return await ExcelLookupArraysExample.RunAsync(excelLookupOutput, token);
 if (args is ["--excel-data-connection-sample", var dataConnectionOutput])
     return await ExcelDataConnectionExample.RunAsync(dataConnectionOutput, token);
 if (args is ["--slide-equations"])
@@ -216,6 +218,7 @@ await ExcelChartPrintExample.VerifyAsync(token);
 await ExcelNotesExample.VerifyAsync(token);
 await ExcelHeaderFooterExample.VerifyAsync(token);
 await WorksheetSpillExample.VerifyAsync(token);
+await ExcelLookupArraysExample.RunAsync(null, token);
 await WorksheetLambdaExample.VerifyAsync(token);
 await WorksheetPivotExample.VerifyAsync(token);
 await WorksheetGoalSeekExample.VerifyAsync(token);

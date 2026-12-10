@@ -145,6 +145,11 @@ public sealed partial class WorkbookCalculation
                 case RangeExpression range:
                     Add(scope, range.AreaAt(location.Address));
                     break;
+                case ComputedRange range:
+                    dynamic = true;
+                    Push(range.Last);
+                    Push(range.First);
+                    break;
                 case ReferenceUnion union:
                     foreach (var part in union.Parts) Push(part);
                     break;
