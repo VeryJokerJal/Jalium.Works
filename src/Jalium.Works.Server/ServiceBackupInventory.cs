@@ -111,7 +111,7 @@ internal sealed class ServiceBackupInventory(string root)
         if (!File.Exists(FullPath(root, path))) return;
         var record = await ReadRecordAsync(path, ServiceJson.Default.JobRecord, token);
         if (record.Status is not { } status || record.TenantId != tenant || status.Id != job || record.SubjectId == Guid.Empty ||
-            record.Key == Guid.Empty || !Enum.IsDefined(status.State) || !Enum.IsDefined(record.OutputFormat) ||
+            record.Key == Guid.Empty || !Enum.IsDefined(status.State) || !record.HasValidOutput() ||
             !ConversionQueue.IsExtension(record.InputExtension) || !IsDigest(record.Digest) ||
             record.PublishedAttempt is { } attempt && (attempt < 1 || attempt != status.Attempt ||
                 status.State is not (WorksJobState.Succeeded or WorksJobState.SucceededWithWarnings)) ||
@@ -205,7 +205,9 @@ internal sealed class ServiceBackupInventory(string root)
         if (!file.StartsWith("result", StringComparison.Ordinal)) return false;
         int extension = file.IndexOf('.');
         if (extension < 0 || extension != 6 && !ConversionQueue.IsAttemptArtifactStem(file.AsSpan(0, extension))) return false;
-        return Enum.GetValues<DocumentFormat>().Any(format => file.AsSpan(extension).SequenceEqual(DocumentStore.Extension(format)));
+        var suffix = file.AsSpan(extension);
+        return suffix.SequenceEqual(".png") && extension > 6 ||
+            Enum.GetValues<DocumentFormat>().Any(format => file.AsSpan(extension).SequenceEqual(DocumentStore.Extension(format)));
     }
 
     internal static bool CanonicalId(string value, out Guid id) => Guid.TryParseExact(value, "N", out id) &&

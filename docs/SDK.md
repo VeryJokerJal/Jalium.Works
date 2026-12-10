@@ -1482,6 +1482,21 @@ var jobs = new WorksJobClient(http, credentials);
 
 其他平台可将系统凭据库或托管密钥服务实现为 `IWorksServiceCredentialStore`，传给 `WorksServiceCredentials`。已有的单参数客户端构造函数继续接收由宿主管理认证的 `HttpClient`。
 
+使用 `SubmitPngAsync` 提交单页 PNG。以下示例以 144 DPI 渲染第 2 页左上角的 144 × 72 点区域，背景透明。
+
+```csharp
+using Jalium.Works.Engine;
+using Jalium.Works.Output;
+
+await using var input = File.OpenRead("report.docx");
+var pngOptions = new PngPageOptions(PageNumber: 2, Dpi: 144,
+    Clip: new LogicalBounds(0, 0, 144, 72), Background: PngBackground.Transparent);
+var pendingPng = await jobs.SubmitPngAsync(input, "report.docx", pngOptions,
+    idempotencyKey, cancellationToken: cancellationToken);
+```
+
+用 `pendingPng.Id` 调用 `GetAsync` 查询作业。成功后，`WorksJob.PngPage` 提供真实像素尺寸、裁剪和色彩空间，`DownloadAsync` 将 PNG 写入目标流。保留 `idempotencyKey` 可安全地重试同一次提交。 [PNG 参数与作业状态](Service.md#v1-接口)
+
 ## 版本化文档
 
 `WorksDocumentClient` 使用同一服务。以下代码对上传的文字文档设置 Letter 页幅并下载确认的版本。示例中的 `http` 和 `credentials` 使用上述宿主配置。

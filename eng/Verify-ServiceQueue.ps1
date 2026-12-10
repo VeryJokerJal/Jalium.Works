@@ -191,6 +191,138 @@ function Assert-QueueSuccess($Job, $Status, [int]$Attempt) {
     }
 }
 
+function New-QueuePngInput {
+    $parts = @{
+        '[Content_Types].xml' = @'
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+  <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+  <Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>
+</Types>
+'@
+        '_rels/.rels' = @'
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/>
+</Relationships>
+'@
+        'word/document.xml' = @'
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+  <w:body>
+    <w:p><w:r><w:rPr><w:color w:val="0000FF"/><w:sz w:val="56"/></w:rPr><w:t>First page</w:t></w:r></w:p>
+    <w:p><w:pPr><w:pageBreakBefore/></w:pPr><w:r><w:rPr><w:color w:val="FF0000"/><w:sz w:val="56"/></w:rPr><w:t>Second page</w:t></w:r></w:p>
+    <w:sectPr><w:pgSz w:w="7200" w:h="5760"/><w:pgMar w:top="480" w:right="480" w:bottom="480" w:left="480" w:header="0" w:footer="0" w:gutter="0"/></w:sectPr>
+  </w:body>
+</w:document>
+'@
+    }
+    $buffer = [IO.MemoryStream]::new()
+    try {
+        $archive = [IO.Compression.ZipArchive]::new($buffer, [IO.Compression.ZipArchiveMode]::Create, $true)
+        try {
+            foreach ($name in $parts.Keys) {
+                $stream = $archive.CreateEntry($name).Open()
+                try {
+                    $data = [Text.Encoding]::UTF8.GetBytes($parts[$name])
+                    $stream.Write($data, 0, $data.Length)
+                }
+                finally { $stream.Dispose() }
+            }
+        } finally { $archive.Dispose() }
+        return ,$buffer.ToArray()
+    } finally { $buffer.Dispose() }
+}
+
+function Read-QueuePngInt([byte[]]$Bytes, [int]$Offset) {
+    [Net.IPAddress]::NetworkToHostOrder([BitConverter]::ToInt32($Bytes, $Offset))
+}
+
+function Assert-QueuePngArtifact($Job, $Status, [int]$Page) {
+    $image = $Status.pngPage
+    if ($Status.state -cne 'Succeeded' -or $Status.format -cne 'Png' -or $Status.attempt -ne 1 -or
+        $image.pageNumber -ne $Page -or $image.dpi -ne 72 -or $image.pixelWidth -ne 240 -or $image.pixelHeight -ne 92 -or
+        $image.colorSpace -cne 'sRGB' -or $image.background -ne 2 -or $image.region.x -ne 12 -or $image.region.y -ne 12 -or
+        $image.region.width -ne 240 -or $image.region.height -ne 92) {
+        throw "Wrong page PNG receipt. $($Status | ConvertTo-Json -Depth 8 -Compress)"
+    }
+    $path = Join-Path $run "$($Job.Id).png"
+    $response = Invoke-WebRequest "$origin/v1/jobs/$($Job.Id)/artifact" -Headers $Job.Principal.Headers -TimeoutSec 5 -OutFile $path -PassThru
+    $file = [IO.File]::ReadAllBytes($path)
+    $attemptPath = Join-Path $store "$($Job.Principal.Registration.tenantId.ToString('N'))/$(([guid]$Job.Id).ToString('N'))/result-1.png"
+    if (@($response.Headers['Content-Type'])[0] -cne 'image/png' -or $file.Length -ne $Status.bytes -or
+        (Get-ProofDigest $file) -cne $Status.sha256 -or
+        (Get-FileHash -LiteralPath $attemptPath -Algorithm SHA256).Hash -cne $Status.sha256) {
+        throw 'Status, stored attempt and downloaded PNG did not match.'
+    }
+    if ($file.Length -lt 45 -or [Convert]::ToHexString($file, 0, 8) -cne '89504E470D0A1A0A' -or
+        (Read-QueuePngInt $file 8) -ne 13 -or [Text.Encoding]::ASCII.GetString($file, 12, 4) -cne 'IHDR' -or
+        (Read-QueuePngInt $file 16) -ne $image.pixelWidth -or (Read-QueuePngInt $file 20) -ne $image.pixelHeight -or
+        $file[24] -ne 8 -or $file[25] -ne 6) {
+        throw 'PNG signature, dimensions or RGBA header did not match the requested image.'
+    }
+    $declaredSrgb = $false
+    for ($offset = 33; $offset + 12 -le $file.Length;) {
+        $length = Read-QueuePngInt $file $offset
+        if ($length -lt 0 -or $length -gt ($file.Length - $offset - 12)) { throw 'Malformed PNG chunk.' }
+        $type = [Text.Encoding]::ASCII.GetString($file, $offset + 4, 4)
+        if ($type -ceq 'IDAT') { break }
+        if ($type -ceq 'sRGB' -and $length -eq 1) { $declaredSrgb = $true }
+        $offset += 12 + $length
+    }
+    if (!$declaredSrgb) { throw 'PNG did not declare sRGB before its image data.' }
+}
+
+function Test-QueuePng($Owner, $Foreign) {
+    $route = '/v1/render-jobs/png'
+    $key = [guid]::NewGuid()
+    $request = @{
+        Principal = $Owner; Method = 'Post'; Key = $key
+        Filename = 'two-pages.docx'; Payload = New-QueuePngInput
+    }
+    foreach ($invalid in 'page=0', 'page=1001', 'dpi=NaN', 'dpi=601', 'crop=12,12,0,92', 'crop=12,12,240',
+        'background=2', 'at=2026-01-01', 'culture=%21', 'page=1&page=2', 'unknown=true') {
+        $null = Invoke-QueueRequest "$($route)?$invalid" @request -Expected 400 -Code 'INVALID_ARGUMENT'
+    }
+    $options = 'dpi=72&crop=12,12,240,92&background=Transparent&culture=en-US&priority=High&maximumAttempts=2'
+    $secondPath = "$($route)?page=2&$options"
+    $second = (Invoke-QueueRequest $secondPath @request -Expected 202).Content | ConvertFrom-Json
+    if ($second.format -cne 'Png' -or $second.priority -cne 'High' -or $second.maximumAttempts -ne 2 -or
+        $second.pngOptions.pageNumber -ne 2 -or $second.pngOptions.dpi -ne 72 -or
+        $second.pngOptions.background -ne 2 -or $second.pngOptions.cultureName -cne 'en-US' -or
+        $second.pngOptions.calculationTime -or $second.pngOptions.clip.width -ne 240) {
+        throw 'The queued PNG did not retain its normalized request and scheduling settings.'
+    }
+    $equivalent = "$($route)?priority=high&maximumAttempts=2&culture=en-US&background=transparent&crop=12.0,12,240,92&dpi=72.0&page=02"
+    $repeat = (Invoke-QueueRequest $equivalent @request -Expected 202).Content | ConvertFrom-Json
+    if ($repeat.id -ne $second.id) { throw 'Equivalent PNG requests did not share one job.' }
+    foreach ($conflict in "$($route)?page=1&$options", ($secondPath.Replace('240,92', '241,92')),
+        '/v1/render-jobs?format=Pdf&priority=High&maximumAttempts=2') {
+        $null = Invoke-QueueRequest $conflict @request -Expected 409 -Code 'IDEMPOTENCY_CONFLICT'
+    }
+
+    $job = @{ Id = $second.id; Principal = $Owner }
+    $jobPath = "/v1/jobs/$($job.Id)"
+    $null = Invoke-QueueRequest $jobPath $Foreign -Expected 404 -Code 'JOB_NOT_FOUND'
+    $null = Invoke-QueueRequest "$jobPath/artifact" $Foreign -Expected 404 -Code 'JOB_NOT_FOUND'
+    $finished = Wait-QueueTerminal $job
+    Assert-QueuePngArtifact $job $finished 2
+
+    $request.Key = [guid]::NewGuid()
+    $first = (Invoke-QueueRequest "$($route)?page=1&$options" @request -Expected 202).Content | ConvertFrom-Json
+    $firstJob = @{ Id = $first.id; Principal = $Owner }
+    $firstImage = Wait-QueueTerminal $firstJob
+    Assert-QueuePngArtifact $firstJob $firstImage 1
+    if ($firstImage.sha256 -ceq $finished.sha256) { throw 'Different pages produced the same image.' }
+
+    $request.Key = [guid]::NewGuid()
+    $outside = (Invoke-QueueRequest "$($route)?page=3&$options" @request -Expected 202).Content | ConvertFrom-Json
+    $failed = Wait-QueueTerminal @{ Id = $outside.id; Principal = $Owner }
+    if ($failed.state -cne 'Failed' -or $failed.attempt -ne 1 -or $failed.pngPage -or $failed.nextAttemptAt -or
+        $failed.error.code -cne 'WORKER_INPUT_FAILED') {
+        throw "Out-of-range source page did not fail once without publishing a PNG. $($failed | ConvertTo-Json -Depth 8 -Compress)"
+    }
+    $null = Invoke-QueueRequest "/v1/jobs/$($outside.id)/artifact" $Owner -Expected 409 -Code 'ARTIFACT_NOT_READY'
+    @{ Job = $job; Sha256 = $finished.sha256; Request = $secondPath; Key = $key; Input = $request.Payload }
+}
+
 try {
     $owner = New-ProofPrincipal ([guid]::NewGuid())
     $neighbor = New-ProofPrincipal $owner.Registration.tenantId
@@ -233,6 +365,7 @@ try {
         }
         $previous = [DateTimeOffset]$status.updatedAt
     }
+    $png = Test-QueuePng $owner $foreign
     $process = $child
     $child = $null
     Stop-QueueService $process
@@ -356,6 +489,17 @@ try {
         $afterCancel.sha256 -cne $beforeCancel.sha256) {
         throw 'Cancellation replaced a previously committed result.'
     }
+    $reopened = Read-QueueStatus $png.Job
+    if ($reopened.sha256 -cne $png.Sha256 -or $reopened.pngOptions.pageNumber -ne 2 -or
+        $reopened.pngOptions.clip.height -ne 92 -or $reopened.pngOptions.cultureName -cne 'en-US') {
+        throw 'Restart lost the PNG job options or artifact hash.'
+    }
+    Assert-QueuePngArtifact $png.Job $reopened 2
+    $repeatRequest = @{ Principal = $owner; Method = 'Post'; Expected = 202; Key = $png.Key
+        Filename = 'two-pages.docx'; Payload = $png.Input }
+    $repeated = (Invoke-QueueRequest $png.Request @repeatRequest).Content | ConvertFrom-Json
+    if ($repeated.id -ne $png.Job.Id) { throw 'Restart lost the PNG request idempotency record.' }
+    Write-Output 'WORKS_SERVICE_QUEUE_PNG_OK'
     Write-Output 'WORKS_SERVICE_QUEUE_OK'
 } catch {
     Get-ChildItem -LiteralPath $run -Filter '*.err' -File | ForEach-Object {

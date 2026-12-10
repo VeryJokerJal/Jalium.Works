@@ -246,6 +246,24 @@ try {
     }
     if ($terminal.state -ne 'Succeeded' -or $terminal.pageCount -ne 1) { throw 'The source conversion did not succeed.' }
 
+    $pngHeaders = $jobHeaders.Clone()
+    $pngHeaders['Idempotency-Key'] = [guid]::NewGuid().ToString('D')
+    $pngUpload = $jobUpload.Clone()
+    $pngUpload.Uri = "$origin/v1/render-jobs/png?page=1&dpi=96&crop=0,0,72,72&background=White"
+    $pngUpload.Headers = $pngHeaders
+    $pngJob = Invoke-RestMethod @pngUpload
+    $pngUrl = "$origin/v1/jobs/$($pngJob.id)"
+    for ($i = 0; $i -lt 100; $i++) {
+        $pngBeforeBackup = Get-Json $pngUrl
+        if ($pngBeforeBackup.state -notin @('Queued', 'Running')) { break }
+        Start-Sleep -Milliseconds 100
+    }
+    if ($pngBeforeBackup.state -notin @('Succeeded', 'SucceededWithWarnings') -or
+        $pngBeforeBackup.pngPage.pixelWidth -ne 96 -or $pngBeforeBackup.pngPage.pixelHeight -ne 96 -or
+        (Download-Hash "$pngUrl/artifact" (Join-Path $run 'original-render.png')) -ne $pngBeforeBackup.sha256) {
+        throw 'The source PNG conversion did not preserve its receipt or artifact.'
+    }
+
     Stop-Isolated $child
     $child = $null
     $publicConfig = Join-Path $run 'backup without principals.zip'
@@ -254,7 +272,8 @@ try {
     Expect-Command @('backup', '--data', $store, '--output', $bundle, '--keys', $keys) 0 'SERVICE_BACKUP_CREATED'
     $entries = Get-Files $bundle
     $inboxPath = 'documents/{0:N}/inbox/{1:N}.json' -f $reader.Key.tenantId, $reader.Key.subjectId
-    if ($inboxPath -notin $entries -or 'configuration/principals.json' -notin $entries -or 'audit/integrity.key' -notin $entries -or
+    $pngArtifactPath = '{0:N}/{1:N}/result-{2}.png' -f $owner.Key.tenantId, ([guid]$pngJob.id), $pngBeforeBackup.attempt
+    if ($pngArtifactPath -notin $entries -or $inboxPath -notin $entries -or 'configuration/principals.json' -notin $entries -or 'audit/integrity.key' -notin $entries -or
         'unrelated.secret' -in $entries -or '.queue.lock' -in $entries -or 'manifest.json' -notin $entries) {
         throw 'Backup inventory leaked unrelated files or omitted required recovery state.'
     }
@@ -359,6 +378,14 @@ try {
         (Download-Hash "$jobUrl/artifact" (Join-Path $run 'opened-conversion.pdf')) -ne $terminal.sha256) {
         throw 'Restored conversion job, idempotency or artifact changed.'
     }
+    $pngRestored = Get-Json $pngUrl
+    $pngRepeated = Invoke-RestMethod @pngUpload
+    if ($pngRestored.state -ne $pngBeforeBackup.state -or $pngRepeated.id -ne $pngJob.id -or
+        ($pngRestored.pngPage | ConvertTo-Json -Depth 5 -Compress) -cne ($pngBeforeBackup.pngPage | ConvertTo-Json -Depth 5 -Compress) -or
+        (Download-Hash "$pngUrl/artifact" (Join-Path $run 'restored-render.png')) -ne $pngBeforeBackup.sha256) {
+        throw 'Restored PNG job, idempotency, receipt or artifact changed.'
+    }
+    Write-Output 'WORKS_SERVICE_BACKUP_PNG_OK'
     $audit = Get-Json "$($url)/audit?limit=100"
     if ($audit.integrity -ne 'HMAC-SHA256' -or @($audit.events | Where-Object { $_.id -eq $event.id -and $_.traceId -eq $event.traceId }).Count -ne 1) {
         throw 'Restored audit event identity or integrity changed.'

@@ -50,6 +50,10 @@ public sealed record WorksJob(Guid Id, WorksJobState State, string Format, DateT
     public PdfTextRecoveryReport? PdfTextRecovery { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public WorksConversionReport? Conversion { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public PngPageOptions? PngOptions { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public PngPageReceipt? PngPage { get; init; }
 }
 
 /// <summary>The source snapshot and compatibility diagnostics for an editable-format conversion.</summary>
@@ -77,15 +81,47 @@ public sealed class WorksJobClient
     public Task<WorksJob> SubmitAsync(Stream input, string fileName, DocumentFormat outputFormat, Guid idempotencyKey,
         WorksJobOptions options, bool allowLoss = false, CancellationToken cancellationToken = default)
     {
-        ArgumentNullException.ThrowIfNull(input);
         ArgumentNullException.ThrowIfNull(options);
-        ArgumentException.ThrowIfNullOrWhiteSpace(fileName);
-        if (!input.CanRead || idempotencyKey == Guid.Empty || !Enum.IsDefined(outputFormat))
-            throw new ArgumentException("作业参数无效。");
+        if (!Enum.IsDefined(outputFormat))
+            throw new ArgumentException("作业参数无效。", nameof(outputFormat));
+        var query = $"format={outputFormat}&allowLoss={allowLoss.ToString().ToLowerInvariant()}&{ScheduleQuery(options)}";
+        return SubmitUploadAsync(input, fileName, idempotencyKey, $"v1/render-jobs?{query}", cancellationToken);
+    }
+
+    /// <summary>Submits one page of an uploaded document for PNG rendering.</summary>
+    public Task<WorksJob> SubmitPngAsync(Stream input, string fileName, PngPageOptions pngOptions, Guid idempotencyKey,
+        WorksJobOptions? options = null, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(pngOptions);
+        var png = RemotePngOptions.Normalize(pngOptions);
+        var query = new List<string>
+        {
+            FormattableString.Invariant($"page={png.PageNumber}&dpi={png.Dpi:R}&background={png.Background}"),
+            ScheduleQuery(options ?? new WorksJobOptions())
+        };
+        if (png.Clip is { } clip)
+            query.Add(FormattableString.Invariant($"crop={clip.X:R},{clip.Y:R},{clip.Width:R},{clip.Height:R}"));
+        if (png.CalculationTime is { } at)
+            query.Add("at=" + Uri.EscapeDataString(at.ToString("O", CultureInfo.InvariantCulture)));
+        if (png.CultureName is { Length: > 0 } culture)
+            query.Add("culture=" + Uri.EscapeDataString(culture));
+        return SubmitUploadAsync(input, fileName, idempotencyKey, "v1/render-jobs/png?" + string.Join('&', query), cancellationToken);
+    }
+
+    private static string ScheduleQuery(WorksJobOptions options)
+    {
         if (!options.IsValid)
             throw new ArgumentException("作业优先级或最大尝试次数无效。", nameof(options));
-        string maximumAttempts = options.MaximumAttempts.ToString(CultureInfo.InvariantCulture);
-        var request = new HttpRequestMessage(HttpMethod.Post, $"v1/render-jobs?format={outputFormat}&allowLoss={allowLoss.ToString().ToLowerInvariant()}&priority={options.Priority}&maximumAttempts={maximumAttempts}")
+        return FormattableString.Invariant($"priority={options.Priority}&maximumAttempts={options.MaximumAttempts}");
+    }
+
+    private Task<WorksJob> SubmitUploadAsync(Stream input, string fileName, Guid idempotencyKey, string path, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(input);
+        ArgumentException.ThrowIfNullOrWhiteSpace(fileName);
+        if (!input.CanRead || idempotencyKey == Guid.Empty)
+            throw new ArgumentException("作业参数无效。");
+        var request = new HttpRequestMessage(HttpMethod.Post, path)
         {
             Content = new BorrowedInputContent(input)
         };

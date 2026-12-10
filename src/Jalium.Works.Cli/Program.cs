@@ -31,7 +31,7 @@ try
             validate-pdf <file.pdf> <2b|ua1> [--report output.json]
                          本地验证须设置 JALIUM_WORKS_VERAPDF_JAR，可选 JALIUM_WORKS_JAVA。
             render-png <input> <output.png> [--page n] [--dpi n] [--crop x,y,width,height]
-                       [--background document|white|transparent] [--at ISO-8601] [--overwrite]
+                       [--background document|white|transparent] [--at ISO-8601] [--culture name] [--overwrite]
             """);
         return 0;
     }
@@ -285,6 +285,7 @@ static (PngPageOptions Options, bool Overwrite) ParsePngOptions(string[] flags)
             },
             "--at" when DateTimeOffset.TryParse(value, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var instant)
                 => options with { CalculationTime = instant },
+            "--culture" => options with { CultureName = CultureInfo.GetCultureInfo(value).Name },
             _ => throw new ArgumentException($"PNG 选项 {name} 或它的值无效。")
         };
     }

@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Net;
 using System.Threading.RateLimiting;
 using Jalium.Works.Engine;
+using Jalium.Works.Output;
 using Jalium.Works.Sdk;
 using Jalium.Works.Server;
 
@@ -153,13 +154,26 @@ static Guid JobRequestKey(HttpRequest request)
     return key;
 }
 
+static string JobUploadExtension(HttpRequest request)
+{
+    if (request.ContentLength is > ConversionQueue.MaximumInputBytes)
+        throw ConversionQueue.Failure(413, "RESOURCE_LIMIT", "上传文件超过 96 MB。", "拆分输入后重试。");
+    string encoded = request.Headers["X-Works-Filename"].ToString();
+    if (encoded.Length is 0 or > 768)
+        throw ConversionQueue.Failure(400, "INVALID_ARGUMENT", "请求缺少有效文件名提示。", "使用 X-Works-Filename 发送编码后的文件名。");
+    string extension = Path.GetExtension(Uri.UnescapeDataString(encoded)).ToLowerInvariant();
+    return ConversionQueue.IsExtension(extension) ? extension : ".bin";
+}
+
+static bool TryNamedJobOption<T>(string? name, out T value) where T : struct, Enum =>
+    Enum.TryParse(name, ignoreCase: true, out value) && Enum.IsDefined(value) &&
+    string.Equals(name, value.ToString(), StringComparison.OrdinalIgnoreCase);
+
 static WorksJobOptions ReadJobOptions(IQueryCollection query)
 {
     var priority = WorksJobPriority.Normal;
     if (query.TryGetValue("priority", out var suppliedPriority) &&
-        (suppliedPriority.Count != 1 ||
-            !Enum.TryParse(suppliedPriority[0], ignoreCase: true, out priority) || !Enum.IsDefined(priority) ||
-            !string.Equals(suppliedPriority[0], priority.ToString(), StringComparison.OrdinalIgnoreCase)))
+        (suppliedPriority.Count != 1 || !TryNamedJobOption(suppliedPriority[0], out priority)))
         throw ConversionQueue.Failure(400, "INVALID_ARGUMENT", "转换作业优先级无效。", "使用 Low、Normal 或 High。");
 
     int maximumAttempts = WorksJobOptions.DefaultMaximumAttempts;
@@ -171,6 +185,62 @@ static WorksJobOptions ReadJobOptions(IQueryCollection query)
 
     return new(priority, maximumAttempts);
 }
+
+static PngPageOptions ReadPngOptions(IQueryCollection query)
+{
+    foreach (var (key, values) in query)
+        if (values.Count != 1 || key.ToLowerInvariant() is not ("page" or "dpi" or "crop" or "background" or
+            "at" or "culture" or "priority" or "maximumattempts"))
+            throw ConversionQueue.Failure(400, "INVALID_ARGUMENT", "PNG 作业包含未知或重复的查询参数。",
+                "每个 PNG 页面或调度选项只应出现一次。");
+
+    var defaults = new PngPageOptions();
+    int page = defaults.PageNumber;
+    if (Value("page") is { } rawPage && !int.TryParse(rawPage, NumberStyles.None, CultureInfo.InvariantCulture, out page))
+        throw InvalidPngOption("PNG 页码无效。");
+
+    double dpi = defaults.Dpi;
+    if (Value("dpi") is { } rawDpi && !TryPngNumber(rawDpi, out dpi))
+        throw InvalidPngOption("PNG 分辨率无效。");
+
+    var background = defaults.Background;
+    if (Value("background") is { } rawBackground && !TryNamedJobOption(rawBackground, out background))
+        throw InvalidPngOption("PNG 背景必须使用 Document、White 或 Transparent。");
+
+    LogicalBounds? clip = null;
+    if (Value("crop") is { } rawCrop)
+    {
+        var parts = rawCrop.Split(',');
+        if (parts.Length != 4 || !TryPngNumber(parts[0], out double x) || !TryPngNumber(parts[1], out double y) ||
+            !TryPngNumber(parts[2], out double width) || !TryPngNumber(parts[3], out double height))
+            throw InvalidPngOption("PNG 裁剪需要以点为单位的四个数字 x,y,width,height。");
+        clip = new(x, y, width, height);
+    }
+
+    DateTimeOffset? calculationTime = null;
+    if (Value("at") is { } rawTime)
+    {
+        string[] formats =
+        [
+            "yyyy-MM-dd'T'HH:mm:sszzz", "yyyy-MM-dd'T'HH:mm:ss.FFFFFFFzzz",
+            "yyyy-MM-dd'T'HH:mm:ss'Z'", "yyyy-MM-dd'T'HH:mm:ss.FFFFFFF'Z'"
+        ];
+        if (!DateTimeOffset.TryParseExact(rawTime, formats, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var parsedTime))
+            throw InvalidPngOption("渲染计算时间需要带时区偏移的 ISO 8601 时间。");
+        calculationTime = parsedTime;
+    }
+
+    try { return RemotePngOptions.Normalize(new(page, dpi, clip, background, calculationTime) { CultureName = Value("culture") }); }
+    catch (ArgumentException error) { throw InvalidPngOption(error.Message); }
+
+    string? Value(string key) => query.TryGetValue(key, out var values) ? values[0] ?? "" : null;
+}
+
+static bool TryPngNumber(string text, out double number) =>
+    double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out number) && double.IsFinite(number);
+
+static JobFailure InvalidPngOption(string message) =>
+    ConversionQueue.Failure(400, "INVALID_ARGUMENT", message, "核对 PNG 页码、分辨率、裁剪、背景、日期和区域设置。");
 
 DocumentRoutes.Map(app, Principal);
 DocumentUploadRoutes.Map(app, Principal);
@@ -188,21 +258,26 @@ app.MapPost("/v1/render-jobs", async (HttpContext ctx, ConversionQueue queue, Ca
 {
     var upload = ctx.Request;
     var key = JobRequestKey(upload);
-    if (!Enum.GetNames<DocumentFormat>().Any(name => string.Equals(name, upload.Query["format"], StringComparison.OrdinalIgnoreCase))
-        || !Enum.TryParse<DocumentFormat>(upload.Query["format"], true, out var outputFormat))
+    if (!TryNamedJobOption<DocumentFormat>(upload.Query["format"], out var outputFormat))
         throw ConversionQueue.Failure(400, "FORMAT_UNSUPPORTED", "输出格式无效。", "例如使用 Pdf、Works、Docx、Rtf、Xlsx、Ods、Pptx 或 Text。");
-    if (upload.ContentLength is > ConversionQueue.MaximumInputBytes)
-        throw ConversionQueue.Failure(413, "RESOURCE_LIMIT", "上传文件超过 96 MB。", "拆分输入后重试。");
+    string extension = JobUploadExtension(upload);
     bool allowLoss = false;
     if (upload.Query.TryGetValue("allowLoss", out var flag) && !bool.TryParse(flag, out allowLoss))
         throw ConversionQueue.Failure(400, "INVALID_ARGUMENT", "兼容性转换标记无效。", "使用 true 或 false。");
-    string encoded = upload.Headers["X-Works-Filename"].ToString();
-    if (encoded.Length is 0 or > 768)
-        throw ConversionQueue.Failure(400, "INVALID_ARGUMENT", "请求缺少有效文件名提示。", "使用 X-Works-Filename 发送编码后的文件名。");
-    string extension = Path.GetExtension(Uri.UnescapeDataString(encoded)).ToLowerInvariant();
-    if (!ConversionQueue.IsExtension(extension)) extension = ".bin";
     var options = ReadJobOptions(upload.Query);
     var job = await queue.SubmitAsync(Principal(ctx), upload.Body, key, extension, outputFormat, allowLoss, token,
+        auditTraceId: ServiceAuditScope.GetTraceId(ctx), options: options);
+    ServiceAuditScope.SetResource(ctx, job.Id);
+    return TypedResults.Accepted($"/v1/jobs/{job.Id:D}", job);
+}).WithAudit(RemoteServiceOperation.SubmitJob);
+app.MapPost("/v1/render-jobs/png", async (HttpContext ctx, ConversionQueue queue, CancellationToken token) =>
+{
+    var upload = ctx.Request;
+    var key = JobRequestKey(upload);
+    string extension = JobUploadExtension(upload);
+    var pngOptions = ReadPngOptions(upload.Query);
+    var options = ReadJobOptions(upload.Query);
+    var job = await queue.SubmitPngAsync(Principal(ctx), upload.Body, key, extension, pngOptions, token,
         auditTraceId: ServiceAuditScope.GetTraceId(ctx), options: options);
     ServiceAuditScope.SetResource(ctx, job.Id);
     return TypedResults.Accepted($"/v1/jobs/{job.Id:D}", job);
@@ -228,7 +303,7 @@ app.MapGet("/v1/jobs/{id:guid}/artifact", async (HttpContext ctx, ConversionQueu
     string path = await queue.ArtifactAsync(Principal(ctx), id, token);
     var contentType = Path.GetExtension(path) switch
     {
-        ".pdf" => "application/pdf", ".rtf" => "application/rtf", _ => "application/octet-stream"
+        ".pdf" => "application/pdf", ".png" => "image/png", ".rtf" => "application/rtf", _ => "application/octet-stream"
     };
     return Results.File(path, contentType,
         $"works-{id:N}{Path.GetExtension(path)}", enableRangeProcessing: true);

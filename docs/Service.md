@@ -45,11 +45,12 @@ dotnet run --project src/Jalium.Works.Server --no-build -- --urls http://127.0.0
 | --- | --- | --- |
 | GET | `/healthz` | 启动完成后返回 `ready` |
 | POST | `/v1/render-jobs?format=Pdf&allowLoss=false&priority=Normal&maximumAttempts=3` | `application/octet-stream` 文件内容，`Idempotency-Key` 为 GUID，`X-Works-Filename` 为 URL 编码后的名称。返回 `202`、作业状态及状态地址 |
+| POST | `/v1/render-jobs/png?page=1&dpi=144` | 使用同样的文件内容与请求头提交单页 PNG，返回 `202`、作业状态及状态地址 |
 | GET | `/v1/jobs/{id}` | 阶段、优先级、已开始的尝试次数、下次尝试时间和失败原因。成功时提供 SHA-256、字节数和可用的页数 |
 | POST | `/v1/jobs/{id}/replay` | 按已完成作业的原始输入和固定页面环境创建新作业。使用新的 `Idempotency-Key` |
 | POST | `/v1/jobs/{id}/retry` | 为本人已耗尽重试次数的作业创建新作业，沿用原始输入、格式、优先级和尝试预算。使用新的 `Idempotency-Key` |
 | DELETE | `/v1/jobs/{id}` | 请求取消；运行中的任务提交取消后会终止转换子进程 |
-| GET | `/v1/jobs/{id}/artifact` | 成功提交的文件，支持范围下载 |
+| GET | `/v1/jobs/{id}/artifact` | 成功提交的文件，支持范围下载。PNG 使用 `image/png` |
 
 所有 v1 调用使用 `Authorization: Bearer <token>`。再次提交前把输入流移回原来的位置。相同调用方以同一键提交同一字节及转换参数时复用原任务。键与参数不匹配时返回 `409` 和 `IDEMPOTENCY_CONFLICT`。服务对越权或不存在的作业使用 `404`，避免暴露其他调用方的任务标识。
 
@@ -58,6 +59,10 @@ dotnet run --project src/Jalium.Works.Server --no-build -- --urls http://127.0.0
 `priority` 接受 `Low`、`Normal` 和 `High`，默认 `Normal`。`maximumAttempts` 包含首次执行，接受 1 至 5，默认 3。所有可派发作业按有效优先级选取。在同一优先级内，先在租户之间轮转，再在租户成员之间轮转，同一成员按入队时间派发。作业就绪后每等待 15 秒提升一级，最高至 `High`。尚未到达重试时刻的作业会等待。
 
 子进程异常终止、执行超时、服务中断或短暂无法启动和保存制品时，剩余尝试按 1、2、4、8 秒退避重新排队。该状态包含 `nextAttemptAt` 和 `lastAttemptError`，服务重启后继续使用已保存的时刻。输入格式错误与明确的兼容性拒绝直接进入 `Failed`。可重试错误耗尽预算后，终态同为 `Failed`，并标记 `deadLettered`。所有者可以明确重试，服务核对留档输入摘要，为新作业保存 `retriedFromJobId`。提交幂等性包含格式、兼容性选项、优先级和尝试预算。
+
+PNG 页码从 1 开始，允许 1 至 1,000，默认 1。`dpi` 允许 36 至 600，默认 144。`crop=x,y,width,height` 以页面左上角为原点，单位为点，每英寸 72 点。省略时输出整页。`background` 接受 `Document`、`White`、`Transparent`，默认 `Document`。裁剪必须在实际页幅内。每边最多 32,768 像素，单张最多 1.6 亿像素。
+
+`at` 使用带时区偏移的 ISO 8601 时间。省略时以原作业受理时间计算日期等字段，自动和手动重试沿用该时间。`culture` 可指定 `zh-CN` 等区域，默认使用不变区域。PNG 参数也参与幂等校验。状态的 `format` 为 `Png`，`pngOptions` 记录请求参数，成功后的 `pngPage` 包含文档修订、页码、DPI、像素宽高、页面区域、背景和 sRGB 色彩空间。非法参数在提交时返回 `400`。页码超出文档实际页数或裁剪超出页面时，作业失败，生成的文件不会发布。
 
 取消和完成在同一作业锁下提交。先提交取消时，运行中的子进程被终止，制品不可下载。先完成时，后来取消返回原成功状态和制品。每次尝试使用独立的文件路径，只有成功记录引用的文件可以发布。重启会清理已登记作业的未提交制品，旧版成功作业的原文件名仍可下载及备份。如果尝试状态在文件写入重试后仍无法持久化，服务会停止处理。恢复存储并重启后，按最后提交的记录继续。
 

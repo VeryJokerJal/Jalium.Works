@@ -16,20 +16,40 @@ internal sealed class JobFailure(int status, WorksDiagnostic issue) : Exception(
 }
 
 internal sealed record JobRecord(WorksJob Status, Guid TenantId, Guid SubjectId, Guid Key, string Digest,
-    string InputExtension, DocumentFormat OutputFormat, bool AllowLoss)
+    string InputExtension, DocumentFormat? OutputFormat, bool AllowLoss)
 {
     public FixedPageEnvironment? ReplayEnvironment { get; init; }
     public Guid? AuditTraceId { get; init; }
     public int? PublishedAttempt { get; init; }
 
+    internal string OutputExtension() => OutputFormat is { } format ? DocumentStore.Extension(format) : ".png";
+
     internal string ArtifactFileName() => PublishedAttempt is { } attempt
-        ? "result-" + attempt.ToString(CultureInfo.InvariantCulture) + DocumentStore.Extension(OutputFormat)
-        : "result" + DocumentStore.Extension(OutputFormat);
+        ? "result-" + attempt.ToString(CultureInfo.InvariantCulture) + OutputExtension()
+        : "result" + OutputExtension();
+
+    internal bool HasValidOutput()
+    {
+        if (Status.PngOptions is not { } options)
+            return OutputFormat is { } format && Enum.IsDefined(format) && Status.PngPage is null;
+        if (OutputFormat is not null || AllowLoss || Status.Format != "Png" || ReplayEnvironment is not null ||
+            Status.RenderEnvironment is not null || Status.Conversion is not null || Status.PdfTextRecovery is not null)
+            return false;
+        try
+        {
+            if (RemotePngOptions.Normalize(options) != options) return false;
+            if (Status.State is not (WorksJobState.Succeeded or WorksJobState.SucceededWithWarnings)) return Status.PngPage is null;
+            if (Status.PngPage is not { } receipt || PublishedAttempt is null) return false;
+            RemotePngReceipt.Validate(options, receipt);
+            return true;
+        }
+        catch (Exception error) when (error is ArgumentException or InvalidDataException) { return false; }
+    }
 
     public bool IsOwnedBy(ServicePrincipal principal) => TenantId == principal.TenantId && SubjectId == principal.SubjectId;
 }
 
-internal sealed class ConversionQueue : BackgroundService
+internal sealed partial class ConversionQueue : BackgroundService
 {
     public const int MaximumInputBytes = 96 * 1024 * 1024;
     private const int MaximumActive = 64;
@@ -77,7 +97,7 @@ internal sealed class ConversionQueue : BackgroundService
                     using (var stream = File.OpenRead(path))
                         entry = await JsonSerializer.DeserializeAsync(stream, ServiceJson.Default.JobRecord, cancellationToken);
                     if (entry?.Status is null || entry.TenantId != tenant || entry.Status.Id != id || !IsExtension(entry.InputExtension)
-                        || !Enum.IsDefined(entry.OutputFormat) || !Enum.IsDefined(entry.Status.State) || !Enum.IsDefined(entry.Status.Priority)
+                        || !entry.HasValidOutput() || !Enum.IsDefined(entry.Status.State) || !Enum.IsDefined(entry.Status.Priority)
                         || !WorksJobOptions.IsValidAttemptCount(entry.Status.MaximumAttempts) || entry.Status.Attempt < 0
                         || entry.PublishedAttempt is { } published && (published < 1 || published != entry.Status.Attempt || !IsSuccessful(entry))
                         || _idempotent.ContainsKey((entry.TenantId, entry.SubjectId, entry.Key)))
@@ -101,9 +121,25 @@ internal sealed class ConversionQueue : BackgroundService
         await base.StartAsync(cancellationToken);
     }
 
-    internal async Task<WorksJob> SubmitAsync(ServicePrincipal principal, Stream input, Guid key, string extension,
-        DocumentFormat outputFormat, bool allowLoss, CancellationToken token, JobRecord? replayedJob = null, Guid? auditTraceId = null,
-        WorksJobOptions? options = null, JobRecord? retriedJob = null)
+    internal Task<WorksJob> SubmitAsync(ServicePrincipal principal, Stream input, Guid key, string extension,
+        DocumentFormat outputFormat, bool allowLoss, CancellationToken token, Guid? auditTraceId = null,
+        WorksJobOptions? options = null) =>
+        SubmitCore(principal, input, key, extension, outputFormat, null, allowLoss, token, auditTraceId: auditTraceId, options: options);
+
+    internal Task<WorksJob> SubmitPngAsync(ServicePrincipal principal, Stream input, Guid key, string extension,
+        PngPageOptions pngOptions, CancellationToken token, Guid? auditTraceId = null, WorksJobOptions? options = null)
+    {
+        try { pngOptions = RemotePngOptions.Normalize(pngOptions); }
+        catch (Exception error) when (error is ArgumentException or InvalidDataException)
+        {
+            throw Failure(400, "INVALID_ARGUMENT", error.Message, "检查 PNG 页码、裁剪、分辨率、文化及背景选项。");
+        }
+        return SubmitCore(principal, input, key, extension, null, pngOptions, false, token, auditTraceId: auditTraceId, options: options);
+    }
+
+    private async Task<WorksJob> SubmitCore(ServicePrincipal principal, Stream input, Guid key, string extension,
+        DocumentFormat? outputFormat, PngPageOptions? pngOptions, bool allowLoss, CancellationToken token,
+        JobRecord? replayedJob = null, Guid? auditTraceId = null, WorksJobOptions? options = null, JobRecord? retriedJob = null)
     {
         options ??= new();
         if (!options.IsValid)
@@ -130,7 +166,7 @@ internal sealed class ConversionQueue : BackgroundService
                     if (prior.Digest != digest || prior.OutputFormat != outputFormat || prior.AllowLoss != allowLoss ||
                         prior.InputExtension != extension || prior.Status.ReplayedFromJobId != replayedJob?.Status.Id ||
                         prior.Status.RetriedFromJobId != retriedJob?.Status.Id || prior.Status.Priority != options.Priority ||
-                        prior.Status.MaximumAttempts != options.MaximumAttempts)
+                        prior.Status.MaximumAttempts != options.MaximumAttempts || prior.Status.PngOptions != pngOptions)
                         throw Failure(409, "IDEMPOTENCY_CONFLICT", "幂等键已用于不同的上传。", "使用新键提交新任务。");
                     return prior.Status;
                 }
@@ -139,12 +175,14 @@ internal sealed class ConversionQueue : BackgroundService
                 if (_jobs.Values.Count(IsActive) >= MaximumActive || _jobs.Values.Count(job => job.IsOwnedBy(principal) && IsActive(job)) >= MaximumPerPrincipal)
                     throw Failure(429, "QUEUE_FULL", "待处理作业已达到队列预算。", "等候当前作业或取消不需要的作业。", true);
                 var time = DateTimeOffset.UtcNow;
-                var status = new WorksJob(Guid.NewGuid(), WorksJobState.Queued, outputFormat.ToString(), time, time, "等待转换", 0)
+                var status = new WorksJob(Guid.NewGuid(), WorksJobState.Queued, outputFormat?.ToString() ?? "Png", time, time,
+                    pngOptions is null ? "等待转换" : "等待渲染图像", 0)
                 {
                     ReplayedFromJobId = replayedJob?.Status.Id,
                     RetriedFromJobId = retriedJob?.Status.Id,
                     Priority = options.Priority,
-                    MaximumAttempts = options.MaximumAttempts
+                    MaximumAttempts = options.MaximumAttempts,
+                    PngOptions = pngOptions
                 };
                 var entry = new JobRecord(status, principal.TenantId, principal.SubjectId, key, digest, extension, outputFormat, allowLoss)
                 {
@@ -232,7 +270,9 @@ internal sealed class ConversionQueue : BackgroundService
             throw Failure(410, retry ? "RETRY_INPUT_MISSING" : "REPLAY_INPUT_MISSING", "原始输入已不可用。", "重新提交原始文档。");
         }
         await using var retained = input;
-        return await SubmitAsync(principal, retained, key, original.InputExtension, original.OutputFormat, original.AllowLoss, token,
+        var png = original.Status.PngOptions;
+        if (png is { CalculationTime: null }) png = png with { CalculationTime = original.Status.CreatedAt };
+        return await SubmitCore(principal, retained, key, original.InputExtension, original.OutputFormat, png, original.AllowLoss, token,
             replayedJob: retry ? null : original, auditTraceId: auditTraceId,
             options: new(original.Status.Priority, original.Status.MaximumAttempts), retriedJob: retry ? original : null);
     }
@@ -325,7 +365,7 @@ internal sealed class ConversionQueue : BackgroundService
             var (job, next) = _scheduling.Select(_jobs.Values.Where(item =>
                 item.Status.State != WorksJobState.Queued || !_active.ContainsKey(item.Status.Id)), DateTimeOffset.UtcNow);
             if (job is null) return (null, next);
-            var running = With(job, WorksJobState.Running, "转换中");
+            var running = With(job, WorksJobState.Running, job.Status.PngOptions is null ? "转换中" : "渲染图像中");
             running = running with { Status = running.Status with
             {
                 Attempt = running.Status.Attempt + 1,
@@ -363,7 +403,7 @@ internal sealed class ConversionQueue : BackgroundService
         var entry = attempt.Record;
         var id = entry.Status.Id;
         using var cancellation = attempt.Cancellation;
-        string temporary = Path.Combine(Folder(entry), $".result-{Guid.NewGuid():N}{DocumentStore.Extension(entry.OutputFormat)}");
+        string temporary = Path.Combine(Folder(entry), $".result-{Guid.NewGuid():N}{entry.OutputExtension()}");
         try
         {
             long started = Stopwatch.GetTimestamp();
@@ -412,7 +452,7 @@ internal sealed class ConversionQueue : BackgroundService
                 else
                 {
                     var state = converted.Warning ? WorksJobState.SucceededWithWarnings : WorksJobState.Succeeded;
-                    updated = With(current, state, "转换完成") with { PublishedAttempt = current.Status.Attempt };
+                    updated = With(current, state, converted.PngPage is null ? "转换完成" : "图像已渲染") with { PublishedAttempt = current.Status.Attempt };
                     updated = updated with { Status = updated.Status with
                     {
                         PageCount = converted.PageCount,
@@ -420,7 +460,8 @@ internal sealed class ConversionQueue : BackgroundService
                         Bytes = converted.Length,
                         RenderEnvironment = converted.Environment,
                         PdfTextRecovery = converted.PdfTextRecovery,
-                        Conversion = converted.Conversion
+                        Conversion = converted.Conversion,
+                        PngPage = converted.PngPage
                     } };
                     try { File.Move(temporary, Output(updated)); }
                     catch (Exception error) when (error is IOException or UnauthorizedAccessException)
@@ -506,18 +547,24 @@ internal sealed class ConversionQueue : BackgroundService
         }
         foreach (var name in new[] { "JALIUM_WORKS_SERVICE_KEYS", "JALIUM_WORKS_SERVICE_DATA", "ASPNETCORE_URLS" })
             start.Environment.Remove(name);
-        start.ArgumentList.Add("convert");
+        var png = entry.Status.PngOptions;
+        start.ArgumentList.Add(png is null ? "convert" : "render-png");
         start.ArgumentList.Add(Input(entry));
         start.ArgumentList.Add(temporary);
-        if (entry.AllowLoss) start.ArgumentList.Add("--allow-loss");
-        if (entry.ReplayEnvironment is { Settings: var settings })
+        if (png is not null)
+            AddPngWorkerArguments(start, png, png.CalculationTime ?? entry.Status.CreatedAt);
+        else
         {
-            start.ArgumentList.Add("--at");
-            start.ArgumentList.Add(settings.CalculationTime.ToString("O", CultureInfo.InvariantCulture));
-            start.ArgumentList.Add("--culture");
-            start.ArgumentList.Add(settings.CultureName);
-            start.ArgumentList.Add("--zone");
-            start.ArgumentList.Add(settings.TimeZoneId);
+            if (entry.AllowLoss) start.ArgumentList.Add("--allow-loss");
+            if (entry.ReplayEnvironment is { Settings: var settings })
+            {
+                start.ArgumentList.Add("--at");
+                start.ArgumentList.Add(settings.CalculationTime.ToString("O", CultureInfo.InvariantCulture));
+                start.ArgumentList.Add("--culture");
+                start.ArgumentList.Add(settings.CultureName);
+                start.ArgumentList.Add("--zone");
+                start.ArgumentList.Add(settings.TimeZoneId);
+            }
         }
         token.ThrowIfCancellationRequested();
         using var process = Process.Start(start) ?? throw new IOException("工作进程无法启动。");
@@ -551,8 +598,13 @@ internal sealed class ConversionQueue : BackgroundService
         {
             using var json = JsonDocument.Parse(outputText);
             if (json.RootElement.ValueKind != JsonValueKind.Object) throw new JsonException("Invalid worker report root.");
-            if (json.RootElement.TryGetProperty("pageCount", out var count) && count.TryGetInt32(out int number)) pages = number;
             warnings = json.RootElement.TryGetProperty("notices", out var notices) && notices.ValueKind == JsonValueKind.Array && notices.GetArrayLength() > 0;
+            if (png is not null)
+            {
+                var page = ReadPngWorkerReceipt(json.RootElement, png, source);
+                return new WorkerReceipt(digest, info.Length, null, warnings, null, null, null, page);
+            }
+            if (json.RootElement.TryGetProperty("pageCount", out var count) && count.TryGetInt32(out int number)) pages = number;
             if (json.RootElement.TryGetProperty("environment", out var rendered))
                 environment = rendered.Deserialize(WorkerJson.Default.FixedPageEnvironment);
             if (entry.OutputFormat == DocumentFormat.Docx && json.RootElement.TryGetProperty("mode", out var mode)
@@ -567,7 +619,7 @@ internal sealed class ConversionQueue : BackgroundService
                     throw new JsonException("Invalid source snapshot in the worker conversion report.");
             }
         }
-        catch (JsonException)
+        catch (Exception error) when (error is JsonException or InvalidDataException)
         {
             throw Failure(422, "WORKER_REPORT_INVALID", "转换进程返回的结果报告无效。", "使用与服务匹配的转换进程。");
         }
@@ -643,7 +695,7 @@ internal sealed class ConversionQueue : BackgroundService
 
     private void CleanUncommittedAttempts(JobRecord entry)
     {
-        string extension = DocumentStore.Extension(entry.OutputFormat);
+        string extension = entry.OutputExtension();
         string? published = IsSuccessful(entry) ? entry.ArtifactFileName() : null;
         try
         {
@@ -702,5 +754,6 @@ internal sealed class ConversionQueue : BackgroundService
     }
 
     private readonly record struct WorkerReceipt(string Digest, long Length, int? PageCount, bool Warning,
-        FixedPageEnvironment? Environment, PdfTextRecoveryReport? PdfTextRecovery, WorksConversionReport? Conversion);
+        FixedPageEnvironment? Environment, PdfTextRecoveryReport? PdfTextRecovery, WorksConversionReport? Conversion,
+        PngPageReceipt? PngPage = null);
 }

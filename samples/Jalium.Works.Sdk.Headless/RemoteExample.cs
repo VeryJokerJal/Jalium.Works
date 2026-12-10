@@ -5,6 +5,7 @@ using System.Text;
 using System.Text.Json;
 using Jalium.Works.Engine;
 using Jalium.Works.Excel;
+using Jalium.Works.Output;
 using Jalium.Works.Sdk;
 
 internal static class RemoteExample
@@ -89,6 +90,8 @@ internal static class RemoteExample
         Console.WriteLine($"Downloaded conversion job {job.Id:D} with {job.PageCount} page(s).");
         Console.WriteLine("Replayed a fixed-page export with the same font manifest and text geometry.");
         Console.WriteLine("WORKS_SDK_QUEUE_OPTIONS_OK");
+        source.Position = 0;
+        await VerifyQueuedPngAsync(jobs, source, conversion.Token);
         using var sourcePdf = new MemoryStream(PdfTextRecoveryExample.CreateSource().Bytes.ToArray());
         var recovered = await jobs.SubmitAsync(sourcePdf, "handover.pdf", DocumentFormat.Docx, Guid.NewGuid(),
             allowLoss: true, cancellationToken: conversion.Token);
@@ -503,6 +506,27 @@ internal static class RemoteExample
             ExcelSdk.PreviewPivot(reopened, report.Id, restored.Definition).ValueAt(new(1, 1)).Number != 10)
             throw new InvalidDataException("The service did not retain the authored pivot table and cache.");
         Console.WriteLine("Committed an Excel PivotTable and its cache through the revision API.");
+    }
+
+    private static async Task VerifyQueuedPngAsync(WorksJobClient client, Stream source, CancellationToken token)
+    {
+        var time = new DateTimeOffset(2026, 1, 2, 3, 4, 5, TimeSpan.Zero);
+        var options = new PngPageOptions(Dpi: 72, Clip: new(72, 72, 160, 64), Background: PngBackground.Transparent,
+            CalculationTime: time) { CultureName = "en-US" };
+        var pending = await client.SubmitPngAsync(source, "sdk-note.txt", options, Guid.NewGuid(),
+            new WorksJobOptions(WorksJobPriority.High, MaximumAttempts: 2), token);
+        var result = await WaitForConversionAsync(client, pending, token);
+        if (result.State != WorksJobState.Succeeded || result.Format != "Png" || result.PngOptions != options ||
+            result.Priority != WorksJobPriority.High || result.MaximumAttempts != 2 ||
+            result.PngPage is not { PageNumber: 1, PixelWidth: 160, PixelHeight: 64, ColorSpace: "sRGB", Background: PngBackground.Transparent })
+            throw new InvalidDataException("The service did not return the requested PNG page and its image receipt.");
+        using var image = new MemoryStream();
+        await client.DownloadAsync(result.Id, image, token);
+        byte[] bytes = image.ToArray();
+        if (!bytes.AsSpan().StartsWith(new byte[] { 137, 80, 78, 71, 13, 10, 26, 10 }) ||
+            Convert.ToHexString(SHA256.HashData(bytes)) != result.Sha256)
+            throw new InvalidDataException("The downloaded PNG bytes did not match the published hash.");
+        Console.WriteLine("WORKS_SDK_QUEUE_PNG_OK");
     }
 
     private static async Task<WorksJob> WaitForConversionAsync(WorksJobClient client, WorksJob job, CancellationToken token)
