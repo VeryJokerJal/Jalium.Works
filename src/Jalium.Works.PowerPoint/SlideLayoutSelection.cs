@@ -63,7 +63,7 @@ internal sealed class SlideLayoutSelection
             changed = DocumentOutput.FitSlideTextFrame(changed);
             var local = item.Location.ToLocal(changed);
             if (local is null || !SlideObjectTree.ValidFrame(local.Bounds) || !double.IsFinite(local.Rotation) ||
-                local.Group is null && (local.Bounds.Width == 0 || local.Bounds.Height == 0))
+                local.Group is null && local.Connector is null && (local.Bounds.Width == 0 || local.Bounds.Height == 0))
                 return null;
             if (local != item.Location.Source) updates.Add(local.Id, local);
         }

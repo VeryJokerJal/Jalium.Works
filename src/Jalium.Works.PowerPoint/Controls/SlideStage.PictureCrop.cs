@@ -23,6 +23,7 @@ public partial class SlideStage
         var crop = new SlidePictureCrop(picture);
         if (!crop.CanPreview) return false;
 
+        CancelConnectorInput();
         if (IsDragging) CancelDrag();
         StopMorphPreview();
         SelectGuide(null);

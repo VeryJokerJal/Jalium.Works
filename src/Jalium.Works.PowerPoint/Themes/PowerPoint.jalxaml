@@ -789,6 +789,15 @@
     <Setter Property="BorderThickness" Value="1.25" />
   </Style>
 
+  <Style x:Key="Works.SlideConnectorGrip" TargetType="{x:Type Border}">
+    <Setter Property="Width" Value="11" />
+    <Setter Property="Height" Value="11" />
+    <Setter Property="CornerRadius" Value="6" />
+    <Setter Property="BorderThickness" Value="1.7" />
+    <Setter Property="Background" Value="{DynamicResource Works.Surface}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource Works.Accent}" />
+  </Style>
+
   <Style TargetType="{x:Type works:SlideStage}">
     <Setter Property="Template">
       <ControlTemplate TargetType="{x:Type works:SlideStage}">
@@ -835,6 +844,19 @@
               <Path x:Name="PART_PictureOutlineNodes" Fill="{DynamicResource Works.Surface}" Stroke="{DynamicResource Works.Accent}"
                     StrokeThickness="2" Visibility="Collapsed" />
               <ContentControl x:Name="PART_TransformReadout" Style="{StaticResource Works.SlideCanvasReadout}" MaxWidth="124"
+                              BorderBrush="{DynamicResource Works.Accent}" Visibility="Collapsed" />
+            </Canvas>
+            <Canvas x:Name="PART_ConnectorLayer" IsHitTestVisible="False" ClipToBounds="True">
+              <Path x:Name="PART_ConnectorRoute" Stroke="{DynamicResource Works.Accent}" StrokeThickness="1.7"
+                    StrokeDashArray="4,3" Visibility="Collapsed" />
+              <Border x:Name="PART_ConnectorStart" Style="{StaticResource Works.SlideConnectorGrip}" Visibility="Collapsed" />
+              <Border x:Name="PART_ConnectorEnd" Style="{StaticResource Works.SlideConnectorGrip}" Visibility="Collapsed" />
+              <Border x:Name="PART_ConnectorSnap" Width="19" Height="19" CornerRadius="10"
+                      BorderThickness="2" BorderBrush="{DynamicResource Works.Blue}" Visibility="Collapsed">
+                <Border Width="5" Height="5" CornerRadius="3" Background="{DynamicResource Works.Blue}"
+                        HorizontalAlignment="Center" VerticalAlignment="Center" />
+              </Border>
+              <ContentControl x:Name="PART_ConnectorHint" Style="{StaticResource Works.SlideCanvasReadout}"
                               BorderBrush="{DynamicResource Works.Accent}" Visibility="Collapsed" />
             </Canvas>
           </Grid>
@@ -966,6 +988,15 @@
                   <sdk:WorkButton Height="30" Content="矩形" Command="{Binding ObjectCommand}" CommandParameter="Rectangle" />
                   <sdk:WorkButton Height="30" Content="椭圆" Command="{Binding ObjectCommand}" CommandParameter="Ellipse" />
                   <sdk:WorkButton Height="30" Content="线条" Command="{Binding ObjectCommand}" CommandParameter="Line" />
+                  <sdk:WorkButton Height="30" Content="连接线" Command="{Binding ConnectorCommand}"
+                                  IsCurrent="{Binding ConnectorPlacing}" AccessibleName="绘制连接线"
+                                  ToolTip="依次选择起点和终点。按住 Alt 可暂时取消吸附。" />
+                  <ComboBox Height="30" Width="96" Margin="2,0,4,0" SelectedIndex="{Binding ConnectorKindIndex, Mode=TwoWay}"
+                            automation:AutomationProperties.Name="连接线路径">
+                    <ComboBoxItem Content="直线" />
+                    <ComboBoxItem Content="单折线" />
+                    <ComboBoxItem Content="双折线" />
+                  </ComboBox>
                   <sdk:WorkButton Height="30" Content="图片" Command="{Binding ImageCommand}" />
                   <sdk:WorkButton Height="30" Content="缩放导航" IsCurrent="{Binding ZoomNavigation.IsOpen}"
                                   Command="{Binding ZoomNavigation.Toggle}" AccessibleName="打开缩放导航" />

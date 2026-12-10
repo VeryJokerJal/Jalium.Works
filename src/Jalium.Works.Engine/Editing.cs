@@ -490,6 +490,7 @@ public sealed record SetSlides(ImmutableArray<Slide> Slides,
             slides = projection.Resolve(slides, presentation.Width);
         }
         else SlideDesignProjection.ValidateWithoutDesign(slides);
+        slides = SlideConnectorGeometry.Reconcile(slides, presentation.Slides);
         DocumentValidation.Slides(slides, assets, mediaAssets, visualAssets);
         var objects = presentation.SourceObjects(slides, presentation.Design);
         var references = SlidePictureAssets.References(objects, presentation.Design).ToHashSet();
@@ -1212,7 +1213,8 @@ internal static class DocumentValidation
                     || item.Text.Length > 65_535 || !double.IsFinite(item.PointSize) || item.PointSize is < 1 or > 400
                     || !Enum.IsDefined(item.Kind) || !Enum.IsDefined(item.Alignment)
                     || !double.IsFinite(bounds.X) || !double.IsFinite(bounds.Y) ||
-                    (item.Kind == SlideObjectKind.Group ? !SlideObjectTree.ValidFrame(bounds) : !Dimension(bounds.Width) || !Dimension(bounds.Height))
+                    (item.Kind == SlideObjectKind.Group || item.Connector is not null
+                        ? !SlideObjectTree.ValidFrame(bounds) : !Dimension(bounds.Width) || !Dimension(bounds.Height))
                     || !double.IsFinite(item.Rotation) || item.AlternateText is null
                     || item.AlternateText.Length > 4096 || item.MorphKey is { } morphKey && !SlideMorphKeys.IsValid(morphKey) ||
                     (item.Name is { } name && (item.Group is not null || !SlideObjectTree.ValidName(name))) ||
@@ -1258,6 +1260,7 @@ internal static class DocumentValidation
                 }
                 SlidePictureAssets.ValidateBullets(SlidePictureAssets.Bullets(item), assets);
             }
+            SlideConnectorGeometry.ValidateLayer(slide.Objects);
         }
     }
 

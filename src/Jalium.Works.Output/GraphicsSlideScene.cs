@@ -45,7 +45,7 @@ internal sealed class GraphicsSlideReader(PresentationDocument deck)
             token.ThrowIfCancellationRequested();
             var item = includeText ? DocumentOutput.FitSlideTextFrame(source) : source;
             var frame = item.Bounds;
-            if (!Usable(frame)) return null;
+            if (!Usable(frame, allowZero: item.Connector is not null)) return null;
             var center = Center(frame, includeText);
             var transform = Math.Abs(item.Rotation) > .001
                 ? Matrix3x2.CreateRotation((float)(item.Rotation * Math.PI / 180), center)
@@ -164,7 +164,7 @@ internal sealed class GraphicsSlideReader(PresentationDocument deck)
         float left = (float)bounds.X, top = (float)bounds.Y, right = (float)(bounds.X + bounds.Width), bottom = (float)(bounds.Y + bounds.Height);
         var points = item.Kind switch
         {
-            SlideObjectKind.Line => new FixedPathSegment[] { new(FixedPathVerb.Move, new(left, top)), new(FixedPathVerb.Line, new(right, bottom)) },
+            SlideObjectKind.Line => Line(item),
             SlideObjectKind.Ellipse => Ellipse(left, top, right, bottom),
             _ => [new(FixedPathVerb.Move, new(left, top)), new(FixedPathVerb.Line, new(right, top)),
                 new(FixedPathVerb.Line, new(right, bottom)), new(FixedPathVerb.Line, new(left, bottom)), new(FixedPathVerb.Close, new(left, top))]
@@ -172,6 +172,11 @@ internal sealed class GraphicsSlideReader(PresentationDocument deck)
         path = new(points, Matrix3x2.Identity, fill, stroke);
         return true;
     }
+
+    internal static FixedPathSegment[] Line(SlideObject item) =>
+        SlideConnectorGeometry.GetPath(item).Select((point, index) => new FixedPathSegment(
+            index == 0 ? FixedPathVerb.Move : FixedPathVerb.Line,
+            new((float)(item.Bounds.X + point.X), (float)(item.Bounds.Y + point.Y)))).ToArray();
 
     internal static FixedPathSegment[] Ellipse(float left, float top, float right, float bottom)
     {
@@ -191,7 +196,8 @@ internal sealed class GraphicsSlideReader(PresentationDocument deck)
         return new((left + (left + (float)bounds.Width)) / 2, (top + (top + (float)bounds.Height)) / 2);
     }
 
-    private static bool Usable(LogicalBounds bounds) => bounds.Width > 0 && bounds.Height > 0 &&
+    private static bool Usable(LogicalBounds bounds, bool allowZero = false) =>
+        (allowZero ? bounds.Width >= 0 && bounds.Height >= 0 : bounds.Width > 0 && bounds.Height > 0) &&
         Valid(bounds.X) && Valid(bounds.Y) && Valid(bounds.Width) && Valid(bounds.Height) &&
         Valid(bounds.X + bounds.Width) && Valid(bounds.Y + bounds.Height);
 

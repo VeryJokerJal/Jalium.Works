@@ -53,9 +53,13 @@ internal static class PresentationReconciliation
 
         try
         {
+            result = result with { Slides = SlideConnectorGeometry.Reconcile(result.Slides, basis.Slides) };
             DocumentValidation.Validate(result);
             if (design is not null)
-                result = result with { Slides = new SlideDesignProjection(design).Resolve(result.Slides, result.Width) };
+            {
+                var resolved = new SlideDesignProjection(design).Resolve(result.Slides, result.Width);
+                result = result with { Slides = SlideConnectorGeometry.Reconcile(resolved, result.Slides) };
+            }
             return result;
         }
         catch (InvalidDataException)
@@ -126,10 +130,13 @@ internal static class PresentationReconciliation
         if (basis.Kind != draft.Kind || basis.Kind != head.Kind)
             return Pick(basis, draft, head, location, Same);
 
-        var position = Pick((basis.Bounds.X, basis.Bounds.Y), (draft.Bounds.X, draft.Bounds.Y),
-            (head.Bounds.X, head.Bounds.Y), $"{location} 的位置");
-        var dimensions = Pick((basis.Bounds.Width, basis.Bounds.Height), (draft.Bounds.Width, draft.Bounds.Height),
-            (head.Bounds.Width, head.Bounds.Height), $"{location} 的尺寸");
+        var connector = MergeConnector(basis.Connector, draft.Connector, head.Connector, location);
+        var derived = MergeConnectorFrame(basis, draft, head, location);
+        var position = derived is not null ? (derived.Bounds.X, derived.Bounds.Y) :
+            Pick((basis.Bounds.X, basis.Bounds.Y), (draft.Bounds.X, draft.Bounds.Y), (head.Bounds.X, head.Bounds.Y), $"{location} 的位置");
+        var dimensions = derived is not null ? (derived.Bounds.Width, derived.Bounds.Height) :
+            Pick((basis.Bounds.Width, basis.Bounds.Height), (draft.Bounds.Width, draft.Bounds.Height),
+                (head.Bounds.Width, head.Bounds.Height), $"{location} 的尺寸");
         var text = Pick((basis.Text, basis.RichText), (draft.Text, draft.RichText), (head.Text, head.RichText),
             $"{location} 的文字", (first, second) => first.Text == second.Text && Same(first.RichText, second.RichText));
         var picture = Pick(Picture(basis), Picture(draft), Picture(head), $"{location} 的图片或裁剪",
@@ -139,9 +146,10 @@ internal static class PresentationReconciliation
         return head with
         {
             Bounds = new(position.X, position.Y, dimensions.Width, dimensions.Height),
-            Rotation = Pick(basis.Rotation, draft.Rotation, head.Rotation, $"{location} 的旋转"),
-            FlipHorizontal = Pick(basis.FlipHorizontal, draft.FlipHorizontal, head.FlipHorizontal, $"{location} 的水平翻转"),
-            FlipVertical = Pick(basis.FlipVertical, draft.FlipVertical, head.FlipVertical, $"{location} 的垂直翻转"),
+            Rotation = derived?.Rotation ?? Pick(basis.Rotation, draft.Rotation, head.Rotation, $"{location} 的旋转"),
+            FlipHorizontal = derived?.FlipHorizontal ?? Pick(basis.FlipHorizontal, draft.FlipHorizontal, head.FlipHorizontal, $"{location} 的水平翻转"),
+            FlipVertical = derived?.FlipVertical ?? Pick(basis.FlipVertical, draft.FlipVertical, head.FlipVertical, $"{location} 的垂直翻转"),
+            Connector = connector,
             Text = text.Text,
             RichText = text.RichText,
             PointSize = Pick(basis.PointSize, draft.PointSize, head.PointSize, $"{location} 的字号"),
@@ -171,6 +179,40 @@ internal static class PresentationReconciliation
             Visual = Pick(basis.Visual, draft.Visual, head.Visual, $"{location} 的视觉资源", Same),
             Group = MergeGroup(basis.Group, draft.Group, head.Group, location, token)
         };
+    }
+
+    private static SlideConnector? MergeConnector(SlideConnector? basis, SlideConnector? draft, SlideConnector? head, string location)
+    {
+        if (basis is null || draft is null || head is null)
+            return Pick(basis, draft, head, $"{location} 的连接线");
+        return new(
+            Pick(basis.Kind, draft.Kind, head.Kind, $"{location} 的连接线路径"),
+            Pick(basis.Start, draft.Start, head.Start, $"{location} 的连接线起点"),
+            Pick(basis.End, draft.End, head.End, $"{location} 的连接线终点"),
+            Pick(basis.BendAdjustment, draft.BendAdjustment, head.BendAdjustment, $"{location} 的折弯位置"));
+    }
+
+    private static SlideObject? MergeConnectorFrame(SlideObject basis, SlideObject draft, SlideObject head, string location)
+    {
+        if (basis.Connector is not { } original || draft.Connector is not { } local || head.Connector is not { } shared ||
+            original.Start is null && original.End is null && local.Start is null && local.End is null &&
+            shared.Start is null && shared.End is null)
+            return null;
+
+        var oldPoints = SlideConnectorGeometry.GetEndpoints(basis);
+        var localPoints = SlideConnectorGeometry.GetEndpoints(draft);
+        var headPoints = SlideConnectorGeometry.GetEndpoints(head);
+        var start = Pick((original.Start, oldPoints.Start), (local.Start, localPoints.Start), (shared.Start, headPoints.Start),
+            $"{location} 的连接线起点位置", SameEndpoint).Item2;
+        var end = Pick((original.End, oldPoints.End), (local.End, localPoints.End), (shared.End, headPoints.End),
+            $"{location} 的连接线终点位置", SameEndpoint).Item2;
+        var frame = head with { Rotation = Pick(basis.Rotation, draft.Rotation, head.Rotation, $"{location} 的旋转") };
+        // Attached endpoints are derived from their target shapes after merging the layer.
+        return SlideConnectorGeometry.Reposition(frame, start, end);
+
+        static bool SameEndpoint((SlideConnectorAnchor? Anchor, SlideConnectorPoint Point) a,
+            (SlideConnectorAnchor? Anchor, SlideConnectorPoint Point) b) =>
+            a.Anchor == b.Anchor && (a.Anchor is not null || a.Point == b.Point);
     }
 
     private static (Guid? AssetId, Guid? OriginalPictureAssetId, ImageCrop? Crop, SlidePictureMask PictureMask,

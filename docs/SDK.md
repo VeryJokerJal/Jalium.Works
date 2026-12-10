@@ -844,6 +844,21 @@ PowerPointSdk.UngroupObject(deck, slideId, groupId);
 
 `SlideObject.Group` 保存名称、成员坐标系和有序成员。`HitTestObject` 同时返回顶层选区和命中的成员 ID。组合与取消组合各提交一次可撤销编辑。PPTX 保存原生分组及成员关系，JWORK 保存同一结构。嵌套组合的编辑画布、PDF 和 PNG 共用位置计算。组合容纳受支持的独立对象，版式占位符保留与版式的关系。高级组合效果和母版上的组合装饰仍有兼容限制。 [PowerPoint 组合与坐标变换](https://learn.microsoft.com/en-us/openspecs/office_standards/ms-oe376/9ce071a0-4053-4714-9025-1951253cab2a)
 
+### 演示文稿连接线
+
+在 PowerPoint 工具栏选择连接线路径，点击「连接线」，再指定起点和终点。靠近矩形、椭圆或文本框的连接点时可吸附。选中连接线后可以拖动两端，按住 Alt 可临时关闭吸附。连接线和目标必须位于同一层，同一组合中的成员可以相互连接。删除目标会将对应端点留在原位置，撤销会恢复连接。
+
+```csharp
+var connectorId = PowerPointSdk.CreateConnector(deck, slideId,
+    new SlideConnectorPoint(80, 40), new SlideConnectorPoint(180, 100),
+    new SlideConnector(SlideConnectorKind.OffsetElbow,
+        new SlideConnectorAnchor(sourceShapeId, 3), new SlideConnectorAnchor(targetShapeId, 1)));
+var connector = PowerPointSdk.GetConnector(deck, slideId, connectorId);
+var (start, end) = SlideConnectorGeometry.GetEndpoints(connector);
+```
+
+`SetConnectorEndpoints` 同时提交两端，空锚点表示自由端点。坐标以点为单位，使用所在图层的坐标系。连接点索引从零开始，按 DrawingML 预设顺序排列。PPTX 和 JWORK 保留受支持的直线、单折线、双折线和端点关系。固定 PDF、PNG 和编辑画布共用连接线路径。ODP 导出保留端点位置，以直线表示折线并报告兼容差异。[原生连接线结构](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.presentation.connectionshape?view=openxml-3.0.1) · [无窗口验收示例](../samples/Jalium.Works.Sdk.Headless/SlideConnectorExample.cs)
+
 `PowerPointSdk.SetMorphKey` 为对象设置跨页匹配名。`CreateMorphPlan` 使用指定修订的起止页，返回确定的匹配列表以及多义匹配提示。通过 `SlideMorphPlan.Evaluate(progress)` 读取 0 到 1 的中间帧，桌面放映与预览使用同一计划。[变形示例](../samples/Jalium.Works.Sdk.Headless/SlideMorphExample.cs)
 
 `PowerPointSdk.InsertEquation` 插入独立公式，`SetInlineEquation` 按文本框段落和 UTF-16 偏移设置行内公式，`GetEquations` 返回位置和 `MathExpression` 结构。PPTX 保存原生 DrawingML OMML 和旧版文字回退。放映和固定页面使用相同的分式、根式、上下标等结构及文本基线。[PowerPoint 公式示例](../samples/Jalium.Works.Sdk.Headless/SlideEquationExample.cs)

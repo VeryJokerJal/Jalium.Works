@@ -92,6 +92,15 @@ internal static class SlideCleanup
             return new(left, top, children.Max(bounds => bounds.X + bounds.Width) - left,
                 children.Max(bounds => bounds.Y + bounds.Height) - top);
         }
+        if (item.Connector is not null)
+        {
+            var vertices = SlideConnectorGeometry.GetTransformedPath(item);
+            // Include the miter at a right-angle bend even when the route extends past its endpoint frame.
+            double padding = 1.25 * Math.Sqrt(.5);
+            double left = vertices.Min(point => point.X) - padding, top = vertices.Min(point => point.Y) - padding;
+            double right = vertices.Max(point => point.X) + padding, bottom = vertices.Max(point => point.Y) + padding;
+            return new(left, top, right - left, bottom - top);
+        }
         var bounds = item.Bounds;
         if (item.Rotation % 360 == 0 && item.Stroke is null && item.Kind != SlideObjectKind.Line) return bounds;
         double angle = item.Rotation % 360 * (Math.PI / 180);

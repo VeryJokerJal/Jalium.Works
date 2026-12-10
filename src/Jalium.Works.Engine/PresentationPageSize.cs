@@ -65,6 +65,7 @@ public sealed record SetPresentationPageSize(double Width, double Height, Presen
 
         view?.Validate();
         SlideComments.Validate(comments);
+        slides = SlideConnectorGeometry.Reconcile(slides, deck.Slides);
         DocumentValidation.Slides(slides, deck.Assets, deck.MediaAssets, deck.VisualAssets);
         return deck with { Width = size.Width, Height = size.Height, Slides = slides, Design = design, ViewSettings = view, CommentThreads = comments };
     }
@@ -96,9 +97,12 @@ internal sealed class SlidePageTransform(double scale, double offsetX, double of
         Position = guide.Orientation == SlideGuideOrientation.Vertical ? X(guide.Position) : Y(guide.Position)
     };
 
-    private LogicalBounds Resize(LogicalBounds bounds) => Scale == 1
-        ? bounds with { X = X(bounds.X), Y = Y(bounds.Y) }
-        : new(X(bounds.X), Y(bounds.Y), Math.Max(1, bounds.Width * Scale), Math.Max(1, bounds.Height * Scale));
+    private LogicalBounds Resize(LogicalBounds bounds, bool preserveZero = false)
+    {
+        if (Scale == 1) return bounds with { X = X(bounds.X), Y = Y(bounds.Y) };
+        double minimum = preserveZero ? 0 : 1;
+        return new(X(bounds.X), Y(bounds.Y), Math.Max(minimum, bounds.Width * Scale), Math.Max(minimum, bounds.Height * Scale));
+    }
 
     internal PresentationMasterText Resize(PresentationMasterText field) => field with
     {
@@ -108,7 +112,7 @@ internal sealed class SlidePageTransform(double scale, double offsetX, double of
 
     internal SlideObject Resize(SlideObject shape)
     {
-        var bounds = Resize(shape.Bounds);
+        var bounds = Resize(shape.Bounds, preserveZero: shape.Connector is not null);
         if (Scale == 1) return shape with { Bounds = bounds };
         if (shape.Group is { } group)
             return shape with { Bounds = bounds, Group = group with { Children = SlideObjectTree.Map(group.Children, ResizeTypography) } };

@@ -36,7 +36,7 @@ public partial class SlideStage : Control
     private (Guid Picture, double Opacity)? _pictureOpacityPreview;
     internal bool HasPendingEdit => IsDragging || IsCroppingPicture || _pictureOutline is not null || _pictureOpacityPreview is not null;
     private bool IsDragging => _moveDrag is not null || _transformDrag is not null || _guideDrag is not null ||
-        _pictureCropDrag is not null || _pictureOutline?.Drag is not null;
+        _pictureCropDrag is not null || _pictureOutline?.Drag is not null || _connectorDrag is not null;
 
     static SlideStage() => DefaultStyleKeyProperty.OverrideMetadata(typeof(SlideStage), new FrameworkPropertyMetadata(typeof(SlideStage)));
 
@@ -45,6 +45,7 @@ public partial class SlideStage : Control
         StopAnimationPreview();
         CancelAnimationPathInput();
         CancelPictureCrop();
+        CancelConnectorInput();
         if (IsDragging) CancelDrag();
     };
 
@@ -96,6 +97,7 @@ public partial class SlideStage : Control
         {
             if (_zoom == value) return;
             CancelAnimationPathInput();
+            CancelConnectorInput();
             if (IsDragging) CancelDrag();
             _zoom = value;
             DrawScene();
@@ -108,6 +110,7 @@ public partial class SlideStage : Control
         StopAnimationPreview();
         CancelAnimationPathInput();
         CancelPictureCrop();
+        CancelConnectorInput();
         if (IsDragging) CancelDrag();
         if (_artwork is not null) _artwork.SizeChanged -= ViewportChanged;
         if (_transformLayer is not null) _transformLayer.SizeChanged -= ViewportChanged;
@@ -115,6 +118,7 @@ public partial class SlideStage : Control
         base.OnApplyTemplate();
         _artwork = GetTemplateChild("PART_SlideArtwork") as SlideArtwork;
         BindTransformParts();
+        BindConnectorParts();
         BindPictureOutlineParts();
         BindGuideParts();
         if (_artwork is not null) _artwork.SizeChanged += ViewportChanged;
@@ -141,6 +145,7 @@ public partial class SlideStage : Control
         if (changedSelection || readOnly || _width != width || _height != height || _view != view)
         {
             CancelPictureCrop();
+            CancelConnectorInput();
             if (IsDragging) CancelDrag();
         }
         _slide = slide; _width = width; _height = height; _selected = selected; _readOnly = readOnly;
@@ -166,7 +171,7 @@ public partial class SlideStage : Control
     {
         if (_artwork is null)
             return;
-        var scene = _objectPreview?.Slide ?? _slide;
+        var scene = _connectorPreview ?? _objectPreview?.Slide ?? _slide;
         _artwork.Scene = scene;
         _artwork.FocusedLayer = _focusedLayer;
         if (!string.Equals(_readingBackground, scene?.Background, StringComparison.OrdinalIgnoreCase))
@@ -189,6 +194,7 @@ public partial class SlideStage : Control
         _artwork.PreviewTransform = _objectPreview?.Guides;
         RefreshGuideOverlay();
         RefreshTransformHandles();
+        RefreshConnectorOverlay();
         RefreshPictureOutlineOverlay();
         DrawAnimationPathGuide();
         _artwork.InvalidateVisual();
@@ -211,7 +217,8 @@ public partial class SlideStage : Control
         StopMorphPreview();
         StopAnimationPreview();
         var point = e.GetPosition(_artwork);
-        if (BeginAnimationPathInput(point) || StartPictureOutlinePoint(point, e.ClickCount) || StartPictureCropGrip(point, e.ClickCount))
+        if (PressConnector(point, e) || BeginAnimationPathInput(point) ||
+            StartPictureOutlinePoint(point, e.ClickCount) || StartPictureCropGrip(point, e.ClickCount))
         {
             e.Handled = true;
             return;
@@ -251,7 +258,8 @@ public partial class SlideStage : Control
             bool tableEdge = selected is not null && Math.Min(Math.Min(target.X - selected.Bounds.X, selected.Bounds.X + selected.Bounds.Width - target.X),
                 Math.Min(target.Y - selected.Bounds.Y, selected.Bounds.Y + selected.Bounds.Height - target.Y)) < border;
             if (selected is not null && _layoutSelection is { } selection && selection.Items.Any(item => item.Projected.Id == selected.Id) &&
-                !_readOnly && !toggle && (table is null || preserve || tableEdge || (e.KeyboardModifiers & ModifierKeys.Alt) != 0) && CaptureMouse())
+                !_readOnly && !toggle && selection.Items is not [{ Projected.Connector: { Start: not null, End: not null } }] &&
+                (table is null || preserve || tableEdge || (e.KeyboardModifiers & ModifierKeys.Alt) != 0) && CaptureMouse())
                 _moveDrag = new(selection, Snap(selection, frame.Scale), point);
         }
         else
@@ -277,6 +285,11 @@ public partial class SlideStage : Control
     protected override void OnMouseMove(MouseEventArgs e)
     {
         base.OnMouseMove(e);
+        if (_artwork is { } artwork && MoveConnector(e.GetPosition(artwork), e.KeyboardModifiers))
+        {
+            e.Handled = true;
+            return;
+        }
         if (_animationPathDrag is not null && _artwork is not null)
         {
             MoveAnimationPathInput(e.GetPosition(_artwork));
@@ -326,7 +339,7 @@ public partial class SlideStage : Control
             if (moved is not null && !ReferenceEquals(moved, drag.Selection.Slide))
             {
                 var frame = drag.Frame;
-                _objectPreview = new(moved,
+                _objectPreview = new(SlideConnectorGeometry.ReconcileSlide(drag.Selection.Slide, moved),
                     frame with { Bounds = frame.Bounds with { X = frame.Bounds.X + movement.X, Y = frame.Bounds.Y + movement.Y } },
                     movement);
             }
@@ -337,6 +350,11 @@ public partial class SlideStage : Control
     protected override void OnMouseLeftButtonUp(MouseButtonEventArgs e)
     {
         base.OnMouseLeftButtonUp(e);
+        if (_artwork is { } artwork && ReleaseConnector(e.GetPosition(artwork), e.KeyboardModifiers))
+        {
+            e.Handled = true;
+            return;
+        }
         if (_animationPathDrag is not null && _artwork is not null)
         {
             FinishAnimationPathInput(e.GetPosition(_artwork));
@@ -383,6 +401,7 @@ public partial class SlideStage : Control
 
     private void CancelDrag()
     {
+        if (_connectorDrag is not null) CancelConnectorInput();
         bool cropped = CancelPictureOutlineDrag() || _pictureCropDrag is not null && _pictureCrop is not null;
         if (_pictureCropDrag is { } cropDrag && _pictureCrop is { } crop) crop.Draft = cropDrag.Before;
         _pictureCropDrag = null;
@@ -406,6 +425,7 @@ public partial class SlideStage : Control
     protected override void OnMouseLeave(MouseEventArgs e)
     {
         base.OnMouseLeave(e);
+        ClearConnectorHover();
         if (_pictureOutline is not { Hover: not null } edit) return;
         edit.Hover = null;
         RefreshPictureOutlineOverlay();
@@ -416,7 +436,7 @@ public partial class SlideStage : Control
         base.OnKeyDown(e);
         if (e.Handled)
             return;
-        if (e.Key == Key.Escape && CancelAnimationPathInput())
+        if (e.Key == Key.Escape && (CancelConnectorInput() || CancelAnimationPathInput()))
         {
             e.Handled = true;
             return;
@@ -973,8 +993,16 @@ public sealed partial class SlideArtwork : FrameworkElement
                     DrawMedia(context, item, bounds, scale);
                     break;
                 case SlideObjectKind.Line:
-                    context.DrawLine(outline ?? new Pen(ColorOf(item.Color, DefaultInk)!, Math.Max(.65, scale)),
-                        new Point(bounds.Left, bounds.Top), new Point(bounds.Right, bounds.Bottom));
+                    var pen = outline ?? new Pen(ColorOf(item.Color, DefaultInk)!, Math.Max(.65, scale));
+                    if (item.Connector is null)
+                        context.DrawLine(pen, new Point(bounds.Left, bounds.Top), new Point(bounds.Right, bounds.Bottom));
+                    else
+                    {
+                        if (selected) pen = new Pen(SelectionBrush, Math.Max(1.65, scale));
+                        var path = SlideConnectorGeometry.GetPath(item);
+                        for (int segment = 1; segment < path.Length; segment++)
+                            context.DrawLine(pen, Screen(path[segment - 1]), Screen(path[segment]));
+                    }
                     break;
                 case SlideObjectKind.Ellipse:
                     DocumentDrawing.DrawEllipse(context, brush, outline, center, bounds.Width / 2, bounds.Height / 2);
@@ -997,10 +1025,12 @@ public sealed partial class SlideArtwork : FrameworkElement
             Text(context, item with { Text = prompt, Color = "#5C6E64",
                 Bold = false, PointSize = Math.Min(16, item.PointSize) }, bounds, scale);
         }
-        if (selected) DocumentDrawing.DrawRectangle(context, null, new Pen(SelectionBrush, 1.5), bounds);
+        if (selected && item.Connector is null) DocumentDrawing.DrawRectangle(context, null, new Pen(SelectionBrush, 1.5), bounds);
         if (transform is not null) context.Pop();
         if (fade) context.Pop();
         if (animated) context.Pop();
+
+        Point Screen(SlideConnectorPoint point) => new(bounds.Left + point.X * scale, bounds.Top + point.Y * scale);
 
         Rect ScreenBounds() => new(area.X + item.Bounds.X * scale, area.Y + item.Bounds.Y * scale,
             item.Bounds.Width * scale, item.Bounds.Height * scale);

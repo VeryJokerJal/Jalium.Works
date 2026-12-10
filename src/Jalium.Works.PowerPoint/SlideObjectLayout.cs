@@ -156,6 +156,12 @@ internal static class SlideObjectLayout
                 .Select(DocumentOutput.FitSlideTextFrame).Select(Outline).ToArray();
             if (visible.Length > 0) return Union(visible);
         }
+        if (item.Connector is not null)
+        {
+            var path = SlideConnectorGeometry.GetTransformedPath(item);
+            double left = path.Min(point => point.X), top = path.Min(point => point.Y);
+            return new(left, top, path.Max(point => point.X) - left, path.Max(point => point.Y) - top);
+        }
         var bounds = item.Bounds;
         if (item.Rotation % 360 == 0) return bounds;
         double angle = item.Rotation % 360 * Math.PI / 180;

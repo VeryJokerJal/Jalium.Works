@@ -88,6 +88,8 @@ public partial class SlideStage
             double angle = (Math.Atan2(y, x) - Math.Atan2(start.Y - frame.CenterY, start.X - frame.CenterX)) * 180 / Math.PI;
             _objectPreview = drag.Transform.Rotate(angle, (modifiers & ModifierKeys.Shift) != 0);
         }
+        if (_objectPreview is { } preview)
+            _objectPreview = preview with { Slide = SlideConnectorGeometry.ReconcileSlide(drag.Original, preview.Slide) };
         DrawScene();
     }
 
@@ -102,6 +104,12 @@ public partial class SlideStage
             return;
         }
         var pointer = e.GetPosition(artwork);
+        if (ConnectorCursor(pointer))
+        {
+            e.Cursor = Cursors.Cross;
+            e.Handled = true;
+            return;
+        }
         var hit = _pictureCropDrag is { } crop ? new TransformHandle(crop.Handle) : _transformDrag?.Handle ?? HandleAt(pointer);
         if (_handleFrame is { } frame && hit is { } handle)
         {
@@ -143,6 +151,7 @@ public partial class SlideStage
         Array.Fill(_resizeAreas, Rect.Empty);
         if (_transformLayer is not { } layer) return;
         if (_readOnly || TransformCompleted is null || IsMorphPreviewRunning || _stopAnimationPreview is not null ||
+            IsPlacingConnector || SelectedConnector is not null ||
             _layoutSelection is not { } selection || _guideDrag is not null || ActiveGuide() is not null ||
             _artwork is not { } artwork || artwork.Frame() is not { Scale: > 0 } view)
         {

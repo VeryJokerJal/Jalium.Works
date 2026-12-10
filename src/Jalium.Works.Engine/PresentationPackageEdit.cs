@@ -8,7 +8,11 @@ internal sealed record PresentationSourceSlide(string Part, string? NotesPart, P
     ImmutableDictionary<Guid, PresentationSourceShape> Shapes);
 
 internal sealed record PresentationSourceShape(uint NativeId, bool LocalTransform, PresentationTextSource? Text,
-    ImmutableArray<PresentationTextSource?> Cells, bool CustomShowActionEditable);
+    ImmutableArray<PresentationTextSource?> Cells, bool CustomShowActionEditable)
+{
+    internal bool ConnectorEditable { get; init; }
+    internal bool NativeConnectionSites { get; init; }
+}
 
 internal sealed record PresentationTextSource(ImmutableArray<int> BlockedParagraphs, bool CanResize)
 {
@@ -44,9 +48,14 @@ internal sealed record PresentationShapeTransform(SlideObject Before, SlideObjec
 
 internal sealed record PresentationCustomShowActionEdit(SlideAction? Action);
 
+internal sealed record PresentationConnectorReference(uint NativeId, int Site);
+
+internal sealed record PresentationConnectorEdit(SlideConnector Before, SlideConnector After,
+    PresentationConnectorReference? Start, PresentationConnectorReference? End);
+
 internal sealed record PresentationShapeEdit(uint NativeId, PresentationTextEdit? Text,
     ImmutableArray<PresentationCellEdit> Cells, PresentationShapeTransform? Position, string? AlternativeText,
-    PresentationCustomShowActionEdit? CustomShowAction, SlideObject? Name, bool? Hidden);
+    PresentationCustomShowActionEdit? CustomShowAction, SlideObject? Name, bool? Hidden, PresentationConnectorEdit? Connector);
 
 internal sealed record PresentationSlideEdit(string Part, string? NotesPart, PresentationTextEdit? Notes,
     bool? Hidden, ImmutableArray<PresentationShapeEdit> Shapes);
@@ -137,7 +146,7 @@ internal sealed record PresentationPackageEdit(ImmutableArray<PresentationSlideE
             var current = after[index];
             if (ReferenceEquals(previous, current)) continue;
             if (!source.Shapes.TryGetValue(previous.Id, out var shape) ||
-                !PlanShape(previous, current, shape, out var edit))
+                !PlanShape(previous, current, shape, source.Shapes, out var edit))
             {
                 var location = shape is null ? source.Part : $"{source.Part}#shape-{shape.NativeId}";
                 blocked = Unsupported(location, "此对象的修改超出原部件可保留的编辑范围。");
@@ -151,7 +160,8 @@ internal sealed record PresentationPackageEdit(ImmutableArray<PresentationSlideE
         return true;
     }
 
-    private static bool PlanShape(SlideObject before, SlideObject after, PresentationSourceShape source, out PresentationShapeEdit? edit)
+    private static bool PlanShape(SlideObject before, SlideObject after, PresentationSourceShape source,
+        ImmutableDictionary<Guid, PresentationSourceShape> nativeShapes, out PresentationShapeEdit? edit)
     {
         edit = null;
         var group = after.Group is { } updatedGroup && before.Group is { } originalGroup
@@ -159,7 +169,7 @@ internal sealed record PresentationPackageEdit(ImmutableArray<PresentationSlideE
         if (after with { Text = before.Text, RichText = before.RichText, Table = before.Table, Group = group,
                 Bounds = before.Bounds, Rotation = before.Rotation, FlipHorizontal = before.FlipHorizontal,
                 FlipVertical = before.FlipVertical, AlternateText = before.AlternateText, ClickAction = before.ClickAction,
-                Name = before.Name, MorphKey = before.MorphKey, Hidden = before.Hidden } != before)
+                Name = before.Name, MorphKey = before.MorphKey, Hidden = before.Hidden, Connector = before.Connector } != before)
             return false;
 
         PresentationTextEdit? text = null;
@@ -186,12 +196,30 @@ internal sealed record PresentationPackageEdit(ImmutableArray<PresentationSlideE
                 after.ClickAction is { Kind: not SlideActionKind.CustomShow }) return false;
             action = new(after.ClickAction);
         }
+        PresentationConnectorEdit? connector = null;
+        if (before.Connector != after.Connector)
+        {
+            if (!source.ConnectorEditable || before.Connector is not { } oldConnector || after.Connector is not { } newConnector ||
+                !TryReference(oldConnector.Start, newConnector.Start, out var start) ||
+                !TryReference(oldConnector.End, newConnector.End, out var end)) return false;
+            connector = new(oldConnector, newConnector, start, end);
+        }
         var name = SlideObjectSelection.ExplicitName(before) != SlideObjectSelection.ExplicitName(after) ||
             before.MorphKey != after.MorphKey ? after : null;
         bool? hidden = before.Hidden != after.Hidden ? after.Hidden : null;
-        if (text is not null || !cells.IsEmpty || moved || description is not null || action is not null || name is not null || hidden is not null)
-            edit = new(source.NativeId, text, cells, moved ? new(before, after) : null, description, action, name, hidden);
+        if (text is not null || !cells.IsEmpty || moved || description is not null || action is not null ||
+            name is not null || hidden is not null || connector is not null)
+            edit = new(source.NativeId, text, cells, moved ? new(before, after) : null, description, action, name, hidden, connector);
         return true;
+
+        bool TryReference(SlideConnectorAnchor? previous, SlideConnectorAnchor? current, out PresentationConnectorReference? reference)
+        {
+            reference = null;
+            if (previous == current || current is null) return true;
+            if (!nativeShapes.TryGetValue(current.ShapeId, out var target) || !target.NativeConnectionSites) return false;
+            reference = new(target.NativeId, current.Site);
+            return true;
+        }
     }
 
     private static bool SameTextFormatting(SlideObject before, SlideObject after) =>

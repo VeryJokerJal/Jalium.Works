@@ -17,6 +17,7 @@ public partial class SlideStage
     {
         StopMorphPreview();
         if (_artwork is null || _slide?.Id != to.Id || effect.DurationMilliseconds == 0 || WorksAppearance.GetReduceMotion(this)) return false;
+        CancelConnectorInput();
         if (_morphPreviewTimer is null)
         {
             _morphPreviewTimer = new(DispatcherPriority.Render, Dispatcher) { Interval = TimeSpan.FromMilliseconds(16) };
@@ -26,6 +27,7 @@ public partial class SlideStage
         _morphPreview = (from, to.Id, effect, plan);
         RefreshGuideOverlay();
         RefreshTransformHandles();
+        RefreshConnectorOverlay();
         _morphPreviewClock.Restart();
         UpdateMorphPreview(this, EventArgs.Empty);
         _morphPreviewTimer.Start();
@@ -41,6 +43,7 @@ public partial class SlideStage
         _artwork?.ShowMotion(null);
         RefreshGuideOverlay();
         RefreshTransformHandles();
+        RefreshConnectorOverlay();
     }
 
     private void UpdateMorphPreview(object? sender, EventArgs args)

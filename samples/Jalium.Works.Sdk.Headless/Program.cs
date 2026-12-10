@@ -44,6 +44,11 @@ if (args is ["--excel-xlsb"])
     return await ExcelXlsbExample.VerifyAsync(token);
 if (args is ["--excel-data-connection-sample", var dataConnectionOutput])
     return await ExcelDataConnectionExample.RunAsync(dataConnectionOutput, token);
+if (args is ["--slide-connectors"])
+{
+    await SlideConnectorExample.VerifyAsync(token);
+    return 0;
+}
 if (args is ["--slide-equations"])
 {
     await SlideEquationExample.VerifyAsync(token);
@@ -253,6 +258,7 @@ await SlideAccessibilityExample.VerifyAsync(token);
 await SlideMediaExample.VerifyAsync(token);
 await SlideRichTextExample.VerifyAsync(token);
 await SlideLayoutExample.VerifyAsync(token);
+await SlideConnectorExample.VerifyAsync(token);
 await SlideDesignLibraryExample.VerifyAsync(token);
 await SlideSelectionExample.VerifyAsync(token);
 await SlideMorphExample.VerifyAsync(token);

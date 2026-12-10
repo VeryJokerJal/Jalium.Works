@@ -166,7 +166,7 @@ public sealed record SetPresentationDesign(PresentationDesign Design, Guid? Init
                 ? slide with { Design = new(id, slide.Background is { } color ? new SlidePaint(color) : null) } : slide).ToImmutableArray();
         }
         projector.ValidateSlides(slides);
-        slides = projector.Resolve(slides, deck.Width);
+        slides = SlideConnectorGeometry.Reconcile(projector.Resolve(slides, deck.Width), deck.Slides);
         var previousArtwork = deck.Design?.ArtworkObjects().ToArray() ?? [];
         var leaveRaster = SlidePictureAssets.References(previousArtwork, deck.Design)
             .Concat(AddAssets.IsDefaultOrEmpty ? [] : AddAssets.Select(asset => asset.Id)).ToArray();
@@ -255,7 +255,7 @@ public sealed record SetPresentationSlideLayout(Guid SlideId, Guid LayoutId) : D
         if (slide.Design?.LayoutId == LayoutId) return deck;
 
         var assigned = SlideDesignProjection.AssignLayout(slide, layout);
-        var resolved = new SlideDesignProjection(design).Resolve(assigned, deck.Width);
+        var resolved = SlideConnectorGeometry.ReconcileSlide(slide, new SlideDesignProjection(design).Resolve(assigned, deck.Width));
         var slides = deck.Slides.Replace(slide, resolved);
         DocumentValidation.Slides(slides, deck.Assets, deck.MediaAssets, deck.VisualAssets);
         return deck with { Slides = slides };

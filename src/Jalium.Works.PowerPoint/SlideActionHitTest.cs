@@ -65,12 +65,22 @@ internal static class SlideActionHitTest
         var bounds = item.Bounds;
         double halfWidth = bounds.Width / 2, halfHeight = bounds.Height / 2;
         var (dx, dy) = SlideObjectTree.Rotate(x - bounds.X - halfWidth, y - bounds.Y - halfHeight, -item.Rotation);
-        if (useBounds) return Math.Abs(dx) <= halfWidth && Math.Abs(dy) <= halfHeight;
+        if (useBounds && item.Connector is null) return Math.Abs(dx) <= halfWidth && Math.Abs(dy) <= halfHeight;
         if (item.Kind == SlideObjectKind.Line)
         {
             if (item.FlipHorizontal) dx = -dx;
             if (item.FlipVertical) dy = -dy;
-            return OnLine(dx + halfWidth, dy + halfHeight, bounds.Width, bounds.Height, lineTolerance);
+            double localX = dx + halfWidth, localY = dy + halfHeight;
+            if (item.Connector is null) return OnLine(localX, localY, bounds.Width, bounds.Height, lineTolerance);
+            var vertices = SlideConnectorGeometry.GetPath(item);
+            for (int index = 1; index < vertices.Length; index++)
+            {
+                var start = vertices[index - 1];
+                var end = vertices[index];
+                if (OnLine(localX - start.X, localY - start.Y, end.X - start.X, end.Y - start.Y, lineTolerance))
+                    return true;
+            }
+            return false;
         }
         if (item.Kind == SlideObjectKind.Image)
         {

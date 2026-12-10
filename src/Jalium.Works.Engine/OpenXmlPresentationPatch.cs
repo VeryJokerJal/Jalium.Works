@@ -156,6 +156,7 @@ internal static partial class OpenXmlFormat
                     if (shape.Text is { } text) PatchDrawingTextBody(Child(element, "txBody"), text, token);
                     if (!shape.Cells.IsEmpty) PatchPresentationCells(element, shape.Cells, token);
                     if (shape.Position is { } position) PatchPresentationTransform(element, position);
+                    if (shape.Connector is { } connector) PatchPresentationConnector(element, connector, native);
                     if (shape.AlternativeText is { } description)
                         (SlideNonVisualProperties(element) ?? throw InvalidPresentationPatch()).SetAttributeValue("descr", description);
                     if (shape.Name is not null || shape.Hidden is not null)

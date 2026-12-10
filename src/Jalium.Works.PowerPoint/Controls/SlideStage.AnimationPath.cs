@@ -72,6 +72,7 @@ public partial class SlideStage
     internal bool ArmAnimationPath(bool smooth)
     {
         if (_animationPath is null || _artwork is null || _readOnly) return false;
+        CancelConnectorInput();
         CancelAnimationPathInput();
         StopAnimationPreview();
         StopMorphPreview();
@@ -85,6 +86,7 @@ public partial class SlideStage
 
     internal void ShowAnimationPreview(SlideAnimationFrame? frame, Action? stop = null)
     {
+        if (frame is not null) CancelConnectorInput();
         _stopAnimationPreview = frame is null ? null : stop;
         _artwork?.ShowObjects(frame is not null && _slide is { } slide ? new(slide.Id, frame.Opacities, frame.Transforms, frame.Parts) : null);
         if (_artwork is not null)
@@ -93,6 +95,7 @@ public partial class SlideStage
             _artwork.InvalidateVisual();
         }
         RefreshTransformHandles();
+        RefreshConnectorOverlay();
     }
 
     private void StopAnimationPreview() => _stopAnimationPreview?.Invoke();

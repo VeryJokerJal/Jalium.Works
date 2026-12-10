@@ -1959,7 +1959,7 @@ public static partial class DocumentOutput
                 else if (item.Kind == SlideObjectKind.Line)
                 {
                     SetPaint(Color(item.Stroke ?? item.Color, FixedPageColor.Black), 1.25f);
-                    canvas.DrawLine(bounds.Left, bounds.Top, bounds.Right, bounds.Bottom, _paint);
+                    canvas.DrawPath(GraphicsSlideReader.Line(item), _paint);
                 }
                 else
                 {

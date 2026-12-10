@@ -81,6 +81,9 @@ public partial class PowerPointEditor : DocumentPane
             _stage.PictureCropCompleted = null;
             _stage.SelectionChanged -= Picked;
             _stage.TransformCompleted -= TransformObjects;
+            _stage.ConnectorCompleted -= CommitConnector;
+            _stage.ConnectorModeChanged -= _tools.NotifyConnectorMode;
+            _stage.CancelConnectorInput();
             _stage.GuidesCompleted -= EditGuides;
             _stage.CommitCanvasInput = null;
             _stage.RemoveRequested -= DeleteObject;
@@ -127,6 +130,8 @@ public partial class PowerPointEditor : DocumentPane
             _stage.PictureCropCompleted = ApplyPictureCrop;
             _stage.SelectionChanged += Picked;
             _stage.TransformCompleted += TransformObjects;
+            _stage.ConnectorCompleted += CommitConnector;
+            _stage.ConnectorModeChanged += _tools.NotifyConnectorMode;
             _stage.GuidesCompleted += EditGuides;
             _stage.CommitCanvasInput = TryCommitInput;
             _stage.RemoveRequested += DeleteObject;
@@ -404,6 +409,30 @@ public partial class PowerPointEditor : DocumentPane
         }
     }
 
+    private void ToggleConnectorTool(SlideConnectorKind kind)
+    {
+        if (_stage is not { } stage || stage.CancelConnectorInput()) return;
+        if (CanEdit && TryCommitPendingInput() && !stage.BeginConnector(kind, SelectedGroupMember))
+            Report?.Invoke("当前画布无法插入连接线。");
+    }
+
+    private void CommitConnector(Slide before, Slide after, Guid? created)
+    {
+        if (!ReferenceEquals(CurrentSlide, before) || !TryCommitInput() || !ReferenceEquals(CurrentSlide, before) ||
+            Session is not { IsReadOnly: false } session || session.Snapshot is not { Document: PresentationDocument deck } snapshot ||
+            !ReferenceEquals(_document, deck)) return;
+        try
+        {
+            var edit = new SetSlides(deck.Slides.Replace(before, after));
+            if (session.Execute(EditCommand.Create(snapshot, edit, "Desktop")).Changed && created is { } id)
+                Picked(this, new SlidePick(id));
+        }
+        catch (Exception error) when (error is ArgumentException or InvalidDataException or InvalidOperationException)
+        {
+            Report?.Invoke(error.Message);
+        }
+    }
+
     private void TransformObjects(Slide before, Slide after)
     {
         if (ReferenceEquals(CurrentSlide, before) && TryCommitInput() && ReferenceEquals(CurrentSlide, before))
@@ -457,7 +486,7 @@ public partial class PowerPointEditor : DocumentPane
             _tools.FontSize = InspectorText(item?.PointSize);
             _tools.Rotation = InspectorText(geometry?.Rotation);
             _tools.Notes = CurrentSlide?.Notes ?? "";
-            _tools.InspectorTitle = item?.Kind switch
+            _tools.InspectorTitle = geometry?.Connector is not null ? "连接线" : item?.Kind switch
             {
                 SlideObjectKind.Image => "图片", SlideObjectKind.Text => "文本对象", SlideObjectKind.Table => "表格", SlideObjectKind.Chart => "图表",
                 SlideObjectKind.Media => item?.Media?.Kind == SlideMediaKind.Audio ? "音频对象" : "视频对象",
@@ -498,7 +527,7 @@ public partial class PowerPointEditor : DocumentPane
                     Report?.Invoke("变形匹配名最多 180 个字符，请使用不含前缀感叹号的名称。");
                     return false;
                 }
-                double minimum = item.Group is null ? 1 : 0;
+                double minimum = item.Group is null && item.Connector is null ? 1 : 0;
                 var frame = DocumentOutput.FitSlideTextFrame(item).Bounds;
                 if (!InspectorNumber(_tools.Left, frame.X, out double x) || !InspectorNumber(_tools.Top, frame.Y, out double y)
                     || !InspectorNumber(_tools.Width, frame.Width, out double w) || !InspectorNumber(_tools.Height, frame.Height, out double h)
@@ -531,7 +560,7 @@ public partial class PowerPointEditor : DocumentPane
                     return false;
                 }
             }
-            else if (item.Kind != SlideObjectKind.Table && shape.RichText is null)
+            else if (item.Kind != SlideObjectKind.Table && shape.RichText is null && shape.Connector is null)
                 shape = shape with { Text = _tools.Text };
             if (_tools.Actions.Dirty)
             {
@@ -702,6 +731,8 @@ public partial class PowerPointEditor : DocumentPane
             LaterCommand = new(() => owner.Reorder(1), () => owner.CanEdit && owner._document is { } deck && owner._index < deck.Slides.Length - 1);
             HiddenCommand = new(owner.ToggleHidden, () => owner.CanEdit);
             ObjectCommand = new(value => { if (value is string kind) owner.Insert(kind); }, _ => owner.CanEdit);
+            ConnectorCommand = new(() => owner.ToggleConnectorTool((SlideConnectorKind)ConnectorKindIndex),
+                () => owner.CanEdit && owner._stage is not null);
             ImageCommand = new(() => _ = owner.InsertImageAsync(), () => owner.CanEdit);
             ModelCommand = new(() => _ = owner.InsertModelAsync(), () => owner.CanEdit);
             EmbedMediaCommand = new(() => _ = owner.ChooseMediaAsync(link: false, replace: false), () => owner.CanEdit);
@@ -821,6 +852,19 @@ public partial class PowerPointEditor : DocumentPane
         public WorksCommand LaterCommand { get; }
         public WorksCommand HiddenCommand { get; }
         public WorksCommand ObjectCommand { get; }
+        public WorksCommand ConnectorCommand { get; }
+        private int _connectorKindIndex = (int)SlideConnectorKind.OffsetElbow;
+        public int ConnectorKindIndex
+        {
+            get => _connectorKindIndex;
+            set
+            {
+                if (Enum.IsDefined((SlideConnectorKind)value) && Set(ref _connectorKindIndex, value))
+                    _owner._stage?.CancelConnectorInput();
+            }
+        }
+        public bool ConnectorPlacing => _owner._stage?.IsPlacingConnector == true;
+        internal void NotifyConnectorMode() => Notify(nameof(ConnectorPlacing));
         public WorksCommand ImageCommand { get; }
         public WorksCommand ModelCommand { get; }
         public WorksCommand EmbedMediaCommand { get; }
@@ -871,9 +915,9 @@ public partial class PowerPointEditor : DocumentPane
             } : "";
         public Visibility ObjectVisibility => UiState.Visible(_owner.SelectedObject is not null);
         public Visibility ObjectGeometryVisibility => UiState.Visible(_owner.SelectedObject is not null || _owner.SelectedGroupMember is not null);
-        public Visibility FillVisibility => UiState.Visible(_owner.SelectedObject is { Kind: not (SlideObjectKind.Image or SlideObjectKind.Table or SlideObjectKind.Chart or SlideObjectKind.Media or SlideObjectKind.Group) });
-        public Visibility TypeVisibility => UiState.Visible(_owner.SelectedObject is { Kind: not (SlideObjectKind.Image or SlideObjectKind.Table or SlideObjectKind.Chart or SlideObjectKind.Media or SlideObjectKind.Group) });
-        public Visibility ObjectTextVisibility => UiState.Visible(_owner.SelectedObject is { Kind: not SlideObjectKind.Table, RichText: null });
+        public Visibility FillVisibility => UiState.Visible(_owner.SelectedObject is { Connector: null, Kind: not (SlideObjectKind.Image or SlideObjectKind.Table or SlideObjectKind.Chart or SlideObjectKind.Media or SlideObjectKind.Group) });
+        public Visibility TypeVisibility => FillVisibility;
+        public Visibility ObjectTextVisibility => UiState.Visible(_owner.SelectedObject is { Kind: not SlideObjectKind.Table, RichText: null, Connector: null });
         public PictureTools Picture { get; }
         public Visibility CropVisibility => UiState.Visible(_owner.SelectedObject?.Crop is not null && !SlidePictureCrop.Supports(_owner.SelectedObject));
         public string ObjectTextLabel => _owner.SelectedObject?.Kind switch
@@ -947,8 +991,9 @@ public partial class PowerPointEditor : DocumentPane
             CustomShows.Requery();
             ZoomNavigation.Requery();
             Search.Requery();
+            NotifyConnectorMode();
             foreach (var command in new[] { NewCommand, DuplicateCommand, DeleteCommand, EarlierCommand, LaterCommand, HiddenCommand, ObjectCommand,
-                ImageCommand, ModelCommand, EmbedMediaCommand, LinkMediaCommand, ToggleMediaCommand, ToggleRichTextCommand, InsertEquationCommand, EditEquationCommand,
+                ConnectorCommand, ImageCommand, ModelCommand, EmbedMediaCommand, LinkMediaCommand, ToggleMediaCommand, ToggleRichTextCommand, InsertEquationCommand, EditEquationCommand,
                 ToggleLayoutCommand, ToggleDesignCommand, ResetCropCommand, FillCommand, ApplyCommand, DeleteObjectCommand })
                 command.Requery();
         }

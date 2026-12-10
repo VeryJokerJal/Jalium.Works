@@ -219,8 +219,25 @@ internal static class SlideObjectTree
                 yield return leaf;
     }
 
-    internal static SlideObject Place(SlideObject parent, SlideObject child) =>
-        Place(child, parent.Group!.ChildBounds, parent.Bounds, parent.Rotation, parent.FlipHorizontal, parent.FlipVertical);
+    internal static SlideObject Place(SlideObject parent, SlideObject child)
+    {
+        var group = parent.Group!;
+        var placed = Place(child, group.ChildBounds, parent.Bounds, parent.Rotation, parent.FlipHorizontal, parent.FlipVertical);
+        if (child.Connector is not { } connector || connector.Start is null && connector.End is null) return placed;
+        var (scaleX, scaleY) = Scale(group.ChildBounds, parent.Bounds);
+        if (Math.Abs(scaleX - scaleY) <= 1e-8) return placed;
+
+        // Non-uniform group scaling projects each rotated child in its own frame.
+        // Align with the shape's painted site in that frame, including nested groups.
+        return SlideConnectorGeometry.Reposition(placed, ProjectSite(connector.Start), ProjectSite(connector.End));
+
+        SlideConnectorPoint? ProjectSite(SlideConnectorAnchor? anchor)
+        {
+            if (anchor is null || group.Children.FirstOrDefault(item => item.Id == anchor.ShapeId) is not { } target) return null;
+            var display = Place(target, group.ChildBounds, parent.Bounds, parent.Rotation, parent.FlipHorizontal, parent.FlipVertical);
+            return SlideConnectorGeometry.TryConnectionSite(display, anchor.Site, out var point) ? point : null;
+        }
+    }
 
     internal static SlideObject Place(SlideObject child, LogicalBounds space, LogicalBounds frame, double rotation,
         bool flipHorizontal = false, bool flipVertical = false)

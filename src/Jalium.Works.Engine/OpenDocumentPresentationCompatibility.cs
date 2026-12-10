@@ -31,6 +31,10 @@ internal static partial class OpenDocumentPresentation
             if (!slide.ReadingOrder.IsEmpty)
                 Loss("EXPORT-ODP-READING-ORDER", location, "ODP 文件将按绘制顺序组织对象，自定义阅读顺序会省略。");
             var objects = SlideObjectTree.All(slide.Objects).Concat(slide.InheritedArtwork).ToArray();
+            if (objects.Any(item => item.Connector is { Start: not null } or { End: not null }))
+                Loss("EXPORT-ODP-CONNECTOR-ANCHORS", location, "ODP 副本会解除连接线端点与形状的绑定。");
+            if (objects.Any(item => item.Connector is { Kind: not SlideConnectorKind.Straight }))
+                Loss("EXPORT-ODP-CONNECTOR-GEOMETRY", location, "ODP 副本将连接线的转折写为端点之间的直线。");
             if (objects.Any(item => item.Kind == SlideObjectKind.Chart || item.Visual?.Kind == SlideVisualKind.Model3D ||
                 item.RichText is { EquationCount: > 0 }))
                 Loss("EXPORT-ODP-EDITABILITY", location, "图表、三维模型或数学公式将使用可用的标题、预览图或普通文字。");

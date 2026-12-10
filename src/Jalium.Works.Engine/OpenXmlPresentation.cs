@@ -92,10 +92,13 @@ internal static partial class OpenXmlFormat
             bool limited = false;
             var nativeShapeIds = new Dictionary<uint, Guid>();
             var ambiguousShapeIds = new HashSet<uint>();
+            var nativeConnectors = new Dictionary<Guid, XElement>();
+            var nativeConnectionSites = new HashSet<Guid>();
             var uniqueNativeElements = UniquePresentationShapes(tree);
             var sourceShapes = ImmutableDictionary.CreateBuilder<Guid, PresentationSourceShape>();
             int sourceIndex = 0;
-            var shapes = ReadObjects(tree, 0);
+            var shapes = ResolvePresentationConnectors(ReadObjects(tree, 0), nativeConnectors, nativeShapeIds, nativeConnectionSites,
+                sourceShapes, slidePart, notices);
             if (limited || Items(Child(slide, "extLst"), "ext").Any(extension =>
                     Attr(extension, "uri") is not (ReadingOrderExtensionUri or RehearsalExtensionUri)))
                 notices.Add(Loss("PPT-OBJECTS", slidePart, "部分高级对象、组合属性或扩展仅随原件保留。"));
@@ -199,10 +202,12 @@ internal static partial class OpenXmlFormat
                     var transform = localTransform ?? Child(Child(fallback, "spPr"), "xfrm");
                     var location = Child(transform, "off");
                     var size = Child(transform, "ext");
+                    var connector = ReadPresentationConnector(shape, slidePart, notices, out bool connectorEditable);
+                    double minimum = connector is null ? 1 : 0;
                     var bounds = new LogicalBounds(Number(Attr(location, "x"), 40 * EmuPerPoint) / EmuPerPoint,
                         Number(Attr(location, "y"), (25 + index * 60) * EmuPerPoint) / EmuPerPoint,
-                        Math.Clamp(Number(Attr(size, "cx"), Math.Max(1, width - 80) * EmuPerPoint) / EmuPerPoint, 1, 14_400),
-                        Math.Clamp(Number(Attr(size, "cy"), 55 * EmuPerPoint) / EmuPerPoint, 1, 14_400));
+                        Math.Clamp(Number(Attr(size, "cx"), Math.Max(1, width - 80) * EmuPerPoint) / EmuPerPoint, minimum, 14_400),
+                        Math.Clamp(Number(Attr(size, "cy"), 55 * EmuPerPoint) / EmuPerPoint, minimum, 14_400));
                     if (SlideChartElement(shape) is { } chartElement)
                     {
                         try
@@ -290,14 +295,14 @@ internal static partial class OpenXmlFormat
                     string? geometry = Attr(Child(properties, "prstGeom"), "prst");
                     var kind = geometry switch
                     {
+                        _ when shape.Name.LocalName == "cxnSp" => SlideObjectKind.Line,
                         "ellipse" => SlideObjectKind.Ellipse,
                         "line" => SlideObjectKind.Line,
-                        _ when shape.Name.LocalName == "cxnSp" => SlideObjectKind.Line,
                         _ when Attr(Child(Child(shape, "nvSpPr"), "cNvSpPr"), "txBox") is "1" or "true" || placeholder is not null => SlideObjectKind.Text,
                         _ => SlideObjectKind.Rectangle
                     };
                     if (properties?.Elements().Any(el => el.Name.LocalName is "custGeom" or "gradFill" or "blipFill" or "pattFill" or "effectLst") == true ||
-                        geometry is not (null or "rect" or "ellipse" or "line"))
+                        shape.Name.LocalName != "cxnSp" && geometry is not (null or "rect" or "ellipse" or "line"))
                         notices.Add(Loss("PPT-SHAPE", slidePart, "自定义路径、渐变或特殊图形按基础几何显示。"));
                     var defaults = SlideTextDefaultParagraph(text) ?? Child(Child(text, "lstStyle"), "lvl1pPr");
                     var paragraph = defaults ?? ChildrenDeep(text, "pPr").FirstOrDefault();
@@ -320,7 +325,7 @@ internal static partial class OpenXmlFormat
                     var item = new SlideObject(package.Identity(shapeIdentity), kind, bounds, contentText,
                         Math.Clamp(Number(Attr(font, "sz"), defaultTextSize * 100) / 100, 1, 400), color, fill,
                         Attr(font, "b") is "1" or "true", outline, Number(Attr(transform, "rot")) / 60_000, align)
-                        { TextBox = textBox, ClickAction = actionReader.Read(shape), Design = objectDesign };
+                        { TextBox = textBox, ClickAction = actionReader.Read(shape), Design = objectDesign, Connector = connector };
                     if (text is not null && kind is SlideObjectKind.Text or SlideObjectKind.Rectangle or SlideObjectKind.Ellipse &&
                         (richText || textBox is { Columns: > 1 } || trackParagraphLayout))
                     {
@@ -337,12 +342,13 @@ internal static partial class OpenXmlFormat
                     }
                     if (limitedTextBox)
                         notices.Add(Loss("PPT-TEXT-BOX", slidePart, "部分复杂项目符号、字段、纵排、特殊文字效果或段落属性仅随原件保留。"));
-                    AppendShape(items, shape, item, transform);
+                    AppendShape(items, shape, item, transform, connectorEditable);
                 }
                 return items.ToImmutable();
             }
 
-            void AppendShape(ImmutableArray<SlideObject>.Builder owner, XElement native, SlideObject shape, XElement? transform)
+            void AppendShape(ImmutableArray<SlideObject>.Builder owner, XElement native, SlideObject shape, XElement? transform,
+                bool connectorEditable = false)
             {
                 var properties = SlideNonVisualProperties(native);
                 var model = ReadShapeAccessibility(properties, shape with
@@ -351,9 +357,16 @@ internal static partial class OpenXmlFormat
                     FlipVertical = Attr(transform, "flipV") is "1" or "true"
                 });
                 owner.Add(model);
+                if (model.Connector is not null) nativeConnectors.TryAdd(model.Id, native);
+                bool connectionSites = HasNativeConnectionSites(native, model.Kind);
+                if (connectionSites) nativeConnectionSites.Add(model.Id);
                 if (NativePresentationShapeId(native) is { } sourceId &&
                     ReferenceEquals(uniqueNativeElements.GetValueOrDefault(sourceId), native))
-                    sourceShapes.TryAdd(model.Id, InspectSourceShape(native, sourceId, model));
+                    sourceShapes.TryAdd(model.Id, InspectSourceShape(native, sourceId, model) with
+                    {
+                        ConnectorEditable = connectorEditable,
+                        NativeConnectionSites = connectionSites
+                    });
                 if (uint.TryParse(Attr(properties, "id"), System.Globalization.NumberStyles.None,
                        System.Globalization.CultureInfo.InvariantCulture, out uint key) && !ambiguousShapeIds.Contains(key) &&
                     !nativeShapeIds.TryAdd(key, shape.Id))
@@ -445,11 +458,12 @@ internal static partial class OpenXmlFormat
             };
             var external = new List<(string Id, string Type, string Target)>();
             var bulletWriter = new PresentationBulletWriter(package, document.Assets, slideRelations);
-            int objectIndex = 0;
+            var nativeShapeNumbers = SlideObjectTree.All(slide.Objects).Select((item, index) => (item.Id, Number: index + 2))
+                .ToDictionary(item => item.Id, item => item.Number);
             var objects = slide.Objects.Select(value => WriteObject(value));
             XElement WriteObject(SlideObject value, bool summaryItem = false)
             {
-                int index = objectIndex++;
+                int index = nativeShapeNumbers[value.Id] - 2;
                 package.Identity($"slide:{i}:shape:{index}", value.Id);
                 var fallbackAction = PresentationZooms.LinkFallback(value.ClickAction, sectionTargets);
                 var action = WriteSlideAction(fallbackAction, index, slideNumbers, showNumbers, slideRelations, external);
@@ -474,6 +488,7 @@ internal static partial class OpenXmlFormat
                 }
                 var shape = value.Chart is { } chart ? WriteSlideChart(package, value, chart, i + 1, index + 2, action, slideRelations)
                     : value.Table is { } table ? WriteSlideTable(value, table, index + 2, action, bulletWriter)
+                    : value.Connector is { } connector ? WritePresentationConnector(value, connector, index + 2, action, nativeShapeNumbers)
                     : WriteSlideObject(value, index + 2, action: action, pictures: bulletWriter);
                 var native = WriteShapeAccessibility(shape, value);
                 return value.RichText?.EquationCount > 0 ? WrapSlideMath(native,

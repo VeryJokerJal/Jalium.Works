@@ -44,8 +44,10 @@ public partial class SlideStage
         var frame = artwork.Frame();
         if (frame.Scale <= 0) return Rect.Empty;
         var bounds = SlideObjectLayout.Outline(DocumentOutput.FitSlideTextFrame(item));
-        var clipped = Rect.Intersect(new Rect(frame.Bounds.X + bounds.X * frame.Scale, frame.Bounds.Y + bounds.Y * frame.Scale,
-            bounds.Width * frame.Scale, bounds.Height * frame.Scale), new Rect(0, 0, artwork.ActualWidth, artwork.ActualHeight));
+        double inset = item.Connector is null ? 0 : 3;
+        var clipped = Rect.Intersect(new Rect(frame.Bounds.X + bounds.X * frame.Scale - inset,
+            frame.Bounds.Y + bounds.Y * frame.Scale - inset, bounds.Width * frame.Scale + inset * 2,
+            bounds.Height * frame.Scale + inset * 2), new Rect(0, 0, artwork.ActualWidth, artwork.ActualHeight));
         if (clipped.IsEmpty || clipped.Width <= 0 || clipped.Height <= 0) return Rect.Empty;
         return new Rect(artwork.PointToScreen(new Point(clipped.Left, clipped.Top)),
             artwork.PointToScreen(new Point(clipped.Right, clipped.Bottom)));
@@ -126,10 +128,11 @@ public partial class SlideStage
         protected override string GetAcceleratorKeyCore() => "";
         protected override string GetAccessKeyCore() => "";
         protected override string GetItemStatusCore() => IsSelected ? "已选中" : "";
-        protected override string GetItemTypeCore() => _item?.Kind switch
+        protected override string GetItemTypeCore() => _item switch
         {
-            SlideObjectKind.Chart => "图表",
-            SlideObjectKind.Media => _item.Media?.Kind == SlideMediaKind.Audio ? "音频" : "视频",
+            { Connector: not null } => "连接线",
+            { Kind: SlideObjectKind.Chart } => "图表",
+            { Kind: SlideObjectKind.Media } media => media.Media?.Kind == SlideMediaKind.Audio ? "音频" : "视频",
             _ => ""
         };
         protected override string GetLocalizedControlTypeCore() => GetItemTypeCore() is { Length: > 0 } kind
@@ -137,6 +140,8 @@ public partial class SlideStage
         protected override Rect GetBoundingRectangleCore() => parent.Current(this) && _item is { } item ? owner.ObjectScreenBounds(item) : Rect.Empty;
         protected override Point GetClickablePointCore()
         {
+            if (_item is { Connector: not null } connector && parent.Current(this))
+                return owner.ConnectorClickablePoint(connector);
             var bounds = _item is { Group: not null } group && parent.Current(this)
                 ? SlideObjectTree.Project(group).Reverse().Select(owner.ObjectScreenBounds).FirstOrDefault(rect => !rect.IsEmpty, Rect.Empty)
                 : GetBoundingRectangleCore();
