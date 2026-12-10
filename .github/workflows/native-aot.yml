@@ -50,16 +50,21 @@ jobs:
         with:
           dotnet-version: ${{ steps.sdk.outputs.version }}
       - name: Install Linux build and display dependencies
+        id: linux_dependencies
         if: runner.os == 'Linux'
         shell: bash
+        env:
+          WORKS_AOT_TARGET: ${{ matrix.target }}
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends clang zlib1g-dev fontconfig fonts-noto-cjk \
-            fonts-liberation fonts-lohit-deva libpoppler-glib8t64 libgl1-mesa-dri mesa-vulkan-drivers openbox xauth xdotool xvfb
-      - name: Install Weston for Wayland desktop verification
-        if: runner.os == 'Linux' && matrix.target == 'Desktop'
-        shell: bash
-        run: sudo apt-get install -y --no-install-recommends weston
+          # The SDK is provisioned separately. These system packages come from Ubuntu.
+          ubuntu_sources=/etc/apt/sources.list.d/ubuntu.sources
+          test -r "$ubuntu_sources"
+          apt_options=(-o "Dir::Etc::sourcelist=$ubuntu_sources" -o Dir::Etc::sourceparts=-)
+          dependencies=(clang zlib1g-dev fontconfig fonts-noto-cjk fonts-liberation fonts-lohit-deva
+            libpoppler-glib8t64 libgl1-mesa-dri mesa-vulkan-drivers openbox xauth xdotool xvfb)
+          if [[ $WORKS_AOT_TARGET == Desktop ]]; then dependencies+=(weston); fi
+          sudo apt-get "${apt_options[@]}" update
+          sudo apt-get "${apt_options[@]}" install -y --no-install-recommends "${dependencies[@]}"
       - name: Run managed regression tests
         if: matrix.target == 'Desktop'
         id: regression
@@ -67,7 +72,7 @@ jobs:
           dotnet test tests/Jalium.Works.Tests/Jalium.Works.Tests.csproj -c Release --disable-build-servers `
             --artifacts-path (Join-Path $env:RUNNER_TEMP 'jalium-works-regression') -p:RestoreLockedMode=true
       - name: Verify Native AOT
-        if: ${{ !cancelled() && (matrix.target == 'SDK' || steps.regression.outcome == 'success' || steps.regression.outcome == 'failure') }}
+        if: ${{ !cancelled() && (runner.os != 'Linux' || steps.linux_dependencies.outcome == 'success') && (matrix.target == 'SDK' || steps.regression.outcome == 'success' || steps.regression.outcome == 'failure') }}
         env:
           WORKS_AOT_TARGET: ${{ matrix.target }}
         run: |
