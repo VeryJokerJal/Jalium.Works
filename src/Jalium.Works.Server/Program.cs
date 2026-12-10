@@ -6,6 +6,12 @@ using Jalium.Works.Output;
 using Jalium.Works.Sdk;
 using Jalium.Works.Server;
 
+if (args is [SharedPdfPreviewCommand.Name, ..])
+{
+    Environment.ExitCode = await SharedPdfPreviewCommand.RunAsync(args);
+    return;
+}
+
 if (args is ["backup" or "restore", ..])
 {
     Environment.ExitCode = await ServiceBackupCommand.RunAsync(args);

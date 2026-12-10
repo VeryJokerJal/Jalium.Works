@@ -114,7 +114,12 @@ if (args.Contains("--presence"))
 }
 if (args.Contains("--pdf-review"))
 {
-    await SharedPdfReviewProof.VerifyAsync(origin, ownerHttp, memberHttp, anonymousHttp);
+    await SharedPdfReviewProof.VerifyAsync(origin, ownerHttp, memberHttp, anonymousHttp, folder);
+    return;
+}
+if (args.Contains("--pdf-preview-restart"))
+{
+    await SharedPdfReviewProof.VerifyRestartAsync(ownerHttp, memberHttp, anonymousHttp, folder);
     return;
 }
 if (args.Contains("--review"))
@@ -323,19 +328,25 @@ HttpClient Client(string? role)
 
 internal static class LinkProof
 {
-    internal static async Task<byte[]> PreviewAsync(WorksSharedDocumentSession session)
+    internal static async Task<byte[]> PreviewAsync(WorksSharedDocumentSession session, long? expectedRevision = null)
+    {
+        var result = await WaitForPreviewAsync(session, expectedRevision);
+        if (result.State is not (WorksJobState.Succeeded or WorksJobState.SucceededWithWarnings))
+            throw new InvalidOperationException($"Preview job failed: {result.Error?.Code}.");
+        using var bytes = new MemoryStream();
+        await session.DownloadPreviewAsync(result.Revision, bytes);
+        return bytes.ToArray();
+    }
+
+    internal static async Task<RemoteSharedPreview> WaitForPreviewAsync(WorksSharedDocumentSession session, long? expectedRevision)
     {
         for (int attempt = 0; attempt < 100; attempt++)
         {
             var result = await session.PreparePreviewAsync();
-            if (result.State is WorksJobState.Failed or WorksJobState.Cancelled)
-                throw new InvalidOperationException($"Preview job failed: {result.Error?.Code}.");
-            if (result.State is WorksJobState.Succeeded or WorksJobState.SucceededWithWarnings)
-            {
-                using var bytes = new MemoryStream();
-                await session.DownloadPreviewAsync(result.Revision, bytes);
-                return bytes.ToArray();
-            }
+            if (expectedRevision.HasValue)
+                Require(result.Revision == expectedRevision.Value, "The preview changed its source revision while queued.");
+            if (result.State is WorksJobState.Succeeded or WorksJobState.SucceededWithWarnings or WorksJobState.Failed or WorksJobState.Cancelled)
+                return result;
             await Task.Delay(350);
         }
         throw new TimeoutException("The preview did not finish.");

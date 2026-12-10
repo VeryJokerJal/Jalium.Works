@@ -1562,7 +1562,7 @@ var reader = new WorksSharedDocumentClient(recipientHttp);
 var shared = await reader.OpenAsync(address, token: token);
 ```
 
-通过构造函数提供来自该服务的 `WorksServiceCredentials` 可打开指定账户和组织链接。`OpenAsync` 的 `password` 参数接收密码。`GetAsync` 查询当前修订。用 `PreparePreviewAsync` 检查 PDF 预览作业，成功后将返回的修订号传给 `DownloadPreviewAsync`。启用下载权限后可通过 `DownloadAsync` 取得完整的当前版本文件。
+通过构造函数提供来自该服务的 `WorksServiceCredentials` 可打开指定账户和组织链接。`OpenAsync` 的 `password` 参数接收密码。`GetAsync` 查询当前修订。用 `PreparePreviewAsync` 提交或查询 PDF 预览作业。`Queued` 或 `Running` 时继续查询，在 `Succeeded` 或 `SucceededWithWarnings` 后将返回的修订号传给 `DownloadPreviewAsync`。服务按当前修订和权限复用已生成的预览，并在下载前重新确认访问权限。启用下载权限后可通过 `DownloadAsync` 取得完整的当前版本文件。
 
 编辑会话可用 `DownloadEditingSnapshotAsync` 取得当前修订的 JWORK 模型。编辑后用 `SubmitEditingSnapshotAsync` 提交同标识、同文档类型的 JWORK 和基线修订，也可直接用 `ApplyCommandsAsync` 提交类型化命令。重试时沿用已提交的内容和幂等键。
 

@@ -1,13 +1,16 @@
+using System.Collections.Immutable;
 using System.Globalization;
+using System.Security.Cryptography;
 using System.Text;
 using Jalium.Works.Engine;
+using Jalium.Works.Output;
 using Jalium.Works.Pdf;
 using Jalium.Works.Sdk;
 using static LinkProof;
 
 internal static class SharedPdfReviewProof
 {
-    internal static async Task VerifyAsync(Uri origin, HttpClient ownerHttp, HttpClient memberHttp, HttpClient anonymousHttp)
+    internal static async Task VerifyAsync(Uri origin, HttpClient ownerHttp, HttpClient memberHttp, HttpClient anonymousHttp, string proofFolder)
     {
         var owner = new WorksDocumentClient(ownerHttp);
         var files = new WorksFileSpaceClient(ownerHttp);
@@ -18,8 +21,8 @@ internal static class SharedPdfReviewProof
         var document = await owner.ImportAsync(fixture, "Rotated review.pdf", Guid.NewGuid());
         Require(document.Kind == DocumentKind.Pdf, "The fixture did not import as a PDF.");
         await Denied("INVALID_ARGUMENT", () => owner.CreateLinkAsync(document.Id, new(RemoteLinkAudience.Anyone, RemoteLinkAccess.Edit, expiry)));
-        var view = await guest.OpenAsync(Address(await owner.CreateLinkAsync(document.Id,
-            new(RemoteLinkAudience.Anyone, RemoteLinkAccess.View, expiry))));
+        var viewLink = await owner.CreateLinkAsync(document.Id, new(RemoteLinkAudience.Anyone, RemoteLinkAccess.View, expiry));
+        var view = await guest.OpenAsync(Address(viewLink));
         var link = await owner.CreateLinkAsync(document.Id, new(RemoteLinkAudience.Organization, RemoteLinkAccess.Comment, expiry));
         var review = await reviewer.OpenAsync(Address(link));
         var first = await review.ReadReviewAsync(1);
@@ -76,7 +79,8 @@ internal static class SharedPdfReviewProof
         Require(inFolder.Document.Access == RemoteLinkAccess.Comment, "The folder grant did not cap PDF at the annotation role.");
         var pageNote = new RemoteReviewPost(3, Guid.NewGuid(), second.Target.Id, "页级便笺")
         { PdfPlacement = new(2) { Stroke = default } };
-        Require((await inFolder.PostReviewAsync(pageNote)).Revision == 4, "The folder reviewer could not append a page note.");
+        var current = await inFolder.PostReviewAsync(pageNote);
+        Require(current.Revision == 4, "The folder reviewer could not append a page note.");
         var reviewed = (await review.ReadReviewAsync(2)).Messages;
         Require(reviewed.Length == 4 && reviewed[1].IsReply && reviewed[1].ThreadId == root.ThreadId &&
             reviewed[3].Author.StartsWith("访客 ", StringComparison.Ordinal), "PDF reply threading or guest identity was lost.");
@@ -93,31 +97,115 @@ internal static class SharedPdfReviewProof
                 "The downloaded PDF did not retain native annotation types, coordinates and reply objects.");
             Require((await PdfSdk.ReadAnnotationsAsync(file, 1)).Annotations.IsEmpty, "The source's independent page was modified.");
         }
-        using (var viewBytes = new MemoryStream(await PreviewAsync(view)))
-        await using (var viewPreview = await PdfSdk.OpenAsync(viewBytes, new("view-preview.pdf")))
-            Require((await PdfSdk.ReadAnnotationsAsync(viewPreview, 2)).Annotations.IsEmpty,
-                "A view-only preview exposed review marks.");
-        using (var reviewBytes = new MemoryStream(await PreviewAsync(review)))
-        await using (var markedPreview = await PdfSdk.OpenAsync(reviewBytes, new("review-preview.pdf")))
+        using var firstDownload = new MemoryStream();
+        try { await view.DownloadPreviewAsync(4, firstDownload); }
+        catch (WorksSdkException error) when (error.Diagnostic.Code == "ARTIFACT_NOT_READY")
         {
-            var shown = (await PdfSdk.ReadAnnotationsAsync(markedPreview, 2)).Annotations;
-            Require(shown.Length == 3 && shown.All(mark => mark.Contents.Length == 0 && mark.Author.Length == 0) &&
-                shown.Any(mark => mark.Kind == PdfAnnotationKind.Highlight) && shown.Any(mark => mark.Kind == PdfAnnotationKind.Ink),
-                "The sanitized comment preview did not redraw only the visible markups.");
+            Require(firstDownload.Length == 0, "A pending preview sent partial PDF data.");
         }
+        var preparations = await Task.WhenAll(Enumerable.Range(0, 8).Select(index =>
+            index % 2 == 0 ? view.PreparePreviewAsync() : (index % 4 == 1 ? review : inFolder).PreparePreviewAsync()));
+        Require(preparations.All(prepared => prepared.Revision == 4 && prepared.Error is null &&
+            prepared.State is WorksJobState.Queued or WorksJobState.Running or WorksJobState.Succeeded or WorksJobState.SucceededWithWarnings),
+            "Concurrent preview preparation lost its revision or failed to join a job.");
+        var renditions = await Task.WhenAll(PreviewAsync(view, 4), PreviewAsync(review, 4), PreviewAsync(inFolder, 4));
+        string viewHash = Digest(renditions[0]);
+        string reviewHash = Digest(renditions[1]);
+        Require(viewHash != reviewHash && viewHash != current.Sha256 && reviewHash != current.Sha256 &&
+            reviewHash == Digest(renditions[2]) && (firstDownload.Length == 0 || Digest(firstDownload.ToArray()) == viewHash),
+            "Preview modes returned the raw PDF or disagreed for the same review permissions.");
+        await CheckRenditionAsync(renditions[0], reviewMarks: false);
+        await CheckRenditionAsync(renditions[1], reviewMarks: true);
+        await Denied("REVISION_CONFLICT", () => view.DownloadPreviewAsync(3, Stream.Null));
         await Change(new MoveRemoteFile(document.Id, null, null));
         await Denied("SHARE_UNAVAILABLE", () => inFolder.ReadReviewAsync(2));
+        await Denied("SHARE_UNAVAILABLE", () => inFolder.DownloadPreviewAsync(4, Stream.Null));
         await owner.RevokeLinkAsync(document.Id, link.Link.Id);
         await Denied("SHARE_UNAVAILABLE", () => review.PostReviewAsync(post));
+        await Denied("SHARE_UNAVAILABLE", () => review.PreparePreviewAsync());
         await Denied("SHARE_UNAVAILABLE", () => review.DownloadPreviewAsync(4, Stream.Null));
-        var restored = await owner.RestoreAsync(document.Id, new(4, 0, Guid.NewGuid()));
-        Require(restored.Sha256 == document.CurrentVersion.Sha256, "Version history lost the untouched original PDF.");
-        Console.WriteLine("Verified native PDF marks and replies, rotated crop geometry, hidden marks, scoped access, reload, replay, and revocation.");
+
+        var reduced = await reviewer.OpenAsync(Address(await owner.CreateLinkAsync(document.Id,
+            new(RemoteLinkAudience.Organization, RemoteLinkAccess.View, expiry))));
+        Require(Digest(await PreviewAsync(reduced, 4)) == viewHash,
+            "A replacement view-only grant inherited the prior review-marked rendition.");
+        var replacementReview = await owner.CreateLinkAsync(document.Id,
+            new(RemoteLinkAudience.Organization, RemoteLinkAccess.Comment, expiry));
+        var protectedDigest = await VerifyProtectedAsync(owner, guest, expiry, Address);
+        await File.WriteAllLinesAsync(Path.Combine(proofFolder, "restart-pdf-preview.txt"),
+        [
+            document.Id.ToString("D"), document.CurrentVersion.Sha256, current.Sha256,
+            Address(viewLink).AbsoluteUri, Address(replacementReview).AbsoluteUri, Address(link).AbsoluteUri,
+            viewHash, reviewHash, protectedDigest
+        ]);
+        Console.WriteLine("Verified queued page-only and marked PDF previews, native annotations, access reduction, and revocation.");
 
         Uri Address(RemoteCreatedLink created) => WorksSharedDocumentClient.GetLinkAddress(origin, created);
         async Task<Guid> Change(RemoteFileSpaceChange change) =>
             (await files.ApplyAsync(new((await files.GetAsync()).Revision, change))).AffectedId;
     }
+
+    internal static async Task VerifyRestartAsync(HttpClient ownerHttp, HttpClient memberHttp, HttpClient anonymousHttp, string proofFolder)
+    {
+        var owner = new WorksDocumentClient(ownerHttp);
+        var links = new WorksSharedDocumentClient(memberHttp);
+        var saved = await File.ReadAllLinesAsync(Path.Combine(proofFolder, "restart-pdf-preview.txt"));
+        if (saved is not [var id, var originalHash, _, var viewLink, var reviewLink, var revokedLink, var viewHash, var reviewHash, _])
+            throw new InvalidDataException("The PDF preview verification checkpoint was incomplete.");
+        var view = await new WorksSharedDocumentClient(anonymousHttp).OpenAsync(new Uri(viewLink));
+        var review = await links.OpenAsync(new Uri(reviewLink));
+        await Denied("SHARE_UNAVAILABLE", () => links.OpenAsync(new Uri(revokedLink)));
+        var preparations = await Task.WhenAll(view.PreparePreviewAsync(), review.PreparePreviewAsync());
+        Require(preparations.All(result => result.Revision == 4 &&
+            result.State is WorksJobState.Succeeded or WorksJobState.SucceededWithWarnings),
+            "Restart did not restore the completed PDF preview jobs.");
+        var renditions = await Task.WhenAll(PreviewAsync(view, 4), PreviewAsync(review, 4));
+        Require(Digest(renditions[0]) == viewHash && Digest(renditions[1]) == reviewHash,
+            "The restarted service did not return the original sanitized PDF artifacts.");
+        await CheckRenditionAsync(renditions[0], reviewMarks: false);
+        await CheckRenditionAsync(renditions[1], reviewMarks: true);
+        var restored = await owner.RestoreAsync(Guid.Parse(id), new(4, 0, Guid.NewGuid()));
+        Require(restored.Sha256 == originalHash, "Version history lost the untouched original PDF.");
+        await Denied("REVISION_CONFLICT", () => view.DownloadPreviewAsync(4, Stream.Null));
+        await Denied("REVISION_CONFLICT", () => review.DownloadPreviewAsync(4, Stream.Null));
+        Console.WriteLine("Verified both sanitized PDF artifacts and their revision and permission checks after restart.");
+    }
+
+    private static async Task<string> VerifyProtectedAsync(WorksDocumentClient owner, WorksSharedDocumentClient guest,
+        DateTimeOffset expiry, Func<RemoteCreatedLink, Uri> address)
+    {
+        await using var source = PdfSdk.FromDocument(new PdfDocument(Guid.NewGuid(), ImmutableArray.Create(PageFixture())));
+        var protectedPdf = await PdfSdk.ProtectCopyAsync(source, "preview-view".AsMemory(), "preview-owner".AsMemory(),
+            new(PdfEncryptionAlgorithm.Aes128));
+        using var fixture = new MemoryStream(protectedPdf.Bytes.ToArray(), writable: false);
+        var document = await owner.ImportAsync(fixture, "Locked shared preview.pdf", Guid.NewGuid());
+        var link = await owner.CreateLinkAsync(document.Id, new(RemoteLinkAudience.Anyone, RemoteLinkAccess.View, expiry));
+        var view = await guest.OpenAsync(address(link));
+        var status = await WaitForPreviewAsync(view, 0);
+        Require(status is { State: WorksJobState.Failed, Error.Code: "SHARE_PREVIEW_UNSUPPORTED" },
+            "A protected PDF did not reach the explicit unsupported-preview state.");
+        await Denied("SHARE_PREVIEW_UNSUPPORTED", () => view.DownloadPreviewAsync(0, Stream.Null));
+        return document.CurrentVersion.Sha256;
+    }
+
+    private static async Task CheckRenditionAsync(byte[] rendition, bool reviewMarks)
+    {
+        using var bytes = new MemoryStream(rendition, writable: false);
+        await using var preview = await PdfSdk.OpenAsync(bytes, new("sanitized-preview.pdf"));
+        Require(await PdfPageComposer.GetPageCountAsync(PdfSdk.GetDocument(preview)) == 2,
+            "The queued preview did not retain both source pages.");
+        Require((await PdfSdk.ReadAnnotationsAsync(preview, 1)).Annotations.IsEmpty,
+            "The unrelated page acquired annotations.");
+        var shown = (await PdfSdk.ReadAnnotationsAsync(preview, 2)).Annotations;
+        if (reviewMarks)
+            Require(shown.Length == 3 && shown.All(mark => mark.Contents.Length == 0 && mark.Author.Length == 0) &&
+                shown.Any(mark => mark.Kind == PdfAnnotationKind.Highlight) && shown.Any(mark => mark.Kind == PdfAnnotationKind.Ink),
+                "The review preview did not redraw only the visible, anonymized markups.");
+        else
+            Require(shown.IsEmpty, "The page-only preview exposed review marks.");
+    }
+
+    private static string Digest(byte[] bytes) => Convert.ToHexString(SHA256.HashData(bytes));
 
     private static bool Close(RemotePdfReviewBox a, RemotePdfReviewBox b) =>
         Math.Abs(a.Left - b.Left) < .0001 && Math.Abs(a.Top - b.Top) < .0001 &&

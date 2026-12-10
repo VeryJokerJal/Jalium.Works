@@ -117,8 +117,8 @@ PDF 到 DOCX 的任务使用 `format=Docx&allowLoss=true`，从文字层生成�
 | DELETE | `/v1/documents/{id}/links/{link}` | 撤销调用者可管理的链接 |
 | POST | `/v1/shared/open` | 提交链接密钥和可选密码。使用账户链接时附带该账户的 Bearer 令牌。返回文件信息和链接会话令牌 |
 | GET | `/v1/shared` | 查询当前版本及链接权限 |
-| POST | `/v1/shared/preview` | 查询或启动当前版本的 PDF 页面预览 |
-| GET | `/v1/shared/preview/{revision}` | 读取已生成的当前版本页面预览 |
+| POST | `/v1/shared/preview` | 将当前版本的 PDF 页面预览入队或查询同一预览的状态 |
+| GET | `/v1/shared/preview/{revision}` | 读取已生成的当前版本页面预览。生成中返回 `409 ARTIFACT_NOT_READY` |
 | GET | `/v1/shared/artifact` | 下载授权的当前版本，支持 Range 与可选的 `revision` 前置检查 |
 | GET | `/v1/shared/review` | 评论及编辑角色读取可见位置和分页批注，接受 `position`、`cell`、`offset`。PDF 的 `position` 为页码。Word 编辑会话传入 `detached=true` 后按线程读取失去定位的批注 |
 | POST | `/v1/shared/review` | 评论及编辑角色提交 `RemoteReviewPost`，追加批注或回复 |
@@ -130,7 +130,7 @@ PDF 到 DOCX 的任务使用 `format=Docx&allowLoss=true`，从文字层生成�
 
 使用链接会话令牌访问 `/v1/shared` 及其受保护端点。会话最多持续 45 分钟，最迟随链接到期。服务在每次操作及新修订提交前复核当前权限。撤销、到期或回收文件后，旧会话无法发起新的预览、下载或保存。包含链接凭证与制品的响应使用 `Cache-Control: no-store`。已经合法取得的页面和文件副本由接收者管理。
 
-同一基线只接受一个新的修订。使用原请求和幂等键重试会取得已有结果。编辑及批注提交生成 JWORK，保留先前版本。桌面和浏览器均提供预览旁的批注界面，桌面另提供原生编辑器。服务从已授权身份生成批注署名，并在读取审阅数据及提交前复核访问权限与文档修订。批注响应使用 `Cache-Control: no-store`。部分复杂 PDF 无法生成独立页面预览时，服务返回 `SHARE_PREVIEW_UNSUPPORTED`。
+同一基线只接受一个新的修订。使用原请求和幂等键重试会取得已有结果。编辑及批注提交生成 JWORK，保留先前版本。桌面和浏览器均提供预览旁的批注界面，桌面另提供原生编辑器。服务从已授权身份生成批注署名，并在读取审阅数据及提交前复核访问权限与文档修订。批注响应使用 `Cache-Control: no-store`。原生 PDF 的预览作业与 Office 转换共用持久队列、并发限制、超时和重试。服务按租户、文档、修订、源摘要和预览权限复用结果。它分别保存仅页面和带审阅标记的制品，服务重启后可继续读取。查看链接只得到重建页面，评论及编辑链接可看到由兼容批注几何重新绘制的标记。两种预览都省去原批注的正文、作者及操作，审阅接口单独返回授权讨论内容。每次下载前重新验证修订及标记权限。受密码保护或无法生成独立页面的 PDF 会得到 `SHARE_PREVIEW_UNSUPPORTED`。
 
 线程状态与重新定位沿用文档修订及幂等键，提交前再次核对编辑权限和目标。审计记录分别使用 `SetSharedReviewResolution` 和 `RepairSharedReviewAnchor`。Word 失去定位的线程保留原引用，只向编辑会话提供。 [审阅 SDK](SDK.md#共享审阅)
 

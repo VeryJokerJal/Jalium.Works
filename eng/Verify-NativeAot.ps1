@@ -18,13 +18,14 @@ function Invoke-CheckedDotNet([string[]] $Arguments) {
     if ($LASTEXITCODE -ne 0) { throw "dotnet $($Arguments[0]) failed with exit code $LASTEXITCODE." }
 }
 
-function Publish-NativeApplication([string] $Project, [string] $Name, [string[]] $Properties = @()) {
+function Publish-NativeApplication([string] $Project, [string] $Name, [string[]] $Properties = @(), [switch] $UnlockedRestore) {
     $publish = Join-Path $work "publish/$Name"
     $intermediate = Join-Path $work "build/$Name"
     Write-Host "Publishing $Name with Native AOT"
+    $lockedMode = if ($UnlockedRestore) { '-p:RestoreLockedMode=false' } else { '-p:RestoreLockedMode=true' }
     Invoke-CheckedDotNet (@('publish', $Project, '-c', 'Release', '--disable-build-servers',
         '--artifacts-path', $intermediate, '-o', $publish, '-p:WorksNativeAot=true',
-        '-p:RestoreLockedMode=true', '-p:ContinuousIntegrationBuild=true') + $Properties)
+        $lockedMode, '-p:ContinuousIntegrationBuild=true') + $Properties)
     $extension = if ($IsWindows) { '.exe' } else { '' }
     $executable = Join-Path $publish "$Name$extension"
     foreach ($managed in "$Name.dll", "$Name.runtimeconfig.json", 'coreclr.dll', 'libcoreclr.so') {
@@ -161,6 +162,8 @@ python3 "$4" "$application" "$3" "$budget" "$neighbor"
     $server = Publish-NativeApplication $serverProject 'Jalium.Works.Server'
     & "$PSScriptRoot/Verify-Service.ps1" -ServerPath $server -WorkerPath $worker -SdkSamplePath $sample -OutputDirectory $work
     & "$PSScriptRoot/Verify-ServiceQueue.ps1" -ServerPath $server -WorkerPath $worker -OutputDirectory $work
+    $sharedLinks = Publish-NativeApplication 'eng/acceptance/SharedLinks' 'SharedLinks' @('-p:PublishAot=true') -UnlockedRestore
+    & "$PSScriptRoot/Verify-ServiceAccessLinks.ps1" -ServerPath $server -WorkerPath $worker -ProbePath $sharedLinks -OutputDirectory $work -RequireNative -PdfPreviewOnly
     Write-Host 'Native AOT SDK and service verification passed.'
 } finally {
     Pop-Location

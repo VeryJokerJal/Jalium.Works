@@ -4,7 +4,8 @@ param(
     [Parameter(Mandatory)][string] $WorkerPath,
     [Parameter(Mandatory)][string] $ProbePath,
     [Parameter(Mandatory)][string] $OutputDirectory,
-    [switch] $RequireNative
+    [switch] $RequireNative,
+    [switch] $PdfPreviewOnly
 )
 
 $ErrorActionPreference = 'Stop'
@@ -59,7 +60,9 @@ function Launch([string] $Program, [string] $Arguments, [hashtable] $Variables, 
 }
 
 function Stop-OwnedProcess($Child) {
-    if ($Child -and !$Child.HasExited) { Stop-Process -Id $Child.Id; $Child.WaitForExit() }
+    if (!$Child -or $Child.HasExited) { return }
+    try { $Child.Kill($true) } catch [InvalidOperationException] { if (!$Child.HasExited) { throw } }
+    if (!$Child.WaitForExit(5000)) { throw 'The isolated shared-links process did not stop.' }
 }
 
 function Start-Service([string] $Name, [switch] $ConstrainCapacity) {
@@ -96,10 +99,75 @@ function Verify([string] $Name, [string] $Mode = '') {
     } $Name
     try {
         if (!$child.WaitForExit(90000)) { throw 'The shared-links probe did not finish.' }
-        if ($child.ExitCode -ne 0) { throw "The shared-links probe failed. See $proof/$Name.err." }
+        if ($child.ExitCode -ne 0) {
+            Get-Content -LiteralPath (Join-Path $proof "$Name.err") -Tail 25 | Out-Host
+            throw "The shared-links probe failed. See $proof/$Name.err."
+        }
         Get-Content -LiteralPath (Join-Path $proof "$Name.out")
     }
     finally { Stop-OwnedProcess $child }
+}
+
+function Assert-QueuedPdfPreviewRecords {
+    $checkpoint = Get-Content -LiteralPath (Join-Path $proof 'restart-pdf-preview.txt')
+    if ($checkpoint.Length -ne 9) { throw 'Incomplete PDF preview verification checkpoint.' }
+    $sourceDigest = $checkpoint[2]
+    $protectedDigest = $checkpoint[8]
+    $queueTenant = Join-Path $data $tenant.ToString('N')
+    $records = @(Get-ChildItem -LiteralPath $queueTenant -Directory | ForEach-Object {
+        $metadata = Join-Path $_.FullName 'job.json'
+        if (Test-Path -LiteralPath $metadata -PathType Leaf) {
+            $record = Get-Content -LiteralPath $metadata -Raw | ConvertFrom-Json
+            if ($null -ne $record.sharedPdfPreview -and $record.digest -cin @($sourceDigest, $protectedDigest)) {
+                @{ Job = $record; Folder = $_.FullName }
+            }
+        }
+    })
+    $previews = @($records | Where-Object { $_.Job.digest -ceq $sourceDigest })
+    if ($previews.Count -ne 2) { throw 'Concurrent prepare calls did not reuse one job per preview rendition.' }
+    for ($mode = 0; $mode -le 1; $mode++) {
+        $matching = @($previews | Where-Object { $_.Job.sharedPdfPreview -eq $mode })
+        if ($matching.Count -ne 1) { throw "Expected one preview job for mode $mode." }
+        $stored = $matching[0].Job
+        $expectedHash = $checkpoint[6 + $mode]
+        $artifact = Join-Path $matching[0].Folder 'result-1.pdf'
+        if ($stored.status.format -cne 'Pdf' -or $stored.status.state -cnotin @('Succeeded', 'SucceededWithWarnings') -or
+            $stored.status.pageCount -ne 2 -or $stored.status.attempt -ne 1 -or $stored.publishedAttempt -ne 1 -or
+            $stored.status.sha256 -cne $expectedHash -or
+            (Get-FileHash -LiteralPath $artifact -Algorithm SHA256).Hash -cne $expectedHash) {
+            throw "Queued mode $mode did not publish the checked PDF artifact."
+        }
+        $address = $origin + "v1/jobs/$($stored.status.id)/artifact"
+        $response = Invoke-WebRequest $address -Headers @{ Authorization = "Bearer $($owner.Token)" } -SkipHttpErrorCheck -TimeoutSec 5
+        if ($response.StatusCode -ne 404 -or (ConvertFrom-Json -InputObject $response.Content).code -cne 'JOB_NOT_FOUND') {
+            throw 'A private shared preview was available from the ordinary job download API.'
+        }
+    }
+    $locked = @($records | Where-Object { $_.Job.digest -ceq $protectedDigest })
+    if ($locked.Count -ne 1 -or $locked[0].Job.status.state -cne 'Failed' -or $locked[0].Job.status.attempt -ne 1 -or
+        $locked[0].Job.status.error.code -cne 'SHARE_PREVIEW_UNSUPPORTED' -or $null -ne $locked[0].Job.publishedAttempt -or
+        (Get-ChildItem -LiteralPath $locked[0].Folder -Filter 'result-*.pdf' -File)) {
+        throw 'The protected PDF queue record did not preserve the terminal error without an artifact.'
+    }
+}
+
+function Verify-QueuedPdfPreview {
+    $instance = Start-Service 'pdf-review-service'
+    try {
+        Verify 'pdf-review' '--pdf-review'
+        Assert-QueuedPdfPreviewRecords
+    } finally { Stop-OwnedProcess $instance }
+    $instance = Start-Service 'pdf-preview-restart-service'
+    try {
+        Verify 'pdf-preview-restart' '--pdf-preview-restart'
+        Assert-QueuedPdfPreviewRecords
+    } finally { Stop-OwnedProcess $instance }
+    Write-Output 'WORKS_SHARED_PDF_PREVIEW_QUEUE_OK'
+}
+
+if ($PdfPreviewOnly) {
+    Verify-QueuedPdfPreview
+    return
 }
 
 $service = $null
@@ -151,9 +219,7 @@ try {
     $service = Start-Service 'delegation-restart'
     Verify 'delegation-persisted' '--delegation-restart'
     Stop-OwnedProcess $service
-    $service = Start-Service 'pdf-review-service'
-    Verify 'pdf-review' '--pdf-review'
-    Stop-OwnedProcess $service
+    Verify-QueuedPdfPreview
     $service = Start-Service 'presence-service'
     Verify 'presence' '--presence'
     Stop-OwnedProcess $service

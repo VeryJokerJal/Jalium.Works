@@ -208,19 +208,11 @@ internal static partial class SharedRoutes
         var ticket = Ticket(context);
         var source = await archive.SharedArtifactAsync(ticket, download: false, token);
         Record(context, ticket, source.Version.Revision);
-        if (source.Kind == DocumentKind.Pdf)
-            return new(source.Version.Revision, WorksJobState.Succeeded);
-
-        var (owner, key) = PreviewIdentity(ticket, source.Version);
-        var job = await queue.FindByRequestAsync(owner, key, token);
-        if (job is null)
-        {
-            string extension = Path.GetExtension(source.Version.Name).ToLowerInvariant();
-            if (!ConversionQueue.IsExtension(extension)) extension = ".bin";
-            await using var input = File.OpenRead(source.Path);
-            job = await queue.SubmitAsync(owner, input, key, extension, DocumentFormat.Pdf, allowLoss: true, token,
-                auditTraceId: ServiceAuditScope.GetTraceId(context));
-        }
+        var mode = PreviewMode(source.Kind, source.Access);
+        var identity = PreviewIdentity(ticket, source.Version, mode);
+        var job = await FindPreviewAsync(queue, identity, mode, token) ??
+            await SubmitPreviewAsync(context, queue, identity, source.Path, source.Version, mode, token);
+        await archive.RequireSharedPreviewAccessAsync(ticket, source.Version, mode, token);
         return new(source.Version.Revision, job.State, job.Error);
     }
 
@@ -231,16 +223,54 @@ internal static partial class SharedRoutes
         var source = await archive.SharedArtifactAsync(ticket, download: false, token);
         RequirePreviewRevision(source.Version.Revision, revision);
         Record(context, ticket, revision);
-        if (source.Kind == DocumentKind.Pdf)
-            return Results.File(await archive.OpenSharedPdfPreviewAsync(ticket, source.Path, source.Version, source.Access != RemoteLinkAccess.View, token), "application/pdf");
-        var (owner, key) = PreviewIdentity(ticket, source.Version);
-        var job = await queue.FindByRequestAsync(owner, key, token);
+        var mode = PreviewMode(source.Kind, source.Access);
+        var identity = PreviewIdentity(ticket, source.Version, mode);
+        var job = await FindPreviewAsync(queue, identity, mode, token);
+        if (job is null && mode.HasValue)
+            job = await SubmitPreviewAsync(context, queue, identity, source.Path, source.Version, mode, token);
         if (job is null)
             throw ConversionQueue.Failure(409, "ARTIFACT_NOT_READY", "预览尚未生成。", "先请求生成预览。", true);
-        string path = await queue.ArtifactAsync(owner, job.Id, token);
-        var refreshed = await archive.GetSharedAsync(ticket, token);
-        RequirePreviewRevision(refreshed.Version.Revision, revision);
+
+        string path;
+        try
+        {
+            path = mode.HasValue
+                ? await queue.GetSharedPdfPreviewArtifactAsync(identity.Owner, job.Id, token)
+                : await queue.ArtifactAsync(identity.Owner, job.Id, token);
+        }
+        catch (JobFailure)
+        {
+            await archive.RequireSharedPreviewAccessAsync(ticket, source.Version, mode, token);
+            throw;
+        }
+
+        await archive.RequireSharedPreviewAccessAsync(ticket, source.Version, mode, token);
         return Results.File(path, "application/pdf");
+    }
+
+    private static SharedPdfPreviewMode? PreviewMode(DocumentKind kind, RemoteLinkAccess access)
+    {
+        if (kind != DocumentKind.Pdf) return null;
+        return access >= RemoteLinkAccess.Comment ? SharedPdfPreviewMode.ReviewMarks : SharedPdfPreviewMode.PageOnly;
+    }
+
+    private static Task<WorksJob?> FindPreviewAsync(ConversionQueue queue, (ServicePrincipal Owner, Guid Key) identity,
+        SharedPdfPreviewMode? mode, CancellationToken token) => mode is { } pdf
+        ? queue.FindSharedPdfPreviewByRequestAsync(identity.Owner, identity.Key, pdf, token)
+        : queue.FindByRequestAsync(identity.Owner, identity.Key, token);
+
+    private static async Task<WorksJob> SubmitPreviewAsync(HttpContext context, ConversionQueue queue,
+        (ServicePrincipal Owner, Guid Key) identity, string path, RemoteDocumentVersion version, SharedPdfPreviewMode? mode,
+        CancellationToken token)
+    {
+        string extension = Path.GetExtension(version.Name).ToLowerInvariant();
+        if (!ConversionQueue.IsExtension(extension)) extension = ".bin";
+        Guid? traceId = ServiceAuditScope.GetTraceId(context);
+        await using var input = File.OpenRead(path);
+        return mode is { } pdf
+            ? await queue.SubmitSharedPdfPreviewAsync(identity.Owner, input, identity.Key, extension, version.Sha256, pdf, token, traceId)
+            : await queue.SubmitAsync(identity.Owner, input, identity.Key, extension, DocumentFormat.Pdf, allowLoss: true, token,
+                auditTraceId: traceId);
     }
 
     private static void RequirePreviewRevision(long actual, long requested)
@@ -249,11 +279,15 @@ internal static partial class SharedRoutes
             throw ConversionQueue.Failure(409, "REVISION_CONFLICT", "预览对应的版本已更新。", "重新获取当前预览。", true);
     }
 
-    private static (ServicePrincipal Owner, Guid Key) PreviewIdentity(DocumentArchive.LinkTicket ticket, RemoteDocumentVersion version)
+    private static (ServicePrincipal Owner, Guid Key) PreviewIdentity(DocumentArchive.LinkTicket ticket, RemoteDocumentVersion version,
+        SharedPdfPreviewMode? mode)
     {
+        string source = FormattableString.Invariant(
+            $"{ticket.Identity.Tenant:N}/{ticket.ResourceId:N}/{version.Revision}/{version.Sha256}");
+        // Include the rendition policy version so a changed sanitizer cannot reuse an older artifact.
+        string scope = mode.HasValue ? $"shared-pdf-preview/v1/{mode}/{source}" : $"preview/{source}";
         Span<byte> digest = stackalloc byte[32];
-        SHA256.HashData(Encoding.UTF8.GetBytes(FormattableString.Invariant(
-            $"preview/{ticket.Identity.Tenant:N}/{ticket.ResourceId:N}/{version.Revision}/{version.Sha256}")), digest);
+        SHA256.HashData(Encoding.UTF8.GetBytes(scope), digest);
         var owner = new ServicePrincipal(ticket.Identity.Tenant, new Guid(digest[..16]));
         return (owner, new Guid(digest[16..]));
     }

@@ -2,11 +2,8 @@ using System.Buffers.Binary;
 using System.Buffers.Text;
 using System.Collections.Immutable;
 using System.Net.Http.Headers;
-using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using Jalium.Works.Engine;
-using Jalium.Works.Output;
-using Jalium.Works.Pdf;
 using Jalium.Works.Sdk;
 
 namespace Jalium.Works.Server;
@@ -196,38 +193,17 @@ internal sealed partial class DocumentArchive
         return (path, record.Current, record.Kind, link.Public.Access);
     }, token);
 
-    internal async Task<Stream> OpenSharedPdfPreviewAsync(LinkTicket ticket, string path, RemoteDocumentVersion version,
-        bool showReviewMarks, CancellationToken token)
+    internal Task RequireSharedPreviewAccessAsync(LinkTicket ticket, RemoteDocumentVersion version, SharedPdfPreviewMode? mode,
+        CancellationToken token) => Locked(async () =>
     {
-        string work = await BeginWork(token);
-        try
-        {
-            await using var session = await OpenAsync(path, version.Name, true, token);
-            if (session.GetSnapshot().Document is not PdfDocument pdf)
-                throw Invalid("共享版本不是 PDF 文档。");
-            PdfDocument preview;
-            try { preview = await PdfPageComposer.CreatePagePreviewAsync(pdf, token); }
-            catch (Exception error) when (error is InvalidDataException or NotSupportedException)
-            {
-                throw Error(422, "SHARE_PREVIEW_UNSUPPORTED", "无法生成此 PDF 的页面预览。", "联系文档所有者获取兼容的预览版本。");
-            }
-            if (showReviewMarks)
-            {
-                try { preview = await PdfAnnotationFile.BuildReviewPreviewAsync(pdf, preview, token); }
-                catch (Exception failure) when (failure is InvalidDataException or NotSupportedException or InvalidOperationException)
-                {
-                    // Keep the authorized page-only rendition when a legacy annotation cannot be redrawn.
-                }
-            }
-            return await Locked(async () =>
-            {
-                var (record, _) = await RequireLink(ticket, token);
-                RequireRevision(record, version.Revision);
-                return (Stream)new MemoryStream(ImmutableCollectionsMarshal.AsArray(preview.Bytes)!, writable: false);
-            }, token);
-        }
-        finally { EndWork(work); }
-    }
+        var (record, link) = await RequireLink(ticket, token);
+        RequireRevision(record, version.Revision);
+        if (!string.Equals(record.Current.Sha256, version.Sha256, StringComparison.Ordinal))
+            throw Error(409, "REVISION_CONFLICT", "预览对应的版本已更新。", "重新获取当前预览。", true);
+        if (mode == SharedPdfPreviewMode.ReviewMarks && link.Public.Access < RemoteLinkAccess.Comment)
+            throw LinkForbidden("此链接未授予查看审阅标记的权限。");
+        return true;
+    }, token);
 
     internal Task<RemoteDocumentVersion> ApplySharedAsync(LinkTicket ticket, RemoteApplyRequest request, CancellationToken token) =>
         ApplyCoreAsync(ticket.Principal, ticket.ResourceId, request, async () =>

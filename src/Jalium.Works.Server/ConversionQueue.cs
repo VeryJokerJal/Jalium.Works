@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Globalization;
 using System.Security.Cryptography;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using System.Threading.Channels;
 using Jalium.Works.Engine;
 using Jalium.Works.Output;
@@ -21,6 +22,8 @@ internal sealed record JobRecord(WorksJob Status, Guid TenantId, Guid SubjectId,
     public FixedPageEnvironment? ReplayEnvironment { get; init; }
     public Guid? AuditTraceId { get; init; }
     public int? PublishedAttempt { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public SharedPdfPreviewMode? SharedPdfPreview { get; init; }
 
     internal bool IsValidation => Status.Format == "Validation";
 
@@ -33,6 +36,18 @@ internal sealed record JobRecord(WorksJob Status, Guid TenantId, Guid SubjectId,
 
     internal bool HasValidOutput()
     {
+        if (SharedPdfPreview is { } preview)
+        {
+            if (!Enum.IsDefined(preview) || OutputFormat != DocumentFormat.Pdf || Status.Format != nameof(DocumentFormat.Pdf) ||
+                AllowLoss || ReplayEnvironment is not null || Status.ReplayedFromJobId is not null || Status.RetriedFromJobId is not null ||
+                Status.RenderEnvironment is not null || Status.Conversion is not null || Status.PdfTextRecovery is not null ||
+                Status.PngOptions is not null || Status.PngPage is not null || Status.Validation is not null)
+                return false;
+            if (Status.State is not (WorksJobState.Succeeded or WorksJobState.SucceededWithWarnings))
+                return Status.PageCount is null;
+            return PublishedAttempt is not null && Status.PageCount is > 0 and <= PdfPageComposer.MaximumPages &&
+                Status.Bytes is > 0 and <= ConversionQueue.MaximumInputBytes;
+        }
         if (IsValidation)
         {
             if (OutputFormat is not null || AllowLoss || ReplayEnvironment is not null ||
@@ -160,7 +175,8 @@ internal sealed partial class ConversionQueue : BackgroundService
 
     private async Task<WorksJob> SubmitCore(ServicePrincipal principal, Stream input, Guid key, string extension,
         DocumentFormat? outputFormat, PngPageOptions? pngOptions, bool allowLoss, CancellationToken token,
-        JobRecord? replayedJob = null, Guid? auditTraceId = null, WorksJobOptions? options = null, JobRecord? retriedJob = null)
+        JobRecord? replayedJob = null, Guid? auditTraceId = null, WorksJobOptions? options = null, JobRecord? retriedJob = null,
+        SharedPdfPreviewMode? sharedPdfPreview = null, string? expectedDigest = null)
     {
         options ??= new();
         if (!options.IsValid)
@@ -173,6 +189,8 @@ internal sealed partial class ConversionQueue : BackgroundService
         {
             Directory.CreateDirectory(tenantDirectory);
             string digest = await WriteInput(input, temporary, token);
+            if (expectedDigest is not null && !string.Equals(digest, expectedDigest, StringComparison.OrdinalIgnoreCase))
+                throw Failure(409, "SHARE_PREVIEW_SOURCE_CHANGED", "归档文件与共享版本的摘要不一致。", "联系文档所有者检查归档。");
             if (replayedJob is not null && digest != replayedJob.Digest)
                 throw Failure(409, "REPLAY_INPUT_CHANGED", "重放所用的原始输入已发生变化。", "重新提交原始文档。");
             if (retriedJob is not null && digest != retriedJob.Digest)
@@ -185,6 +203,7 @@ internal sealed partial class ConversionQueue : BackgroundService
                 {
                     var prior = _jobs[id];
                     if (prior.Digest != digest || prior.OutputFormat != outputFormat || prior.AllowLoss != allowLoss ||
+                        prior.SharedPdfPreview != sharedPdfPreview ||
                         prior.InputExtension != extension || prior.Status.ReplayedFromJobId != replayedJob?.Status.Id ||
                         prior.Status.RetriedFromJobId != retriedJob?.Status.Id || prior.Status.Priority != options.Priority ||
                         prior.Status.MaximumAttempts != options.MaximumAttempts || prior.Status.PngOptions != pngOptions)
@@ -197,7 +216,10 @@ internal sealed partial class ConversionQueue : BackgroundService
                     throw Failure(429, "QUEUE_FULL", "待处理作业已达到队列预算。", "等候当前作业或取消不需要的作业。", true);
                 var time = DateTimeOffset.UtcNow;
                 string format = outputFormat?.ToString() ?? (pngOptions is null ? "Validation" : "Png");
-                string stage = format switch { "Validation" => "等待验证文档", "Png" => "等待渲染图像", _ => "等待转换" };
+                string stage = sharedPdfPreview is not null ? "等待生成共享预览" : format switch
+                {
+                    "Validation" => "等待验证文档", "Png" => "等待渲染图像", _ => "等待转换"
+                };
                 var status = new WorksJob(Guid.NewGuid(), WorksJobState.Queued, format, time, time, stage, 0)
                 {
                     ReplayedFromJobId = replayedJob?.Status.Id,
@@ -209,7 +231,8 @@ internal sealed partial class ConversionQueue : BackgroundService
                 var entry = new JobRecord(status, principal.TenantId, principal.SubjectId, key, digest, extension, outputFormat, allowLoss)
                 {
                     ReplayEnvironment = replayedJob?.Status.RenderEnvironment ?? retriedJob?.ReplayEnvironment,
-                    AuditTraceId = auditTraceId
+                    AuditTraceId = auditTraceId,
+                    SharedPdfPreview = sharedPdfPreview
                 };
                 token.ThrowIfCancellationRequested();
                 await Install(entry, temporary);
@@ -299,12 +322,17 @@ internal sealed partial class ConversionQueue : BackgroundService
             options: new(original.Status.Priority, original.Status.MaximumAttempts), retriedJob: retry ? original : null);
     }
 
-    internal async Task<string> ArtifactAsync(ServicePrincipal principal, Guid id, CancellationToken token)
+    internal Task<string> ArtifactAsync(ServicePrincipal principal, Guid id, CancellationToken token) =>
+        ReadArtifactAsync(principal, id, sharedPdfPreview: false, token);
+
+    private async Task<string> ReadArtifactAsync(ServicePrincipal principal, Guid id, bool sharedPdfPreview, CancellationToken token)
     {
         await _gate.WaitAsync(token);
         try
         {
-            var entry = Authorize(principal, id);
+            var entry = Authorize(principal, id, sharedPdfPreview);
+            if (sharedPdfPreview && entry.Status.Error is { Code: "SHARE_PREVIEW_UNSUPPORTED" } unsupported)
+                throw new JobFailure(422, unsupported);
             if (entry.Status.State is not (WorksJobState.Succeeded or WorksJobState.SucceededWithWarnings))
                 throw Failure(409, "ARTIFACT_NOT_READY", "作业还没有可下载的输出。", "查询作业是否完成。", IsActive(entry));
             string path = Output(entry);
@@ -387,7 +415,10 @@ internal sealed partial class ConversionQueue : BackgroundService
             var (job, next) = _scheduling.Select(_jobs.Values.Where(item =>
                 item.Status.State != WorksJobState.Queued || !_active.ContainsKey(item.Status.Id)), DateTimeOffset.UtcNow);
             if (job is null) return (null, next);
-            string stage = job.Status.Format switch { "Validation" => "验证文档中", "Png" => "渲染图像中", _ => "转换中" };
+            string stage = job.SharedPdfPreview is not null ? "生成共享预览中" : job.Status.Format switch
+            {
+                "Validation" => "验证文档中", "Png" => "渲染图像中", _ => "转换中"
+            };
             var running = With(job, WorksJobState.Running, stage);
             running = running with { Status = running.Status with
             {
@@ -475,7 +506,10 @@ internal sealed partial class ConversionQueue : BackgroundService
                 else
                 {
                     var state = converted.Warning ? WorksJobState.SucceededWithWarnings : WorksJobState.Succeeded;
-                    string stage = current.Status.Format switch { "Validation" => "文档已验证", "Png" => "图像已渲染", _ => "转换完成" };
+                    string stage = current.SharedPdfPreview is not null ? "共享预览已生成" : current.Status.Format switch
+                    {
+                        "Validation" => "文档已验证", "Png" => "图像已渲染", _ => "转换完成"
+                    };
                     updated = With(current, state, stage) with { PublishedAttempt = current.Status.Attempt };
                     updated = updated with { Status = updated.Status with
                     {
@@ -569,7 +603,9 @@ internal sealed partial class ConversionQueue : BackgroundService
             FileName = _configuration.Worker, WorkingDirectory = Folder(entry), UseShellExecute = false,
             RedirectStandardOutput = true, RedirectStandardError = true, CreateNoWindow = true
         };
-        if (Path.GetExtension(start.FileName).Equals(".dll", StringComparison.OrdinalIgnoreCase))
+        var previewMode = entry.SharedPdfPreview;
+        if (previewMode is not null) UseSharedPdfPreviewWorker(start);
+        else if (Path.GetExtension(start.FileName).Equals(".dll", StringComparison.OrdinalIgnoreCase))
         {
             start.ArgumentList.Add(start.FileName);
             start.FileName = "dotnet";
@@ -577,10 +613,13 @@ internal sealed partial class ConversionQueue : BackgroundService
         foreach (var name in new[] { "JALIUM_WORKS_SERVICE_KEYS", "JALIUM_WORKS_SERVICE_DATA", "ASPNETCORE_URLS" })
             start.Environment.Remove(name);
         var png = entry.Status.PngOptions;
-        start.ArgumentList.Add(entry.IsValidation ? "validate-document" : png is null ? "convert" : "render-png");
+        start.ArgumentList.Add(previewMode is not null ? SharedPdfPreviewCommand.Name :
+            entry.IsValidation ? "validate-document" : png is null ? "convert" : "render-png");
         start.ArgumentList.Add(Input(entry));
         start.ArgumentList.Add(temporary);
-        if (png is not null)
+        if (previewMode is { } requestedPreview)
+            start.ArgumentList.Add(SharedPdfPreviewArgument(requestedPreview));
+        else if (png is not null)
             AddPngWorkerArguments(start, png, png.CalculationTime ?? entry.Status.CreatedAt);
         else
         {
@@ -597,7 +636,7 @@ internal sealed partial class ConversionQueue : BackgroundService
         }
         token.ThrowIfCancellationRequested();
         using var process = Process.Start(start) ?? throw new IOException("工作进程无法启动。");
-        var report = ReadReport(process.StandardOutput, MaximumWorkerReportChars, token);
+        var report = ReadReport(process.StandardOutput, previewMode is null ? MaximumWorkerReportChars : 1024, token);
         var errors = ReadReport(process.StandardError, 0, token);
         try { await Task.WhenAll(process.WaitForExitAsync(token), report, errors); }
         catch (Exception error) when (token.IsCancellationRequested && error is (OperationCanceledException or IOException))
@@ -609,13 +648,20 @@ internal sealed partial class ConversionQueue : BackgroundService
         var outputText = await report;
         if (process.ExitCode is < 0 or >= 128 and <= 159)
             throw Failure(503, "WORKER_TERMINATED", "转换工作进程意外终止。", "检查服务是否稳定后重试。", true);
+        if (previewMode is not null && process.ExitCode != 0)
+        {
+            if (process.ExitCode == SharedPdfPreviewCommand.UnsupportedExitCode)
+                throw Failure(422, "SHARE_PREVIEW_UNSUPPORTED", "无法生成此 PDF 的页面预览。", "联系文档所有者获取兼容的预览版本。");
+            throw Failure(503, "SHARE_PREVIEW_WORKER_FAILED", "预览进程未完成。", "检查工作进程状态后重试。", true);
+        }
         if (entry.IsValidation && process.ExitCode != 0)
             throw Failure(503, "VALIDATION_WORKER_FAILED", "验证进程未能完成文档检查。", "检查工作进程状态后重试。", true);
         if (process.ExitCode == 4)
             throw Failure(409, "EXPORT_LOSS_BLOCKED", "输入文件存在格式差异。", "检查兼容性，确认后允许转换。");
-        if (entry.IsValidation && !File.Exists(temporary))
-            throw Failure(422, "WORKER_REPORT_INVALID", "验证进程未返回文档验证报告。", "使用与服务匹配的工作进程。");
-        if (process.ExitCode != 0 || !File.Exists(temporary))
+        bool hasArtifact = File.Exists(temporary);
+        if ((entry.IsValidation || previewMode is not null) && !hasArtifact)
+            throw Failure(422, "WORKER_REPORT_INVALID", "工作进程未写入制品。", "使用与服务匹配的工作进程。");
+        if (process.ExitCode != 0 || !hasArtifact)
             throw Failure(422, "WORKER_INPUT_FAILED", "转换进程无法处理该输入。", "核对格式、兼容性及当前输入预算。");
         var info = new FileInfo(temporary);
         if (info.Length > MaximumInputBytes)
@@ -638,6 +684,11 @@ internal sealed partial class ConversionQueue : BackgroundService
             }
             using var json = JsonDocument.Parse(outputText);
             if (json.RootElement.ValueKind != JsonValueKind.Object) throw new JsonException("Invalid worker report root.");
+            if (previewMode is { } expectedMode)
+            {
+                int previewPages = ReadSharedPdfPreviewReceipt(json.RootElement, source, expectedMode);
+                return new WorkerReceipt(digest, info.Length, previewPages, false, null, null, null);
+            }
             warnings = json.RootElement.TryGetProperty("notices", out var notices) && notices.ValueKind == JsonValueKind.Array && notices.GetArrayLength() > 0;
             if (png is not null)
             {
@@ -768,8 +819,8 @@ internal sealed partial class ConversionQueue : BackgroundService
         _jobs[entry.Status.Id] = entry;
     }
 
-    private JobRecord Authorize(ServicePrincipal principal, Guid id) =>
-        _jobs.TryGetValue(id, out var entry) && entry.IsOwnedBy(principal) ? entry
+    private JobRecord Authorize(ServicePrincipal principal, Guid id, bool sharedPdfPreview = false) =>
+        _jobs.TryGetValue(id, out var entry) && entry.IsOwnedBy(principal) && (entry.SharedPdfPreview is not null) == sharedPdfPreview ? entry
             : throw Failure(404, "JOB_NOT_FOUND", "找不到该作业。", "核对作业标识及账户。");
 
     private string Folder(JobRecord value) => Path.Combine(_configuration.Root, value.TenantId.ToString("N"), value.Status.Id.ToString("N"));
