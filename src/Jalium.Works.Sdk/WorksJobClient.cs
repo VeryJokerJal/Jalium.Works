@@ -1,4 +1,5 @@
 using System.Collections.Immutable;
+using System.Globalization;
 using System.Net.Http.Headers;
 using System.Text.Json.Serialization;
 using Jalium.Works.Engine;
@@ -9,11 +10,41 @@ namespace Jalium.Works.Sdk;
 [JsonConverter(typeof(JsonStringEnumConverter<WorksJobState>))]
 public enum WorksJobState { Queued, Running, Succeeded, SucceededWithWarnings, Failed, CancelRequested, Cancelled }
 
+/// <summary>Queue priority for an accepted conversion job.</summary>
+[JsonConverter(typeof(JsonStringEnumConverter<WorksJobPriority>))]
+public enum WorksJobPriority { Low = -1, Normal = 0, High = 1 }
+
+/// <summary>Queue priority and total number of attempts, including the first attempt.</summary>
+public sealed record WorksJobOptions(WorksJobPriority Priority = WorksJobPriority.Normal, int MaximumAttempts = 3)
+{
+    internal const int DefaultMaximumAttempts = 3;
+    internal const int MaximumSupportedAttempts = 5;
+
+    internal bool IsValid => Enum.IsDefined(Priority) && IsValidAttemptCount(MaximumAttempts);
+    internal static bool IsValidAttemptCount(int attempts) => attempts is >= 1 and <= MaximumSupportedAttempts;
+}
+
 public sealed record WorksJob(Guid Id, WorksJobState State, string Format, DateTimeOffset CreatedAt,
     DateTimeOffset UpdatedAt, string Stage, int Attempt, int? PageCount = null,
     string? Sha256 = null, long? Bytes = null, WorksDiagnostic? Error = null)
 {
     public Guid? ReplayedFromJobId { get; init; }
+    public WorksJobPriority Priority { get; init; } = WorksJobPriority.Normal;
+
+    // A source-generated reader for an older response can supply zero for an omitted init-only property.
+    private readonly int _maximumAttempts;
+    public int MaximumAttempts
+    {
+        get => _maximumAttempts == 0 ? WorksJobOptions.DefaultMaximumAttempts : _maximumAttempts;
+        init => _maximumAttempts = value == WorksJobOptions.DefaultMaximumAttempts ? 0 : value;
+    }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public DateTimeOffset? NextAttemptAt { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public WorksDiagnostic? LastAttemptError { get; init; }
+    public bool DeadLettered { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Guid? RetriedFromJobId { get; init; }
     public FixedPageEnvironment? RenderEnvironment { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public PdfTextRecoveryReport? PdfTextRecovery { get; init; }
@@ -39,13 +70,22 @@ public sealed class WorksJobClient
         _transport = new(client, "jobs", credentials ?? throw new ArgumentNullException(nameof(credentials)));
 
     public Task<WorksJob> SubmitAsync(Stream input, string fileName, DocumentFormat outputFormat, Guid idempotencyKey,
-        bool allowLoss = false, CancellationToken cancellationToken = default)
+        bool allowLoss = false, CancellationToken cancellationToken = default) =>
+        SubmitAsync(input, fileName, outputFormat, idempotencyKey, new WorksJobOptions(), allowLoss, cancellationToken);
+
+    /// <summary>Submits a conversion job with an explicit queue priority and attempt budget of one to five.</summary>
+    public Task<WorksJob> SubmitAsync(Stream input, string fileName, DocumentFormat outputFormat, Guid idempotencyKey,
+        WorksJobOptions options, bool allowLoss = false, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(input);
+        ArgumentNullException.ThrowIfNull(options);
         ArgumentException.ThrowIfNullOrWhiteSpace(fileName);
         if (!input.CanRead || idempotencyKey == Guid.Empty || !Enum.IsDefined(outputFormat))
             throw new ArgumentException("作业参数无效。");
-        var request = new HttpRequestMessage(HttpMethod.Post, $"v1/render-jobs?format={outputFormat}&allowLoss={allowLoss.ToString().ToLowerInvariant()}")
+        if (!options.IsValid)
+            throw new ArgumentException("作业优先级或最大尝试次数无效。", nameof(options));
+        string maximumAttempts = options.MaximumAttempts.ToString(CultureInfo.InvariantCulture);
+        var request = new HttpRequestMessage(HttpMethod.Post, $"v1/render-jobs?format={outputFormat}&allowLoss={allowLoss.ToString().ToLowerInvariant()}&priority={options.Priority}&maximumAttempts={maximumAttempts}")
         {
             Content = new BorrowedInputContent(input)
         };
@@ -63,10 +103,17 @@ public sealed class WorksJobClient
 
     /// <summary>Re-renders the retained input against the original export's fixed-page environment.</summary>
     public Task<WorksJob> ReplayAsync(Guid id, Guid idempotencyKey, CancellationToken cancellationToken = default)
+        => SubmitRetainedAsync(id, idempotencyKey, "replay", cancellationToken);
+
+    /// <summary>Creates a retry of an owned dead-letter job from its retained input.</summary>
+    public Task<WorksJob> RetryAsync(Guid id, Guid idempotencyKey, CancellationToken cancellationToken = default)
+        => SubmitRetainedAsync(id, idempotencyKey, "retry", cancellationToken);
+
+    private Task<WorksJob> SubmitRetainedAsync(Guid id, Guid idempotencyKey, string action, CancellationToken cancellationToken)
     {
         if (id == Guid.Empty || idempotencyKey == Guid.Empty)
             throw new ArgumentException("作业或幂等键无效。");
-        var request = new HttpRequestMessage(HttpMethod.Post, $"v1/jobs/{id:D}/replay");
+        var request = new HttpRequestMessage(HttpMethod.Post, $"v1/jobs/{id:D}/{action}");
         request.Headers.Add("Idempotency-Key", idempotencyKey.ToString("D"));
         return _transport.ReadAsync(request, WorksProtocolJson.Default.WorksJob, cancellationToken);
     }

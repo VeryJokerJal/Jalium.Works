@@ -62,9 +62,10 @@ internal static class RemoteExample
         source.Position = 0;
         using var conversion = CancellationTokenSource.CreateLinkedTokenSource(token);
         conversion.CancelAfter(TimeSpan.FromSeconds(20));
-        var job = await jobs.SubmitAsync(source, "sdk-note.txt", DocumentFormat.Pdf, Guid.NewGuid(), cancellationToken: conversion.Token);
+        var job = await jobs.SubmitAsync(source, "sdk-note.txt", DocumentFormat.Pdf, Guid.NewGuid(),
+            new WorksJobOptions(WorksJobPriority.High, MaximumAttempts: 2), cancellationToken: conversion.Token);
         job = await WaitForConversionAsync(jobs, job, conversion.Token);
-        if (job.State != WorksJobState.Succeeded || job.PageCount != 1 ||
+        if (job.State != WorksJobState.Succeeded || job.PageCount != 1 || job.Priority != WorksJobPriority.High || job.MaximumAttempts != 2 ||
             job.RenderEnvironment is not { FontManifestComplete: true } environment || environment.Fonts.IsDefaultOrEmpty)
             throw new InvalidDataException("The conversion did not produce the expected PDF.");
         using var pdf = new MemoryStream();
@@ -87,6 +88,7 @@ internal static class RemoteExample
         Console.WriteLine("Resolved a permission-filtered search anchor on the restored revision.");
         Console.WriteLine($"Downloaded conversion job {job.Id:D} with {job.PageCount} page(s).");
         Console.WriteLine("Replayed a fixed-page export with the same font manifest and text geometry.");
+        Console.WriteLine("WORKS_SDK_QUEUE_OPTIONS_OK");
         using var sourcePdf = new MemoryStream(PdfTextRecoveryExample.CreateSource().Bytes.ToArray());
         var recovered = await jobs.SubmitAsync(sourcePdf, "handover.pdf", DocumentFormat.Docx, Guid.NewGuid(),
             allowLoss: true, cancellationToken: conversion.Token);

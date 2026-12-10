@@ -160,6 +160,7 @@ python3 "$4" "$application" "$3" "$budget" "$neighbor"
     $worker = Publish-NativeApplication $workerProject 'Jalium.Works.Cli'
     $server = Publish-NativeApplication $serverProject 'Jalium.Works.Server'
     & "$PSScriptRoot/Verify-Service.ps1" -ServerPath $server -WorkerPath $worker -SdkSamplePath $sample -OutputDirectory $work
+    & "$PSScriptRoot/Verify-ServiceQueue.ps1" -ServerPath $server -WorkerPath $worker -OutputDirectory $work
     Write-Host 'Native AOT SDK and service verification passed.'
 } finally {
     Pop-Location

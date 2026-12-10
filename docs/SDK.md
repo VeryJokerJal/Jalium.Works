@@ -1465,7 +1465,9 @@ Jalium.Works.Cli render-png brief.docx detail.png --page 1 --dpi 144 --crop "48,
 
 ## 远程转换
 
-将指向服务地址的 `HttpClient` 传给 `WorksJobClient`。调用 `SubmitAsync` 上传文件，`GetAsync` 查询状态，`CancelAsync` 请求取消，成功后调用 `DownloadAsync` 写入宿主提供的流。每次调用都可独立取消。宿主继续拥有 `HttpClient` 和输入输出流，并负责调度轮询。[转换服务](Service.md)
+将指向服务地址的 `HttpClient` 传给 `WorksJobClient`。调用 `SubmitAsync` 上传文件，`GetAsync` 查询状态，`CancelAsync` 请求取消，成功后调用 `DownloadAsync` 写入宿主提供的流。每次调用都可独立取消。宿主继续拥有 `HttpClient` 和输入输出流，并负责调度轮询。 [转换服务](Service.md)
+
+传入 `new WorksJobOptions(WorksJobPriority.High, MaximumAttempts: 2)` 可指定优先级和尝试预算。旧提交重载使用普通优先级和最多 3 次尝试。自动重试期间作业仍为 `Queued`，`NextAttemptAt` 是下次就绪时间，`LastAttemptError` 是上一次失败原因。`Failed` 且 `DeadLettered` 表示自动重试已耗尽。用 `RetryAsync` 和新的幂等键从已保留的输入创建新作业，新作业的 `RetriedFromJobId` 指向原作业。
 
 Windows 宿主通过 `WorksServiceCredentials.OpenWindows` 选择当前用户的凭据库。服务地址以斜杠结尾，应使用 HTTPS 或环回 HTTP。首次配置或轮换时，将宿主从安全输入取得的令牌传给 `SaveAsync`。`RemoveAsync` 删除指定服务和配置的凭据。客户端每次请求读取当前令牌，并只对请求设置 Bearer 认证头。
 

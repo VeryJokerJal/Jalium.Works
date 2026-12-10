@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Net;
 using System.Threading.RateLimiting;
 using Jalium.Works.Engine;
@@ -145,6 +146,32 @@ app.UseRateLimiter();
 
 ServicePrincipal Principal(HttpContext context) => (ServicePrincipal)context.Items[subjectKey]!;
 
+static Guid JobRequestKey(HttpRequest request)
+{
+    if (!Guid.TryParse(request.Headers["Idempotency-Key"], out var key) || key == Guid.Empty)
+        throw ConversionQueue.Failure(400, "INVALID_ARGUMENT", "请求缺少有效幂等键。", "使用 Idempotency-Key 发送 GUID。");
+    return key;
+}
+
+static WorksJobOptions ReadJobOptions(IQueryCollection query)
+{
+    var priority = WorksJobPriority.Normal;
+    if (query.TryGetValue("priority", out var suppliedPriority) &&
+        (suppliedPriority.Count != 1 ||
+            !Enum.TryParse(suppliedPriority[0], ignoreCase: true, out priority) || !Enum.IsDefined(priority) ||
+            !string.Equals(suppliedPriority[0], priority.ToString(), StringComparison.OrdinalIgnoreCase)))
+        throw ConversionQueue.Failure(400, "INVALID_ARGUMENT", "转换作业优先级无效。", "使用 Low、Normal 或 High。");
+
+    int maximumAttempts = WorksJobOptions.DefaultMaximumAttempts;
+    if (query.TryGetValue("maximumAttempts", out var suppliedAttempts) &&
+        (suppliedAttempts.Count != 1 ||
+            !int.TryParse(suppliedAttempts[0], NumberStyles.None, CultureInfo.InvariantCulture, out maximumAttempts) ||
+            !WorksJobOptions.IsValidAttemptCount(maximumAttempts)))
+        throw ConversionQueue.Failure(400, "INVALID_ARGUMENT", "转换作业最大尝试次数无效。", "使用 1 至 5 的整数。");
+
+    return new(priority, maximumAttempts);
+}
+
 DocumentRoutes.Map(app, Principal);
 DocumentUploadRoutes.Map(app, Principal);
 SharedRoutes.Map(app, Principal, context => context.Items[subjectKey] as ServicePrincipal);
@@ -160,8 +187,7 @@ app.MapGet("/healthz", () => TypedResults.Ok(new HealthStatus("ready")));
 app.MapPost("/v1/render-jobs", async (HttpContext ctx, ConversionQueue queue, CancellationToken token) =>
 {
     var upload = ctx.Request;
-    if (!Guid.TryParse(upload.Headers["Idempotency-Key"], out var key) || key == Guid.Empty)
-        throw ConversionQueue.Failure(400, "INVALID_ARGUMENT", "请求缺少有效幂等键。", "使用 Idempotency-Key 发送 GUID。");
+    var key = JobRequestKey(upload);
     if (!Enum.GetNames<DocumentFormat>().Any(name => string.Equals(name, upload.Query["format"], StringComparison.OrdinalIgnoreCase))
         || !Enum.TryParse<DocumentFormat>(upload.Query["format"], true, out var outputFormat))
         throw ConversionQueue.Failure(400, "FORMAT_UNSUPPORTED", "输出格式无效。", "例如使用 Pdf、Works、Docx、Rtf、Xlsx、Ods、Pptx 或 Text。");
@@ -175,8 +201,9 @@ app.MapPost("/v1/render-jobs", async (HttpContext ctx, ConversionQueue queue, Ca
         throw ConversionQueue.Failure(400, "INVALID_ARGUMENT", "请求缺少有效文件名提示。", "使用 X-Works-Filename 发送编码后的文件名。");
     string extension = Path.GetExtension(Uri.UnescapeDataString(encoded)).ToLowerInvariant();
     if (!ConversionQueue.IsExtension(extension)) extension = ".bin";
+    var options = ReadJobOptions(upload.Query);
     var job = await queue.SubmitAsync(Principal(ctx), upload.Body, key, extension, outputFormat, allowLoss, token,
-        auditTraceId: ServiceAuditScope.GetTraceId(ctx));
+        auditTraceId: ServiceAuditScope.GetTraceId(ctx), options: options);
     ServiceAuditScope.SetResource(ctx, job.Id);
     return TypedResults.Accepted($"/v1/jobs/{job.Id:D}", job);
 }).WithAudit(RemoteServiceOperation.SubmitJob);
@@ -187,11 +214,15 @@ app.MapDelete("/v1/jobs/{id:guid}", async (HttpContext ctx, ConversionQueue queu
     => TypedResults.Ok(await queue.CancelAsync(Principal(ctx), id, token))).WithAudit(RemoteServiceOperation.CancelJob);
 app.MapPost("/v1/jobs/{id:guid}/replay", async (HttpContext ctx, ConversionQueue queue, Guid id, CancellationToken token) =>
 {
-    if (!Guid.TryParse(ctx.Request.Headers["Idempotency-Key"], out var key) || key == Guid.Empty)
-        throw ConversionQueue.Failure(400, "INVALID_ARGUMENT", "请求缺少有效幂等键。", "使用 Idempotency-Key 发送 GUID。");
-    var job = await queue.ReplayAsync(Principal(ctx), id, key, token, ServiceAuditScope.GetTraceId(ctx));
+    var job = await queue.ReplayAsync(Principal(ctx), id, JobRequestKey(ctx.Request), token, ServiceAuditScope.GetTraceId(ctx));
     return TypedResults.Accepted($"/v1/jobs/{job.Id:D}", job);
 }).WithAudit(RemoteServiceOperation.ReplayJob);
+app.MapPost("/v1/jobs/{id:guid}/retry", async (HttpContext ctx, ConversionQueue queue, Guid id, CancellationToken token) =>
+{
+    var job = await queue.RetryAsync(Principal(ctx), id, JobRequestKey(ctx.Request), token, ServiceAuditScope.GetTraceId(ctx));
+    ServiceAuditScope.SetResource(ctx, job.Id);
+    return TypedResults.Accepted($"/v1/jobs/{job.Id:D}", job);
+}).WithAudit(RemoteServiceOperation.RetryJob);
 app.MapGet("/v1/jobs/{id:guid}/artifact", async (HttpContext ctx, ConversionQueue queue, Guid id, CancellationToken token) =>
 {
     string path = await queue.ArtifactAsync(Principal(ctx), id, token);

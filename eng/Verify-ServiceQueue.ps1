@@ -1,0 +1,379 @@
+[CmdletBinding()]
+param(
+    [Parameter(Mandatory)][string]$ServerPath,
+    [Parameter(Mandatory)][string]$WorkerPath,
+    [Parameter(Mandatory)][string]$OutputDirectory
+)
+
+$ErrorActionPreference = 'Stop'
+$binary = (Resolve-Path -LiteralPath $ServerPath).ProviderPath
+$worker = (Resolve-Path -LiteralPath $WorkerPath).ProviderPath
+$outputRoot = (Resolve-Path -LiteralPath $OutputDirectory).ProviderPath
+$run = Join-Path $outputRoot ('service-queue-' + [guid]::NewGuid().ToString('N'))
+[void][IO.Directory]::CreateDirectory($run)
+$store = Join-Path $run 'store'
+$keys = Join-Path $run 'principals.json'
+$proofInput = [Text.Encoding]::UTF8.GetBytes('Conversion queue verification')
+$child = $null
+
+function Get-ProofDigest([byte[]]$Bytes) {
+    [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($Bytes))
+}
+
+function New-ProofPrincipal([guid]$Tenant) {
+    $token = [Convert]::ToHexString([Security.Cryptography.RandomNumberGenerator]::GetBytes(32))
+    @{
+        Headers = @{ Authorization = 'Bearer ' + $token }
+        Registration = @{
+            tenantId = $Tenant
+            subjectId = [guid]::NewGuid()
+            tokenSha256 = Get-ProofDigest ([Text.Encoding]::UTF8.GetBytes($token))
+        }
+    }
+}
+
+function Stop-QueueService([Diagnostics.Process]$Process) {
+    if (!$Process) { return }
+    try {
+        if (!$Process.HasExited) {
+            try { $Process.Kill($true) } catch [InvalidOperationException] { if (!$Process.HasExited) { throw } }
+        }
+        if (!$Process.WaitForExit(5000)) { throw 'The isolated queue service did not stop.' }
+    } finally { $Process.Dispose() }
+}
+
+function Start-QueueService([string]$Name) {
+    $launch = @{
+        FilePath = $binary
+        WorkingDirectory = Split-Path $binary
+        ArgumentList = @('--urls', $origin)
+        Environment = @{
+            JALIUM_WORKS_SERVICE_KEYS = $keys
+            JALIUM_WORKS_SERVICE_DATA = $store
+            JALIUM_WORKS_WORKER = $worker
+            JALIUM_WORKS_WORKERS = '1'
+            Logging__LogLevel__Default = 'Warning'
+        }
+        RedirectStandardOutput = Join-Path $run "$Name.out"
+        RedirectStandardError = Join-Path $run "$Name.err"
+        PassThru = $true
+    }
+    if ($IsWindows) { $launch.WindowStyle = 'Hidden' }
+    if ([IO.Path]::GetExtension($binary) -ieq '.dll') {
+        $launch.FilePath = 'dotnet'
+        $launch.ArgumentList = ('"{0}" --urls {1}' -f $binary, $origin)
+    }
+    $process = Start-Process @launch
+    try {
+        $budget = [Diagnostics.Stopwatch]::StartNew()
+        while (!$process.HasExited -and $budget.Elapsed.TotalSeconds -lt 12) {
+            try {
+                if ((Invoke-RestMethod "$origin/healthz" -TimeoutSec 1).status -ceq 'ready') { return $process }
+            } catch { }
+            Start-Sleep -Milliseconds 80
+        }
+        throw "The isolated queue service did not start ($Name)."
+    } catch {
+        Stop-QueueService $process
+        throw
+    }
+}
+
+function New-QueueFixture {
+    param(
+        [Parameter(Mandatory)]$Principal,
+        [Parameter(Mandatory)][DateTimeOffset]$Time,
+        [string]$State = 'Queued',
+        [string]$Priority,
+        [int]$Attempt = 0,
+        [int]$MaximumAttempts = 0,
+        [DateTimeOffset]$ReadyAt = [DateTimeOffset]::MinValue,
+        [switch]$LegacyOutput
+    )
+
+    $id = [guid]::NewGuid()
+    $tenant = $Principal.Registration.tenantId
+    $folder = Join-Path $store "$($tenant.ToString('N'))/$($id.ToString('N'))"
+    [void][IO.Directory]::CreateDirectory($folder)
+    [IO.File]::WriteAllBytes((Join-Path $folder 'input.txt'), $proofInput)
+    $status = @{
+        id = $id; state = $State; format = 'Pdf'; createdAt = $Time.ToString('O')
+        updatedAt = $Time.ToString('O'); attempt = $Attempt; stage = 'queue proof fixture'
+    }
+    # DocumentFormat is numeric in the on-disk job record.
+    $format = 7
+    if ($Priority) { $status.priority = $Priority }
+    if ($MaximumAttempts) { $status.maximumAttempts = $MaximumAttempts }
+    if ($ReadyAt -ne [DateTimeOffset]::MinValue) {
+        $status.nextAttemptAt = $ReadyAt.ToString('O')
+        $status.lastAttemptError = @{
+            code = 'WORKER_INTERRUPTED'; severity = 2; location = 'worker'; retryable = $true
+            traceId = ''; message = 'Fixture interruption'; suggestedAction = ''
+        }
+    }
+    if ($LegacyOutput) {
+        $format = 1
+        $status.format = 'Text'
+        $status.sha256 = Get-ProofDigest $proofInput
+        $status.bytes = $proofInput.Length
+        [IO.File]::WriteAllBytes((Join-Path $folder 'result.txt'), $proofInput)
+    }
+    $path = Join-Path $folder 'job.json'
+    $record = @{
+        status = $status; tenantId = $tenant; subjectId = $Principal.Registration.subjectId
+        key = [guid]::NewGuid(); digest = Get-ProofDigest $proofInput; inputExtension = '.txt'; outputFormat = $format; allowLoss = $false
+    }
+    $record | ConvertTo-Json -Depth 8 -Compress | Set-Content -LiteralPath $path -Encoding utf8NoBOM
+    @{ Id = $id; Folder = $folder; Record = $path; Principal = $Principal }
+}
+
+function Invoke-QueueRequest {
+    param(
+        [string]$Path,
+        $Principal,
+        [string]$Method = 'Get',
+        [int]$Expected = 200,
+        [string]$Code,
+        [guid]$Key = [guid]::Empty,
+        [string]$Filename,
+        [byte[]]$Payload
+    )
+
+    $headers = $Principal.Headers.Clone()
+    if ($Key -ne [guid]::Empty) { $headers['Idempotency-Key'] = $Key.ToString('D') }
+    $request = @{
+        Uri = "$origin$Path"; Method = $Method; Headers = $headers; TimeoutSec = 5; SkipHttpErrorCheck = $true
+    }
+    if ($Filename) {
+        $headers['X-Works-Filename'] = [Uri]::EscapeDataString($Filename)
+        $request.ContentType = 'application/octet-stream'
+        $request.Body = $Payload
+    }
+    $response = Invoke-WebRequest @request
+    if ([int]$response.StatusCode -ne $Expected) {
+        throw "$Method $Path returned HTTP $($response.StatusCode), expected $Expected. $($response.Content)"
+    }
+    if ($Code -and ($response.Content | ConvertFrom-Json).code -cne $Code) {
+        throw "$Method $Path did not return $Code. $($response.Content)"
+    }
+    $response
+}
+
+function Read-QueueStatus($Job) {
+    (Invoke-QueueRequest "/v1/jobs/$($Job.Id)" $Job.Principal).Content | ConvertFrom-Json
+}
+
+function Wait-QueueTerminal($Job) {
+    $budget = [Diagnostics.Stopwatch]::StartNew()
+    do {
+        $status = Read-QueueStatus $Job
+        if ($status.state -notin @('Queued', 'Running', 'CancelRequested')) { return $status }
+        Start-Sleep -Milliseconds 100
+    } while ($budget.Elapsed.TotalSeconds -lt 26)
+    throw "Job $($Job.Id) did not finish: $($status | ConvertTo-Json -Depth 8 -Compress)"
+}
+
+function Assert-QueueSuccess($Job, $Status, [int]$Attempt) {
+    if ($Status.state -cne 'Succeeded' -or $Status.attempt -ne $Attempt -or $Status.pageCount -ne 1 -or
+        $Status.nextAttemptAt -or $Status.deadLettered) {
+        throw "Job $($Job.Id) did not succeed on attempt $Attempt. $($Status | ConvertTo-Json -Depth 8 -Compress)"
+    }
+    $published = Join-Path $Job.Folder "result-$Attempt.pdf"
+    if (!(Test-Path -LiteralPath $published -PathType Leaf) -or
+        (Get-FileHash -LiteralPath $published -Algorithm SHA256).Hash -cne $Status.sha256) {
+        throw "Job $($Job.Id) did not publish the successful attempt's result."
+    }
+    $download = Join-Path $run "$($Job.Id).pdf"
+    Invoke-WebRequest "$origin/v1/jobs/$($Job.Id)/artifact" -Headers $Job.Principal.Headers -TimeoutSec 5 -OutFile $download
+    if ((Get-FileHash -LiteralPath $download -Algorithm SHA256).Hash -cne $Status.sha256 -or
+        ![Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes($download)).StartsWith('%PDF-', [StringComparison]::Ordinal)) {
+        throw "Job $($Job.Id) served the wrong artifact."
+    }
+}
+
+try {
+    $owner = New-ProofPrincipal ([guid]::NewGuid())
+    $neighbor = New-ProofPrincipal $owner.Registration.tenantId
+    $foreign = New-ProofPrincipal ([guid]::NewGuid())
+    @($owner.Registration, $neighbor.Registration, $foreign.Registration) |
+        ConvertTo-Json | Set-Content -LiteralPath $keys -Encoding utf8NoBOM
+
+    $listener = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 0)
+    try {
+        $listener.Start()
+        $origin = "http://127.0.0.1:$($listener.LocalEndpoint.Port)"
+    } finally { $listener.Stop() }
+
+    $now = [DateTimeOffset]::UtcNow
+    $legacy = New-QueueFixture -Principal $owner -Time ($now.AddSeconds(-1)) -State Succeeded -Attempt 1 -LegacyOutput
+    $agedLow = New-QueueFixture -Principal $owner -Time ($now.AddSeconds(-32)) -Priority Low
+    $low = New-QueueFixture -Principal $owner -Time ($now.AddMilliseconds(-750)) -Priority Low
+    $normal = New-QueueFixture -Principal $owner -Time ($now.AddMilliseconds(-600))
+    $firstHigh = New-QueueFixture -Principal $owner -Time ($now.AddMilliseconds(-450)) -Priority High
+    $secondHigh = New-QueueFixture -Principal $owner -Time ($now.AddMilliseconds(-300)) -Priority High
+    $foreignHigh = New-QueueFixture -Principal $foreign -Time ($now.AddMilliseconds(-150)) -Priority High
+    $neighborHigh = New-QueueFixture -Principal $neighbor -Time ($now.AddMilliseconds(-50)) -Priority High
+    $child = Start-QueueService 'priority'
+    $legacyStatus = Read-QueueStatus $legacy
+    if ($legacyStatus.state -cne 'Succeeded' -or $legacyStatus.priority -cne 'Normal' -or $legacyStatus.maximumAttempts -ne 3) {
+        throw 'An older terminal queue record did not receive scheduling defaults.'
+    }
+    $legacyDownload = Join-Path $run 'legacy.txt'
+    Invoke-WebRequest "$origin/v1/jobs/$($legacy.Id)/artifact" -Headers $owner.Headers -TimeoutSec 5 -OutFile $legacyDownload
+    if ((Get-FileHash -LiteralPath $legacyDownload -Algorithm SHA256).Hash -cne (Get-ProofDigest $proofInput)) {
+        throw 'The historical result.txt artifact could not be read.'
+    }
+    $ordered = @($agedLow, $foreignHigh, $neighborHigh, $firstHigh, $secondHigh, $normal, $low)
+    $previous = [DateTimeOffset]::MinValue
+    foreach ($item in $ordered) {
+        $status = Wait-QueueTerminal $item
+        Assert-QueueSuccess $item $status 1
+        if ([DateTimeOffset]$status.updatedAt -le $previous) {
+            throw "Wrong priority aging, FIFO, tenant or member rotation when dispatching $($item.Id)."
+        }
+        $previous = [DateTimeOffset]$status.updatedAt
+    }
+    $process = $child
+    $child = $null
+    Stop-QueueService $process
+
+    $now = [DateTimeOffset]::UtcNow
+    $due = $now.AddSeconds(12)
+    $delayed = New-QueueFixture -Principal $owner -Time $now -Attempt 1 -MaximumAttempts 2 -ReadyAt $due
+    $interrupted = New-QueueFixture -Principal $owner -Time $now -State Running -Attempt 4 -MaximumAttempts 5
+    $exhausted = New-QueueFixture -Principal $owner -Time $now -State Running -Attempt 2 -MaximumAttempts 2 -Priority High
+    $cancelled = New-QueueFixture -Principal $owner -Time $now -Attempt 1 -MaximumAttempts 3 -ReadyAt ($now.AddMinutes(1))
+    # An interrupted worker may have moved its file before the job record was committed.
+    $orphan = Join-Path $interrupted.Folder 'result-4.pdf'
+    [IO.File]::WriteAllBytes($orphan, $proofInput)
+    $child = Start-QueueService 'recover'
+    $deferred = Read-QueueStatus $interrupted
+    if ($deferred.state -cne 'Queued' -or $deferred.attempt -ne 4 -or
+        !$deferred.nextAttemptAt -or $deferred.lastAttemptError.code -cne 'WORKER_INTERRUPTED' -or
+        ([DateTimeOffset]$deferred.nextAttemptAt - [DateTimeOffset]$deferred.updatedAt).TotalSeconds -ne 8) {
+        throw "The interrupted attempt did not become a delayed retry. $($deferred | ConvertTo-Json -Depth 8 -Compress)"
+    }
+    $saved = (Get-Content -LiteralPath $interrupted.Record -Raw | ConvertFrom-Json).status
+    if ([DateTimeOffset]$saved.nextAttemptAt -ne [DateTimeOffset]$deferred.nextAttemptAt -or
+        $saved.lastAttemptError.code -cne 'WORKER_INTERRUPTED') {
+        throw 'The recovered delay or diagnostic was not persisted.'
+    }
+    $null = Invoke-QueueRequest "/v1/jobs/$($interrupted.Id)/artifact" $owner -Expected 409 -Code 'ARTIFACT_NOT_READY'
+    if (Test-Path -LiteralPath $orphan) { throw 'Startup kept an orphaned unpublished attempt artifact.' }
+    $delayedStatus = Read-QueueStatus $delayed
+    if ($delayedStatus.state -cne 'Queued' -or $delayedStatus.attempt -ne 1 -or [DateTimeOffset]$delayedStatus.nextAttemptAt -ne $due) {
+        throw 'Startup spent a retry before its persisted deadline.'
+    }
+    $cancelStatus = (Invoke-QueueRequest "/v1/jobs/$($cancelled.Id)" $owner -Method Delete).Content | ConvertFrom-Json
+    if ($cancelStatus.state -cne 'Cancelled' -or $cancelStatus.attempt -ne 1 -or $cancelStatus.nextAttemptAt) {
+        throw 'Cancelling a delayed retry did not clear its schedule.'
+    }
+    $process = $child
+    $child = $null
+    Stop-QueueService $process
+
+    $child = Start-QueueService 'restart'
+    $delayedStatus = Read-QueueStatus $delayed
+    if ($delayedStatus.state -cne 'Queued' -or [DateTimeOffset]$delayedStatus.nextAttemptAt -ne $due -or $delayedStatus.attempt -ne 1) {
+        throw 'A service restart did not preserve the delayed retry deadline and attempt count.'
+    }
+    if ((Read-QueueStatus $cancelled).state -cne 'Cancelled') { throw 'Restart reopened a cancelled job.' }
+    $terminal = Read-QueueStatus $exhausted
+    if ($terminal.state -cne 'Failed' -or !$terminal.deadLettered -or $terminal.attempt -ne 2 -or
+        $terminal.nextAttemptAt -or $terminal.lastAttemptError.code -cne 'WORKER_INTERRUPTED') {
+        throw 'An interrupted job at the attempt budget did not enter the failed queue.'
+    }
+    $retryPath = "/v1/jobs/$($exhausted.Id)/retry"
+    $retryKey = [guid]::NewGuid()
+    $null = Invoke-QueueRequest "/v1/jobs/$($exhausted.Id)" $neighbor -Expected 404 -Code 'JOB_NOT_FOUND'
+    $null = Invoke-QueueRequest $retryPath $neighbor -Method Post -Expected 404 -Code 'JOB_NOT_FOUND' -Key $retryKey
+    $null = Invoke-QueueRequest $retryPath $foreign -Method Post -Expected 404 -Code 'JOB_NOT_FOUND' -Key $retryKey
+    $retry = (Invoke-QueueRequest $retryPath $owner -Method Post -Expected 202 -Key $retryKey).Content | ConvertFrom-Json
+    if ($retry.id -eq $exhausted.Id -or $retry.retriedFromJobId -ne $exhausted.Id -or $retry.attempt -ne 0 -or
+        $retry.state -cne 'Queued' -or $retry.priority -cne 'High' -or $retry.maximumAttempts -ne 2) {
+        throw 'The deliberate retry did not create a fresh job with the original schedule limits and provenance.'
+    }
+    $retryAgain = (Invoke-QueueRequest $retryPath $owner -Method Post -Expected 202 -Key $retryKey).Content | ConvertFrom-Json
+    if ($retryAgain.id -ne $retry.id -or !(Read-QueueStatus $exhausted).deadLettered) {
+        throw 'Idempotent retry changed the original job or created a duplicate.'
+    }
+    $retryId = [guid]$retry.id
+    $retryJob = @{
+        Id = $retryId; Principal = $owner
+        Folder = Join-Path $store "$($owner.Registration.tenantId.ToString('N'))/$($retryId.ToString('N'))"
+    }
+    Assert-QueueSuccess $retryJob (Wait-QueueTerminal $retryJob) 1
+    Assert-QueueSuccess $interrupted (Wait-QueueTerminal $interrupted) 5
+    Assert-QueueSuccess $delayed (Wait-QueueTerminal $delayed) 2
+    if ((Get-FileHash -LiteralPath (Join-Path $retryJob.Folder 'input.txt') -Algorithm SHA256).Hash -cne (Get-ProofDigest $proofInput)) {
+        throw 'The deliberate retry did not convert the retained input.'
+    }
+
+    $submit = '/v1/render-jobs?format=Pdf'
+    $request = @{ Principal = $owner; Method = 'Post'; Key = [guid]::NewGuid()
+        Filename = 'broken.docx'; Payload = [byte[]]@(0x50, 0x4b, 3, 4) }
+    $null = Invoke-QueueRequest "$submit&priority=5" @request -Expected 400 -Code 'INVALID_ARGUMENT'
+    $null = Invoke-QueueRequest "$submit&maximumAttempts=6" @request -Expected 400 -Code 'INVALID_ARGUMENT'
+    $options = "$submit&priority=Low&maximumAttempts=3"
+    $accepted = (Invoke-QueueRequest $options @request -Expected 202).Content | ConvertFrom-Json
+    if ($accepted.priority -cne 'Low' -or $accepted.maximumAttempts -ne 3) { throw 'Submit ignored options.' }
+    $same = (Invoke-QueueRequest $options @request -Expected 202).Content | ConvertFrom-Json
+    if ($same.id -ne $accepted.id) { throw 'Idempotent submit created a duplicate.' }
+    foreach ($changed in "$submit&priority=High&maximumAttempts=3", "$submit&priority=Low&maximumAttempts=1") {
+        $null = Invoke-QueueRequest $changed @request -Expected 409 -Code 'IDEMPOTENCY_CONFLICT'
+    }
+    $failed = Wait-QueueTerminal @{ Id = $accepted.id; Principal = $owner }
+    if ($failed.state -cne 'Failed' -or $failed.attempt -ne 1 -or $failed.nextAttemptAt -or $failed.deadLettered -or
+        $failed.error.code -cne 'WORKER_INPUT_FAILED' -or $failed.lastAttemptError.code -cne $failed.error.code) {
+        throw "A permanent input failure did not stop at the first attempt. $($failed | ConvertTo-Json -Depth 8 -Compress)"
+    }
+    $runningInput = [Text.Encoding]::UTF8.GetBytes(('Live conversion cancel fixture, one paragraph per line.' + "`n") * 12000)
+    $live = (Invoke-QueueRequest "$submit&maximumAttempts=2" $owner -Method Post -Expected 202 -Key ([guid]::NewGuid()) `
+        -Filename 'cancel-live.txt' -Payload $runningInput).Content | ConvertFrom-Json
+    $liveJob = @{
+        Id = [guid]$live.id; Principal = $owner
+        Folder = Join-Path $store "$($owner.Registration.tenantId.ToString('N'))/$(([guid]$live.id).ToString('N'))"
+    }
+    $claimBudget = [Diagnostics.Stopwatch]::StartNew()
+    do {
+        $claimed = Read-QueueStatus $liveJob
+        if ($claimed.state -ne 'Queued') { break }
+        Start-Sleep -Milliseconds 20
+    } while ($claimBudget.Elapsed.TotalSeconds -lt 5)
+    if ($claimed.state -cne 'Running' -or $claimed.attempt -ne 1) { throw 'Did not observe a running attempt to cancel.' }
+    $livePath = "/v1/jobs/$($live.id)"
+    $null = Invoke-QueueRequest $livePath $owner -Method Delete
+    $cancelledLive = Wait-QueueTerminal $liveJob
+    $cancelledAgain = (Invoke-QueueRequest $livePath $owner -Method Delete).Content | ConvertFrom-Json
+    if ($cancelledLive.state -cne 'Cancelled' -or $cancelledLive.attempt -ne 1 -or $cancelledLive.nextAttemptAt -or
+        $cancelledAgain.updatedAt -ne $cancelledLive.updatedAt -or (Get-ChildItem -LiteralPath $liveJob.Folder -File -Filter 'result-*.pdf')) {
+        throw 'Cancellation did not commit one terminal result without publishing an artifact.'
+    }
+    $null = Invoke-QueueRequest "$livePath/artifact" $owner -Expected 409 -Code 'ARTIFACT_NOT_READY'
+    $beforeCancel = Read-QueueStatus $retryJob
+    $afterCancel = (Invoke-QueueRequest "/v1/jobs/$($retryJob.Id)" $owner -Method Delete).Content | ConvertFrom-Json
+    if ($afterCancel.state -cne 'Succeeded' -or $afterCancel.updatedAt -ne $beforeCancel.updatedAt -or
+        $afterCancel.sha256 -cne $beforeCancel.sha256) {
+        throw 'Cancellation replaced a previously committed result.'
+    }
+    Write-Output 'WORKS_SERVICE_QUEUE_OK'
+} catch {
+    Get-ChildItem -LiteralPath $run -Filter '*.err' -File | ForEach-Object {
+        $lines = @(Get-Content -LiteralPath $_.FullName -Tail 20)
+        if ($lines.Count) {
+            Write-Host $_.Name
+            $lines | Out-Host
+        }
+    }
+    throw
+} finally {
+    try { Stop-QueueService $child }
+    finally {
+        $directory = Get-Item -LiteralPath $run -Force
+        if ($directory.FullName -ne [IO.Path]::GetFullPath($run) -or $directory.Parent.FullName -ne $outputRoot -or
+            $directory.Attributes.HasFlag([IO.FileAttributes]::ReparsePoint)) {
+            throw 'Unexpected conversion queue verification directory.'
+        }
+        Remove-Item -LiteralPath $directory.FullName -Recurse -Force
+    }
+}

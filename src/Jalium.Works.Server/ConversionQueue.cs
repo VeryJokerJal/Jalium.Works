@@ -20,6 +20,12 @@ internal sealed record JobRecord(WorksJob Status, Guid TenantId, Guid SubjectId,
 {
     public FixedPageEnvironment? ReplayEnvironment { get; init; }
     public Guid? AuditTraceId { get; init; }
+    public int? PublishedAttempt { get; init; }
+
+    internal string ArtifactFileName() => PublishedAttempt is { } attempt
+        ? "result-" + attempt.ToString(CultureInfo.InvariantCulture) + DocumentStore.Extension(OutputFormat)
+        : "result" + DocumentStore.Extension(OutputFormat);
+
     public bool IsOwnedBy(ServicePrincipal principal) => TenantId == principal.TenantId && SubjectId == principal.SubjectId;
 }
 
@@ -38,7 +44,12 @@ internal sealed class ConversionQueue : BackgroundService
     private readonly Dictionary<Guid, JobRecord> _jobs = [];
     private readonly Dictionary<(Guid Tenant, Guid Subject, Guid Key), Guid> _idempotent = [];
     private readonly Dictionary<Guid, CancellationTokenSource> _active = [];
-    private readonly Channel<Guid> _queue = Channel.CreateUnbounded<Guid>(new UnboundedChannelOptions { SingleWriter = false });
+    private readonly ConversionScheduling _scheduling = new();
+    private readonly Channel<bool> _wake = Channel.CreateBounded<bool>(new BoundedChannelOptions(1)
+    {
+        SingleReader = true,
+        FullMode = BoundedChannelFullMode.DropOldest
+    });
 
     public ConversionQueue(ServiceConfiguration configuration, ILogger<ConversionQueue> logger, ServiceAuditJournal audit)
     {
@@ -65,16 +76,21 @@ internal sealed class ConversionQueue : BackgroundService
                     JobRecord? entry;
                     using (var stream = File.OpenRead(path))
                         entry = await JsonSerializer.DeserializeAsync(stream, ServiceJson.Default.JobRecord, cancellationToken);
-                    if (entry is null || entry.TenantId != tenant || entry.Status.Id != id || !IsExtension(entry.InputExtension)
-                        || !Enum.IsDefined(entry.OutputFormat) || _idempotent.ContainsKey((entry.TenantId, entry.SubjectId, entry.Key)))
+                    if (entry?.Status is null || entry.TenantId != tenant || entry.Status.Id != id || !IsExtension(entry.InputExtension)
+                        || !Enum.IsDefined(entry.OutputFormat) || !Enum.IsDefined(entry.Status.State) || !Enum.IsDefined(entry.Status.Priority)
+                        || !WorksJobOptions.IsValidAttemptCount(entry.Status.MaximumAttempts) || entry.Status.Attempt < 0
+                        || entry.PublishedAttempt is { } published && (published < 1 || published != entry.Status.Attempt || !IsSuccessful(entry))
+                        || _idempotent.ContainsKey((entry.TenantId, entry.SubjectId, entry.Key)))
                         throw new InvalidDataException("作业记录不一致。");
-                    if (entry.Status.State == WorksJobState.Running)
-                        await Commit(With(entry, WorksJobState.Queued, "等待恢复"), cancellationToken);
+                    if (entry.Status.State == WorksJobState.Running ||
+                        entry.Status.State == WorksJobState.Queued && entry.Status.Attempt >= entry.Status.MaximumAttempts)
+                        await Commit(RetryOrFail(entry, Interrupted(), DateTimeOffset.UtcNow), cancellationToken);
                     else if (entry.Status.State == WorksJobState.CancelRequested)
                         await Commit(With(entry, WorksJobState.Cancelled, "已取消"), cancellationToken);
                     else
                         _jobs.Add(id, entry);
                     _idempotent.Add((entry.TenantId, entry.SubjectId, entry.Key), id);
+                    CleanUncommittedAttempts(_jobs[id]);
                 }
                 catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException or InvalidDataException)
                 {
@@ -82,15 +98,16 @@ internal sealed class ConversionQueue : BackgroundService
                 }
             }
         }
-        foreach (var entry in _jobs.Values.Where(item => item.Status.State == WorksJobState.Queued)
-            .OrderBy(item => item.Status.CreatedAt))
-            _queue.Writer.TryWrite(entry.Status.Id);
         await base.StartAsync(cancellationToken);
     }
 
     internal async Task<WorksJob> SubmitAsync(ServicePrincipal principal, Stream input, Guid key, string extension,
-        DocumentFormat outputFormat, bool allowLoss, CancellationToken token, JobRecord? replayedJob = null, Guid? auditTraceId = null)
+        DocumentFormat outputFormat, bool allowLoss, CancellationToken token, JobRecord? replayedJob = null, Guid? auditTraceId = null,
+        WorksJobOptions? options = null, JobRecord? retriedJob = null)
     {
+        options ??= new();
+        if (!options.IsValid)
+            throw Failure(400, "INVALID_ARGUMENT", "转换优先级或尝试次数无效。", "使用低、普通或高优先级以及 1 至 5 次尝试。");
         if (!await _uploadSlots.WaitAsync(0, token))
             throw Failure(429, "INGRESS_BUSY", "当前上传繁忙。", "稍后重试即可。", true);
         var tenantDirectory = Path.Combine(_configuration.Root, principal.TenantId.ToString("N"));
@@ -101,6 +118,8 @@ internal sealed class ConversionQueue : BackgroundService
             string digest = await WriteInput(input, temporary, token);
             if (replayedJob is not null && digest != replayedJob.Digest)
                 throw Failure(409, "REPLAY_INPUT_CHANGED", "重放所用的原始输入已发生变化。", "重新提交原始文档。");
+            if (retriedJob is not null && digest != retriedJob.Digest)
+                throw Failure(409, "RETRY_INPUT_CHANGED", "重试所用的原始输入已发生变化。", "重新提交原始文档。");
             await _gate.WaitAsync(token);
             try
             {
@@ -109,7 +128,9 @@ internal sealed class ConversionQueue : BackgroundService
                 {
                     var prior = _jobs[id];
                     if (prior.Digest != digest || prior.OutputFormat != outputFormat || prior.AllowLoss != allowLoss ||
-                        prior.InputExtension != extension || prior.Status.ReplayedFromJobId != replayedJob?.Status.Id)
+                        prior.InputExtension != extension || prior.Status.ReplayedFromJobId != replayedJob?.Status.Id ||
+                        prior.Status.RetriedFromJobId != retriedJob?.Status.Id || prior.Status.Priority != options.Priority ||
+                        prior.Status.MaximumAttempts != options.MaximumAttempts)
                         throw Failure(409, "IDEMPOTENCY_CONFLICT", "幂等键已用于不同的上传。", "使用新键提交新任务。");
                     return prior.Status;
                 }
@@ -120,18 +141,20 @@ internal sealed class ConversionQueue : BackgroundService
                 var time = DateTimeOffset.UtcNow;
                 var status = new WorksJob(Guid.NewGuid(), WorksJobState.Queued, outputFormat.ToString(), time, time, "等待转换", 0)
                 {
-                    ReplayedFromJobId = replayedJob?.Status.Id
+                    ReplayedFromJobId = replayedJob?.Status.Id,
+                    RetriedFromJobId = retriedJob?.Status.Id,
+                    Priority = options.Priority,
+                    MaximumAttempts = options.MaximumAttempts
                 };
                 var entry = new JobRecord(status, principal.TenantId, principal.SubjectId, key, digest, extension, outputFormat, allowLoss)
                 {
-                    ReplayEnvironment = replayedJob?.Status.RenderEnvironment,
+                    ReplayEnvironment = replayedJob?.Status.RenderEnvironment ?? retriedJob?.ReplayEnvironment,
                     AuditTraceId = auditTraceId
                 };
-                Directory.CreateDirectory(Folder(entry));
-                File.Move(temporary, Input(entry));
-                await Commit(entry, token);
+                token.ThrowIfCancellationRequested();
+                await Install(entry, temporary);
                 _idempotent.Add(keyId, entry.Status.Id);
-                _queue.Writer.TryWrite(entry.Status.Id);
+                Wake();
                 return status;
             }
             finally { _gate.Release(); }
@@ -170,6 +193,34 @@ internal sealed class ConversionQueue : BackgroundService
         }
         finally { _gate.Release(); }
 
+        return await SubmitRetained(principal, original, key, token, auditTraceId, retry: false);
+    }
+
+    internal async Task<WorksJob> RetryAsync(ServicePrincipal principal, Guid id, Guid key, CancellationToken token, Guid? auditTraceId)
+    {
+        JobRecord original;
+        await _gate.WaitAsync(token);
+        try
+        {
+            original = Authorize(principal, id);
+            if (original.Status is not { State: WorksJobState.Failed, DeadLettered: true })
+                throw Failure(409, "RETRY_NOT_AVAILABLE", "只有耗尽自动重试的作业可使用原始输入重试。", "检查作业状态，或重新提交文档。");
+            if (_idempotent.TryGetValue((principal.TenantId, principal.SubjectId, key), out var existing))
+            {
+                var prior = _jobs[existing].Status;
+                if (prior.RetriedFromJobId != id)
+                    throw Failure(409, "IDEMPOTENCY_CONFLICT", "幂等键已用于其他转换请求。", "使用新键提交重试。");
+                return prior;
+            }
+        }
+        finally { _gate.Release(); }
+
+        return await SubmitRetained(principal, original, key, token, auditTraceId, retry: true);
+    }
+
+    private async Task<WorksJob> SubmitRetained(ServicePrincipal principal, JobRecord original, Guid key, CancellationToken token,
+        Guid? auditTraceId, bool retry)
+    {
         FileStream input;
         try
         {
@@ -178,10 +229,12 @@ internal sealed class ConversionQueue : BackgroundService
         }
         catch (IOException error) when (error is FileNotFoundException or DirectoryNotFoundException)
         {
-            throw Failure(410, "REPLAY_INPUT_MISSING", "用于重放的原始输入已不可用。", "重新提交原始文档。");
+            throw Failure(410, retry ? "RETRY_INPUT_MISSING" : "REPLAY_INPUT_MISSING", "原始输入已不可用。", "重新提交原始文档。");
         }
         await using var retained = input;
-        return await SubmitAsync(principal, retained, key, original.InputExtension, original.OutputFormat, original.AllowLoss, token, original, auditTraceId);
+        return await SubmitAsync(principal, retained, key, original.InputExtension, original.OutputFormat, original.AllowLoss, token,
+            replayedJob: retry ? null : original, auditTraceId: auditTraceId,
+            options: new(original.Status.Priority, original.Status.MaximumAttempts), retriedJob: retry ? original : null);
     }
 
     internal async Task<string> ArtifactAsync(ServicePrincipal principal, Guid id, CancellationToken token)
@@ -210,6 +263,7 @@ internal sealed class ConversionQueue : BackgroundService
             {
                 entry = With(entry, WorksJobState.Cancelled, "已取消");
                 await Commit(entry, token);
+                Wake();
             }
             else if (entry.Status.State == WorksJobState.Running)
             {
@@ -222,83 +276,159 @@ internal sealed class ConversionQueue : BackgroundService
         finally { _gate.Release(); }
     }
 
-    protected override Task ExecuteAsync(CancellationToken stoppingToken) => Task.WhenAll(
-        Enumerable.Range(0, _configuration.Parallelism).Select(_ => RunQueue(stoppingToken)));
-
-    private async Task RunQueue(CancellationToken stopping)
+    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        await foreach (var id in _queue.Reader.ReadAllAsync(stopping))
+        using var shutdown = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken);
+        var workers = new List<Task>(_configuration.Parallelism);
+        try
         {
-            try { await RunJob(id, stopping); }
-            catch (OperationCanceledException) when (stopping.IsCancellationRequested) { return; }
-            catch (Exception error)
+            while (!shutdown.IsCancellationRequested)
             {
-                _logger.LogError("Conversion worker failed for {JobId}: {ErrorKind}", id, error.GetType().Name);
-                await MarkFailedUnlessCommitted(id);
+                for (int index = workers.Count - 1; index >= 0; index--)
+                {
+                    if (!workers[index].IsCompleted) continue;
+                    await workers[index];
+                    workers.RemoveAt(index);
+                }
+
+                DateTimeOffset? nextAttemptAt = null;
+                if (workers.Count < _configuration.Parallelism)
+                {
+                    var (attempt, next) = await Claim(shutdown.Token);
+                    if (attempt is not null)
+                    {
+                        var worker = RunJob(attempt, shutdown.Token);
+                        workers.Add(worker);
+                        _ = worker.ContinueWith(static (_, queue) => ((ConversionQueue)queue!).Wake(), this,
+                            CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+                        continue;
+                    }
+                    nextAttemptAt = next;
+                }
+
+                await WaitForWake(nextAttemptAt, shutdown.Token);
             }
+        }
+        catch (OperationCanceledException) when (shutdown.IsCancellationRequested) { }
+        finally
+        {
+            shutdown.Cancel();
+            await Task.WhenAll(workers);
         }
     }
 
-    private async Task RunJob(Guid id, CancellationToken stopping)
+    private async Task<(JobAttempt? Attempt, DateTimeOffset? NextAttemptAt)> Claim(CancellationToken stopping)
     {
-        using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(stopping);
-        JobRecord entry;
         await _gate.WaitAsync(stopping);
         try
         {
-            if (!_jobs.TryGetValue(id, out var existing) || existing.Status.State != WorksJobState.Queued)
-                return;
-            entry = With(existing, WorksJobState.Running, "转换中");
-            entry = entry with { Status = entry.Status with { Attempt = entry.Status.Attempt + 1 } };
-            await Commit(entry, stopping);
-            _active.Add(id, cancellation);
+            var (job, next) = _scheduling.Select(_jobs.Values.Where(item =>
+                item.Status.State != WorksJobState.Queued || !_active.ContainsKey(item.Status.Id)), DateTimeOffset.UtcNow);
+            if (job is null) return (null, next);
+            var running = With(job, WorksJobState.Running, "转换中");
+            running = running with { Status = running.Status with
+            {
+                Attempt = running.Status.Attempt + 1,
+                Error = null
+            } };
+            await Commit(running, stopping);
+            var cancellation = CancellationTokenSource.CreateLinkedTokenSource(stopping);
+            _active.Add(running.Status.Id, cancellation);
+            _scheduling.RecordDispatch(running, _jobs.Values);
+            return (new(running, cancellation), next);
         }
         finally { _gate.Release(); }
+    }
 
+    private async Task WaitForWake(DateTimeOffset? nextAttemptAt, CancellationToken stopping)
+    {
+        if (nextAttemptAt is not { } due)
+        {
+            await _wake.Reader.ReadAsync(stopping);
+            return;
+        }
+
+        var delay = due - DateTimeOffset.UtcNow;
+        if (delay <= TimeSpan.Zero) return;
+        using var timer = CancellationTokenSource.CreateLinkedTokenSource(stopping);
+        timer.CancelAfter(TimeSpan.FromMilliseconds(Math.Min(delay.TotalMilliseconds, 60_000)));
+        try { await _wake.Reader.ReadAsync(timer.Token); }
+        catch (OperationCanceledException) when (!stopping.IsCancellationRequested) { }
+    }
+
+    private void Wake() => _wake.Writer.TryWrite(true);
+
+    private async Task RunJob(JobAttempt attempt, CancellationToken stopping)
+    {
+        var entry = attempt.Record;
+        var id = entry.Status.Id;
+        using var cancellation = attempt.Cancellation;
         string temporary = Path.Combine(Folder(entry), $".result-{Guid.NewGuid():N}{DocumentStore.Extension(entry.OutputFormat)}");
         try
         {
             long started = Stopwatch.GetTimestamp();
-            await AppendWorkerAudit(entry, RemoteAuditStage.WorkerStarted, null);
             using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellation.Token);
             deadline.CancelAfter(TimeSpan.FromMinutes(3));
             WorkerReceipt? receipt = null;
             WorksDiagnostic? failure = null;
-            try { receipt = await Convert(entry, temporary, deadline.Token); }
+            try
+            {
+                await AppendWorkerAudit(entry, RemoteAuditStage.WorkerStarted, null);
+                receipt = await Convert(entry, temporary, deadline.Token);
+            }
             catch (OperationCanceledException) when (deadline.IsCancellationRequested)
             {
                 if (!cancellation.IsCancellationRequested)
-                    failure = Issue("TASK_TIMEOUT", "转换超过执行时间预算。", "缩小输入后重试。");
+                    failure = Issue("TASK_TIMEOUT", "转换超过本次执行时间预算。", "检查输入复杂度或调整工作进程容量。", true);
             }
             catch (JobFailure error) { failure = error.Issue; }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception)
+            {
+                _logger.LogWarning("Conversion worker unavailable for {JobId}: {ErrorKind}", id, error.GetType().Name);
+                failure = Issue("WORKER_UNAVAILABLE", "转换工作进程暂时不可用。", "检查工作进程和存储状态。", true);
+            }
+            catch (Exception error) when (error is not OutOfMemoryException)
+            {
+                _logger.LogError("Conversion worker failed for {JobId}: {ErrorKind}", id, error.GetType().Name);
+                failure = Issue("WORKER_FAILED", "转换工作进程未完成。", "检查输入与工作进程诊断。");
+            }
+
             JobRecord updated;
             await _gate.WaitAsync();
             try
             {
                 var current = _jobs[id];
+                if (current.Status.Attempt != entry.Status.Attempt ||
+                    current.Status.State is not (WorksJobState.Running or WorksJobState.CancelRequested))
+                    return;
+
                 if (current.Status.State == WorksJobState.CancelRequested)
                     updated = With(current, WorksJobState.Cancelled, "已取消");
                 else if (stopping.IsCancellationRequested)
-                    updated = With(current, WorksJobState.Queued, "等待恢复");
+                    updated = RetryOrFail(current, Interrupted(), DateTimeOffset.UtcNow);
                 else if (receipt is not { } converted)
-                {
-                    updated = With(current, WorksJobState.Failed, "转换失败");
-                    updated = updated with { Status = updated.Status with
-                    {
-                        Error = WorkerError(current, failure ?? Issue("WORKER_FAILED", "转换进程未生成制品。", "核对输入或使用较小文件。"))
-                    } };
-                }
+                    updated = RetryOrFail(current, failure ?? Issue("WORKER_FAILED", "转换进程未生成制品。", "核对输入或使用较小文件。"),
+                        DateTimeOffset.UtcNow);
                 else
                 {
-                    File.Move(temporary, Output(current), overwrite: true);
                     var state = converted.Warning ? WorksJobState.SucceededWithWarnings : WorksJobState.Succeeded;
-                    updated = With(current, state, "转换完成");
+                    updated = With(current, state, "转换完成") with { PublishedAttempt = current.Status.Attempt };
                     updated = updated with { Status = updated.Status with
                     {
-                        PageCount = converted.PageCount, Sha256 = converted.Digest, Bytes = converted.Length,
-                        RenderEnvironment = converted.Environment, PdfTextRecovery = converted.PdfTextRecovery,
+                        PageCount = converted.PageCount,
+                        Sha256 = converted.Digest,
+                        Bytes = converted.Length,
+                        RenderEnvironment = converted.Environment,
+                        PdfTextRecovery = converted.PdfTextRecovery,
                         Conversion = converted.Conversion
                     } };
+                    try { File.Move(temporary, Output(updated)); }
+                    catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+                    {
+                        _logger.LogWarning("Conversion artifact staging failed for {JobId}: {ErrorKind}", id, error.GetType().Name);
+                        updated = RetryOrFail(current, Issue("WORKER_PUBLISH_UNAVAILABLE",
+                            "转换制品暂时无法保存。", "检查作业存储后重试。", true), DateTimeOffset.UtcNow);
+                    }
                 }
                 await Commit(updated, CancellationToken.None);
             }
@@ -314,30 +444,27 @@ internal sealed class ConversionQueue : BackgroundService
         }
     }
 
-    private async Task MarkFailedUnlessCommitted(Guid id)
+    private static WorksDiagnostic Interrupted() =>
+        Issue("WORKER_INTERRUPTED", "上次转换在服务中断时未能提交。", "检查服务是否稳定后重试。", true);
+
+    private static JobRecord RetryOrFail(JobRecord record, WorksDiagnostic diagnostic, DateTimeOffset now)
     {
-        JobRecord? outcome = null;
-        await _gate.WaitAsync();
-        try
+        var failure = WorkerError(record, diagnostic);
+        bool retry = failure.Retryable && record.Status.Attempt < record.Status.MaximumAttempts;
+        var status = record.Status with
         {
-            if (!_jobs.TryGetValue(id, out var current) || !IsActive(current))
-                return;
-            if (current.Status.State == WorksJobState.CancelRequested)
-                outcome = With(current, WorksJobState.Cancelled, "已取消");
-            else
-            {
-                var next = With(current, WorksJobState.Failed, "转换失败");
-                outcome = next with { Status = next.Status with
-                {
-                    Error = WorkerError(current, Issue("WORKER_FAILED", "转换进程发生故障。", "查看服务诊断并重试。", true))
-                } };
-            }
-            await Commit(outcome, CancellationToken.None);
-        }
-        catch (IOException error) { _logger.LogError("Failed to persist terminal job {JobId}: {ErrorKind}", id, error.GetType().Name); }
-        finally { _gate.Release(); }
-        if (outcome is not null) await RecordWorkerOutcome(outcome, null);
+            State = retry ? WorksJobState.Queued : WorksJobState.Failed,
+            Stage = retry ? "等待自动重试" : failure.Retryable ? "已耗尽重试次数" : "转换失败",
+            UpdatedAt = now,
+            NextAttemptAt = retry ? now.AddSeconds(1 << Math.Clamp(record.Status.Attempt - 1, 0, 3)) : null,
+            LastAttemptError = failure,
+            Error = retry ? null : failure,
+            DeadLettered = !retry && failure.Retryable
+        };
+        return record with { Status = status };
     }
+
+    private sealed record JobAttempt(JobRecord Record, CancellationTokenSource Cancellation);
 
     private static WorksDiagnostic WorkerError(JobRecord job, WorksDiagnostic failure)
         => job.AuditTraceId is { } trace ? failure with { TraceId = trace.ToString("N") } : failure;
@@ -345,7 +472,8 @@ internal sealed class ConversionQueue : BackgroundService
     private Task AppendWorkerAudit(JobRecord job, RemoteAuditStage stage, long? duration) => job.AuditTraceId is { } trace
         ? _audit.AppendAsync(job.TenantId, new(0, Guid.NewGuid(), trace, job.SubjectId, job.Status.Id, null,
             RemoteServiceOperation.ExecuteConversion, stage, DateTimeOffset.UtcNow, null,
-            ServiceAuditScope.SafeCode(job.Status.Error?.Code), duration, null, null, ""), CancellationToken.None)
+            ServiceAuditScope.SafeCode(job.Status.Error?.Code ?? (stage == RemoteAuditStage.WorkerDeferred ? job.Status.LastAttemptError?.Code : null)),
+            duration, null, null, ""), CancellationToken.None)
         : Task.CompletedTask;
 
     private async Task RecordWorkerOutcome(JobRecord job, long? duration)
@@ -393,18 +521,18 @@ internal sealed class ConversionQueue : BackgroundService
         }
         token.ThrowIfCancellationRequested();
         using var process = Process.Start(start) ?? throw new IOException("工作进程无法启动。");
-        var report = ReadReport(process.StandardOutput, MaximumWorkerReportChars);
-        var error = ReadReport(process.StandardError, 0);
-        try { await process.WaitForExitAsync(token); }
-        catch (OperationCanceledException)
+        var report = ReadReport(process.StandardOutput, MaximumWorkerReportChars, token);
+        var errors = ReadReport(process.StandardError, 0, token);
+        try { await Task.WhenAll(process.WaitForExitAsync(token), report, errors); }
+        catch (Exception error) when (token.IsCancellationRequested && error is (OperationCanceledException or IOException))
         {
-            try { if (!process.HasExited) process.Kill(entireProcessTree: true); }
-            catch (InvalidOperationException) { }
-            await process.WaitForExitAsync(CancellationToken.None);
+            await StopWorker(process, entry.Status.Id);
+            token.ThrowIfCancellationRequested();
             throw;
         }
         var outputText = await report;
-        _ = await error;
+        if (process.ExitCode is < 0 or >= 128 and <= 159)
+            throw Failure(503, "WORKER_TERMINATED", "转换工作进程意外终止。", "检查服务是否稳定后重试。", true);
         if (process.ExitCode == 4)
             throw Failure(409, "EXPORT_LOSS_BLOCKED", "输入文件存在格式差异。", "检查兼容性，确认后允许转换。");
         if (process.ExitCode != 0 || !File.Exists(temporary))
@@ -422,6 +550,7 @@ internal sealed class ConversionQueue : BackgroundService
         try
         {
             using var json = JsonDocument.Parse(outputText);
+            if (json.RootElement.ValueKind != JsonValueKind.Object) throw new JsonException("Invalid worker report root.");
             if (json.RootElement.TryGetProperty("pageCount", out var count) && count.TryGetInt32(out int number)) pages = number;
             warnings = json.RootElement.TryGetProperty("notices", out var notices) && notices.ValueKind == JsonValueKind.Array && notices.GetArrayLength() > 0;
             if (json.RootElement.TryGetProperty("environment", out var rendered))
@@ -447,11 +576,26 @@ internal sealed class ConversionQueue : BackgroundService
         return new WorkerReceipt(digest, info.Length, pages, warnings, environment, textRecovery, conversion);
     }
 
-    private static async Task<string> ReadReport(StreamReader reader, int limit)
+    private async Task StopWorker(Process process, Guid id)
+    {
+        try
+        {
+            if (process.HasExited) return;
+            process.Kill(entireProcessTree: true);
+            using var termination = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            await process.WaitForExitAsync(termination.Token);
+        }
+        catch (Exception error) when (error is InvalidOperationException or OperationCanceledException or System.ComponentModel.Win32Exception or AggregateException)
+        {
+            _logger.LogWarning("Conversion worker could not be reaped for {JobId}: {ErrorKind}", id, error.GetType().Name);
+        }
+    }
+
+    private static async Task<string> ReadReport(StreamReader reader, int limit, CancellationToken token)
     {
         var text = new System.Text.StringBuilder();
         char[] buffer = new char[4096];
-        for (int count; (count = await reader.ReadAsync(buffer.AsMemory())) != 0;)
+        for (int count; (count = await reader.ReadAsync(buffer.AsMemory(), token)) != 0;)
         {
             int available = limit - text.Length;
             if (available > 0) text.Append(buffer, 0, Math.Min(count, available));
@@ -478,6 +622,47 @@ internal sealed class ConversionQueue : BackgroundService
         return System.Convert.ToHexString(hash.GetHashAndReset());
     }
 
+    private async Task Install(JobRecord entry, string temporary)
+    {
+        string folder = Folder(entry);
+        Directory.CreateDirectory(folder);
+        string input = Input(entry);
+        File.Move(temporary, input);
+        try { await Commit(entry, CancellationToken.None); }
+        catch
+        {
+            if (!File.Exists(Path.Combine(folder, "job.json")))
+            {
+                Clean(input);
+                try { Directory.Delete(folder); }
+                catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
+            }
+            throw;
+        }
+    }
+
+    private void CleanUncommittedAttempts(JobRecord entry)
+    {
+        string extension = DocumentStore.Extension(entry.OutputFormat);
+        string? published = IsSuccessful(entry) ? entry.ArtifactFileName() : null;
+        try
+        {
+            foreach (string path in Directory.EnumerateFiles(Folder(entry), "*result-*"))
+            {
+                string name = Path.GetFileName(path);
+                if (name == published || !name.EndsWith(extension, StringComparison.Ordinal)) continue;
+                var stem = name.AsSpan(0, name.Length - extension.Length);
+                if (stem.StartsWith(".result-", StringComparison.Ordinal) && Guid.TryParseExact(stem[8..], "N", out _) ||
+                    IsAttemptArtifactStem(stem))
+                    Clean(path);
+            }
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            _logger.LogWarning("Skipped stale attempt cleanup for {JobId}: {ErrorKind}", entry.Status.Id, error.GetType().Name);
+        }
+    }
+
     private async Task Commit(JobRecord entry, CancellationToken token)
     {
         await AtomicFile.WriteAsync(Path.Combine(Folder(entry), "job.json"),
@@ -491,10 +676,15 @@ internal sealed class ConversionQueue : BackgroundService
 
     private string Folder(JobRecord value) => Path.Combine(_configuration.Root, value.TenantId.ToString("N"), value.Status.Id.ToString("N"));
     private string Input(JobRecord value) => Path.Combine(Folder(value), "input" + value.InputExtension);
-    private string Output(JobRecord value) => Path.Combine(Folder(value), "result" + DocumentStore.Extension(value.OutputFormat));
+    private string Output(JobRecord value) => Path.Combine(Folder(value), value.ArtifactFileName());
     private static JobRecord With(JobRecord record, WorksJobState state, string stage)
-        => record with { Status = record.Status with { State = state, Stage = stage, UpdatedAt = DateTimeOffset.UtcNow } };
+        => record with { Status = record.Status with { State = state, Stage = stage, UpdatedAt = DateTimeOffset.UtcNow, NextAttemptAt = null } };
+    private static bool IsSuccessful(JobRecord job) => job.Status.State is WorksJobState.Succeeded or WorksJobState.SucceededWithWarnings;
     private static bool IsActive(JobRecord job) => job.Status.State is WorksJobState.Queued or WorksJobState.Running or WorksJobState.CancelRequested;
+
+    internal static bool IsAttemptArtifactStem(ReadOnlySpan<char> stem) =>
+        stem.Length > 7 && stem.StartsWith("result-", StringComparison.Ordinal) && stem[7] is >= '1' and <= '9' &&
+        int.TryParse(stem[7..], NumberStyles.None, CultureInfo.InvariantCulture, out int generation) && generation > 0;
 
     internal static bool IsExtension(string extension) => extension is ".docx" or ".doc" or ".dot" or ".xlsx" or ".xlsm" or ".xltx" or ".xltm" or ".xlsb" or ".xls" or ".xlt" or ".ods" or
         ".pptx" or ".pdf" or ".jwork" or ".txt" or ".rtf" or ".csv" or ".tsv" or ".bin";

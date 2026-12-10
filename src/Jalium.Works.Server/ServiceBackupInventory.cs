@@ -113,6 +113,8 @@ internal sealed class ServiceBackupInventory(string root)
         if (record.Status is not { } status || record.TenantId != tenant || status.Id != job || record.SubjectId == Guid.Empty ||
             record.Key == Guid.Empty || !Enum.IsDefined(status.State) || !Enum.IsDefined(record.OutputFormat) ||
             !ConversionQueue.IsExtension(record.InputExtension) || !IsDigest(record.Digest) ||
+            record.PublishedAttempt is { } attempt && (attempt < 1 || attempt != status.Attempt ||
+                status.State is not (WorksJobState.Succeeded or WorksJobState.SucceededWithWarnings)) ||
             !_jobRequests.Add((tenant, record.SubjectId, record.Key)))
             throw InvalidData();
         _jobs.Add((tenant, job), record);
@@ -120,7 +122,7 @@ internal sealed class ServiceBackupInventory(string root)
         if (status.State is WorksJobState.Succeeded or WorksJobState.SucceededWithWarnings)
         {
             if (status.Bytes is not >= 0 || !IsDigest(status.Sha256)) throw InvalidData();
-            Register(prefix + "/result" + DocumentStore.Extension(record.OutputFormat), expectedBytes: status.Bytes, digest: status.Sha256);
+            Register(prefix + "/" + record.ArtifactFileName(), expectedBytes: status.Bytes, digest: status.Sha256);
         }
     }
 
@@ -196,8 +198,15 @@ internal sealed class ServiceBackupInventory(string root)
 
     private static bool IsJobFile(string file) =>
         file == "job.json" || file.StartsWith("input", StringComparison.Ordinal) && ConversionQueue.IsExtension(file[5..]) ||
-        file.StartsWith("result", StringComparison.Ordinal) && Enum.GetValues<DocumentFormat>().Any(format =>
-            file.AsSpan(6).SequenceEqual(DocumentStore.Extension(format)));
+        IsJobArtifact(file);
+
+    private static bool IsJobArtifact(string file)
+    {
+        if (!file.StartsWith("result", StringComparison.Ordinal)) return false;
+        int extension = file.IndexOf('.');
+        if (extension < 0 || extension != 6 && !ConversionQueue.IsAttemptArtifactStem(file.AsSpan(0, extension))) return false;
+        return Enum.GetValues<DocumentFormat>().Any(format => file.AsSpan(extension).SequenceEqual(DocumentStore.Extension(format)));
+    }
 
     internal static bool CanonicalId(string value, out Guid id) => Guid.TryParseExact(value, "N", out id) &&
         id != Guid.Empty && value == id.ToString("N");
