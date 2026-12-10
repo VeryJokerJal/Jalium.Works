@@ -168,6 +168,12 @@ public partial class ExcelEditor : DocumentPane, ICellGridEditHost
         var previous = _workbook;
         var mergedSelections = CaptureMergedSelections(previous, book, snapshot.Revision);
         _workbook = book;
+        if (previous?.Id == book.Id && previous.ReferenceStyle != book.ReferenceStyle)
+        {
+            _tools.ArrayFormulas.RefreshFormulaPresentation(FormulaLocale, previous.ReferenceStyle);
+            _tools.Names.RefreshFormulaPresentation(FormulaLocale, previous.ReferenceStyle);
+            _tools.Validation.RefreshFormulaPresentation(FormulaLocale, previous.ReferenceStyle);
+        }
         _calculation = _calculation?.WithDocument(book) ?? new WorkbookCalculation(book);
         _tabSelection = Session?.GetWorksheetTabs(ScopedWorkbookWindowId) ?? WorksheetTabs.Normalize(book, book.TabSelection);
         bool reset = _selectedSheet != _tabSelection.ActiveSheetId;
@@ -276,6 +282,7 @@ public partial class ExcelEditor : DocumentPane, ICellGridEditHost
         RefreshChartSheet();
         BindWorksheetPanes(ActiveSheet, resetView);
         _tools.RefreshSplitCommands();
+        _tools.RefreshReferenceStyle();
         if (_grid is null)
             return;
         if (_formulaBox is not null)
@@ -533,8 +540,8 @@ public partial class ExcelEditor : DocumentPane, ICellGridEditHost
         bool formulaReadOnly = !CanEdit || !cellUnlocked || formulaHidden || spillDestination || pivot is not null ||
             fixedArray is not null || dataTable is not null;
         var formula = spillDestination || dataTable is not null ? grid.Display(grid.Anchor) : formulaHidden ? "" :
-            fixedArray is not null ? "{" + PresentFormula(sheet.Cells[fixedArray.Anchor].Input) + "}" :
-            active is { IsFormula: true } ? PresentFormula(active.Input) :
+            fixedArray is not null ? "{" + PresentFormula(sheet.Cells[fixedArray.Anchor].Input, fixedArray.Anchor) + "}" :
+            active is { IsFormula: true } ? PresentFormula(active.Input, grid.Anchor) :
             active is { IsFormula: false, Style.NumberFormat: CellNumberFormat.Date or CellNumberFormat.Time or CellNumberFormat.DateTime }
             && active.Style is { NumberFormatCode: null, BuiltInNumberFormatId: null }
             && _calculation is { } calculation && calculation.Value(sheet.Id, grid.Anchor) is { Kind: FormulaValueKind.Number, Number: >= 0 } serial
@@ -570,7 +577,7 @@ public partial class ExcelEditor : DocumentPane, ICellGridEditHost
         _tools.Comments.Refresh(sheet, grid.Anchor);
         _tools.Audit.RefreshSelection();
         _tools.Outline.Refresh();
-        string location = grid.HasMultipleAreas ? $"{grid.Anchor}  ·  {selection.Areas.Length:N0} 个区域" : WorksheetSelection.AddressText(selected);
+        string location = grid.HasMultipleAreas ? $"{grid.AddressCaption(grid.Anchor)}  ·  {selection.Areas.Length:N0} 个区域" : DisplayRangeAddress(selected);
         SetStatus($"{sheet.Name}  ·  {location}" + (selection.CellCount > 1 ? $"  ·  {selection.CellCount:N0} 个单元格" : "")
             + (formulaHidden ? "  ·  公式已隐藏" : !cellUnlocked ? "  ·  单元格已锁定" : "")
             + (stale ? "  ·  原工作簿缓存，需重算" : "")
@@ -616,33 +623,36 @@ public partial class ExcelEditor : DocumentPane, ICellGridEditHost
         if (TryCommitPendingInput()) SetInput(e.Address, e.Text);
     }
 
-    private void SetInput(CellAddress address, string content, CellValueKind kind = CellValueKind.Auto)
+    private bool SetInput(CellAddress address, string content, CellValueKind kind = CellValueKind.Auto,
+        WorkbookReferenceStyle? referenceStyle = null)
     {
         if (ActiveSheet is not { } sheet || !CanEdit)
-            return;
+            return false;
         var previous = sheet.Cells.GetValueOrDefault(address);
-        bool unchangedFormula = kind == CellValueKind.Auto && previous is { IsFormula: true } && content == PresentFormula(previous.Input);
-        if (unchangedFormula && !HasSheetGroup) return;
+        bool unchangedFormula = kind == CellValueKind.Auto && previous is { IsFormula: true } &&
+            content == PresentFormula(previous.Input, address, referenceStyle);
+        if (unchangedFormula && !HasSheetGroup) return true;
         if (kind == CellValueKind.Auto && previous?.Style is { } style &&
             (style.NumberFormatCode == "@" || style.BuiltInNumberFormatId == 49))
             kind = CellValueKind.Text;
         if (unchangedFormula) content = previous!.Input;
-        else if (kind == CellValueKind.Auto && content.StartsWith('=') && !CanonicalFormula(content, out content))
+        else if (kind == CellValueKind.Auto && content.StartsWith('=') && !CanonicalFormula(content, address, out content, referenceStyle))
         {
-            Report?.Invoke("请输入符合所选语言语法的公式。");
-            return;
+            Report?.Invoke("请输入符合当前语言和引用样式的公式。");
+            return false;
         }
         if (HasSheetGroup)
         {
             ApplyGroupInput(ImmutableDictionary<CellAddress, WorksheetCellInput>.Empty.Add(address, new(content, kind)));
             UpdateSelection();
-            return;
+            return true;
         }
         if (previous is not null && previous.Input == content && (kind == CellValueKind.Auto || previous.ValueKind == kind))
-            return;
+            return true;
         var cell = CellFromText(sheet, address, previous, content, kind);
         SubmitValidatedInput(new SetCells(sheet.Id, ImmutableDictionary<CellAddress, Cell?>.Empty.Add(address, cell)));
         UpdateSelection();
+        return true;
     }
 
     private void AddressKey(object sender, KeyEventArgs e)
@@ -660,7 +670,7 @@ public partial class ExcelEditor : DocumentPane, ICellGridEditHost
         if (!TryCommitPendingInput()) return;
         try
         {
-            GoToLocation(calculation.LocateWorksheetSelection(sheet.Id, input, grid.Anchor));
+            GoToLocation(calculation.LocateWorksheetSelection(sheet.Id, input, grid.Anchor, ReferenceStyle));
         }
         catch (Exception error) when (error is ArgumentException or InvalidOperationException)
         {
@@ -1021,6 +1031,21 @@ public partial class ExcelEditor : DocumentPane, ICellGridEditHost
         }
 
         internal void RefreshFormulaLocale() => Notify(nameof(FormulaLocaleIndex));
+
+        public int ReferenceStyleIndex
+        {
+            get => (int)_owner.ReferenceStyle;
+            set
+            {
+                if (value is 0 or 1) _owner.ChangeReferenceStyle((WorkbookReferenceStyle)value);
+            }
+        }
+        public bool CanChangeReferenceStyle => _owner.CanEdit;
+        internal void RefreshReferenceStyle()
+        {
+            Notify(nameof(ReferenceStyleIndex));
+            Notify(nameof(CanChangeReferenceStyle));
+        }
         public DefinedNameTools Names { get; }
         public ValidationTools Validation { get; }
         public FilterTools Filters { get; }

@@ -5,6 +5,14 @@ namespace Jalium.Works.Excel;
 
 public static partial class ExcelSdk
 {
+    /// <summary>Locates a range or a name in the reference style stored for the requested revision.</summary>
+    public static WorksheetLocation LocateCellReference(WorksSession session, Guid contextSheetId, string address,
+        CellAddress anchor, long? revision = null)
+    {
+        var workbook = GetDocument(session, revision);
+        return new WorkbookCalculation(workbook).LocateWorksheetSelection(contextSheetId, address, anchor, workbook.ReferenceStyle);
+    }
+
     public static WorksheetLocation LocateWorksheetSelection(WorksSession session, Guid contextSheetId, string address,
         long? revision = null) => new WorkbookCalculation(GetDocument(session, revision)).LocateWorksheetSelection(contextSheetId, address);
 

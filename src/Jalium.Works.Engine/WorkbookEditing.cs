@@ -388,10 +388,11 @@ public static partial class WorkbookReferences
             string.Equals(last, from, StringComparison.OrdinalIgnoreCase) ? new SheetQualifierEdit(null) : null);
     }
 
-    private enum ReferenceTokenKind { Word, Sheet, String, Bracket, Other }
+    private enum ReferenceTokenKind { Word, Sheet, String, Bracket, Other, R1C1 }
     private readonly record struct ReferenceToken(int Start, int End, string Text, ReferenceTokenKind Kind);
+    private delegate int ReferenceTokenReader(ReadOnlySpan<char> text);
 
-    private static List<ReferenceToken> Scan(string formula)
+    private static List<ReferenceToken> Scan(string formula, ReferenceTokenReader? readReference = null)
     {
         var result = new List<ReferenceToken>();
         int cursor = 0;
@@ -402,7 +403,13 @@ public static partial class WorkbookReferences
             if (char.IsWhiteSpace(first))
                 continue;
             var kind = ReferenceTokenKind.Other;
-            if (first == '[' && StructuredTableSelection.TryReadBracket(formula, start, out int endBracket))
+            int referenceLength = readReference is null ? 0 : readReference(formula.AsSpan(start));
+            if (referenceLength > 0)
+            {
+                kind = ReferenceTokenKind.R1C1;
+                cursor = start + referenceLength;
+            }
+            else if (first == '[' && StructuredTableSelection.TryReadBracket(formula, start, out int endBracket))
             {
                 kind = ReferenceTokenKind.Bracket;
                 cursor = endBracket;

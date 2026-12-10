@@ -121,10 +121,10 @@ public static partial class ExcelSdk
                 return sheet.Notes.GetValueOrDefault(address) is { } note ? Match(ExcelSearchTarget.Notes, note.Text, note) : null;
             if (options.Target == ExcelSearchTarget.Formulas)
                 return cell?.IsFormula == true && WorksheetProtectionPolicy.CanShowFormula(sheet, address)
-                    ? Match(ExcelSearchTarget.Formulas, PresentInput(sheet, cell)) : null;
+                    ? Match(ExcelSearchTarget.Formulas, PresentInput(sheet, address, cell)) : null;
             if (options.Target == ExcelSearchTarget.Cells && cell is { } stored &&
                 (!stored.IsFormula || WorksheetProtectionPolicy.CanShowFormula(sheet, address)) &&
-                Match(stored.IsFormula ? ExcelSearchTarget.Formulas : ExcelSearchTarget.Cells, PresentInput(sheet, stored)) is { } raw)
+                Match(stored.IsFormula ? ExcelSearchTarget.Formulas : ExcelSearchTarget.Cells, PresentInput(sheet, address, stored)) is { } raw)
                 return raw;
             if (cell is null && sheet.ArrayFormulaAt(address) is null && sheet.DataTableAt(address) is null &&
                 _calculation.SpillAt(sheet.Id, address) is not { IsBlocked: false }) return null;
@@ -139,12 +139,14 @@ public static partial class ExcelSdk
             }
         }
 
-        internal string PresentInput(Worksheet sheet, Cell? cell) => cell is null ? "" : cell.IsFormula
-            ? LocalizeFormula(cell.Input, options.FormulaLocale, book, sheet.Id) : cell.Input;
+        private WorkbookReferenceStyle ReferenceStyle => options.ReferenceStyle ?? book.ReferenceStyle;
 
-        internal string PresentResult(Worksheet sheet, Cell? cell, ExcelSearchTarget target) =>
+        internal string PresentInput(Worksheet sheet, CellAddress address, Cell? cell) => cell is null ? "" : cell.IsFormula
+            ? LocalizeFormula(cell.Input, options.FormulaLocale, ReferenceStyle, address, book, sheet.Id) : cell.Input;
+
+        internal string PresentResult(Worksheet sheet, CellAddress address, Cell? cell, ExcelSearchTarget target) =>
             target == ExcelSearchTarget.Values && cell is not null ? FormulaValue.FromCell(cell).Display(cell.Style, _culture, book.DateSystem) :
-                PresentInput(sheet, cell);
+                PresentInput(sheet, address, cell);
 
         internal string? CellRestriction(Worksheet sheet, SearchHit hit)
         {
@@ -172,7 +174,7 @@ public static partial class ExcelSdk
             if (after.Length == 0) return style is null ? null : new Cell("", Style: style);
             if (hit.Match.Target == ExcelSearchTarget.Formulas)
             {
-                if (!TryCanonicalFormula(after, options.FormulaLocale, out string formula, book, sheet.Id) ||
+                if (!TryCanonicalFormula(after, options.FormulaLocale, ReferenceStyle, hit.Match.Address, out string formula, book, sheet.Id) ||
                     !WorkbookCalculation.IsFormulaSyntaxValid(formula))
                 {
                     reason = "替换后的公式语法无效。";

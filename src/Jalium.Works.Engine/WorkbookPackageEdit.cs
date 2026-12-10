@@ -74,7 +74,8 @@ internal sealed record WorkbookPackageEdit(
         if (!source.CanPreserveIdentity) return null;
         if (previous.Sheets.Length != current.Sheets.Length ||
             current with { Sheets = previous.Sheets, DefinedNames = previous.DefinedNames, DelimitedImports = previous.DelimitedImports,
-                DataModel = previous.DataModel, CalculationMode = previous.CalculationMode, CalculationRevision = previous.CalculationRevision } != previous ||
+                DataModel = previous.DataModel, CalculationMode = previous.CalculationMode, CalculationRevision = previous.CalculationRevision,
+                ReferenceStyle = previous.ReferenceStyle } != previous ||
             !WorkbookTablePackageEdit.TryCreate(previous, current, source, out var tables, out blocked))
             return null;
         var expectedNames = tables?.References.RewriteNames(previous.DefinedNames) ?? previous.DefinedNames;
@@ -93,7 +94,8 @@ internal sealed record WorkbookPackageEdit(
         var recorded = tables is null ? WorkbookCellEdits.Between(previous, current)?.ToLookup(item => item.SheetId) : null;
         var callableNames = WorkbookCalculation.PotentialCallableNames(current.DefinedNames.Select(item => (item.Name, item.Formula)));
         int formulaCount = source.FormulaCount;
-        bool policyChanged = current.CalculationMode != previous.CalculationMode || current.CalculationRevision != previous.CalculationRevision;
+        bool settingsChanged = current.CalculationMode != previous.CalculationMode || current.CalculationRevision != previous.CalculationRevision ||
+            current.ReferenceStyle != previous.ReferenceStyle;
         bool manual = current.CalculationMode == WorkbookCalculationMode.Manual;
         bool manualCalculationStatusChanged = false;
         bool needsRecalculation = tables?.NeedsCalculation == true || current.CalculationMode != previous.CalculationMode && !manual;
@@ -274,7 +276,7 @@ internal sealed record WorkbookPackageEdit(
         }
         if ((!keepEmpty && changed.Count == 0 && grids.Count == 0 && tables is null && printAreas.Count == 0 &&
             printMedia.Count == 0 && printBreaks.Count == 0 && current.DataModel == previous.DataModel &&
-            !policyChanged && !manualCalculationStatusChanged && dataTables.Count == 0 && scenarios.Count == 0) || rebuildFormulas) return null;
+            !settingsChanged && !manualCalculationStatusChanged && dataTables.Count == 0 && scenarios.Count == 0) || rebuildFormulas) return null;
         if (stylesChanged && !source.CanChangeStyles)
         {
             blocked = Loss("XLS-PACKAGE-STYLE-TABLE", source.StylesPart ?? "单元格格式", "源样式表无法安全扩展。格式编辑需要另存副本。");

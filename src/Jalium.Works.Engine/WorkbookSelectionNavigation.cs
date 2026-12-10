@@ -67,10 +67,20 @@ public sealed partial class WorkbookCalculation
         LocateWorksheetSelection(contextSheetId, address, default);
 
     public WorksheetLocation LocateWorksheetSelection(Guid contextSheetId, string address, CellAddress anchor)
+        => LocateWorksheetSelection(contextSheetId, address, anchor, WorkbookReferenceStyle.A1);
+
+    public WorksheetLocation LocateWorksheetSelection(Guid contextSheetId, string address, CellAddress anchor, WorkbookReferenceStyle referenceStyle)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(address);
         if (address.Length > 32_767) throw new ArgumentException("名称框地址过长。", nameof(address));
         if (!anchor.IsValid) throw new ArgumentOutOfRangeException(nameof(anchor));
+        if (!Enum.IsDefined(referenceStyle)) throw new ArgumentOutOfRangeException(nameof(referenceStyle));
+        if (referenceStyle == WorkbookReferenceStyle.R1C1)
+        {
+            if (!WorkbookReferences.TryFromR1C1("=" + address, anchor, out var canonical))
+                throw new ArgumentException("请输入 R1C1 地址、行列范围或区域名称。", nameof(address));
+            address = canonical[1..];
+        }
         var active = NavigationSheet(contextSheetId);
         Worksheet? destination = null;
         var ranges = ImmutableArray.CreateBuilder<CellRange>();

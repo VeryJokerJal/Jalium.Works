@@ -41,8 +41,25 @@ public partial class ExcelEditor
         return true;
     }
 
-    private static string DisplaySelectionAddress(WorksheetSelection selection, CellAddress anchor) =>
-        selection.Areas.Length <= 8 ? string.Join(",", selection.Areas.Select(WorksheetSelection.AddressText)) : anchor.ToString();
+    private string DisplaySelectionAddress(WorksheetSelection selection, CellAddress anchor) =>
+        selection.Areas.Length <= 8 ? string.Join(",", selection.Areas.Select(DisplayRangeAddress)) : DisplayAddress(anchor);
+
+    private string DisplayAddress(CellAddress address) => ReferenceStyle == WorkbookReferenceStyle.R1C1
+        ? WorkbookReferences.AbsoluteR1C1(address) : address.ToString();
+
+    private string DisplayRangeAddress(CellRange range)
+    {
+        if (ReferenceStyle == WorkbookReferenceStyle.A1) return WorksheetSelection.AddressText(range);
+        if (range.Top == 0 && range.Bottom == CellAddress.RowCount - 1)
+            return range.Left == range.Right ? FormattableString.Invariant($"C{range.Left + 1}") :
+                FormattableString.Invariant($"C{range.Left + 1}:C{range.Right + 1}");
+        if (range.Left == 0 && range.Right == CellAddress.ColumnCount - 1)
+            return range.Top == range.Bottom ? FormattableString.Invariant($"R{range.Top + 1}") :
+                FormattableString.Invariant($"R{range.Top + 1}:R{range.Bottom + 1}");
+        var first = new CellAddress(range.Top, range.Left);
+        var last = new CellAddress(range.Bottom, range.Right);
+        return first == last ? DisplayAddress(first) : $"{DisplayAddress(first)}:{DisplayAddress(last)}";
+    }
 
     private void RefreshSelectionSummary(Worksheet sheet, WorksheetSelection selection)
     {

@@ -104,7 +104,7 @@ public static partial class DocumentOutput
             {
                 DrawHeading("", FixedPageRect.Create(0, 0, headingWidth, headingHeight));
                 for (int column = 0; column < columns.Length; column++)
-                    DrawHeading(CellAddress.ColumnLabel(columns[column]), FixedPageRect.Create(headingWidth + ColumnAt(column),
+                    DrawHeading(WorkbookReferences.FormatColumnLabel(columns[column], calculator.ReferenceStyle), FixedPageRect.Create(headingWidth + ColumnAt(column),
                         0, ColumnAt(column + 1) - ColumnAt(column), headingHeight));
                 for (int row = 0; row < rows.Length; row++)
                     DrawHeading((rows[row] + 1).ToString(CultureInfo.InvariantCulture), FixedPageRect.Create(0,

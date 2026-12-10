@@ -125,6 +125,7 @@ public sealed class EditConflictException(string message) : InvalidOperationExce
 [JsonDerivedType(typeof(SetWorksheetValidation), "setWorksheetValidation")]
 [JsonDerivedType(typeof(DeleteWorksheetValidation), "deleteWorksheetValidation")]
 [JsonDerivedType(typeof(SetWorkbookDateSystem), "setWorkbookDateSystem")]
+[JsonDerivedType(typeof(SetWorkbookReferenceStyle), "setWorkbookReferenceStyle")]
 [JsonDerivedType(typeof(SetWorkbookProtection), "setWorkbookProtection")]
 [JsonDerivedType(typeof(SetWorksheetProtection), "setWorksheetProtection")]
 [JsonDerivedType(typeof(SetWorksheetEditableRanges), "setWorksheetEditableRanges")]
@@ -876,6 +877,8 @@ internal static class DocumentValidation
                     throw new InvalidDataException("工作簿配色无效。");
                 if (!Enum.IsDefined(workbook.DateSystem))
                     throw new InvalidDataException("工作簿的日期系统无效。");
+                if (!Enum.IsDefined(workbook.ReferenceStyle))
+                    throw new InvalidDataException("工作簿的引用样式无效。");
                 if (!Enum.IsDefined(workbook.CalculationMode) || workbook.CalculationRevision < 0)
                     throw new InvalidDataException("工作簿的计算设置无效。");
                 Sheets(workbook.Sheets);

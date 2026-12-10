@@ -128,6 +128,7 @@ public sealed partial class WorkbookCalculation(WorkbookDocument document)
     private bool UseManualResults => !_forceRecalculation && document.CalculationMode == WorkbookCalculationMode.Manual;
 
     public WorkbookDateSystem DateSystem => document.DateSystem;
+    internal WorkbookReferenceStyle ReferenceStyle => document.ReferenceStyle;
     internal WorkbookDocument SourceWorkbook => document;
     public Guid WorkbookId => document.Id;
     internal WorkbookFontTheme FontTheme => document.FontTheme ?? WorkbookFontTheme.Default;

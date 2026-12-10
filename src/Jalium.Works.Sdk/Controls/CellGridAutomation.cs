@@ -118,8 +118,8 @@ internal sealed class CellGridAutomationPeer(CellGrid grid) : FrameworkElementAu
         protected override string GetNameCore() => header switch
         {
             HeaderKind.Row => $"第 {address.Row + 1} 行",
-            HeaderKind.Column => $"列 {CellAddress.ColumnLabel(address.Column)}",
-            _ => address.ToString()
+            HeaderKind.Column => $"列 {owner.ColumnCaption(address.Column)}",
+            _ => owner.AddressCaption(address)
         };
         protected override string GetAutomationIdCore() => header switch
         {

@@ -349,6 +349,7 @@ internal static partial class OpenXmlFormat
         {
             VbaProject = project,
             CalculationMode = calculationMode,
+            ReferenceStyle = Attr(Child(main, "calcPr"), "refMode") == "R1C1" ? WorkbookReferenceStyle.R1C1 : WorkbookReferenceStyle.A1,
             CalculationRevision = calculationRevision,
             GridFont = gridFont,
             CellPalette = palette.Palette,

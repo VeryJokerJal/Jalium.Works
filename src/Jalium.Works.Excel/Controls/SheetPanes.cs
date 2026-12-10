@@ -54,7 +54,7 @@ public partial class ExcelEditor
         _panes.Add(pane);
         var grid = pane.Grid;
         grid.EditHost = this;
-        grid.FormulaPresenter = PresentFormula;
+        grid.FormulaPresenter = (formula, address) => PresentFormula(formula, address);
         grid.DrawingPicker = point => HitWorksheetDrawing(grid, point);
         grid.ViewportChanged += PaneViewportChanged;
         grid.PreviewMouseLeftButtonDown += PanePointerDown;
@@ -167,6 +167,7 @@ public partial class ExcelEditor
                 grid.ShowHorizontalScrollBar = view is not { RowSplitTwips: > 0 } || bottom;
                 grid.Zoom = Zoom;
                 grid.ShowFormulas = ShowFormulas;
+                grid.ReferenceStyle = ReferenceStyle;
                 grid.SetSheet(sheet, _calculation, !CanEdit, frozenPane: state.FrozenPane);
                 if (restore)
                 {

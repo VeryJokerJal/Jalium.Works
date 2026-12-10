@@ -1482,7 +1482,7 @@
             <DockPanel LastChildFill="True">
               <TextBox x:Name="PART_Address" DockPanel.Dock="Left" Style="{StaticResource Works.Field}" Width="92" Height="31" VerticalAlignment="Top"
                        Text="{Binding Address, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" automation:AutomationProperties.Name="名称框"
-                       ToolTip="输入地址、名称或区域，例如 A1:D4,F6 或 B:B" />
+                       ToolTip="输入当前引用样式的地址、行列范围或名称" />
               <sdk:WorkButton DockPanel.Dock="Left" Style="{StaticResource Works.IconButton}" Width="26" Height="31" VerticalAlignment="Top"
                               Icon="&#xE76C;" Command="{Binding GoToAddressCommand}" AccessibleName="定位到地址" ToolTip="定位到地址（Enter）" />
               <TextBlock DockPanel.Dock="Left" Text="ƒx" FontFamily="Georgia" FontSize="17" FontStyle="Italic"
@@ -1498,6 +1498,13 @@
                 <ComboBoxItem Content="English (US)" Style="{StaticResource Works.ValidationOption}" />
                 <ComboBoxItem Content="简体中文" Style="{StaticResource Works.ValidationOption}" />
                 <ComboBoxItem Content="Deutsch" Style="{StaticResource Works.ValidationOption}" />
+              </ComboBox>
+              <ComboBox DockPanel.Dock="Right" Width="80" Height="31" Margin="7,0,0,0" VerticalAlignment="Top"
+                        Style="{StaticResource Works.ValidationSelect}" SelectedIndex="{Binding ReferenceStyleIndex, Mode=TwoWay}"
+                        IsEnabled="{Binding CanChangeReferenceStyle}" ToolTip="切换单元格引用样式"
+                        automation:AutomationProperties.Name="单元格引用样式">
+                <ComboBoxItem Content="A1" Style="{StaticResource Works.ValidationOption}" />
+                <ComboBoxItem Content="R1C1" Style="{StaticResource Works.ValidationOption}" />
               </ComboBox>
               <TextBox x:Name="PART_Formula" Style="{StaticResource Works.Field}" Text="{Binding Formula, Mode=OneWay}"
                        MinHeight="31" MaxLines="3" AcceptsReturn="True" PlaceholderText="输入值或以 = 开始的公式" FontSize="13"

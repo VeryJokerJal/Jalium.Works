@@ -21,6 +21,7 @@ internal static partial class OpenXmlFormat
     private static XElement WriteWorkbookCalculationProperties(WorkbookDocument book, WorkbookCalculation calculation)
     {
         var properties = new XElement(S + "calcPr", new XAttribute("calcId", 0));
+        properties.SetAttributeValue("refMode", OpenXmlReferenceStyle(book.ReferenceStyle));
         properties.SetAttributeValue("calcMode", OpenXmlCalculationMode(book.CalculationMode));
         if (book.CalculationMode == WorkbookCalculationMode.Manual)
         {
@@ -43,6 +44,9 @@ internal static partial class OpenXmlFormat
         _ => null
     };
 
+    private static string? OpenXmlReferenceStyle(WorkbookReferenceStyle style) =>
+        style == WorkbookReferenceStyle.R1C1 ? "R1C1" : null;
+
     private static bool ManualCalculationPending(WorkbookDocument book, WorkbookCalculation calculation) =>
         book.Sheets.Any(sheet => sheet.Cells.Any(entry => entry.Value.IsFormula &&
             calculation.Inspect(sheet.Id, entry.Key).NeedsRecalculation)) || DataTableCalculationPending(book, calculation);
@@ -53,12 +57,7 @@ internal static partial class OpenXmlFormat
 
     private static void PatchWorkbookCalculationProperties(XElement workbook, WorkbookDocument book, bool modeChanged)
     {
-        var properties = Child(workbook, "calcPr");
-        if (properties is null)
-        {
-            _ = RequestWorkbookCalculation(workbook);
-            properties = Child(workbook, "calcPr")!;
-        }
+        var properties = GetOrCreateCalculationProperties(workbook);
         if (modeChanged)
         {
             properties.SetAttributeValue("calcMode", OpenXmlCalculationMode(book.CalculationMode));

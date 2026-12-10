@@ -412,6 +412,7 @@ public sealed record WorkbookDocument(Guid Id, ImmutableArray<Worksheet> Sheets)
     public WorkbookDataModel? DataModel { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public WorkbookDateSystem DateSystem { get; init; }
+    public WorkbookReferenceStyle ReferenceStyle { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public bool LegacyImplicitIntersection { get; init; }
 }

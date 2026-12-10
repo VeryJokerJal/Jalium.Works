@@ -114,6 +114,11 @@ internal static partial class OpenXmlFormat
             parts[workbookPart] = workbook;
         if (document.DataModel != original.DataModel)
             PatchWorkbookDataModel(package, workbookPart, document, parts, deleted);
+        if (document.ReferenceStyle != original.ReferenceStyle)
+        {
+            GetOrCreateCalculationProperties(workbook).SetAttributeValue("refMode", OpenXmlReferenceStyle(document.ReferenceStyle));
+            parts[workbookPart] = workbook;
+        }
         bool modeChanged = document.CalculationMode != original.CalculationMode;
         if (modeChanged || document.CalculationMode != WorkbookCalculationMode.Automatic &&
             (document.CalculationRevision != original.CalculationRevision ||
@@ -462,16 +467,19 @@ internal static partial class OpenXmlFormat
 
     private static bool RequestWorkbookCalculation(XElement workbook)
     {
-        var calculation = Child(workbook, "calcPr");
+        var calculation = GetOrCreateCalculationProperties(workbook);
         if (Attr(calculation, "fullCalcOnLoad") is "1" or "true") return false;
-        if (calculation is null)
-        {
-            calculation = new XElement(workbook.Name.Namespace + "calcPr", new XAttribute("calcId", 0));
-            workbook.Elements().Last(item => item.Name.LocalName is "sheets" or "functionGroups" or "externalReferences" or "definedNames")
-                .AddAfterSelf(calculation);
-        }
         calculation.SetAttributeValue("fullCalcOnLoad", 1);
         return true;
+    }
+
+    private static XElement GetOrCreateCalculationProperties(XElement workbook)
+    {
+        if (Child(workbook, "calcPr") is { } properties) return properties;
+        properties = new XElement(workbook.Name.Namespace + "calcPr", new XAttribute("calcId", 0));
+        workbook.Elements().Last(item => item.Name.LocalName is "sheets" or "functionGroups" or "externalReferences" or "definedNames")
+            .AddAfterSelf(properties);
+        return properties;
     }
 
     private static void RemoveCalculationChain(PackageReader package, string workbook, Dictionary<string, XElement> parts, ISet<string> removed)

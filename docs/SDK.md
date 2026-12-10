@@ -118,6 +118,12 @@ Word 的 `SetTextFigure`、`GroupTextFigures`、`UngroupTextFigure` 和 `AlignTe
 
 `ExcelSdk.SetLocalizedFormula` 接受 `WorksheetFormulaLocale.EnUs`、`ZhCn` 和 `DeDe`，用规范公式提交编辑。`GetLocalizedFormula` 按修订和语言读取。德语显示常用函数名、本地参数和小数分隔符以及数组常量；字符串、结构化引用和名称作用域保留。桌面公式栏、单元格编辑和命名公式使用编辑器选择的语言。
 
+#### 工作簿引用样式
+
+在公式栏右侧选择 A1 或 R1C1。公式栏、格内编辑、名称框、列标题和公式查找会使用工作簿的引用样式。R1C1 的括号偏移以公式所在单元格为基准，绝对序号从 1 开始。德语公式使用 Z 和 S，名称框使用 R 和 C。
+
+`ExcelSdk.SetReferenceStyle` 提交可撤销的设置变更。`GetReferenceStyle`、`GetCellFormula` 和 `LocateCellReference` 可按修订读取。`SetCellFormula` 按当前工作簿的样式解析输入并提交单元格编辑。`GetLocalizedFormula` 和 `SetLocalizedFormula` 提供以 A1 为基础的语言转换接口。XLSX 和 JWORK 保存引用样式，复制、剪切、插入和删除通过规范引用更新公式。 [无窗口引用示例](../samples/Jalium.Works.Sdk.Headless/ExcelReferenceStyleExample.cs) · [Excel 引用样式](https://learn.microsoft.com/en-us/office/vba/api/excel.application.referencestyle)
+
 `WordSdk.ProofreadAsync` 返回带文档、修订、段落和字符范围的建议。宿主可用 `IWordProofingProvider` 提供拼写、语法、自动更正、同义词和语言检测。建议通过 `WordSdk.AcceptProofingSuggestion` 进入可撤销的文档编辑，校验当前修订和原文，维护现有批注锚点。Word 默认提供有限的离线规则；宿主可通过字典流接口读取和保存个人词典。
 
 ## Word 链接图片
@@ -840,7 +846,7 @@ PowerPointSdk.UngroupObject(deck, slideId, groupId);
 
 查找函数可读取工作表范围、数组常量和 `FILTER` 等公式生成的数组。`XLOOKUP` 可按一个键返回整行或整列，按一组键查找时保留键的行列形状并为每个键返回一个值。单键命中的工作表区域保有引用语义，可用于 `INDEX`、`ISREF`、`@` 和 `SUM(XLOOKUP(...):XLOOKUP(...))`。动态数组的锚点和范围随 XLSX 与 JWORK 保存。查找外部工作簿时从宿主提供的链接快照取值。 [无窗口查找示例](../samples/Jalium.Works.Sdk.Headless/ExcelLookupArraysExample.cs) · [XLOOKUP 参考](https://support.microsoft.com/en-gb/excel/functions/xlookup-function) · [XMATCH 参考](https://support.microsoft.com/en-us/excel/functions/xmatch-function)
 
-`INDIRECT` 可用 A1 文本解析当前工作簿的单元格及范围。第二参数为 `FALSE` 时可用 R1C1 文本，包括 `R2C4`、`R[-1]C[-1]`、带工作表名的连续区域及整行或整列。直接用 R1C1 编写工作表公式仍待支持。 [INDIRECT 参考](https://support.microsoft.com/en-us/excel/functions/indirect-function)
+`INDIRECT` 可用 A1 文本解析当前工作簿的单元格及范围。第二参数为 `FALSE` 时可用 R1C1 文本，包括 `R2C4`、`R[-1]C[-1]`、带工作表名的连续区域及整行或整列。 [INDIRECT 参考](https://support.microsoft.com/en-us/excel/functions/indirect-function)
 
 `ExcelSdk.GetSpill(session, sheetId, address, revision)` 返回锚点、范围、行列数、阻塞类型及地址。向溢出目标格写入时整批返回 `SPILL_DESTINATION_READ_ONLY`。支持同工作簿的 `A1#` 和 `@` 引用，单个数组上限 100,000 个结果。函数包括 `FILTER`、`SORT`、`SORTBY`、`UNIQUE`、`SEQUENCE`、`RANDARRAY`、`TAKE`、`DROP`、`HSTACK`、`VSTACK`、`TOROW` 和 `TOCOL`。[溢出示例](../samples/Jalium.Works.Sdk.Headless/WorksheetSpillExample.cs)
 

@@ -16,6 +16,8 @@ public sealed record ExcelSearchOptions(string Query = "", ExcelSearchTarget Tar
 {
     /// <summary>Limits the threaded comment search to a single root message or reply.</summary>
     public Guid? CommentMessageId { get; init; }
+    /// <summary>Overrides the workbook's reference style for formula search and replacement.</summary>
+    public WorkbookReferenceStyle? ReferenceStyle { get; init; }
 }
 
 public sealed record ExcelCommentSearchLocation(Guid ThreadId, Guid MessageId, string Author)
@@ -208,7 +210,7 @@ public static partial class ExcelSdk
                 var cell = sheet.Cells.GetValueOrDefault(row.Match.Address);
                 bool changed = Cell.ContentChanged(search.Sheet(sheet.Id).Cells.GetValueOrDefault(row.Match.Address), cell);
                 if (changed) direct++;
-                rows[index] = row with { WillChange = changed, After = search.PresentResult(sheet, cell, row.Match.Target) };
+                rows[index] = row with { WillChange = changed, After = search.PresentResult(sheet, row.Match.Address, cell, row.Match.Target) };
             }
             if (candidate.Sheets.Any(sheet => sheet.Tables != search.Sheet(sheet.Id).Tables))
                 related = CountRelatedEdits(book, proposed, direct, token);
@@ -221,6 +223,7 @@ public static partial class ExcelSdk
         ArgumentNullException.ThrowIfNull(options);
         if (snapshot.Document is not WorkbookDocument book) throw new ArgumentException("当前文档不是工作簿。", nameof(snapshot));
         if (options.Query is null || options.Query.Length > 1_024 || !Enum.IsDefined(options.Target) || !Enum.IsDefined(options.FormulaLocale) ||
+            options.ReferenceStyle is { } style && !Enum.IsDefined(style) ||
             options.SheetId is { } sheetId && !book.Sheets.Any(sheet => sheet.Id == sheetId) ||
             options.CommentMessageId is { } messageId && (messageId == Guid.Empty || options.Target != ExcelSearchTarget.ThreadedComments) ||
             options.Selection is { } selection && (options.SheetId is null || !selection.Start.IsValid || !selection.End.IsValid))

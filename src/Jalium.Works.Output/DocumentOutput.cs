@@ -1785,7 +1785,9 @@ public static partial class DocumentOutput
                     var overflow = new WorksheetPrintOverflow(sheet, calculator, Enumerable.Range(tile.Left, tile.Right - tile.Left + 1).ToArray(),
                         column => x + 34 + (column + 1) * cellWidth);
                     drawing.DrawSingle(sheet.Name, x, 26, width - 70, new TextPiece("", null, 19, ink, true));
-                    string overview = $"{CellAddress.ColumnLabel(baseColumn)}{firstRow + 1}    /    {visibleCellCount:N0}";
+                    var origin = new CellAddress(firstRow, baseColumn);
+                    string originLabel = calculator.ReferenceStyle == WorkbookReferenceStyle.R1C1 ? WorkbookReferences.AbsoluteR1C1(origin) : origin.ToString();
+                    string overview = $"{originLabel}    /    {visibleCellCount:N0}";
                     drawing.DrawSingle(overview, x, 52, width - 70, new TextPiece("", null, 9, muted));
                     for (int row = -1; row < rowCount; row++)
                     {
@@ -1799,7 +1801,7 @@ public static partial class DocumentOutput
                             if (row == -1 || column == -1)
                             {
                                 drawing.Fill(bounds, FixedPageColor.Rgb(232, 241, 234));
-                                string label = row == -1 ? column < 0 ? "" : CellAddress.ColumnLabel(baseColumn + column)
+                                string label = row == -1 ? column < 0 ? "" : WorkbookReferences.FormatColumnLabel(baseColumn + column, calculator.ReferenceStyle)
                                     : (physicalRow + 1).ToString(CultureInfo.InvariantCulture);
                                 drawing.DrawSingle(label, left + 4, top + 3, cellSpan - 8, new TextPiece("", null, 9, muted), ParagraphAlignment.Center);
                             }

@@ -35,12 +35,17 @@ public partial class ExcelEditor
         public string Formula { get => _formula; set => Set(ref _formula, value); }
         public string Status { get => _status; private set => Set(ref _status, value); }
 
-        internal void RefreshFormulaLocale(WorksheetFormulaLocale previous)
+        internal void RefreshFormulaPresentation(WorksheetFormulaLocale previousLocale, WorkbookReferenceStyle previousStyle)
         {
-            if (IsOpen) Formula = _owner.ChangeFormulaLocale(Formula, previous, _sheetId);
+            if (!IsOpen) return;
+            bool knownRange = TryRange(previousStyle, out var range);
+            var origin = knownRange ? range.Start : _array?.Anchor ?? _owner._grid?.Anchor ?? default;
+            Formula = _owner.ChangeFormulaPresentation(Formula, previousLocale, previousStyle, origin, _sheetId);
+            if (knownRange) Range = _owner.DisplayRangeAddress(range);
+            Notify(nameof(ArrayCaption));
         }
 
-        public string ArrayCaption => _array is { } array ? $"{array.Range} · {array.Range.Count:N0} 个固定单元格" : "";
+        public string ArrayCaption => _array is { } array ? $"{_owner.DisplayRangeAddress(array.Range)} · {array.Range.Count:N0} 个固定单元格" : "";
         public bool CanSetLegacyMode => _owner.CanEdit;
 
         public bool LegacyMode
@@ -111,9 +116,9 @@ public partial class ExcelEditor
         {
             _sheetId = sheet.Id;
             _array = array;
-            Range = (array?.Range ?? selection).ToString();
+            Range = _owner.DisplayRangeAddress(array?.Range ?? selection);
             Formula = array is not null && WorksheetProtectionPolicy.CanShowFormula(sheet, array.Anchor)
-                ? _owner.PresentFormula(sheet.Cells.GetValueOrDefault(array.Anchor)?.Input ?? "") : "";
+                ? _owner.PresentFormula(sheet.Cells.GetValueOrDefault(array.Anchor)?.Input ?? "", array.Anchor) : "";
             Status = "";
             Notify(nameof(ArrayCaption));
             Notify(nameof(ExistingVisibility));
@@ -123,20 +128,31 @@ public partial class ExcelEditor
         private void Save()
         {
             if (_owner.ActiveSheet is not { } sheet) return;
-            var parts = Range.Split(':', 2);
-            if (!CellAddress.TryParse(parts[0], out var start))
+            if (!TryRange(_owner.ReferenceStyle, out var range))
             {
-                Status = "请输入固定区域，例如 D1:D4。";
+                Status = _owner.ReferenceStyle == WorkbookReferenceStyle.R1C1
+                    ? "请输入固定区域，例如 R1C4:R4C4。" : "请输入固定区域，例如 D1:D4。";
                 return;
             }
+            Save(sheet, _array?.Id ?? Guid.NewGuid(), range, Formula);
+        }
+
+        private bool TryRange(WorkbookReferenceStyle style, out CellRange range)
+        {
+            range = default;
+            string address = Range;
+            if (style == WorkbookReferenceStyle.R1C1)
+            {
+                if (!WorkbookReferences.TryFromR1C1("=" + address, _owner._grid?.Anchor ?? default, out var canonical)) return false;
+                address = canonical[1..];
+            }
+            var parts = address.Split(':', 2);
+            if (!CellAddress.TryParse(parts[0], out var start)) return false;
             var end = start;
-            if (parts.Length > 1 && !CellAddress.TryParse(parts[1], out end))
-            {
-                Status = "请输入固定区域，例如 D1:D4。";
-                return;
-            }
-            var range = new CellRange(start, end);
-            Save(sheet, _array?.Id ?? Guid.NewGuid(), new(new(range.Top, range.Left), new(range.Bottom, range.Right)), Formula);
+            if (parts.Length > 1 && !CellAddress.TryParse(parts[1], out end)) return false;
+            var bounds = new CellRange(start, end);
+            range = new(new(bounds.Top, bounds.Left), new(bounds.Bottom, bounds.Right));
+            return true;
         }
 
         private void Save(Worksheet sheet, Guid id, CellRange range, string expression)
@@ -148,22 +164,23 @@ public partial class ExcelEditor
                 if (!IsOpen) _owner.Report?.Invoke(Status);
                 return;
             }
-            if (!_owner.CanonicalFormula(expression, out expression))
+            var anchor = new CellAddress(range.Top, range.Left);
+            if (!_owner.CanonicalFormula(expression, anchor, out expression))
             {
-                Status = "请输入符合所选语言语法的公式。";
+                Status = "请输入符合当前语言和引用样式的公式。";
                 if (!IsOpen) _owner.Report?.Invoke(Status);
                 return;
             }
             if (!_owner.Execute(new SetWorksheetArrayFormula(sheet.Id, id, range, expression))) return;
             _owner._grid?.Select(range.Start, range.End, scroll: true);
-            Status = $"已保存固定数组 {range}。";
+            Status = $"已保存固定数组 {_owner.DisplayRangeAddress(range)}。";
         }
 
         private void Remove()
         {
             if (_array is not { } array || _owner.ActiveSheet is not { } sheet) return;
             if (!_owner.Execute(new DeleteWorksheetArrayFormula(sheet.Id, array.Id))) return;
-            Status = $"已删除整个固定数组 {array.Range}。";
+            Status = $"已删除整个固定数组 {_owner.DisplayRangeAddress(array.Range)}。";
         }
 
         private void SelectArray()

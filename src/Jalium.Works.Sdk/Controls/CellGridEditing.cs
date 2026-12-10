@@ -85,7 +85,7 @@ public partial class CellGrid
         else
         {
             var cell = _sheet.Cells.GetValueOrDefault(_anchor);
-            var text = initial ?? (cell is { IsFormula: true } ? PresentFormula(cell.Input) : cell?.Input ?? "");
+            var text = initial ?? (cell is { IsFormula: true } ? PresentFormula(cell.Input, _anchor) : cell?.Input ?? "");
             edit = initial is null ? new(text, 0, text.Length, text.Length) : GridEditText.AtEnd(text);
         }
 

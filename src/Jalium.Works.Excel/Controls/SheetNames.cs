@@ -79,7 +79,7 @@ public partial class ExcelEditor
         public string Comment { get => _comment; set => Set(ref _comment, value); }
         public bool Hidden { get => _hidden; set => Set(ref _hidden, value); }
         public bool Local { get => _local; set => Set(ref _local, value); }
-        public string AnchorLabel => $"相对引用基准 · {_anchor}";
+        public string AnchorLabel => $"相对引用基准 · {_owner.DisplayAddress(_anchor)}";
         public string Preview
         {
             get => _preview;
@@ -110,15 +110,16 @@ public partial class ExcelEditor
 
         internal void Close() => SetOpen(false);
 
-        internal void RefreshFormulaLocale(WorksheetFormulaLocale previous)
+        internal void RefreshFormulaPresentation(WorksheetFormulaLocale previousLocale, WorkbookReferenceStyle previousStyle)
         {
             if (!IsOpen) return;
             var scope = CurrentScope();
             string draft = Formula;
-            if (_owner._workbook is { } book && WorkbookCalculation.TryCanonicalDefinedNameFormula(draft, previous, book, scope, out string canonical))
-                draft = WorkbookCalculation.LocalizeDefinedNameFormula(canonical, _owner.FormulaLocale, book, scope);
-            Refresh();
+            if (_owner._workbook is { } book && TryCanonicalFormula(draft, previousLocale, previousStyle, book, scope, out string canonical))
+                draft = LocalizeFormula(canonical, book, scope, _anchor);
+            Refresh(preserveEditor: true);
             Formula = draft;
+            Notify(nameof(AnchorLabel));
         }
 
         private Guid? CurrentScope() =>
@@ -130,7 +131,7 @@ public partial class ExcelEditor
             Notify(nameof(Visibility));
         }
 
-        internal void Refresh()
+        internal void Refresh(bool preserveEditor = false)
         {
             if (!_open || _owner._workbook is not { } book) return;
             var scopes = book.Sheets.ToDictionary(sheet => sheet.Id, sheet => sheet.Name);
@@ -143,7 +144,7 @@ public partial class ExcelEditor
                 .ThenBy(definition => definition.WorksheetId)
                 .Select(definition => new DefinedNameRow(definition,
                     (definition.WorksheetId is { } id ? scopes[id] : "工作簿") + (definition.Hidden ? " · 隐藏" : ""),
-                    WorkbookCalculation.LocalizeDefinedNameFormula(definition.Formula, _owner.FormulaLocale, book, definition.WorksheetId))).ToArray();
+                    LocalizeFormula(definition.Formula, book, definition.WorksheetId, default))).ToArray();
             if (Rows.SequenceEqual(rows)) { RefreshPreview(); return; }
             var selectedId = Selected?.Definition.Id;
             _refreshing = true;
@@ -153,7 +154,12 @@ public partial class ExcelEditor
                 foreach (var row in rows) Rows.Add(row);
             }
             finally { _refreshing = false; }
-            if (selectedId is { } target) Selected = rows.FirstOrDefault(row => row.Definition.Id == target);
+            if (selectedId is { } target)
+            {
+                var selected = rows.FirstOrDefault(row => row.Definition.Id == target);
+                if (preserveEditor && selected is not null) Set(ref _selected, selected, nameof(Selected));
+                else Selected = selected;
+            }
             Notify(nameof(EmptyVisibility));
         }
 
@@ -184,8 +190,25 @@ public partial class ExcelEditor
         }
 
         private string DisplayFormula(WorkbookDocument book, string formula, Guid? scope) =>
-            WorkbookCalculation.LocalizeDefinedNameFormula(WorkbookReferences.RebaseDefinedNameFormula(formula, default, _anchor),
-                _owner.FormulaLocale, book, scope);
+            LocalizeFormula(WorkbookReferences.RebaseDefinedNameFormula(formula, default, _anchor), book, scope, _anchor);
+
+        private string LocalizeFormula(string formula, WorkbookDocument book, Guid? scope, CellAddress origin)
+        {
+            var locale = _owner.FormulaLocale;
+            string localized = WorkbookCalculation.LocalizeDefinedNameFormula(formula, locale, book, scope);
+            return _owner.ReferenceStyle == WorkbookReferenceStyle.R1C1
+                ? WorkbookReferences.ToR1C1(localized, origin, locale == WorksheetFormulaLocale.DeDe) : localized;
+        }
+
+        private bool TryCanonicalFormula(string formula, WorksheetFormulaLocale locale, WorkbookReferenceStyle style,
+            WorkbookDocument book, Guid? scope, out string canonical)
+        {
+            canonical = formula;
+            if (style == WorkbookReferenceStyle.R1C1 &&
+                !WorkbookReferences.TryFromR1C1(formula, _anchor, locale == WorksheetFormulaLocale.DeDe, out formula))
+                return false;
+            return WorkbookCalculation.TryCanonicalDefinedNameFormula(formula, locale, book, scope, out canonical);
+        }
 
         private static string Absolute(int row, int column)
             => $"${CellAddress.ColumnLabel(column)}${(row + 1).ToString(CultureInfo.InvariantCulture)}";
@@ -200,9 +223,9 @@ public partial class ExcelEditor
                 return;
             }
             if (!expression.StartsWith('=')) expression = "=" + expression;
-            if (!WorkbookCalculation.TryCanonicalDefinedNameFormula(expression, _owner.FormulaLocale, book, CurrentScope(), out expression))
+            if (!TryCanonicalFormula(expression, _owner.FormulaLocale, _owner.ReferenceStyle, book, CurrentScope(), out expression))
             {
-                Status = "请输入符合所选语言语法的公式。";
+                Status = "请输入符合当前语言和引用样式的公式。";
                 return;
             }
             expression = WorkbookReferences.RebaseDefinedNameFormula(expression, _anchor, default);

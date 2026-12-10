@@ -90,7 +90,7 @@ public partial class ExcelEditor
     private void UpdateCellDraft(CellEditTarget target, GridEditText text)
     {
         if (_cellDraft is not { } draft || !draft.Target.Matches(target))
-            _cellDraft = new(target, _formulaSource, text);
+            _cellDraft = new(target, _formulaSource, text, ReferenceStyle);
         else if (draft.Buffer != text)
             _cellDraft = draft with { Buffer = text };
         PresentCellDraft();
@@ -176,12 +176,21 @@ public partial class ExcelEditor
     private bool CommitCellDraft()
     {
         if (HasComposition || _tools.Validation.AcceptReviewVisibility == Visibility.Visible) return false;
-        _grid?.CancelEditor();
-        if (_cellDraft is not { } draft) return true;
+        if (_cellDraft is not { } draft)
+        {
+            _grid?.CancelEditor();
+            return true;
+        }
         _cellDraft = null;
         if (draft.Buffer.Text != draft.Original && _grid is { } grid && ActiveSheet is { } sheet &&
-            draft.Target.Matches(CellTarget(sheet, grid)) && grid.CanEditCell(draft.Target.Address))
-            SetInput(draft.Target.Address, draft.Buffer.Text);
+            draft.Target.Matches(CellTarget(sheet, grid)) && grid.CanEditCell(draft.Target.Address) &&
+            !SetInput(draft.Target.Address, draft.Buffer.Text, referenceStyle: draft.ReferenceStyle))
+        {
+            _cellDraft = draft;
+            PresentCellDraft();
+            return false;
+        }
+        _grid?.CancelEditor();
         PresentCellDraft();
         return _tools.Validation.AcceptReviewVisibility != Visibility.Visible;
     }
@@ -236,5 +245,5 @@ public partial class ExcelEditor
             Sheet == other.Sheet && Address == other.Address && Pane == other.Pane && Group.SequenceEqual(other.Group);
     }
 
-    private sealed record CellDraft(CellEditTarget Target, string Original, GridEditText Buffer);
+    private sealed record CellDraft(CellEditTarget Target, string Original, GridEditText Buffer, WorkbookReferenceStyle ReferenceStyle);
 }

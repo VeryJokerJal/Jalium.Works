@@ -63,7 +63,23 @@ public partial class CellGrid : Control
     internal Worksheet? Sheet => _sheet;
     internal WorkbookCalculation? Calculation => _calculation;
     internal bool ClipCellText { get; private set; }
-    internal Func<string, string>? FormulaPresenter { get; set; }
+    internal Func<string, CellAddress, string>? FormulaPresenter { get; set; }
+    private WorkbookReferenceStyle _referenceStyle;
+    internal WorkbookReferenceStyle ReferenceStyle
+    {
+        get => _referenceStyle;
+        set
+        {
+            if (_referenceStyle == value) return;
+            _referenceStyle = value;
+            RefreshFormulaPresentation();
+        }
+    }
+
+    internal string ColumnCaption(int column) => WorkbookReferences.FormatColumnLabel(column, _referenceStyle);
+
+    internal string AddressCaption(CellAddress address) => _referenceStyle == WorkbookReferenceStyle.R1C1
+        ? WorkbookReferences.AbsoluteR1C1(address) : address.ToString();
     internal Func<Point, bool>? DrawingPicker { get; set; }
     internal bool HasValidationMarks => !_validationMarks.IsEmpty;
     internal bool IsValidationMarked(CellAddress address) => _validationMarks.Contains(address);
@@ -540,11 +556,11 @@ public partial class CellGrid : Control
     {
         if (!_showFormulas || _sheet is not { } sheet || sheet.Cells.GetValueOrDefault(address) is not { IsFormula: true } cell ||
             !WorksheetProtectionPolicy.CanShowFormula(sheet, address)) return null;
-        var formula = PresentFormula(cell.Input);
+        var formula = PresentFormula(cell.Input, address);
         return sheet.ArrayFormulaAt(address) is null ? formula : "{" + formula + "}";
     }
 
-    private string PresentFormula(string formula) => FormulaPresenter?.Invoke(formula) ?? formula;
+    private string PresentFormula(string formula, CellAddress address) => FormulaPresenter?.Invoke(formula, address) ?? formula;
 
     internal int RowAtSlot(int slot) => RowForRank(AxisAtSlot(slot, FrozenRows, _firstRow));
     internal int ColumnAtSlot(int slot) => ColumnForRank(AxisAtSlot(slot, FrozenColumns, _firstColumn));
@@ -938,7 +954,7 @@ public sealed partial class CellSurface : FrameworkElement
                 var label = new Rect(grid.ColumnLeftAtSlot(col), 0, grid.ColumnWidthAtSlot(col), heading);
                 if (selection.HasSelectedColumn(column))
                     context.DrawRectangle(SelectionFill, null, label);
-                DrawText(context, CellAddress.ColumnLabel(column), label, 11.5 * zoom, Muted, TextAlignment.Center);
+                DrawText(context, grid.ColumnCaption(column), label, 11.5 * zoom, Muted, TextAlignment.Center);
             }
         }
 

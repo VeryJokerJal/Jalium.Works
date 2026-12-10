@@ -173,8 +173,8 @@ public partial class ExcelEditor
             _dateSystem = system;
             KindIndex = (int)(rule?.Kind ?? WorksheetValidationKind.Whole);
             ComparisonIndex = (int)(rule?.Operator ?? WorksheetValidationOperator.Between);
-            First = rule?.FirstFormula is { } first ? _owner.PresentFormula(first) : FormatBound(rule?.First);
-            Second = rule?.SecondFormula is { } second ? _owner.PresentFormula(second) : FormatBound(rule?.Second);
+            First = rule?.FirstFormula is { } first ? _owner.PresentFormula(first, FormulaOrigin) : FormatBound(rule?.First);
+            Second = rule?.SecondFormula is { } second ? _owner.PresentFormula(second, FormulaOrigin) : FormatBound(rule?.Second);
             ChoiceText = rule is null ? "" : string.Join(Environment.NewLine, rule.Choices);
             ListSourceIndex = rule is { Kind: WorksheetValidationKind.List, FirstFormula: not null } ? 1 : 0;
             SourceFormula = ListSourceIndex == 1 ? First : "";
@@ -358,11 +358,25 @@ public partial class ExcelEditor
             return WorkbookCalendar.TryParseInput(text, BoundFormat, _dateSystem, CultureInfo.CurrentCulture, out value) ? value : null;
         }
 
+        private CellAddress FormulaOrigin => new(_range.Top, _range.Left);
+
+        internal void RefreshFormulaPresentation(WorksheetFormulaLocale previousLocale, WorkbookReferenceStyle previousStyle)
+        {
+            if (_sheet == Guid.Empty) return;
+            First = Translate(First);
+            Second = Translate(Second);
+            SourceFormula = Translate(SourceFormula);
+            CustomFormula = Translate(CustomFormula);
+
+            string Translate(string expression) => expression.StartsWith('=')
+                ? _owner.ChangeFormulaPresentation(expression, previousLocale, previousStyle, FormulaOrigin, _sheet) : expression;
+        }
+
         private bool TryFormula(string text, out string? formula)
         {
             formula = null;
             text = text.Trim();
-            if (!text.StartsWith('=') || !_owner.CanonicalFormula(text, out string canonical)) return false;
+            if (!text.StartsWith('=') || !_owner.CanonicalFormula(text, FormulaOrigin, out string canonical)) return false;
             formula = canonical;
             return true;
         }
