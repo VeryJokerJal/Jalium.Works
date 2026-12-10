@@ -13,7 +13,7 @@ internal static class WorkbookPackageFormat
     ];
 
     internal static string OpenFilePatterns { get; } =
-        string.Join(';', MainParts.Select(part => "*" + DocumentStore.Extension(part.Format))) + ";*.xls;*.xlt";
+        string.Join(';', MainParts.Select(part => "*" + DocumentStore.Extension(part.Format))) + ";*.xlsb;*.xls;*.xlt";
 
     internal static string OpenWorkbookPatterns => OpenFilePatterns + ";*.ods";
 

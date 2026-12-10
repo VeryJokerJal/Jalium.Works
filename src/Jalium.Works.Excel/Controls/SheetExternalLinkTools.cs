@@ -220,7 +220,7 @@ public partial class ExcelEditor
         private static async Task<WorkbookExternalLinkSnapshot> ReadFileAsync(string file, CancellationToken token)
         {
             if (DocumentStore.FindFormatForPath(file) is not { } format ||
-                !format.IsWorkbookPackage() && format != DocumentFormat.Works)
+                !format.IsWorkbookPackage() && format is not (DocumentFormat.Xlsb or DocumentFormat.Works))
                 throw new InvalidDataException("请选择 Excel 或 JWORK 工作簿。");
             await using var input = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.Read, 81920, useAsync: true);
             int length = input.Length is > 0 and <= 96L * 1024 * 1024 ? (int)input.Length :

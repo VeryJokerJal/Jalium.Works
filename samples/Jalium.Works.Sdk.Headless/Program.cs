@@ -40,6 +40,8 @@ if (args is ["--excel-reference-style-sample", var excelReferenceOutput])
     return await ExcelReferenceStyleExample.RunAsync(excelReferenceOutput, token);
 if (args is ["--excel-displayed-precision-sample", var displayedPrecisionOutput])
     return await ExcelDisplayedPrecisionExample.RunAsync(displayedPrecisionOutput, token);
+if (args is ["--excel-xlsb"])
+    return await ExcelXlsbExample.VerifyAsync(token);
 if (args is ["--excel-data-connection-sample", var dataConnectionOutput])
     return await ExcelDataConnectionExample.RunAsync(dataConnectionOutput, token);
 if (args is ["--slide-equations"])
@@ -228,6 +230,7 @@ await WorksheetSpillExample.VerifyAsync(token);
 await ExcelLookupArraysExample.RunAsync(null, token);
 await ExcelReferenceStyleExample.RunAsync(null, token);
 await ExcelDisplayedPrecisionExample.RunAsync(null, token);
+await ExcelXlsbExample.VerifyAsync(token);
 await WorksheetLambdaExample.VerifyAsync(token);
 await WorksheetPivotExample.VerifyAsync(token);
 await WorksheetGoalSeekExample.VerifyAsync(token);

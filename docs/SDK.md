@@ -2180,6 +2180,14 @@ else
 
 `PreviewSave` 提供转换诊断。高级表格规则、原生扩展、复杂图表与无法映射的公式会列明位置，列宽按参考字宽换算。旧软件读取 ODS 与 XLSX 的能力也可能不同。使用 `SaveCopyAsync` 获取 `WriteReceipt.Revision`、输出摘要、目标格式和预览。 [Microsoft Excel 格式差异](https://support.microsoft.com/en-us/excel/differences-between-the-opendocument-spreadsheet-ods-format-and-the-excel-for-windows-xlsx-format)
 
+### Excel 二进制工作簿
+
+`ExcelSdk.OpenAsync` 按主部件识别 XLSB，`WorksSession.SourceFormat` 返回 `DocumentFormat.Xlsb`。读取数字、布尔、错误、Unicode 文本、共享字符串、现有合并、常用公式、数字格式和原生绘图中的受支持图表。未解析公式在网格中显示有标记的导入缓存，原始标记仍在包内。 [Microsoft XLSB 记录规格](https://learn.microsoft.com/en-us/openspecs/office_file_formats/ms-xlsb/)
+
+`PreviewSave` 返回 `XLSB-PACKAGE-PRESERVED` 时，可将现有普通单元格的常量写回，包括源文件已有的带格式空白记录。保存沿用原生公式、样式、关系、图表及其他部件，只移除需要重建的受影响工作表索引，并标记计算状态。保持手动计算模式时，缓存继续标记为待重算。
+
+超出写回范围的编辑由 `RequiresNewDestination` 阻止原包保存，可审核差异后另存 XLSX 或 JWORK。未编辑的 XLSB 可以逐字节复制。使用 Microsoft Excel 16.0.20625 验证了含跨表公式、图表、格式和共享字符串的文件在回写后打开、重算和重存。 [无窗口示例](../samples/Jalium.Works.Sdk.Headless/ExcelXlsbExample.cs)
+
 ### Excel 原包保存
 
 `DeleteWorksheet` 支持原包删除数据工作表和图表页。`XLS-PACKAGE-WORKSHEET-DELETE` 表示保存会更新工作表列表、局部名称作用域、计算链和原生关系。直接引用及被删除表格的结构化引用写入 `#REF!`，三维引用的端点收缩到剩余工作表。`SUM`、`AVERAGE` 等聚合函数可读取这类引用，工作表顺序变化后会重算。副本和其他工作表仍在使用的媒体与关系随原包保留。保存预览用 `XLS-PACKAGE-WORKSHEET-DELETE-DEPENDENCY` 指出仍依赖待删除工作表的部件。 [Excel 三维引用](https://support.microsoft.com/en-au/excel/create-a-3-d-reference-to-the-same-cell-range-on-multiple-worksheets)

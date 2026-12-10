@@ -771,9 +771,11 @@ internal sealed partial class WorkspaceModel : Bindable, IDisposable
         if (saveAs || path is null)
         {
             const string worksFilter = "Works 文件 (*.jwork)|*.jwork";
-            var destinations = upgradesWorks ? null : doc.Kind switch
+            (DocumentFormat Format, string Label)[]? destinations = upgradesWorks ? null : doc.Kind switch
             {
                 DocumentKind.Text => WordDestinations,
+                DocumentKind.Workbook when currentPreview is { Format: DocumentFormat.Xlsb, RequiresNewDestination: false } =>
+                    [(DocumentFormat.Xlsb, "Excel 二进制工作簿"), .. WorkbookDestinations],
                 DocumentKind.Workbook => WorkbookDestinations,
                 DocumentKind.Presentation => PresentationDestinations,
                 _ => null
@@ -782,6 +784,7 @@ internal sealed partial class WorkspaceModel : Bindable, IDisposable
             {
                 TextDocument text => PreferredWordSaveFormat(tab.Session.SourceFormat, text),
                 PresentationDocument deck => PreferredPresentationSaveFormat(tab.Session.SourceFormat, deck),
+                WorkbookDocument when currentPreview is { Format: DocumentFormat.Xlsb, RequiresNewDestination: false } => DocumentFormat.Xlsb,
                 WorkbookDocument workbook => PreferredWorkbookSaveFormat(tab.Session.SourceFormat, workbook),
                 _ => DocumentStore.DefaultFormat(doc.Kind)
             };

@@ -22,15 +22,24 @@ internal static partial class OpenXmlFormat
 
     internal static (OfficeDocument, DocumentFormat, ImmutableArray<CompatibilityNotice>, bool) Read(byte[] bytes, CancellationToken token,
         out WorkbookPackageLayout? workbookLayout, out WordPackageLayout? wordLayout,
-        out PresentationPackageLayout? presentationLayout)
+        out PresentationPackageLayout? presentationLayout, out XlsbWorkbookSource? xlsbLayout)
     {
         using var package = new PackageReader(bytes, token);
         var root = package.Related("", "officeDocument")
             ?? throw new InvalidDataException("Office 包缺少主文档关系。");
-        var main = package.Xml(root, mainDocument: true);
         var notices = ImmutableArray.CreateBuilder<CompatibilityNotice>();
         if (package.HasPackageSignatures)
             notices.Add(Loss("OOXML-SIGNATURE", "数字签名", "编辑后的副本会失去源文件签名。"));
+        xlsbLayout = null;
+        if (string.Equals(package.ContentTypeOf(root), XlsbContentType, StringComparison.OrdinalIgnoreCase))
+        {
+            workbookLayout = null;
+            wordLayout = null;
+            presentationLayout = null;
+            var binaryWorkbook = ReadXlsbWorkbook(package, root, notices, out xlsbLayout);
+            return (binaryWorkbook, DocumentFormat.Xlsb, notices.DistinctBy(notice => (notice.Code, notice.Location)).ToImmutableArray(), true);
+        }
+        var main = package.Xml(root, mainDocument: true);
         var format = main.Name.LocalName switch
         {
             "document" when main.Name.Namespace == W || main.Name.NamespaceName == StrictWordNamespace => WordFormat(),

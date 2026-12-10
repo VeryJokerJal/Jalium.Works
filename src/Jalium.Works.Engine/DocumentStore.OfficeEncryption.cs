@@ -3,7 +3,7 @@ namespace Jalium.Works.Engine;
 public static partial class DocumentStore
 {
     public static bool SupportsPasswordProtection(DocumentFormat format) =>
-        format.IsWordPackage() || format.IsWorkbookPackage() || format.IsPresentationPackage();
+        format.IsWordPackage() || format.IsWorkbookPackage() || format == DocumentFormat.Xlsb || format.IsPresentationPackage();
 
     internal static CompatibilityNotice PasswordProtectionLoss { get; } = new(
         "OFFICE-ENCRYPTION-REMOVED", "打开密码", CompatibilityImpact.PotentialLoss, "输出将生成可直接读取的明文文件。");

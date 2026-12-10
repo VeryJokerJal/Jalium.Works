@@ -531,7 +531,7 @@ internal static partial class OpenXmlFormat
     }
 
     private static byte[] WritePatchedPackage(byte[] source, Dictionary<string, XElement> parts, ISet<string> deleted, CancellationToken token,
-        IReadOnlyDictionary<string, string>? binaryCopies = null)
+        IReadOnlyDictionary<string, string>? binaryCopies = null, IReadOnlyDictionary<string, byte[]>? binaryEdits = null)
     {
         using var stream = new MemoryStream(source.Length);
         stream.Write(source);
@@ -561,6 +561,17 @@ internal static partial class OpenXmlFormat
                     using var input = from.Open();
                     using var output = archive.CreateEntry(name, CompressionLevel.Fastest).Open();
                     input.CopyTo(output);
+                }
+            if (binaryEdits is not null)
+                foreach (var (name, bytes) in binaryEdits)
+                {
+                    token.ThrowIfCancellationRequested();
+                    if (!existing.TryGetValue(name, out var entry) || deleted.Contains(name) || parts.ContainsKey(name) ||
+                        bytes.Length > PackageReader.MaximumPatchedPartBytes)
+                        throw new InvalidDataException("无法更新 Office 二进制部件。");
+                    using var output = entry.Open();
+                    output.SetLength(0);
+                    output.Write(bytes);
                 }
         }
         if (stream.Length > DocumentStore.MaximumFileBytes) throw new InvalidDataException("输出超过文档文件容量。");

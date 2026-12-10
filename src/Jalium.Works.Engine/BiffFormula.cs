@@ -55,7 +55,7 @@ internal static class BiffFormula
     internal static bool FindFunction(string name, out Function function) => ByName.TryGetValue(name, out function);
 
     internal static string? Read(ReadOnlySpan<byte> tokens, CellAddress origin, Func<int, string?> sheets, Func<int, string?> names,
-        bool definedName = false)
+        bool definedName = false, bool xlsb = false)
     {
         if (tokens.Length is 0 or > 8192) return null;
         var stack = new Stack<Fragment>();
@@ -81,8 +81,9 @@ internal static class BiffFormula
                     case 0x15: Add(stack, "(" + Pop(stack).Text + ")"); break;
                     case 0x16: Add(stack, ""); break;
                     case 0x17:
-                        int count = Byte(tokens, cursor++);
-                        bool wide = (Byte(tokens, cursor++) & 1) != 0;
+                        int count = xlsb ? U16(tokens, cursor) : Byte(tokens, cursor);
+                        bool wide = xlsb || (Byte(tokens, cursor + 1) & 1) != 0;
+                        cursor += 2;
                         string raw = Unicode(tokens, cursor, count, wide);
                         cursor += count * (wide ? 2 : 1);
                         Add(stack, "\"" + raw.Replace("\"", "\"\"", StringComparison.Ordinal) + "\"");
@@ -126,20 +127,23 @@ internal static class BiffFormula
                         break;
                     case 0x24: case 0x2c: case 0x3a:
                         string prefix = code == 0x3a ? Sheet(tokens, ref cursor, sheets) : "";
-                        Add(stack, prefix + Address(U16(tokens, cursor), U16(tokens, cursor + 2), origin, code == 0x2c, definedName));
-                        cursor += 4;
+                        int rowSize = xlsb ? 4 : 2;
+                        Add(stack, prefix + ReadAddress(tokens, cursor, cursor + rowSize, origin, code == 0x2c, definedName, xlsb));
+                        cursor += rowSize + 2;
                         break;
                     case 0x25: case 0x2d: case 0x3b:
                         string sheet = code == 0x3b ? Sheet(tokens, ref cursor, sheets) : "";
-                        string from = Address(U16(tokens, cursor), U16(tokens, cursor + 4), origin, code == 0x2d, definedName);
-                        string to = Address(U16(tokens, cursor + 2), U16(tokens, cursor + 6), origin, code == 0x2d, definedName);
-                        cursor += 8;
+                        int areaRowSize = xlsb ? 4 : 2;
+                        string from = ReadAddress(tokens, cursor, cursor + areaRowSize * 2, origin, code == 0x2d, definedName, xlsb);
+                        string to = ReadAddress(tokens, cursor + areaRowSize, cursor + areaRowSize * 2 + 2, origin, code == 0x2d, definedName, xlsb);
+                        cursor += areaRowSize * 2 + 4;
                         Add(stack, sheet + from + ":" + to);
                         break;
                     case 0x26: case 0x27: case 0x28: cursor += 6; break;
                     case 0x29: cursor += 2; break;
                     case 0x2a: case 0x2b: case 0x3c: case 0x3d:
-                        cursor += code is 0x2a ? 4 : code is 0x2b ? 8 : code is 0x3c ? 6 : 10;
+                        int reference = xlsb ? 6 : 4;
+                        cursor += (code is 0x2a or 0x3c ? reference : reference * 2) + (code is 0x3c or 0x3d ? 2 : 0);
                         Add(stack, "#REF!");
                         break;
                     default: return null;
@@ -160,6 +164,25 @@ internal static class BiffFormula
     }
 
     internal static string QuoteSheet(string name) => "'" + name.Replace("'", "''", StringComparison.Ordinal) + "'!";
+
+    private static string ReadAddress(ReadOnlySpan<byte> tokens, int rowOffset, int columnOffset,
+        CellAddress origin, bool relative, bool definedName, bool xlsb)
+    {
+        int column = U16(tokens, columnOffset);
+        if (!xlsb) return Address(U16(tokens, rowOffset), column, origin, relative, definedName);
+        uint storedRow = U32(tokens, rowOffset);
+        if (storedRow >= CellAddress.RowCount) throw Invalid("公式的单元格行");
+        bool absoluteRow = (column & 0x8000) == 0, absoluteColumn = (column & 0x4000) == 0;
+        column &= CellAddress.ColumnCount - 1;
+        int row = (int)storedRow;
+        if (relative && !definedName)
+        {
+            if (!absoluteRow) row = (origin.Row + row) & (CellAddress.RowCount - 1);
+            if (!absoluteColumn) column = (origin.Column + column) & (CellAddress.ColumnCount - 1);
+        }
+        return (absoluteColumn ? "$" : "") + CellAddress.ColumnLabel(column) + (absoluteRow ? "$" : "") +
+            (row + 1).ToString(CultureInfo.InvariantCulture);
+    }
 
     private static string Address(int row, int encodedColumn, CellAddress origin, bool relativeEncoding, bool definedName)
     {
