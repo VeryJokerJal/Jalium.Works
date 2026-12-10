@@ -19,6 +19,7 @@ from zipfile import BadZipFile, ZipFile
 
 # Same title-bar and tab-rail geometry as the X11 desktop proof.
 TAB_X, TAB_Y = 112, 81
+DRAG_NONE, DRAG_MOVE = 0, 2
 WESTON_OUTPUT = re.compile(r"x11 output .* window id (\d+)")
 TOPLEVEL = re.compile(
     r"View \d+ \(role xdg_toplevel, PID (\d+), surface ID (\d+), "
@@ -32,6 +33,71 @@ class Toplevel:
     title: str
     x: int
     y: int
+
+
+@dataclass(frozen=True)
+class NativeDrag:
+    device: str
+    source: str
+    offer: str
+    target_enter: int
+
+    @classmethod
+    def entered(cls, trace, source, target, x, y):
+        start = re.search(
+            rf"(wl_data_device[#@]\d+)\.start_drag\((wl_data_source[#@]\d+),\s*"
+            rf"wl_surface[#@]{source.surface},", trace,
+        )
+        if not start:
+            return None
+        enter = re.search(
+            rf"{re.escape(start[1])}\.enter\([^,]+,\s*wl_surface[#@]{target.surface},\s*"
+            rf"{x}(?:\.0+)?,\s*{y}(?:\.0+)?,\s*(wl_data_offer[#@]\d+)\)",
+            trace[start.end():],
+        )
+        if enter:
+            return cls(start[1], start[2], enter[1], start.end() + enter.end())
+        return None
+
+    def negotiated(self, trace, action):
+        offer = re.escape(self.offer)
+        target_events = trace[self.target_enter:]
+        requests = re.findall(rf"{offer}\.set_actions\((\d+),\s*(\d+)\)", target_events)
+        selected = re.findall(rf"{offer}\.action\((\d+)\)", target_events)
+        # A new offer can start at None without the compositor sending action(0).
+        return requests[-1:] == [(str(action), str(action))] and (
+            selected[-1:] == [str(action)] or action == DRAG_NONE and not selected
+        )
+
+    def left_target(self, trace):
+        events = re.findall(rf"{re.escape(self.device)}\.(enter|leave)\(", trace[self.target_enter:])
+        return events[-1:] == ["leave"]
+
+    def device_dropped(self, trace):
+        return f"{self.device}.drop()" in trace[self.target_enter:]
+
+    def source_event(self, trace, name):
+        return f"{self.source}.{name}()" in trace[self.target_enter:]
+
+
+def read_trace(path, offset=0):
+    with path.open("rb") as stream:
+        stream.seek(offset)
+        return stream.read().decode("utf-8", errors="replace")
+
+
+@contextmanager
+def log_gesture_failure(protocol_log, description):
+    offset = protocol_log.stat().st_size
+    try:
+        yield offset
+    except (RuntimeError, OSError, subprocess.SubprocessError):
+        relevant = [line for line in read_trace(protocol_log, offset).splitlines()
+                    if "wl_data_" in line or "wl_keyboard" in line]
+        print(f"--- {description} Wayland trace ---", flush=True)
+        for line in relevant[-100:]:
+            print(line, flush=True)
+        raise
 
 
 @contextmanager
@@ -165,16 +231,13 @@ class TabProbe:
         self.move(window, TAB_X, TAB_Y)
         self.input("click", 1, "sleep", ".15")
 
-    def drag(self, source, target, x, y, cross=False, cancel=False):
-        self.move(source, TAB_X, TAB_Y)
+    def drag(self, window, x, y, cancel=False):
+        self.move(window, TAB_X, TAB_Y)
         self.input("mousedown", 1)
         try:
-            self.move(source, TAB_X + 24, TAB_Y)
+            self.move(window, TAB_X + 24, TAB_Y)
             time.sleep(0.15)
-            if cross:
-                self.move(source, 300, 260)
-                time.sleep(0.18)
-            self.move(target, x, y)
+            self.move(window, x, y)
             time.sleep(0.25)
             if cancel:
                 self.input("key", "Escape", "sleep", ".15")
@@ -192,21 +255,68 @@ class TabProbe:
         if commit:
             self.input("key", "Return")
 
-    @staticmethod
-    def drag_trace(protocol_log, start, destination):
-        with protocol_log.open("rb") as stream:
-            stream.seek(start)
-            protocol = stream.read().decode("utf-8", errors="replace")
-        device = r"wl_data_device[#@]\d+"
-        if (re.search(rf"{device}\.start_drag\(", protocol)
-                and re.search(rf"{device}\.enter\([^,]+,\s*wl_surface[#@]{destination.surface},", protocol)):
-            return protocol
-        return ""
+    def drag_across(self, protocol_log, offset, source, target, x, y, action, description, leave=False):
+        def trace():
+            return read_trace(protocol_log, offset)
 
-    @classmethod
-    def drag_ended(cls, protocol_log, start, destination):
-        trace = cls.drag_trace(protocol_log, start, destination)
-        return re.search(r"wl_data_source[#@]\d+\.destroy\(", trace)
+        def negotiated():
+            events = trace()
+            drag = NativeDrag.entered(events, source, target, x, y)
+            return drag if drag and drag.negotiated(events, action) else None
+
+        def has_source_focus():
+            focus = re.findall(r"wl_keyboard[#@]\d+\.(enter|leave)\([^,]+,\s*wl_surface[#@](\d+)",
+                               read_trace(protocol_log))
+            return focus[-1:] == [("enter", str(source.surface))]
+
+        self.select_first_tab(source)
+        self.wait(description + " did not focus the native source surface", has_source_focus)
+        self.move(source, TAB_X, TAB_Y)
+        self.input("mousedown", 1)
+        try:
+            self.move(source, TAB_X + 24, TAB_Y)
+            time.sleep(0.15)
+            self.move(source, 300, 260)
+            time.sleep(0.18)
+            self.move(target, x, y)
+            drag = self.wait(description + f" did not enter the target at ({x}, {y}) with action {action}", negotiated)
+            if leave:
+                # The bottom of this isolated Weston output is below both test toplevels.
+                self.input("mousemove", "--window", self.output, 1520, 1350)
+                self.wait(description + " did not leave the receiving rail", lambda: drag.left_target(trace()))
+            before_release = trace()
+            if drag.device_dropped(before_release) or drag.source_event(before_release, "destroy"):
+                raise RuntimeError(description + " ended before the pointer button was released.")
+        finally:
+            self.input("mouseup", 1)
+
+        self.wait(description + " did not destroy its native drag source",
+                  lambda: drag.source_event(trace(), "destroy"))
+        events = trace()
+        if action == DRAG_MOVE and not leave:
+            if not drag.device_dropped(events) or not drag.source_event(events, "dnd_finished"):
+                raise RuntimeError(description + " did not complete a native drop.")
+        else:
+            if (drag.device_dropped(events) or drag.source_event(events, "dnd_drop_performed")
+                    or drag.source_event(events, "dnd_finished")):
+                raise RuntimeError(description + " unexpectedly delivered a native drop.")
+            if not drag.source_event(events, "cancelled"):
+                raise RuntimeError(description + " did not report native cancellation.")
+
+    def assert_detached_stable(self, description, primary, secondary, budget, neighbor):
+        # Rejected drags have no new workspace revision. Check both sources of truth
+        # after the protocol has ended and during the subsequent dispatcher turns.
+        for _ in range(6):
+            surfaces = {window.surface: window.title for window in self.windows()}
+            if (surfaces.keys() != {primary.surface, secondary.surface}
+                    or not surfaces[primary.surface].startswith(budget)
+                    or not surfaces[secondary.surface].startswith(neighbor)):
+                raise RuntimeError(f"{description} changed the native toplevels: {surfaces}")
+            layout = self.layout()
+            tabs = [[Path(tab["key"]["path"]).stem for tab in window["tabs"]] for window in layout]
+            if tabs != [[budget], [neighbor]]:
+                raise RuntimeError(f"{description} changed tab ownership: {tabs}")
+            time.sleep(0.15)
 
     def run(self, budget_path, neighbor_path, protocol_log):
         budget, neighbor = budget_path.stem, neighbor_path.stem
@@ -215,17 +325,17 @@ class TabProbe:
         self.wait_tabs("Initial tabs were not recorded", [[budget, neighbor]])
         self.input("windowfocus", self.output)
         primary = self.place(primary, 72, 96)
-        self.drag(primary, primary, 580, TAB_Y)
+        self.drag(primary, 580, TAB_Y)
         self.wait_tabs("Wayland in-window drag did not reorder the tabs", [[neighbor, budget]])
         self.select_first_tab(primary)
         self.edit_a1("7418", commit=True)
 
-        self.drag(primary, primary, 300, 280, cancel=True)
+        self.drag(primary, 300, 280, cancel=True)
         if [window.surface for window in self.windows()] != [primary.surface]:
             raise RuntimeError("Canceling the tear-off created a native toplevel.")
         self.wait_tabs("Canceling the tear-off changed the workspace", [[neighbor, budget]])
 
-        self.drag(primary, primary, 300, 280)
+        self.drag(primary, 300, 280)
         detached = self.wait_tabs("Tearing off the tab did not create a workspace", [[budget], [neighbor]])
         secondary = self.window(neighbor)
         if secondary.surface == primary.surface:
@@ -238,17 +348,16 @@ class TabProbe:
             raise RuntimeError("Detaching saved the workbook implicitly.")
 
         secondary = self.place(secondary, 1580, 220)
-        for y, cancel, description in (
-            (TAB_Y, True, "Escape while over the receiving rail"),
-            (390, False, "Releasing over the receiving workbook body"),
+        # Weston 13 owns the keyboard during native DnD. Leaving the target and
+        # releasing on its background exercise native cancellation independently
+        # of the local Escape gesture tested before handoff.
+        for y, action, leave, description in (
+            (TAB_Y, DRAG_MOVE, True, "Leaving the receiving rail for the desktop"),
+            (390, DRAG_NONE, False, "Releasing over the receiving workbook body"),
         ):
-            protocol_start = protocol_log.stat().st_size
-            self.drag(secondary, primary, 560, y, cross=True, cancel=cancel)
-            self.wait(description + " did not cancel the native drag",
-                      lambda: self.drag_ended(protocol_log, protocol_start, primary))
-            self.wait_tabs(description + " changed tab ownership", [[budget], [neighbor]])
-            if {window.surface for window in self.windows()} != {primary.surface, secondary.surface}:
-                raise RuntimeError(description + " changed the native toplevels.")
+            with log_gesture_failure(protocol_log, description) as offset:
+                self.drag_across(protocol_log, offset, secondary, primary, 560, y, action, description, leave)
+                self.assert_detached_stable(description, primary, secondary, budget, neighbor)
 
         self.select_first_tab(primary)
         self.window(budget)
@@ -270,21 +379,17 @@ class TabProbe:
         if recovered_input(self.profile, target_recovery) != "5316" or budget_path.read_bytes() != original_budget:
             raise RuntimeError("Preparing the receiving cell draft unexpectedly committed or saved it.")
 
-        protocol_start = protocol_log.stat().st_size
-        self.drag(secondary, primary, 560, TAB_Y, cross=True)
-        reattached = self.wait_tabs("A drop on the first rail did not reattach the tab", [[budget, neighbor]])
-        if (reattached[0]["tabs"][1]["key"].get("recoveryId") != recovery_id
-                or recovered_input(self.profile, recovery_id) != "7418"):
-            raise RuntimeError("Reattaching the workbook lost its unsaved edit or recovery identity.")
-        if budget_path.read_bytes() != original_budget or neighbor_path.read_bytes() != original_neighbor:
-            raise RuntimeError("Moving the tab saved a workbook implicitly.")
-        self.wait("The empty detached native toplevel did not close",
-                  lambda: [window.surface for window in self.windows()] == [primary.surface])
-
-        protocol = self.drag_trace(protocol_log, protocol_start, primary)
-        if not (re.search(r"wl_data_device[#@]\d+\.drop\(", protocol)
-                and re.search(r"wl_data_source[#@]\d+\.dnd_finished\(", protocol)):
-            raise RuntimeError("The crossed surfaces did not complete a native Wayland drag and drop.")
+        description = "Reattaching over the receiving rail"
+        with log_gesture_failure(protocol_log, description) as offset:
+            self.drag_across(protocol_log, offset, secondary, primary, 560, TAB_Y, DRAG_MOVE, description)
+            reattached = self.wait_tabs("A drop on the first rail did not reattach the tab", [[budget, neighbor]])
+            if (reattached[0]["tabs"][1]["key"].get("recoveryId") != recovery_id
+                    or recovered_input(self.profile, recovery_id) != "7418"):
+                raise RuntimeError("Reattaching the workbook lost its unsaved edit or recovery identity.")
+            if budget_path.read_bytes() != original_budget or neighbor_path.read_bytes() != original_neighbor:
+                raise RuntimeError("Moving the tab saved a workbook implicitly.")
+            self.wait("The empty detached native toplevel did not close",
+                      lambda: [window.surface for window in self.windows()] == [primary.surface])
 
         if reattached[0]["tabs"][0]["key"].get("recoveryId") != target_recovery:
             raise RuntimeError("The receiving workbook changed recovery identity.")

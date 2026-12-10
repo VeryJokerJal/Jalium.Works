@@ -42,7 +42,7 @@ dotnet publish src/Jalium.Works.Desktop -c Release -p:WorksLinuxDesktop=true -p:
 
 部署时将 `Jalium.Works`、同目录的 Jalium 原生共享库和 `Assets` 一起复制。`WorksLinuxDesktop=true` 为各产品项目选择 `net10.0` 的图形源代码及对应的依赖锁，图形构建默认输出到 `artifacts/linux-desktop`。使用 Windows NuGet 控件的宿主采用 `net10.0-windows10.0.19041.0`，Linux 图形宿主通过 `ProjectReference` 嵌入同一套控件。 [嵌入与换肤](SDK.md#嵌入与换肤)
 
-Ubuntu 24.04 WSL 的 X11 验收覆盖经文件对话框打开 DOCX、保存并重新读取 DOCX 正文、XLSX 原生公式和重算值、PPTX 讲者备注，以及 PDF 文字查找定位与剪贴板复制。引用 Excel 项目的独立 Native AOT 宿主验证了相同模板中的单元格编辑、公式重算和撤销。Wayland 验收在私有 Xvfb 会话中启动 Weston。真实指针事件覆盖栏内排序、拆出窗口、Esc 取消、拒绝正文投放和跨窗口合并。验收核对原生拖放完成、空窗口关闭，以及两份工作簿保存后的输入与公式缓存。Linux 桌面 CI 运行这项验收。
+Ubuntu 24.04 WSL 的 X11 验收覆盖经文件对话框打开 DOCX、保存并重新读取 DOCX 正文、XLSX 原生公式和重算值、PPTX 讲者备注，以及 PDF 文字查找定位与剪贴板复制。引用 Excel 项目的独立 Native AOT 宿主验证了相同模板中的单元格编辑、公式重算和撤销。Wayland 验收在私有 Xvfb 会话中启动 Weston。真实指针事件覆盖栏内排序、拆出窗口、窗口内 Esc 取消、拖离接收区后取消、拒绝目标正文投放和跨窗口合并。验收核对原生拖放完成、空窗口关闭，以及两份工作簿保存后的输入与公式缓存。Linux 桌面 CI 运行这项验收。
 
 ## Linux x64 无窗口宿主
 
