@@ -230,6 +230,7 @@ await ExcelHeaderFooterExample.VerifyAsync(token);
 await WorksheetSpillExample.VerifyAsync(token);
 await ExcelLookupArraysExample.RunAsync(null, token);
 await ExcelReferenceStyleExample.RunAsync(null, token);
+await ExcelDefinedNameRenameExample.VerifyAsync(token);
 await ExcelDisplayedPrecisionExample.RunAsync(null, token);
 await ExcelXlsbExample.VerifyAsync(token);
 await WorksheetLambdaExample.VerifyAsync(token);

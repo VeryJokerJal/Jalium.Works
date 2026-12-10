@@ -121,7 +121,7 @@ public static class WorksheetProtectionPolicy
                 throw new SpreadsheetProtectionException("工作簿结构已保护。请先取消工作簿保护。");
             return;
         }
-        if (command is not (EditBatch or SetWorksheetChart or SetWorksheetPrintSettings or SetWorkbookName or DeleteWorkbookName) &&
+        if (command is not (EditBatch or SetWorksheetChart or SetWorksheetPrintSettings or SetWorkbookName or RenameWorkbookName or DeleteWorkbookName) &&
             workbook.Sheets.Any(sheet => sheet.IsChartSheet && command.Targets.Contains(sheet.Id)))
             throw new InvalidOperationException("图表工作表没有可编辑的单元格。");
         if (command is EditBatch or SetWorkbookSlicer or RefreshWorkbookSlicer or SetCells or ApplyWorksheetScenario or ImportWorksheetDelimitedText or SetWorkbookCells or FillRange or AutoFillWorksheetRange or SetWorkbookProtection or SetWorksheetProtection or VerifiedProtectionRemoval or

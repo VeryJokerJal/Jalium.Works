@@ -57,8 +57,13 @@ internal static partial class OpenXmlFormat
         }
         if (edit is not null && layout is not null)
         {
-            var native = edits?.Layout ?? structure?.Layout ?? layout;
-            var baseline = tabs?.Baseline ?? append?.Baseline ?? structure?.Baseline ?? original;
+            var native = edit.DefinedNames?.Layout ?? edits?.Layout ?? structure?.Layout ?? layout;
+            var baseline = edit.DefinedNames?.Baseline ?? tabs?.Baseline ?? append?.Baseline ?? structure?.Baseline ?? original;
+            if (edit.DefinedNames is { } names)
+            {
+                identities ??= PreservePackageIdentityScope(package, parts, "jalium/workbook-identities");
+                PatchWorkbookDefinedNameRenames(package, workbookPart, workbook, document, names, native, parts);
+            }
             PatchWorkbookSheets(package, workbookPart, workbook.Name.Namespace, document, baseline,
                 edit, native, parts);
             if (!edit.PrintAreas.IsEmpty)

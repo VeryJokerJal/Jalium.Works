@@ -130,7 +130,7 @@ public static partial class WorkbookReferences
         for (int index = 0; index + 1 < tokens.Count; index++)
         {
             var token = tokens[index];
-            if (token.Kind != ReferenceTokenKind.Word || tokens[index + 1].Text != "(")
+            if (token.Kind != ReferenceTokenKind.Word || tokens[index + 1].Text != "(" || index > 0 && tokens[index - 1].Text == "!")
                 continue;
             bool prefixed = token.Text.StartsWith(FutureFunctionPrefix, StringComparison.OrdinalIgnoreCase);
             if (prefixed == toOpenXml)

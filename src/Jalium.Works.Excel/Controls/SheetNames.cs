@@ -65,7 +65,7 @@ public partial class ExcelEditor
         public Visibility FormVisibility => UiState.Visible(_draft || Selected is not null);
         public Visibility ScopeVisibility => UiState.Visible(_draft);
         public bool CanWrite => _owner.CanEdit && (_draft || Selected is not null);
-        public bool NameReadOnly => !_draft || !CanWrite;
+        public bool NameReadOnly => !CanWrite;
         public bool FormulaReadOnly => !CanWrite;
         public bool CanChooseScope => _draft && CanWrite;
         public bool ShowHidden => _showHidden;
@@ -215,9 +215,10 @@ public partial class ExcelEditor
 
         private void Commit()
         {
-            if (!CanWrite || _owner._workbook is not { } book || !_owner.TryCommitPendingInput()) return;
+            if (!CanWrite || !_owner.TryCommitPendingInput() || _owner._workbook is not { } book) return;
+            string name = Name.Trim();
             string expression = Formula.Trim();
-            if (Name.Trim().Length == 0 || expression.Length == 0)
+            if (name.Length == 0 || expression.Length == 0)
             {
                 Status = "请输入名称和引用。";
                 return;
@@ -238,13 +239,22 @@ public partial class ExcelEditor
             }
             string? comment = string.IsNullOrWhiteSpace(Comment) ? null : Comment;
             var next = definition is not null ? definition with { Formula = expression, Comment = comment, Hidden = Hidden }
-                : new WorkbookDefinedName(Guid.NewGuid(), Name.Trim(), CurrentScope(), expression, Hidden, comment);
-            if (!WorkbookNames.Valid(next))
+                : new WorkbookDefinedName(Guid.NewGuid(), name, CurrentScope(), expression, Hidden, comment);
+            if (!WorkbookNames.Valid(next with { Name = name }))
             {
                 Status = "请输入有效的名称、公式和备注。";
                 return;
             }
-            if (_owner.Execute(new SetWorkbookName(next)) || next == definition)
+
+            bool renamed = definition is not null && !string.Equals(definition.Name, name, StringComparison.Ordinal);
+            var set = new SetWorkbookName(next);
+            DocumentEdit edit = set;
+            if (renamed)
+            {
+                var rename = new RenameWorkbookName(next.Id, name);
+                edit = next == definition ? rename : new EditBatch([set, rename]);
+            }
+            if (_owner.Execute(edit) || !renamed && next == definition)
             {
                 if (next.Hidden && !_showHidden)
                 {
@@ -253,7 +263,7 @@ public partial class ExcelEditor
                     Refresh();
                 }
                 Selected = Rows.FirstOrDefault(row => row.Definition.Id == next.Id);
-                Status = "已保存名称。";
+                Status = renamed ? "已重命名并更新相关引用。" : "已保存名称。";
             }
         }
 

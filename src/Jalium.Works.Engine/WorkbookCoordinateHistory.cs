@@ -44,7 +44,7 @@ internal sealed record WorkbookCoordinateHistory(Guid Revision, ImmutableArray<W
     {
         if (before.Coordinates is null || ReferenceEquals(before, after) ||
             after.Coordinates?.Revision != before.Coordinates.Revision ||
-            edit is SetCells or SetWorkbookCells or FillRange or RenameWorksheet or DeleteWorksheet ||
+            edit is SetCells or SetWorkbookCells or FillRange or RenameWorksheet or DeleteWorksheet or RenameWorkbookName ||
             WorkbookCellEdits.Between(before, after) is not null)
             return after;
 

@@ -13,13 +13,13 @@ internal sealed record WorkbookPackageEdit(
     WorkbookTablePackageEdit? TableSettings, ImmutableDictionary<Guid, WorkbookSharedFormulaPatch> SharedFormulas,
     ImmutableHashSet<Guid> PrintAreas, ImmutableHashSet<Guid> PrintMedia, ImmutableHashSet<Guid> PrintBreaks,
     WorkbookCalculationMode CalculationMode, bool ManualCalculationStatusChanged,
-    ImmutableDictionary<Guid, WorkbookDataTablePackageEdit> DataTables, ImmutableHashSet<Guid> Scenarios)
+    ImmutableDictionary<Guid, WorkbookDataTablePackageEdit> DataTables, ImmutableHashSet<Guid> Scenarios, WorkbookDefinedNamePackageEdit? DefinedNames)
 {
     private const int MaximumCalculatedFormulas = 20_000;
 
     internal WorkbookPackageLayout SavedLayout(WorkbookPackageLayout source)
     {
-        var sheets = source.Worksheets.ToBuilder();
+        var sheets = (DefinedNames?.Layout ?? source).Worksheets.ToBuilder();
         foreach (var (id, cells) in Cells)
         {
             var sheet = sheets[id];
@@ -75,8 +75,12 @@ internal sealed record WorkbookPackageEdit(
         if (previous.Sheets.Length != current.Sheets.Length ||
             current with { Sheets = previous.Sheets, DefinedNames = previous.DefinedNames, DelimitedImports = previous.DelimitedImports,
                 DataModel = previous.DataModel, CalculationMode = previous.CalculationMode, CalculationRevision = previous.CalculationRevision,
-                ReferenceStyle = previous.ReferenceStyle, PrecisionAsDisplayed = previous.PrecisionAsDisplayed } != previous ||
-            !WorkbookTablePackageEdit.TryCreate(previous, current, source, out var tables, out blocked))
+                ReferenceStyle = previous.ReferenceStyle, PrecisionAsDisplayed = previous.PrecisionAsDisplayed } != previous)
+            return null;
+        var definedNames = WorkbookDefinedNamePackageEdit.Create(previous, current, source);
+        previous = definedNames?.Baseline ?? previous;
+        source = definedNames?.Layout ?? source;
+        if (!WorkbookTablePackageEdit.TryCreate(previous, current, source, out var tables, out blocked))
             return null;
         var expectedNames = tables?.References.RewriteNames(previous.DefinedNames) ?? previous.DefinedNames;
         if (!expectedNames.SequenceEqual(current.DefinedNames))
@@ -91,6 +95,7 @@ internal sealed record WorkbookPackageEdit(
         var dataTables = ImmutableDictionary.CreateBuilder<Guid, WorkbookDataTablePackageEdit>();
         var scenarios = ImmutableHashSet.CreateBuilder<Guid>();
         var notices = ImmutableArray.CreateBuilder<CompatibilityNotice>();
+        if (definedNames is not null) notices.Add(WorkbookDefinedNamePackageEdit.Notice);
         var recorded = tables is null ? WorkbookCellEdits.Between(previous, current)?.ToLookup(item => item.SheetId) : null;
         var callableNames = WorkbookCalculation.PotentialCallableNames(current.DefinedNames.Select(item => (item.Name, item.Formula)));
         int formulaCount = source.FormulaCount;
@@ -99,10 +104,10 @@ internal sealed record WorkbookPackageEdit(
             current.ReferenceStyle != previous.ReferenceStyle || precisionChanged;
         bool manual = current.CalculationMode == WorkbookCalculationMode.Manual;
         bool manualCalculationStatusChanged = false;
-        bool needsRecalculation = tables?.NeedsCalculation == true || current.CalculationMode != previous.CalculationMode && !manual ||
+        bool needsRecalculation = definedNames is not null || tables?.NeedsCalculation == true || current.CalculationMode != previous.CalculationMode && !manual ||
             precisionChanged;
         bool stylesChanged = false;
-        bool formulasChanged = tables is not null && !tables.References.IsEmpty;
+        bool formulasChanged = definedNames is not null || tables is not null && !tables.References.IsEmpty;
         bool rebuildFormulas = false;
         for (int index = 0; index < current.Sheets.Length; index++)
         {
@@ -277,7 +282,7 @@ internal sealed record WorkbookPackageEdit(
                 shared.Add(sheet.Id, sharedPatch);
             changed.Add(sheet.Id, cellPatches);
         }
-        if ((!keepEmpty && changed.Count == 0 && grids.Count == 0 && tables is null && printAreas.Count == 0 &&
+        if ((!keepEmpty && definedNames is null && changed.Count == 0 && grids.Count == 0 && tables is null && printAreas.Count == 0 &&
             printMedia.Count == 0 && printBreaks.Count == 0 && current.DataModel == previous.DataModel &&
             !settingsChanged && !manualCalculationStatusChanged && dataTables.Count == 0 && scenarios.Count == 0) || rebuildFormulas) return null;
         if (stylesChanged && !source.CanChangeStyles)
@@ -313,7 +318,7 @@ internal sealed record WorkbookPackageEdit(
             notices.Add(OpenXmlFormat.CustomWorksheetPaperNotice());
         return new(changed.ToImmutable(), grids.ToImmutable(), Math.Max(0, formulaCount), needsRecalculation, stylesChanged, formulasChanged,
             updateCaches, notices.ToImmutable(), tables, shared.ToImmutable(), printAreas.ToImmutable(), printMedia.ToImmutable(),
-            printBreaks.ToImmutable(), current.CalculationMode, manualCalculationStatusChanged, dataTables.ToImmutable(), scenarios.ToImmutable());
+            printBreaks.ToImmutable(), current.CalculationMode, manualCalculationStatusChanged, dataTables.ToImmutable(), scenarios.ToImmutable(), definedNames);
     }
 
     private static bool CanPatchDataTables(WorksheetPackageLayout native, WorkbookDataTablePackageEdit edit)

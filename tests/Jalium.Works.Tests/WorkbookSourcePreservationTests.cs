@@ -666,6 +666,64 @@ public sealed class WorkbookSourcePreservationTests
     }
 
     [Fact]
+    public async Task NativeDefinedNameRenameKeepsOpaquePartsAndCanBeSavedInPlaceAgain()
+    {
+        using var source = Rewrite(await Source(), package =>
+        {
+            Mutate(package, "xl/workbook.xml", book =>
+                book.Element(Sheet + "sheets")!.AddAfterSelf(new XElement(Sheet + "definedNames",
+                    new XElement(Sheet + "definedName", new XAttribute("name", "Factor"),
+                        new XAttribute("comment", "Source value"), "Inputs!$A$1"),
+                    new XElement(Sheet + "definedName", new XAttribute("name", "Factor"),
+                        new XAttribute("localSheetId", 1), "9"),
+                    new XElement(Sheet + "definedName", new XAttribute("name", "NetFactor"), "Factor+2"),
+                    new XElement(Sheet + "definedName", new XAttribute("name", "_xlnm.Print_Area"),
+                        new XAttribute("localSheetId", 0), "Inputs!$A$1:$C$2"))));
+            Mutate(package, Inputs, sheet => sheet.Descendants(Sheet + "f").Single().Value = "Factor*3");
+            Mutate(package, Totals, sheet => sheet.Descendants(Sheet + "f").Single().Value = "[0]!Factor+Factor+NetFactor");
+        });
+        var original = Entries(source.ToArray());
+        string path = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N") + ".xlsx");
+        try
+        {
+            await File.WriteAllBytesAsync(path, source.ToArray());
+            await using var work = await ExcelSdk.OpenAsync(path);
+            var model = ExcelSdk.GetDocument(work);
+            var global = Assert.Single(model.DefinedNames, name => name.Name == "Factor" && name.WorksheetId is null);
+            var local = Assert.Single(model.DefinedNames, name => name.Name == "Factor" && name.WorksheetId == model.Sheets[1].Id);
+            foreach (string name in new[] { "SharedFactor", "FinalFactor" })
+            {
+                Assert.True(ExcelSdk.RenameDefinedName(work, global.Id, name).Changed);
+                Assert.False(work.PreviewSave(WorksFormat.Xlsx).RequiresConfirmation);
+                await work.SaveAsync(path);
+
+                var saved = Entries(await File.ReadAllBytesAsync(path));
+                Assert.Equal(original[ExtensionPart], saved[ExtensionPart]);
+                Assert.Equal(original["xl/styles.xml"], saved["xl/styles.xml"]);
+                Assert.Equal(original["xl/worksheets/_rels/sheet2.xml.rels"], saved["xl/worksheets/_rels/sheet2.xml.rels"]);
+                Assert.True(XNode.DeepEquals(Xml(original[Inputs]).Element(Sheet + "extLst"), Xml(saved[Inputs]).Element(Sheet + "extLst")));
+                var definitions = Xml(saved["xl/workbook.xml"]).Descendants(Sheet + "definedName").ToArray();
+                var target = Assert.Single(definitions, item => Attr(item, "name") == name && Attr(item, "localSheetId") is null);
+                Assert.Equal("Source value", Attr(target, "comment"));
+                Assert.Equal("Inputs!$A$1", target.Value);
+                Assert.Equal(name + "+2", Assert.Single(definitions, item => Attr(item, "name") == "NetFactor").Value);
+                Assert.Equal("Inputs!$A$1:$C$2", Assert.Single(definitions, item => Attr(item, "name") == "_xlnm.Print_Area").Value);
+                Assert.Equal(name + "*3", Xml(saved[Inputs]).Descendants(Sheet + "f").Single().Value);
+                Assert.Equal("[0]!" + name + "+Factor+NetFactor", Xml(saved[Totals]).Descendants(Sheet + "f").Single().Value);
+
+                await using var reopened = await ExcelSdk.OpenAsync(path);
+                var current = ExcelSdk.GetDocument(reopened);
+                Assert.Equal(global with { Name = name }, Assert.Single(current.DefinedNames, item => item.Id == global.Id));
+                Assert.Equal(local, Assert.Single(current.DefinedNames, item => item.Id == local.Id));
+                var calculation = new WorkbookCalculation(current);
+                Assert.Equal(FormulaValue.Numeric(12), calculation.Value(current.Sheets[0].Id, At("B1")));
+                Assert.Equal(FormulaValue.Numeric(19), calculation.Value(current.Sheets[1].Id, At("A1")));
+            }
+        }
+        finally { File.Delete(path); }
+    }
+
+    [Fact]
     public async Task ANewSheetCanBeMovedBeforeAnExistingChartSheetBeforeNativeSave()
     {
         var input = Worksheet.Create("Inputs") with

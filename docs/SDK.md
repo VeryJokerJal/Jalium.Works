@@ -300,7 +300,7 @@ await session.ExportAsync(output, "Budget", snapshot.Revision, cancellationToken
 
 `SetFrozenPane` 接受需固定的顶部行数和左侧列数，并随 XLSX 或 JWORK 保存。窗格保持同一语义坐标，用户缩放或调整可见空间时，网格为未冻结区域保留至少一行及一列。
 
-`SetWorkbookName` 可以创建或更新工作簿级和工作表级名称，`DeleteWorkbookName` 按标识移除名称。定义用 `WorkbookDefinedName` 表示，`WorksheetId` 为空时作用于整个工作簿。单元格公式优先查找同表名称，可用工作表前缀引用其他表的局部名称。工作簿级定义中的非限定名称保持工作簿作用域。[Excel 名称作用域](https://support.microsoft.com/en-us/excel/names-in-formulas)
+`SetWorkbookName` 可以创建或更新工作簿级和工作表级名称，`DeleteWorkbookName` 按标识移除名称。定义用 `WorkbookDefinedName` 表示，`WorksheetId` 为空时作用于整个工作簿。单元格公式优先查找同表名称，可用工作表前缀引用其他表的局部名称。工作簿级定义中的非限定名称保持工作簿作用域。使用 `ExcelSdk.RenameDefinedName(session, definitionId, name, expectedRevision)` 或 `RenameWorkbookName` 重命名已有定义。重命名保留标识和作用域，并在一次可撤销的编辑中更新单元格公式、其他名称、表格公式、图表、条件格式和数据验证。发生名称遮蔽时，Works 按需使用工作表前缀或 `[0]!` 保持原有绑定。源 XLSX 中可匹配的定义及引用可原位更新。 [Excel 名称作用域](https://support.microsoft.com/en-us/excel/names-in-formulas)
 
 ### Excel 计算模式与重算
 

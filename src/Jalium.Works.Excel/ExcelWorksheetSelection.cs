@@ -24,6 +24,14 @@ public static partial class ExcelSdk
         CellAddress anchor, long? revision = null) =>
         new WorkbookCalculation(GetDocument(session, revision)).InspectDefinedName(definitionId, contextSheetId, anchor);
 
+    /// <summary>Renames a defined name and updates workbook references in one undoable edit.</summary>
+    public static EditResult RenameDefinedName(WorksSession session, Guid definitionId, string name, long? expectedRevision = null)
+    {
+        ArgumentNullException.ThrowIfNull(session);
+        return session.ApplyCommands(new(session.DocumentId, expectedRevision ?? session.GetSnapshot().Revision,
+            Guid.NewGuid(), "excel.defined-names", [new RenameWorkbookName(definitionId, name)]));
+    }
+
     public static WorksheetSelection SelectSpecialCells(WorksSession session, Guid sheetId, WorksheetSelection selection,
         CellAddress anchor, WorksheetSelectionCriterion criterion, long? revision = null, CancellationToken cancellationToken = default) =>
         new WorkbookCalculation(GetDocument(session, revision)).SelectSpecialCells(sheetId, selection, anchor, criterion, cancellationToken);

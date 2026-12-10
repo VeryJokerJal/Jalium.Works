@@ -6,7 +6,7 @@ public sealed partial class WorkbookCalculation
     private const int LambdaDepthLimit = 64;
     private int _lambdaDepth;
 
-    private static string BindingName(string name) => name.StartsWith(LambdaParameterPrefix, StringComparison.OrdinalIgnoreCase)
+    internal static string BindingName(string name) => name.StartsWith(LambdaParameterPrefix, StringComparison.OrdinalIgnoreCase)
         ? name[LambdaParameterPrefix.Length..] : name;
 
     private sealed record Binding(string Name, ArrayResult Value, Binding? Parent);

@@ -23,6 +23,42 @@ public sealed record SetWorkbookName(WorkbookDefinedName Definition) : DocumentE
     }
 }
 
+/// <summary>Renames a defined name and preserves references to its identity throughout the workbook.</summary>
+public sealed record RenameWorkbookName(Guid NameId, string Name) : DocumentEdit
+{
+    public override ImmutableArray<Guid> Targets => [NameId];
+
+    internal override OfficeDocument Apply(OfficeDocument document)
+    {
+        if (document is not WorkbookDocument workbook)
+            throw new InvalidOperationException("当前文档不是工作簿。");
+        int index = DocumentValidation.IndexOf(workbook.DefinedNames, name => name.Id == NameId);
+        var previous = workbook.DefinedNames[index];
+        if (previous.Name == Name) return workbook;
+        if (!WorkbookNames.ValidName(Name) || Name.StartsWith("_xlnm.", StringComparison.OrdinalIgnoreCase))
+            throw new InvalidDataException("指定的名称无效或为工作簿保留名称。");
+
+        var definition = previous with { Name = Name };
+        var names = workbook.DefinedNames.SetItem(index, definition);
+        WorkbookNames.Validate(names, workbook.Sheets);
+        var references = new WorkbookDefinedNameRewriter(workbook, previous, definition);
+        names = names.Select(name =>
+        {
+            string formula = references.Rewrite(name.Formula, name.WorksheetId, workbookNamesOnly: name.WorksheetId is null);
+            return formula == name.Formula ? name : name with { Formula = formula };
+        }).ToImmutableArray();
+        WorkbookNames.Validate(names, workbook.Sheets);
+        return workbook with
+        {
+            DefinedNames = names,
+            Sheets = RewriteSheets(workbook.Sheets, references.Rewrite)
+        };
+    }
+
+    internal static ImmutableArray<Worksheet> RewriteSheets(ImmutableArray<Worksheet> sheets, Func<string, Guid?, bool, string> rewrite) =>
+        [.. sheets.Select(sheet => WorkbookReferences.RewriteWorksheetFormulas(sheet, formula => rewrite(formula, sheet.Id, false)))];
+}
+
 public sealed record DeleteWorkbookName(Guid NameId) : DocumentEdit
 {
     public override ImmutableArray<Guid> Targets => [NameId];

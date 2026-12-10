@@ -118,6 +118,7 @@ public sealed class EditConflictException(string message) : InvalidOperationExce
 [JsonDerivedType(typeof(SetFrozenPane), "setFrozenPane")]
 [JsonDerivedType(typeof(SetWorksheetSplitView), "setWorksheetSplitView")]
 [JsonDerivedType(typeof(SetWorkbookName), "setWorkbookName")]
+[JsonDerivedType(typeof(RenameWorkbookName), "renameWorkbookName")]
 [JsonDerivedType(typeof(DeleteWorkbookName), "deleteWorkbookName")]
 [JsonDerivedType(typeof(InsertWorksheetAxis), "insertWorksheetAxis")]
 [JsonDerivedType(typeof(DeleteWorksheetAxis), "deleteWorksheetAxis")]
@@ -224,7 +225,7 @@ public abstract record DocumentEdit
         if (this is ApplyWorkbookCalculation) return after;
         if (this is not (EditBatch or SetCells or SetWorkbookCells))
             after = WorkbookDisplayPrecision.RoundChangedConstants(before, after);
-        if (this is DeleteWorksheet or RenameWorksheet or SetWorkbookName or DeleteWorkbookName or InsertWorksheetAxis or
+        if (this is DeleteWorksheet or RenameWorksheet or SetWorkbookName or RenameWorkbookName or DeleteWorkbookName or InsertWorksheetAxis or
             DeleteWorksheetAxis or MoveWorksheetAxis or SetWorkbookTable or ConvertWorkbookTableToRange)
             after = WorkbookCharts.PreserveLostSources(before, after);
         after = WorkbookSlicers.AfterCommand(before, after, this);
