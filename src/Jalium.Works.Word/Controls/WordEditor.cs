@@ -21,6 +21,9 @@ namespace Jalium.Works.Word;
 [TemplatePart(Name = "PART_SearchResults", Type = typeof(ListBox))]
 [TemplatePart(Name = "PART_PageHeaderText", Type = typeof(RichTextBox))]
 [TemplatePart(Name = "PART_PageFooterText", Type = typeof(RichTextBox))]
+[TemplatePart(Name = "PART_EditRestrictionPassword", Type = typeof(PasswordBox))]
+[TemplatePart(Name = "PART_EditRestrictionConfirmation", Type = typeof(PasswordBox))]
+[TemplatePart(Name = "PART_EditRestrictionUnlock", Type = typeof(PasswordBox))]
 public partial class WordEditor : DocumentPane
 {
     private const double DipsPerPoint = 96.0 / 72.0;
@@ -99,6 +102,7 @@ public partial class WordEditor : DocumentPane
 
     public override void OnApplyTemplate()
     {
+        _tools.Protection.BindPasswords(null, null, null);
         UnbindInlineCellEditor();
         UnbindBodyComposition();
         var previousPageView = _pageView;
@@ -128,6 +132,8 @@ public partial class WordEditor : DocumentPane
             _editor.Drop -= PictureDrop;
         }
         base.OnApplyTemplate();
+        _tools.Protection.BindPasswords(GetTemplateChild("PART_EditRestrictionPassword") as PasswordBox,
+            GetTemplateChild("PART_EditRestrictionConfirmation") as PasswordBox, GetTemplateChild("PART_EditRestrictionUnlock") as PasswordBox);
         _tools.PageBands.BindEditors(GetTemplateChild("PART_PageHeaderText") as RichTextBox,
             GetTemplateChild("PART_PageFooterText") as RichTextBox);
         _statisticsPane = GetTemplateChild("PART_StatisticsPane") as FrameworkElement;
@@ -1012,6 +1018,7 @@ public partial class WordEditor : DocumentPane
         _referenceLocation.Dispose();
         DisposeOutline();
         _tools.Equations.Dispose();
+        _tools.Protection.Dispose();
         _tools.MailMerge.Dispose();
         _tools.Mailing.Dispose();
         _tools.Figures.Dispose();

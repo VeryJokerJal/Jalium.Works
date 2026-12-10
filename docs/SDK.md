@@ -497,7 +497,23 @@ WordSdk.SetParagraphPagination(session, paragraph.Id,
 
 `WordSdk.SetContentControl` 插入或更新段落内容控件。`RemoveContentControl` 删除可移除的控件，`SetCustomXmlItem` 更新绑定的数据源，`GetUnfilledRequiredControls` 返回仍需填写的必填控件。支持纯文本、富文本、日期、下拉、组合框、复选和图片。复杂 XML 路径及重复节编辑仍待实施。[Word 内容控件示例](../samples/Jalium.Works.Sdk.Headless/WordContentControlsExample.cs)
 
-`WordSdk.GetEditingProtection` 和 `SetEditingProtection` 读写编辑限制。`GetEditableRanges` 和 `SetEditableRanges` 管理可编辑区域，`GetEditingTargets` 返回可定位的范围和表单控件。填表模式使用 `FillContentControl` 提交字段值。命令事务会执行保护规则，DOCX 保留原生模式与支持的段落范围。宿主身份授权和原生保护密码验证仍待实施。[Word 编辑保护示例](../samples/Jalium.Works.Sdk.Headless/WordEditingProtectionExample.cs)
+### Word 编辑限制
+
+在「审阅 → 编辑限制」中选择限制模式，可选用密码并确认。对已有密码的文档，在同一窗格输入密码并选择「验证并停止保护」。编辑限制管理打开文档后的可编辑范围。文件打开密码通过文件加密接口管理。
+
+`WordSdk.GetEditingProtection` 读取限制和 `CanVerifyPassword` 状态。`SetEditingProtection` 仍可设置无密码限制。`SetEditingProtectionWithPasswordAsync` 在操作开始时获取修订并创建 ISO SHA-512 校验器。`RemoveEditingProtectionAsync` 在本地验证后按同一修订提交。错误密码返回 `WORD_EDIT_PASSWORD_INCORRECT`，未识别的校验器返回 `WORD_EDIT_PASSWORD_UNSUPPORTED`，过期修订返回 `REVISION_CONFLICT`。更改限制会清除原撤销历史，避免通过撤销越过权限变更。 [Word 编辑保护示例](../samples/Jalium.Works.Sdk.Headless/WordEditingProtectionExample.cs)
+
+```csharp
+await WordSdk.SetEditingProtectionWithPasswordAsync(session, new(TextEditingMode.ReadOnly),
+    password, expectedRevision: session.GetSnapshot().Revision, cancellationToken: cancellationToken);
+
+await WordSdk.RemoveEditingProtectionAsync(session, password,
+    expectedRevision: session.GetSnapshot().Revision, cancellationToken: cancellationToken);
+```
+
+DOCX 和 JWORK 只记录盐、哈希和算法参数。支持验证 SHA-1、SHA-256、SHA-384 和 SHA-512 校验器，每次验证最多 100 万轮。符合条件的 Strict 与 Transitional DOCX 可在原包更新限制设置并保留其余部件。 [Word 原生编辑限制](https://learn.microsoft.com/en-us/openspecs/office_standards/ms-oi29500/e12d2773-e2d0-45bf-b1c2-b8f0548e156d)
+
+`GetEditableRanges` 与 `SetEditableRanges` 管理例外范围，`GetEditingTargets` 返回可定位的区域和表单字段。填表模式使用 `FillContentControl` 提交字段值。所有修改通过命令层的保护检查。导入的命名主体随原件保留，宿主身份授权待实施。
 
 [编号、分节、表格、筛选与页面设置的独立及远程示例](../samples/Jalium.Works.Sdk.Headless/StructuredEditingExample.cs)
 

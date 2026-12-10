@@ -9,8 +9,12 @@ internal static partial class OpenXmlFormat
     private static TextEditingProtection? ReadWordEditingProtection(XElement? settings, string part,
         ImmutableArray<CompatibilityNotice>.Builder notices)
     {
-        var element = settings?.Element(settings.Name.Namespace + "documentProtection");
-        if (element is null) return null;
+        if (settings is null) return null;
+        var elements = settings.Descendants(settings.Name.Namespace + "documentProtection").Take(2).ToArray();
+        if (elements.Length == 0) return null;
+        if (elements.Length > 1 || elements[0].Parent != settings)
+            throw new InvalidDataException("原生编辑限制重复或位于无法确定的备用设置中。");
+        var element = elements[0];
         string raw = element.ToString(System.Xml.Linq.SaveOptions.DisableFormatting);
         if (raw.Length > 16_384)
             throw new InvalidDataException("原生编辑限制超出支持容量。");
@@ -21,7 +25,8 @@ internal static partial class OpenXmlFormat
                 "原生编辑限制已保留。启用期间未识别的规则会阻止编辑。"));
         else if (protection.RequiresNativeUnlock)
             notices.Add(new CompatibilityNotice("DOC-EDIT-PROTECTION-PASSWORD", part, CompatibilityImpact.Information,
-                "原生密码保护已保留。可按规则编辑，解除保护需使用支持该密码格式的应用。"));
+                protection.CanVerifyPassword ? "原生密码保护已保留。可在编辑限制窗格输入密码后解除。" :
+                    "原生密码保护已保留。当前版本无法验证其校验格式。"));
         return protection;
     }
 
@@ -46,6 +51,52 @@ internal static partial class OpenXmlFormat
         }, enforced, formatted, raw);
     }
 
+    internal static bool HasWordEditingPasswordMetadata(XElement element) =>
+        element.Attributes().Any(attribute => !attribute.IsNamespaceDeclaration && IsWordEditingPasswordAttribute(attribute.Name.LocalName));
+
+    private static bool IsWordEditingPasswordAttribute(string name) => name is
+        "algorithmName" or "hashValue" or "saltValue" or "spinCount" or
+        "cryptProviderType" or "cryptProvider" or "cryptAlgorithmClass" or "cryptAlgorithmType" or "cryptAlgorithmSid" or
+        "cryptSpinCount" or "hash" or "salt" or "password" or "unprotectPassword" or
+        "algIdExt" or "algIdExtSource" or "cryptProviderTypeExt" or "cryptProviderTypeExtSource";
+
+    internal static WordEditingProtectionKey? ReadWordEditingPassword(XElement element)
+    {
+        var ns = element.Name.Namespace;
+        var attributes = element.Attributes().Where(attribute => !attribute.IsNamespaceDeclaration &&
+            IsWordEditingPasswordAttribute(attribute.Name.LocalName)).ToArray();
+        if (attributes.Length == 0 || attributes.Any(attribute => attribute.Name.Namespace != ns ||
+            attribute.Name.LocalName is "password" or "unprotectPassword" or "algIdExt" or "algIdExtSource" or
+                "cryptProviderTypeExt" or "cryptProviderTypeExtSource" or "cryptProvider"))
+            return null;
+
+        bool legacy = attributes.All(attribute => attribute.Name.LocalName is not ("algorithmName" or "hashValue" or "saltValue" or "spinCount"));
+        if (!legacy && attributes.Any(attribute => attribute.Name.LocalName is not ("algorithmName" or "hashValue" or "saltValue" or "spinCount")))
+            return null;
+        if (legacy && (element.Name.NamespaceName == StrictWordNamespace ||
+            Value("cryptAlgorithmClass") is not (null or "hash") || Value("cryptAlgorithmType") is not (null or "typeAny") ||
+            Value("cryptProviderType") is not (null or "rsaAES" or "rsaFull")))
+            return null;
+
+        string? algorithm = legacy ? Value("cryptAlgorithmSid") switch
+        {
+            "4" => "SHA-1",
+            "12" => "SHA-256",
+            "13" => "SHA-384",
+            "14" => "SHA-512",
+            _ => null
+        } : Value("algorithmName");
+        string? salt = Value(legacy ? "salt" : "saltValue");
+        string? hash = Value(legacy ? "hash" : "hashValue");
+        if (algorithm is null || salt is null || hash is null ||
+            !int.TryParse(Value(legacy ? "cryptSpinCount" : "spinCount"), NumberStyles.Integer, CultureInfo.InvariantCulture, out int iterations))
+            return null;
+        var key = new WordEditingProtectionKey(algorithm, iterations, salt, hash, legacy);
+        return key.IsValid ? key : null;
+
+        string? Value(string name) => element.Attribute(ns + name)?.Value;
+    }
+
     private static XElement? WriteWordEditingProtection(TextEditingProtection? protection)
     {
         if (protection is null) return null;
@@ -61,7 +112,38 @@ internal static partial class OpenXmlFormat
                 _ => "none"
             }),
             new XAttribute(W + "enforcement", protection.Enforced ? "1" : "0"),
-            protection.RestrictFormatting ? new XAttribute(W + "formatting", "1") : null);
+            protection.RestrictFormatting ? new XAttribute(W + "formatting", "1") : null,
+            protection.PasswordKey is { } password ? WriteWordEditingPassword(password) : null);
+    }
+
+    private static XAttribute[] WriteWordEditingPassword(WordEditingProtectionKey key)
+    {
+        if (!key.Legacy)
+            return
+            [
+                new(W + "algorithmName", key.Algorithm),
+                new(W + "hashValue", key.Hash),
+                new(W + "saltValue", key.Salt),
+                new(W + "spinCount", key.SpinCount)
+            ];
+        int algorithm = key.Algorithm switch
+        {
+            "SHA-1" => 4,
+            "SHA-256" => 12,
+            "SHA-384" => 13,
+            "SHA-512" => 14,
+            _ => throw new InvalidDataException("不支持该编辑限制校验算法。")
+        };
+        return
+        [
+            new(W + "cryptProviderType", algorithm == 4 ? "rsaFull" : "rsaAES"),
+            new(W + "cryptAlgorithmClass", "hash"),
+            new(W + "cryptAlgorithmType", "typeAny"),
+            new(W + "cryptAlgorithmSid", algorithm),
+            new(W + "cryptSpinCount", key.SpinCount),
+            new(W + "hash", key.Hash),
+            new(W + "salt", key.Salt)
+        ];
     }
 
     private sealed class WordPermissionReader(PackageReader package, string part, ImmutableArray<CompatibilityNotice>.Builder notices)

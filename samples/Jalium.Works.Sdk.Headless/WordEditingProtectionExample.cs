@@ -48,6 +48,7 @@ internal static class WordEditingProtectionExample
             WordSdk.FillContentControl(reopened, name.Id, recipient.Id, new(Text: "Jordan Ellis"));
         });
 
+        await VerifyPasswordRoundTripAsync(token);
         Console.WriteLine("WORD_EDITING_PROTECTION_OK");
         return 0;
 
@@ -69,5 +70,39 @@ internal static class WordEditingProtectionExample
             catch (WorksSdkException error) when (error.Diagnostic.Code == "PERMISSION_DENIED") { return; }
             throw new InvalidDataException("An edit outside the allowed scope was accepted.");
         }
+    }
+
+    internal static async Task VerifyPasswordRoundTripAsync(CancellationToken token)
+    {
+        const string password = "Dispatch-2026";
+        var note = TextParagraph.Create("Dispatch note");
+        await using var source = WordSdk.FromDocument(new TextDocument(Guid.NewGuid(), [note], new PageSetup()));
+        await WordSdk.SetEditingProtectionWithPasswordAsync(source, new(TextEditingMode.ReadOnly), password, cancellationToken: token);
+        foreach (var format in new[] { DocumentFormat.Docx, DocumentFormat.Works })
+        {
+            using var output = new MemoryStream();
+            await source.SaveCopyAsync(output, format, cancellationToken: token);
+            output.Position = 0;
+            await using var reopened = await WordSdk.OpenAsync(output,
+                new WorksOpenOptions("password-restricted" + DocumentStore.Extension(format)), token);
+            if (WordSdk.GetEditingProtection(reopened) is not { IsActive: true, CanVerifyPassword: true })
+                throw new InvalidDataException("The editing restriction password verifier did not survive reopening.");
+
+            var revision = reopened.GetSnapshot().Revision;
+            await RejectWrongPasswordAsync(reopened, token);
+            if (reopened.GetSnapshot().Revision != revision ||
+                !(await WordSdk.RemoveEditingProtectionAsync(reopened, password, revision, token)).Changed ||
+                WordSdk.GetEditingProtection(reopened) is not null ||
+                !WordSdk.ReplaceEditableText(reopened, note.Id, note.Text.Length, 0, [new TextRun(" approved")], "Dispatch").Changed)
+                throw new InvalidDataException("Only the correct password should unlock the document for editing.");
+        }
+        Console.WriteLine("WORD_EDITING_PROTECTION_PASSWORD_OK");
+    }
+
+    private static async Task RejectWrongPasswordAsync(WorksSession session, CancellationToken token)
+    {
+        try { await WordSdk.RemoveEditingProtectionAsync(session, "incorrect-password", cancellationToken: token); }
+        catch (WorksSdkException error) when (error.Diagnostic.Code == "WORD_EDIT_PASSWORD_INCORRECT") { return; }
+        throw new InvalidDataException("An incorrect editing restriction password was accepted.");
     }
 }

@@ -94,6 +94,13 @@ public sealed class WorksSession : IAsyncDisposable
         => Start(token => Task.Run(() => Engine.RemoveSpreadsheetProtection(worksheetId, password.AsSpan(), token), token),
             cancellationToken, "spreadsheet-protection");
 
+    internal Task<T> RunTextEditingProtectionAsync<T>(Func<CancellationToken, Task<T>> operation, CancellationToken cancellationToken)
+        => Start(operation, cancellationToken, "word-editing-protection");
+
+    internal Task<EditResult> RemoveTextEditingProtectionAsync(string password, long? expectedRevision, CancellationToken cancellationToken)
+        => RunTextEditingProtectionAsync(token => Task.Run(() => Engine.RemoveTextEditingProtection(password, token, expectedRevision), token),
+            cancellationToken);
+
     public ImmutableArray<WorksCapability> GetCapabilities()
     {
         lock (_gate)

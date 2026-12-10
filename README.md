@@ -36,6 +36,8 @@ Linux x64 在 Ubuntu 24.04 WSL 验证。X11 桌面实测保存 DOCX 正文、XLS
 
 Word、Excel 和 PowerPoint 的 Office Open XML 文件支持打开密码。用编辑器顶部的锁形按钮设置或更改密码，之后的普通保存会保留保护。重启后，从最近文件重新打开加密文档并输入密码。另存为明文格式或导出 PDF 时会要求确认。 [Office 打开密码 SDK](docs/SDK.md#office-文件打开密码)
 
+Word 的「审阅 → 编辑限制」可以为只读、仅修订、仅批注或填表设置密码，也可为选定的正文区域开放编辑。输入正确的限制密码后才能解除带密码的限制。设置随 DOCX 和 JWORK 保存，支持在符合条件的 DOCX 原包更新。 [Word 编辑限制 SDK](docs/SDK.md#word-编辑限制)
+
 重启时可回到上次的活动文档与阅读位置。Word 记住正文位置或分页页码，Excel 记住当前工作表和单元格，PowerPoint 记住所选幻灯片，PDF 记住当前页。四种编辑器都保存缩放，最近的恢复副本也可回到已记录的视图。 [编辑器视图 SDK](docs/SDK.md#编辑器视图)
 
 Excel 的公式栏可以切换 A1 和 R1C1。工作表列标题、公式输入、名称框和查找随样式切换。XLSX 与 JWORK 会保存工作簿的引用样式。 [工作簿引用样式 SDK](docs/SDK.md#工作簿引用样式)

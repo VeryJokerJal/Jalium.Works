@@ -6,6 +6,15 @@
   <ResourceDictionary.MergedDictionaries>
     <ResourceDictionary Source="/Jalium.Works.Sdk;component/Themes/Foundation.jalxaml" />
   </ResourceDictionary.MergedDictionaries>
+  <Style x:Key="Works.WordRestrictionPassword" TargetType="PasswordBox">
+    <Setter Property="Height" Value="35" />
+    <Setter Property="Padding" Value="8,0" />
+    <Setter Property="Background" Value="{DynamicResource Works.Surface}" />
+    <Setter Property="Foreground" Value="{DynamicResource Works.Ink}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource Works.Line}" />
+    <Setter Property="BorderThickness" Value="1" />
+  </Style>
+
   <Style x:Key="Works.WordPageLabel" TargetType="TextBlock" BasedOn="{StaticResource Works.SecondaryText}">
     <Setter Property="Margin" Value="0,0,0,4" />
   </Style>
@@ -1932,6 +1941,15 @@
                         <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Protection.PermissionSummary}" TextWrapping="Wrap" />
                         <sdk:WorkButton Content="停止保护" Height="33" Padding="10,0" Margin="0,9,0,0" HorizontalAlignment="Left"
                                         Visibility="{Binding Protection.StopVisibility}" Command="{Binding Protection.Stop}" />
+                        <StackPanel Visibility="{Binding Protection.UnlockPasswordVisibility}" Margin="0,10,0,0">
+                          <TextBlock Style="{StaticResource Works.GroupLabel}" Text="编辑限制密码" Margin="0,0,0,5" />
+                          <PasswordBox x:Name="PART_EditRestrictionUnlock" Style="{StaticResource Works.WordRestrictionPassword}"
+                                       MaxLength="{Binding Protection.MaximumUnlockPasswordLength}"
+                                       IsEnabled="{Binding Protection.UnlockPasswordEnabled}"
+                                       automation:AutomationProperties.Name="解除编辑限制的密码" />
+                          <sdk:WorkButton Style="{StaticResource Works.Primary}" Content="验证并停止保护" Height="35" Margin="0,8,0,0"
+                                          HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" Command="{Binding Protection.StopWithPassword}" />
+                        </StackPanel>
                       </StackPanel>
                     </Border>
                     <StackPanel Visibility="{Binding Protection.ConfigurationVisibility}" Margin="0,0,0,14">
@@ -1942,10 +1960,30 @@
                         <ComboBoxItem Content="仅批注" /><ComboBoxItem Content="强制记录修订" />
                       </ComboBox>
                       <CheckBox Content="限制格式更改" IsEnabled="{Binding Protection.IsConfigurable}"
-                                IsChecked="{Binding Protection.Formatting, Mode=TwoWay}" Margin="0,10,0,10" />
+                                IsChecked="{Binding Protection.Formatting, Mode=TwoWay}" Margin="0,10,0,9" />
+                      <CheckBox Content="解除编辑限制时要求密码" IsEnabled="{Binding Protection.IsConfigurable}"
+                                IsChecked="{Binding Protection.UseProtectionPassword, Mode=TwoWay}"
+                                Visibility="{Binding Protection.PasswordOptionVisibility}" Margin="0,0,0,10" />
+                      <StackPanel Visibility="{Binding Protection.AuthorPasswordVisibility}" Margin="0,0,0,10">
+                        <TextBlock Style="{StaticResource Works.GroupLabel}" Text="设置密码" Margin="0,0,0,5" />
+                        <PasswordBox x:Name="PART_EditRestrictionPassword" Style="{StaticResource Works.WordRestrictionPassword}"
+                                     MaxLength="{Binding Protection.MaximumNewPasswordLength}" IsEnabled="{Binding Protection.IsConfigurable}"
+                                     automation:AutomationProperties.Name="设置编辑限制密码" Margin="0,0,0,9" />
+                        <TextBlock Style="{StaticResource Works.GroupLabel}" Text="确认密码" Margin="0,0,0,5" />
+                        <PasswordBox x:Name="PART_EditRestrictionConfirmation" Style="{StaticResource Works.WordRestrictionPassword}"
+                                     MaxLength="{Binding Protection.MaximumNewPasswordLength}" IsEnabled="{Binding Protection.IsConfigurable}"
+                                     automation:AutomationProperties.Name="确认编辑限制密码" />
+                      </StackPanel>
                       <sdk:WorkButton Style="{StaticResource Works.Primary}" Content="开始保护" Height="36"
                                       HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" Command="{Binding Protection.Apply}" />
                     </StackPanel>
+                    <DockPanel Visibility="{Binding Protection.PasswordStatusVisibility}" Margin="0,0,0,10" LastChildFill="True">
+                      <sdk:WorkButton DockPanel.Dock="Right" Content="取消" Height="30" Padding="8,0" Margin="8,0,0,0"
+                                      Visibility="{Binding Protection.PasswordOperationVisibility}" Command="{Binding Protection.CancelPasswordOperation}"
+                                      AccessibleName="取消密码操作" />
+                      <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Protection.PasswordStatus}" TextWrapping="Wrap"
+                                 VerticalAlignment="Center" automation:AutomationProperties.AutomationId="WordProtectionPasswordStatus" />
+                    </DockPanel>
                     <Border BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,1,0,0" Padding="0,12,0,0">
                       <StackPanel>
                         <DockPanel Margin="0,0,0,8">

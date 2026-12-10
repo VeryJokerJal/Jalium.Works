@@ -744,6 +744,29 @@ public sealed partial class DocumentSession
         return Execute(EditCommand.Create(snapshot, new VerifiedProtectionRemoval(worksheetId)));
     }
 
+    /// <summary>Verifies the supplied Word editing password and applies a revision-checked removal.</summary>
+    public EditResult RemoveTextEditingProtection(string password, CancellationToken cancellationToken = default, long? baseRevision = null)
+    {
+        ArgumentNullException.ThrowIfNull(password);
+        cancellationToken.ThrowIfCancellationRequested();
+        if (IsReadOnly) throw new UnauthorizedAccessException("文档以只读方式打开。");
+        var snapshot = Snapshot;
+        if (baseRevision is { } revision && revision != snapshot.Revision)
+            throw new EditConflictException("文档版本已变化，请重新读取编辑限制。");
+        if (snapshot.Document is not TextDocument text) throw new InvalidOperationException("当前文档不支持编辑限制。");
+        if (text.EditingProtection is not { IsActive: true } protection)
+            return new EditResult(snapshot.Revision, false, []);
+        if (protection.RequiresNativeUnlock)
+        {
+            var verifier = protection.GetPasswordVerifier() ??
+                throw new WordEditingPasswordException("此文件的编辑限制校验格式当前无法验证。", unsupported: true);
+            if (!verifier.Verify(password, cancellationToken))
+                throw new WordEditingPasswordException("编辑限制密码不正确。", unsupported: false);
+        }
+        cancellationToken.ThrowIfCancellationRequested();
+        return Execute(EditCommand.Create(snapshot, new VerifiedTextProtectionRemoval(), "word.editing-protection"));
+    }
+
     public bool Undo() => Traverse(_undo, _redo, forward: false);
     public bool Redo() => Traverse(_redo, _undo, forward: true);
 

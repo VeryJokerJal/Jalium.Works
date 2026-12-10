@@ -17,6 +17,45 @@ public static partial class WordSdk
     public static EditResult SetEditingProtection(WorksSession session, TextEditingProtection? protection, long? expectedRevision = null) =>
         ApplyProtectionEdit(session, new SetTextEditingProtection(protection), expectedRevision);
 
+    /// <summary>Applies an active Word editing restriction that requires a password to remove.</summary>
+    public static Task<EditResult> SetEditingProtectionWithPasswordAsync(WorksSession session, TextEditingProtection protection,
+        string password, long? expectedRevision = null, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(session);
+        ArgumentNullException.ThrowIfNull(protection);
+        ArgumentNullException.ThrowIfNull(password);
+        if (!protection.IsActive || !Enum.IsDefined(protection.Mode) || protection.Mode == TextEditingMode.Unsupported ||
+            protection.NativeMarkup is not null || protection.PasswordKey is not null)
+            throw new ArgumentException("请选择可启用密码的编辑限制。", nameof(protection));
+
+        return session.RunTextEditingProtectionAsync(async token =>
+        {
+            token.ThrowIfCancellationRequested();
+            var snapshot = session.GetSnapshot(expectedRevision);
+            if (snapshot.Document is not TextDocument document)
+                throw new ArgumentException("编辑限制需要 Word 会话。", nameof(session));
+            if (session.State == WorksSessionState.ReadOnly || document.EditingProtection?.RequiresNativeUnlock == true)
+                throw new UnauthorizedAccessException("当前会话不能改写编辑限制。");
+
+            var key = await Task.Run(() => WordEditingProtectionKey.Create(password, token), token).ConfigureAwait(false);
+            token.ThrowIfCancellationRequested();
+            var edit = new SetTextEditingProtection(protection with { PasswordKey = key });
+            return session.ApplyCommands(new(session.DocumentId, snapshot.Revision, Guid.NewGuid(), "word.protection", [edit]));
+        }, cancellationToken);
+    }
+
+    /// <summary>Verifies the edit-restriction password locally and removes the restriction at the specified revision.</summary>
+    public static Task<EditResult> RemoveEditingProtectionAsync(WorksSession session, string password, long? expectedRevision = null,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(session);
+        ArgumentNullException.ThrowIfNull(password);
+        var snapshot = session.GetSnapshot(expectedRevision);
+        if (snapshot.Document is not TextDocument)
+            throw new ArgumentException("编辑限制需要 Word 会话。", nameof(session));
+        return session.RemoveTextEditingProtectionAsync(password, snapshot.Revision, cancellationToken);
+    }
+
     public static EditResult SetEditableRanges(WorksSession session, ImmutableArray<TextEditableRange> ranges, long? expectedRevision = null) =>
         ApplyProtectionEdit(session, new SetTextEditableRanges(ranges), expectedRevision);
 

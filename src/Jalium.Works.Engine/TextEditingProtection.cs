@@ -11,11 +11,23 @@ public sealed record TextEditingProtection(TextEditingMode Mode, bool Enforced =
     [JsonIgnore]
     public bool IsActive => Enforced && (Mode != TextEditingMode.None || RestrictFormatting);
 
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public WordEditingProtectionKey? PasswordKey { get; init; }
+
     [JsonIgnore]
-    public bool RequiresNativeUnlock => IsActive && (Mode == TextEditingMode.Unsupported ||
-        NativeMarkup is { } xml && TextContentControls.ReadNative(xml, "documentProtection").Attributes().Any(attribute =>
-            !attribute.IsNamespaceDeclaration && attribute.Name.LocalName is "hash" or "hashValue" or "salt" or "saltValue" or
-                "password" or "unprotectPassword" or "cryptSpinCount" or "spinCount"));
+    public bool RequiresNativeUnlock => IsActive && (Mode == TextEditingMode.Unsupported || PasswordKey is not null ||
+        NativeMarkup is { } xml && OpenXmlFormat.HasWordEditingPasswordMetadata(TextContentControls.ReadNative(xml, "documentProtection")));
+
+    [JsonIgnore]
+    public bool CanVerifyPassword => GetPasswordVerifier() is not null;
+
+    internal WordEditingProtectionKey? GetPasswordVerifier()
+    {
+        if (!IsActive || Mode == TextEditingMode.Unsupported) return null;
+        if (PasswordKey is not null) return PasswordKey.IsValid ? PasswordKey : null;
+        return NativeMarkup is { } xml
+            ? OpenXmlFormat.ReadWordEditingPassword(TextContentControls.ReadNative(xml, "documentProtection")) : null;
+    }
 }
 
 public sealed record TextRangePoint(Guid ParagraphId, int Offset);
@@ -37,7 +49,7 @@ public sealed record SetTextEditingProtection(TextEditingProtection? Protection)
         if (document is not TextDocument text) throw new InvalidOperationException("当前文档不支持编辑限制。");
         if (text.EditingProtection == Protection) return text;
         if (text.EditingProtection?.RequiresNativeUnlock == true)
-            throw new UnauthorizedAccessException("此文档的原生保护需要在支持该解除方式的应用中处理。");
+            throw new UnauthorizedAccessException("编辑限制需要通过密码验证后才能更改或停止。");
         if (Protection is { Mode: TextEditingMode.Unsupported } || Protection?.NativeMarkup is not null)
             throw new InvalidDataException("只能通过命令设置受支持的编辑限制。");
         if (Protection is { IsActive: true, Mode: TextEditingMode.FillForms } && text.TrackTextRevisions)
@@ -49,6 +61,22 @@ public sealed record SetTextEditingProtection(TextEditingProtection? Protection)
         };
         TextEditingProtectionPolicy.Validate(updated);
         return updated;
+    }
+}
+
+public sealed class WordEditingPasswordException(string message, bool unsupported) : UnauthorizedAccessException(message)
+{
+    public bool Unsupported { get; } = unsupported;
+}
+
+internal sealed record VerifiedTextProtectionRemoval : DocumentEdit
+{
+    public override ImmutableArray<Guid> Targets => [];
+
+    internal override OfficeDocument Apply(OfficeDocument document)
+    {
+        if (document is not TextDocument text) throw new InvalidOperationException("当前文档不支持编辑限制。");
+        return text.EditingProtection is { IsActive: true } ? text with { EditingProtection = null } : text;
     }
 }
 
@@ -121,7 +149,8 @@ internal static class TextEditingProtectionPolicy
         if (document.EditingProtection is { } protection)
         {
             if (!Enum.IsDefined(protection.Mode) || protection.Mode == TextEditingMode.Unsupported && protection.NativeMarkup is null ||
-                protection is { IsActive: true, Mode: TextEditingMode.TrackedChanges } && !document.TrackTextRevisions)
+                protection is { IsActive: true, Mode: TextEditingMode.TrackedChanges } && !document.TrackTextRevisions ||
+                protection.PasswordKey is { } key && (!protection.IsActive || protection.NativeMarkup is not null || !key.IsValid))
                 throw new InvalidDataException("文档的编辑限制无效。");
             if (protection.NativeMarkup is { } xml && (xml.Length > 16_384 ||
                 OpenXmlFormat.ReadNativeEditingProtection(TextContentControls.ReadNative(xml, "documentProtection"), xml) != protection))
@@ -155,7 +184,7 @@ internal static class TextEditingProtectionPolicy
     internal static void CheckCommand(TextDocument document, DocumentEdit edit)
     {
         if (document.EditingProtection is not { IsActive: true } protection ||
-            edit is EditBatch or SetTextEditingProtection or ApplyTextProofingSuggestion or ReplaceTextRanges) return;
+            edit is EditBatch or SetTextEditingProtection or VerifiedTextProtectionRemoval or ApplyTextProofingSuggestion or ReplaceTextRanges) return;
         if (edit is AddTextComment or ReplyToTextComment or SetTextCommentResolved or ReanchorTextComment)
         {
             if (protection.Mode is TextEditingMode.None or TextEditingMode.Comments or TextEditingMode.TrackedChanges) return;

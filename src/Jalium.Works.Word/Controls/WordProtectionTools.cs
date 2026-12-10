@@ -6,7 +6,7 @@ namespace Jalium.Works.Word;
 
 public partial class WordEditor
 {
-    private sealed class ProtectionTools : Bindable
+    private sealed partial class ProtectionTools : Bindable
     {
         private readonly WordEditor _owner;
         private ImmutableArray<WordEditingTarget> _targets = [];
@@ -21,8 +21,10 @@ public partial class WordEditor
         {
             _owner = owner;
             Toggle = new(() => { if (_open) Close(); else Open(); }, () => Document is not null);
-            Apply = new(() => _owner.Execute(new SetTextEditingProtection(new(DraftMode, RestrictFormatting: Formatting))), () => IsConfigurable);
-            Stop = new(() => _owner.Execute(new SetTextEditingProtection(null)), () => _owner.CanEdit && _settings is { IsActive: true, RequiresNativeUnlock: false });
+            Apply = new(StartProtection, () => CanStartProtection);
+            Stop = new(StopUnkeyedProtection, () => _owner.CanEdit && _settings is { IsActive: true, RequiresNativeUnlock: false });
+            StopWithPassword = new(StopProtectionWithPassword, () => UnlockPasswordEnabled && HasSecret(_unlockPassword));
+            CancelPasswordOperation = new(CancelPasswordWork, () => _passwordBusy);
             Add = new(AddRange, () => IsConfigurable);
             Remove = new(RemoveRange, () => IsConfigurable && _selected.HasValue);
             Previous = new(() => Navigate(-1), () => !_targets.IsEmpty);
@@ -40,14 +42,22 @@ public partial class WordEditor
         public WorksCommand Fill { get; }
         public bool IsOpen => _open;
         public Visibility Visibility => UiState.Visible(_open);
-        public bool IsConfigurable => _owner.CanEdit && _settings is not { IsActive: true };
+        public bool IsConfigurable => _owner.CanEdit && !_passwordBusy && _settings is not { IsActive: true };
         public Visibility ConfigurationVisibility => UiState.Visible(_settings is not { IsActive: true });
         public Visibility RangeToolsVisibility => UiState.Visible(_settings is not { IsActive: true });
         public Visibility StopVisibility => UiState.Visible(_settings is { IsActive: true, RequiresNativeUnlock: false });
         public Visibility FillVisibility => UiState.Visible(_settings is { IsActive: true, Mode: TextEditingMode.FillForms });
         public string State => _settings is { IsActive: true } protection ? Name(protection.Mode) : "编辑自由";
-        public string PermissionSummary => _settings?.RequiresNativeUnlock == true ? "源文件的原生保护已保留，需使用支持该方式的应用解除。" :
-            _settings is { IsActive: true } active ? Detail(active.Mode) : "先添加需要开放的正文区域，再选择文档的编辑方式。";
+        public string PermissionSummary => _settings switch
+        {
+            { IsActive: true, RequiresNativeUnlock: true, CanVerifyPassword: false } =>
+                "当前文档的保护方式已保留。请在支持该方式的应用中解除。",
+            { IsActive: true, RequiresNativeUnlock: true } active when _unlockPassword is not null =>
+                Detail(active.Mode) + " 请输入密码以停止保护。",
+            { IsActive: true, RequiresNativeUnlock: true } => "停止保护需要密码。请使用提供密码输入的编辑限制窗格。",
+            { IsActive: true } active => Detail(active.Mode),
+            _ => "先添加需要开放的正文区域，再选择文档的编辑方式。"
+        };
         public string TargetsHeading => FillVisibility == Visibility.Visible ? $"表单字段 · {_targets.Length}" : $"可编辑区域 · {_targets.Length}";
         public string Position { get => _position; private set => Set(ref _position, value); }
         public bool Formatting { get => _formatting; set => Set(ref _formatting, value); }
@@ -64,10 +74,19 @@ public partial class WordEditor
             bool settingsChanged = _settings != document.EditingProtection;
             _settings = document.EditingProtection;
             _targets = WordSdk.EditingTargets(document);
-            if (settingsChanged && _settings is { } protection)
+            if (settingsChanged)
             {
-                SelectedMode = protection.Mode switch { TextEditingMode.FillForms => 1, TextEditingMode.Comments => 2, TextEditingMode.TrackedChanges => 3, _ => 0 };
-                Formatting = protection.RestrictFormatting;
+                ClearPasswordBoxes();
+                if (!_passwordBusy)
+                {
+                    UseProtectionPassword = false;
+                    PasswordStatus = "";
+                }
+                if (_settings is { } protection)
+                {
+                    SelectedMode = protection.Mode switch { TextEditingMode.FillForms => 1, TextEditingMode.Comments => 2, TextEditingMode.TrackedChanges => 3, _ => 0 };
+                    Formatting = protection.RestrictFormatting;
+                }
             }
             UpdatePosition();
             Requery();
@@ -78,18 +97,19 @@ public partial class WordEditor
             Notify(nameof(IsConfigurable)); Notify(nameof(ConfigurationVisibility)); Notify(nameof(RangeToolsVisibility));
             Notify(nameof(StopVisibility)); Notify(nameof(FillVisibility)); Notify(nameof(State)); Notify(nameof(PermissionSummary));
             Notify(nameof(TargetsHeading));
-            Toggle.Requery(); Apply.Requery(); Stop.Requery(); Add.Requery(); Remove.Requery(); Previous.Requery(); Next.Requery(); Fill.Requery();
+            Toggle.Requery(); Stop.Requery(); Add.Requery(); Remove.Requery(); Previous.Requery(); Next.Requery(); Fill.Requery();
+            RequeryPasswords();
         }
 
         internal void Close()
         {
             if (Set(ref _open, false, nameof(IsOpen))) Notify(nameof(Visibility));
+            ResetPasswordInput();
         }
 
         private void Open()
         {
-            _owner.CommitPendingInput();
-            if (Document is not { } document) return;
+            if (!_owner.TryCommitPendingInput() || Document is not { } document) return;
             var tools = _owner._tools;
             if (!tools.PageBands.Close() || !tools.Pictures.Close()) return;
             tools.Navigation.Close(); tools.Sections.Close(); tools.Equations.Close(); tools.ContentControls.Close();
@@ -99,6 +119,12 @@ public partial class WordEditor
             _owner.CloseReferences();
             Refresh(document);
             if (Set(ref _open, true, nameof(IsOpen))) Notify(nameof(Visibility));
+        }
+
+        private void StopUnkeyedProtection()
+        {
+            if (_owner.TryCommitPendingInput() && _settings is { IsActive: true, RequiresNativeUnlock: false })
+                _owner.Execute(new SetTextEditingProtection(null));
         }
 
         private void AddRange()

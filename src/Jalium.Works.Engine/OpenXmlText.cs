@@ -30,7 +30,8 @@ internal static partial class OpenXmlFormat
         string? glossary = controls.ReadGlossary();
         var watermarkReader = new WordWatermarkReader(package, pictures, notices);
         var numbering = new WordNumberingReader(package, part, pictures, notices);
-        var settings = package.Related(part, "settings") is { } path ? package.TryXml(path) : null;
+        string? settingsPart = package.Related(part, "settings");
+        var settings = settingsPart is null ? null : package.TryXml(settingsPart);
         var styles = ReadWordStyles(package, part, settings, notices, numbering, out var tableStyles);
         if (styles is null && !numbering.NumberingStyles.IsEmpty) styles = new TextStyleSheet([]);
         var styleIds = styles?.ParagraphStyles.Select(style => style.Id).ToHashSet(StringComparer.Ordinal);
@@ -158,7 +159,8 @@ internal static partial class OpenXmlFormat
         var characterStyles = styles?.CharacterStyles.Select(style => style.Id).ToImmutableHashSet(StringComparer.Ordinal)
             ?? ImmutableHashSet<string>.Empty;
         nativeLayout = editable is null ? null : new(IndexWordParagraphs(body, editable, characterStyles, package.Cancellation),
-            bodyBlocks!.MoveToImmutable(), numbering.NativeListIds, characterStyles, fieldSpans.CanPatch);
+            bodyBlocks!.MoveToImmutable(), numbering.NativeListIds, characterStyles, fieldSpans.CanPatch,
+            CanPatchWordEditingSettings(package, part, main.Name.Namespace, settingsPart, settings));
 
         var document = new TextDocument(package.Identity("document"), paragraphs.ToImmutable(), firstLayout.Page)
         {

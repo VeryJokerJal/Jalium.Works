@@ -577,11 +577,13 @@ public static partial class DocumentStore
         plan = PlanSourceSave(document, source, format, view, originalNotices);
         if (plan.TextEdits is { } textEdits)
             return new SavePreview(format, [new("DOC-PACKAGE-PRESERVED", "Word 内容", CompatibilityImpact.Information,
-                textEdits.Bibliography is not null || !textEdits.Citations.IsEmpty
-                    ? "保存将在原 Word 包中应用文献和引用修改。"
-                    : textEdits.Structure is null
-                        ? "保存将更新原包中的正文或表格文字。源文件的格式、关系和无关部件会随文件保留。"
-                        : "保存将在原包插入或删除正文段落并更新文字，继续使用原文件的表格、分节和相关部件。")]);
+                textEdits.Settings is not null
+                    ? "保存将在原 Word 包中更新编辑限制或修订设置，保留无关的设置与部件。"
+                    : textEdits.Bibliography is not null || !textEdits.Citations.IsEmpty
+                        ? "保存将在原 Word 包中应用文献和引用修改。"
+                        : textEdits.Structure is null
+                            ? "保存将更新原包中的正文或表格文字。源文件的格式、关系和无关部件会随文件保留。"
+                            : "保存将在原包插入或删除正文段落并更新文字，继续使用原文件的表格、分节和相关部件。")]);
         if (plan.Structure is { } structure)
             return new SavePreview(format, [new("XLS-PACKAGE-STRUCTURE-PRESERVED", "Excel 工作簿", CompatibilityImpact.Information,
                 "保存将在原包中更新编辑区域、表格、引用和绘图坐标。"),

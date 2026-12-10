@@ -6,7 +6,7 @@ namespace Jalium.Works.Engine;
 
 internal sealed record WordPackageLayout(ImmutableDictionary<Guid, WordSourceParagraph> TextParagraphs,
     ImmutableArray<WordSourceBodyBlock> Body, ImmutableDictionary<Guid, int> ListIds, ImmutableHashSet<string> CharacterStyles,
-    bool CanPatchFieldSpans = false);
+    bool CanPatchFieldSpans = false, bool CanPatchEditingSettings = false);
 
 internal readonly record struct WordSourceParagraph(int Position, bool Literal, bool CanRewriteRuns,
     bool CanPatchDirectoryMarks, bool CanRewriteDirectoryCache, bool CanPatchCitations = false);
@@ -15,11 +15,13 @@ internal readonly record struct WordSourceBodyBlock(int ParagraphCount, bool Can
 internal sealed record WordBodySave(ImmutableArray<WordParagraphTextChange> Paragraphs,
     ImmutableArray<WordParagraphRunChange> RunChanges, ImmutableArray<WordDirectoryParagraphChange> DirectoryChanges,
     WordBodyStructureSave? Structure, WordFieldSpanSave? Spans, WordBibliographyStoreSave? Bibliography,
-    ImmutableArray<WordCitationParagraphChange> Citations)
+    ImmutableArray<WordCitationParagraphChange> Citations, WordEditingSettingsSave? Settings)
 {
     internal static WordBodySave? ForChanges(TextDocument before, TextDocument after, WordPackageLayout layout)
     {
         if (!WordBibliographyStoreSave.TryChanges(before.CustomXmlItems, after.CustomXmlItems, out var bibliography)) return null;
+        var settings = WordEditingSettingsSave.ForChanges(before, after);
+        if (settings is not null && !layout.CanPatchEditingSettings) return null;
         // Body edits can rebuild collections while rebasing their anchors, even when the values stay the same.
         if (after with
             {
@@ -33,7 +35,9 @@ internal sealed record WordBodySave(ImmutableArray<WordParagraphTextChange> Para
                 Revisions = ReuseUnchanged(before.Revisions, after.Revisions),
                 StructureRevisions = ReuseUnchanged(before.StructureRevisions, after.StructureRevisions),
                 CommentThreads = ReuseUnchanged(before.CommentThreads, after.CommentThreads),
-                EditableRanges = ReuseUnchanged(before.EditableRanges, after.EditableRanges)
+                EditableRanges = ReuseUnchanged(before.EditableRanges, after.EditableRanges),
+                EditingProtection = before.EditingProtection,
+                TrackTextRevisions = before.TrackTextRevisions
             } != before)
             return null;
         if (!WordFieldSpanSave.SameFields(before.FieldSpans, after.FieldSpans) ||
@@ -58,7 +62,8 @@ internal sealed record WordBodySave(ImmutableArray<WordParagraphTextChange> Para
         }
         if (!CollectTables(before.Tables, after.Tables))
             return null;
-        return new(changes.ToImmutable(), runChanges.ToImmutable(), directoryChanges.ToImmutable(), structure, spans, bibliography, citations.ToImmutable());
+        return new(changes.ToImmutable(), runChanges.ToImmutable(), directoryChanges.ToImmutable(), structure, spans, bibliography,
+            citations.ToImmutable(), settings);
 
         bool CollectParagraphs(ImmutableArray<TextParagraph> originals, ImmutableArray<TextParagraph> updates)
         {
