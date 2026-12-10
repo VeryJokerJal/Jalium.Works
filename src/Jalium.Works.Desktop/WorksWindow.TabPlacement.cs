@@ -301,6 +301,9 @@ public partial class WorksWindow
     private const uint NoZOrder = 0x0004;
     private const uint NoActivate = 0x0010;
     private const int LinuxX11 = 2;
+    private const int LinuxWayland = 5;
+
+    internal bool UsesWayland => OperatingSystem.IsLinux() && GetPlatform() == LinuxWayland;
     private const int X11UserPosition = 1;
     private const string PlatformLibrary = "jalium.native.platform";
     private const string X11Library = "libX11.so.6";

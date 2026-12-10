@@ -1,7 +1,8 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][ValidateSet('Desktop', 'SDK')][string] $Target,
-    [string] $TemporaryRoot = [IO.Path]::GetTempPath()
+    [string] $TemporaryRoot = [IO.Path]::GetTempPath(),
+    [switch] $CheckWaylandTabs
 )
 
 $ErrorActionPreference = 'Stop'
@@ -108,6 +109,11 @@ python3 "$4" "$application" "$3" "$budget" "$neighbor"
             $tabProbe = Join-Path $PSScriptRoot 'Verify-LinuxDesktopTabs.py'
             & timeout --kill-after=5s 90s xvfb-run --auto-servernum '--server-args=-screen 0 1920x1080x24 -dpi 96' bash -c $probe desktop-smoke $desktop $fixture $profile $tabProbe
             if ($LASTEXITCODE -ne 0) { throw 'The native Linux desktop tab drag check failed.' }
+            if ($CheckWaylandTabs) {
+                $waylandProbe = Join-Path $PSScriptRoot 'Verify-LinuxWaylandTabs.py'
+                & timeout --kill-after=7s 150s python3 $waylandProbe $desktop $fixture --temporary-root $work
+                if ($LASTEXITCODE -ne 0) { throw 'The native Wayland desktop tab drag check failed.' }
+            }
         }
         Write-Host 'Native AOT desktop verification passed.'
         return

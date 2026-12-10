@@ -303,7 +303,7 @@
                   BorderBrush="{DynamicResource Works.TabActiveEdge}" Background="{DynamicResource Works.TabRail}" />
           <Canvas Grid.RowSpan="3" IsHitTestVisible="False">
             <StackPanel x:Name="PART_TabDragPreview" Visibility="Collapsed">
-              <ContentPresenter Content="{Binding}" ContentTemplate="{StaticResource Works.TabDragFace}" />
+              <ContentPresenter x:Name="PART_TabDragFace" Content="{Binding}" ContentTemplate="{StaticResource Works.TabDragFace}" />
               <ContentPresenter x:Name="PART_TabDetachHint" Visibility="Collapsed"
                                 Content="{Binding}" ContentTemplate="{StaticResource Works.TabDetachHint}" />
             </StackPanel>

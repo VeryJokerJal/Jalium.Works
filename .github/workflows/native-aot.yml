@@ -56,6 +56,10 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends clang zlib1g-dev fontconfig fonts-noto-cjk \
             fonts-liberation fonts-lohit-deva libpoppler-glib8t64 libgl1-mesa-dri mesa-vulkan-drivers openbox xauth xdotool xvfb
+      - name: Install Weston for Wayland desktop verification
+        if: runner.os == 'Linux' && matrix.target == 'Desktop'
+        shell: bash
+        run: sudo apt-get install -y --no-install-recommends weston
       - name: Run managed regression tests
         if: matrix.target == 'Desktop'
         id: regression
@@ -66,4 +70,7 @@ jobs:
         if: ${{ !cancelled() && (matrix.target == 'SDK' || steps.regression.outcome == 'success' || steps.regression.outcome == 'failure') }}
         env:
           WORKS_AOT_TARGET: ${{ matrix.target }}
-        run: ./eng/Verify-NativeAot.ps1 -Target $env:WORKS_AOT_TARGET -TemporaryRoot $env:RUNNER_TEMP
+        run: |
+          $verification = @{ Target = $env:WORKS_AOT_TARGET; TemporaryRoot = $env:RUNNER_TEMP }
+          if ($IsLinux -and $env:WORKS_AOT_TARGET -eq 'Desktop') { $verification.CheckWaylandTabs = $true }
+          ./eng/Verify-NativeAot.ps1 @verification

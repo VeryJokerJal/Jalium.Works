@@ -28,7 +28,7 @@ public partial class WorksWindow : Window
         if (restoreWorkspace) Shown += InitializeWorkspace;
         else _model.InitializeDetachedWindow();
         Activated += (_, _) => group.WindowActivated(_model);
-        Deactivated += (_, _) => Workspace.CancelTabDrag();
+        Deactivated += (_, _) => Workspace.CancelLocalTabDragOnDeactivation();
         Closing += OnClosing;
         SystemParameters.StaticPropertyChanged += SystemAppearanceChanged;
         Closed += (_, _) =>
@@ -40,6 +40,7 @@ public partial class WorksWindow : Window
         KeyDown += ExitReadingOnEscape;
         StateChanged += ReadingWindowStateChanged;
         AllowDrop = true;
+        WorkspaceControl.BindWaylandTabDrop(this);
         DragOver += FileDragOver;
         Drop += FileDrop;
     }
