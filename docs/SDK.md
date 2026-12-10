@@ -104,7 +104,7 @@ var comparison = await WordSdk.CompareFontLayoutsAsync(word);
 Console.WriteLine($"{comparison.SystemFonts.PageCount} → {comparison.DocumentFonts.PageCount}");
 ```
 
-`EmbedFont` 读取允许可编辑嵌入的静态 TrueType 字形，同一字体族和样式可用新文件更新。字体留在文档内。DOCX 使用 WordprocessingML 字体清单及嵌入关系，JWORK 保留同一份字体资源。可调用 `RemoveEmbeddedFont` 移除选定样式或整个字体族的嵌入资源，向 `SetFontSubstitution` 传入 `null` 可清除规则。保存为 ODT、RTF 或纯文本时，`PreviewSave` 报告将省略字体资源和规则。[SDK 样例](../samples/Jalium.Works.Sdk.Headless/WordDocumentFontsExample.cs) · [WordprocessingML 字体部件](https://learn.microsoft.com/en-us/openspecs/office_standards/ms-oi29500/ea097c57-5794-4624-b08e-017b47051b1d)
+`EmbedFont` 读取允许可编辑嵌入的静态 TrueType 字形，同一字体族和样式可用新文件更新。字体留在文档内。DOCX 使用 WordprocessingML 字体清单及嵌入关系，JWORK 保留同一份字体资源。可调用 `RemoveEmbeddedFont` 移除选定样式或整个字体族的嵌入资源，向 `SetFontSubstitution` 传入 `null` 可清除规则。保存为 ODT、RTF、HTML 或纯文本时，`PreviewSave` 报告将省略字体资源和规则。[SDK 样例](../samples/Jalium.Works.Sdk.Headless/WordDocumentFontsExample.cs) · [WordprocessingML 字体部件](https://learn.microsoft.com/en-us/openspecs/office_standards/ms-oi29500/ea097c57-5794-4624-b08e-017b47051b1d)
 
 ## 文档图形
 
@@ -206,6 +206,22 @@ if (!save.RequiresConfirmation)
 ~~~
 
 RTF 读写支持连续、下一栏、下一页、奇数页和偶数页分节。各节保留纸张、页边距、分栏、行号、页码重启、页眉页脚及链接前节设置。独立的空页眉或页脚会遮盖上一节的内容。涉及文字网格、页面装饰、浮动图片、复杂域、嵌入对象和审阅信息时，`PreviewSave` 报告转换差异。对外部文件，确认后可另存编辑副本，源文件留作完整记录。未编辑的 RTF 支持原样复制。 [Microsoft RTF 规范](https://officeprotocoldoc.z19.web.core.windows.net/files/Archive_References/%5BMSFT-RTF%5D.pdf) · [分节回归用例](../tests/Jalium.Works.Tests/RichTextSectionTests.cs)
+
+## HTML 文字文档
+
+`WordSdk.OpenAsync` 可通过路径或流打开 HTML 文档，从内容识别标准网页和常见片段。桌面的「打开」和「另存为」支持 `.html` 与 `.htm`。标题层级、段落、文本格式、书签、链接、列表及合并与嵌套表格进入原生编辑模型。读取内嵌样式表中的简单选择器及行内 CSS。打开本地文件时可读取同一目录及子目录内的 PNG、JPEG 和 GIF，流输入可使用内嵌图片。GIF 导入为 PNG，动画使用首帧。
+
+~~~csharp
+await using var session = await WordSdk.OpenAsync("operations.html");
+WordSdk.ApplyReplace(session, WordSdk.PreviewReplace(session, new("Draft"), "Reviewed"));
+var preview = session.PreviewSave(DocumentFormat.Html);
+if (!preview.RequiresConfirmation)
+    await session.SaveAsync("operations-reviewed.html");
+~~~
+
+`SaveCopyAsync(output, DocumentFormat.Html)` 生成自包含 UTF-8 网页，保留受支持的可编辑结构和图片。也可保存为 DOCX 或 JWORK。兼容性报告列出交互内容、外部样式、无法取得的图片以及 Word 的分页、审阅和对象属性等转换差异。 [SDK 样例](../samples/Jalium.Works.Sdk.Headless/WordDocumentHtmlExample.cs) · [HTML 标准](https://html.spec.whatwg.org/)
+
+支持 Microsoft Word 筛选网页中的 GB2312/GB18030 编码、常用标题和带专用缩进标记的数字列表，附图可从网页资源子目录读入。 [Word 保存格式](https://learn.microsoft.com/en-us/office/vba/api/word.wdsaveformat) · [网页字符编码](https://encoding.spec.whatwg.org/#gb18030-decoder)
 
 ## Word 查找与替换
 

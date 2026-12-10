@@ -95,7 +95,7 @@ public partial class WordEditor
                     var picker = new Microsoft.Win32.OpenFileDialog
                     {
                         Title = original ? "选择原稿" : "选择另一版审阅稿",
-                        Filter = "Word 文档和 JWORK|*.docx;*.docm;*.dotx;*.dotm;*.doc;*.odt;*.rtf;*.jwork"
+                        Filter = "Word 文档和 JWORK|*.docx;*.docm;*.dotx;*.dotm;*.doc;*.odt;*.rtf;*.html;*.htm;*.jwork"
                     };
                     if (picker.ShowDialog(window) != true) return;
                     pane.SetBusy(true);

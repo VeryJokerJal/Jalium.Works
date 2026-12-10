@@ -1,27 +1,32 @@
 using System.Globalization;
-using Jalium.Works.Engine;
 
-namespace Jalium.Works.Sdk;
+namespace Jalium.Works.Engine;
 
-internal readonly record struct ClipboardHtmlStyle(TextFormat Text, ParagraphAlignment Alignment = ParagraphAlignment.Left,
+internal readonly record struct TextHtmlStyle(TextFormat Text, ParagraphAlignment Alignment = ParagraphAlignment.Left,
     bool ExplicitAlignment = false, string? Fill = null, bool Preformatted = false, bool Hidden = false,
-    double? Width = null, double? Height = null)
+    double? Width = null, double? Height = null, TextParagraphLayout? Layout = null,
+    bool? BreakBefore = null, string? ListStyle = null)
 {
-    internal static readonly ClipboardHtmlStyle Default = new(new());
+    internal static readonly TextHtmlStyle Default = new(new());
 
-    internal ClipboardHtmlStyle Apply(HtmlNode node, ref bool incomplete)
+    internal TextHtmlStyle Apply(HtmlNode node, ref bool incomplete, TextHtmlCss? documentCss = null)
     {
         double points = Text.PointSize ?? 11;
         var style = this with
         {
             Width = Dimension(node.Attribute("width"), points, ref incomplete),
-            Height = Dimension(node.Attribute("height"), points, ref incomplete)
+            Height = Dimension(node.Attribute("height"), points, ref incomplete),
+            Layout = Layout?.LineSpacing is { } spacing ? new(LineSpacing: spacing) : null,
+            BreakBefore = null
         };
         style = node.Name switch
         {
             "strong" or "b" or "th" => style with { Text = style.Text with { Bold = true } },
             "em" or "i" => style with { Text = style.Text with { Italic = true } },
             "u" => style with { Text = style.Text with { Underline = true } },
+            "sup" when documentCss is not null => style with { Text = style.Text with { Baseline = TextBaseline.Superscript } },
+            "sub" when documentCss is not null => style with { Text = style.Text with { Baseline = TextBaseline.Subscript } },
+            "mark" when documentCss is not null => style with { Text = style.Text with { Highlight = TextHighlightColor.Yellow } },
             "pre" => style with { Preformatted = true },
             "code" or "samp" or "kbd" => style with { Text = style.Text with { Font = "Consolas" } },
             _ => style
@@ -36,7 +41,8 @@ internal readonly record struct ClipboardHtmlStyle(TextFormat Text, ParagraphAli
             style = style with { Text = style.Text with { Font = Font(face, ref incomplete) } };
         if (node.Attribute("hidden") is not null)
             style = style with { Hidden = true };
-        if (node.Attribute("style") is not { } declarations) return style;
+        if ((documentCss is null ? node.Attribute("style") : documentCss.ForNode(node, ref incomplete)) is not { } declarations)
+            return style;
 
         foreach (var entry in declarations.AsSpan().Split(';'))
         {
@@ -46,7 +52,11 @@ internal readonly record struct ClipboardHtmlStyle(TextFormat Text, ParagraphAli
             string key = declaration[..colon].Trim().ToString().ToLowerInvariant();
             string value = declaration[(colon + 1)..].Trim().ToString();
             int priority = value.IndexOf("!important", StringComparison.OrdinalIgnoreCase);
-            if (priority >= 0) value = value[..priority].TrimEnd();
+            if (priority >= 0)
+            {
+                incomplete |= documentCss is not null;
+                value = value[..priority].TrimEnd();
+            }
             string lower = value.ToLowerInvariant();
             double baseSize = style.Text.PointSize ?? 11;
             switch (key)
@@ -83,7 +93,18 @@ internal readonly record struct ClipboardHtmlStyle(TextFormat Text, ParagraphAli
                     break;
                 case "background":
                 case "background-color":
-                    style = style with { Fill = Color(value, ref incomplete) };
+                    string? fill = Color(value, ref incomplete);
+                    style = style with { Fill = fill };
+                    if (documentCss is not null && node.Name is "span" or "mark")
+                    {
+                        if (fill is null) style = style with { Text = style.Text with { Highlight = TextHighlightColor.None } };
+                        else
+                        {
+                            var highlight = Enum.GetValues<TextHighlightColor>().FirstOrDefault(color => TextCharacterEffects.Color(color) == fill);
+                            if (highlight == TextHighlightColor.None) incomplete = true;
+                            else style = style with { Text = style.Text with { Highlight = highlight } };
+                        }
+                    }
                     break;
                 case "width":
                     style = style with { Width = Dimension(lower, baseSize, ref incomplete) ?? style.Width };
@@ -102,6 +123,40 @@ internal readonly record struct ClipboardHtmlStyle(TextFormat Text, ParagraphAli
                 case "display":
                     if (lower is "hidden" or "none" or "collapse") style = style with { Hidden = true };
                     break;
+                case "list-style-type" when documentCss is not null:
+                    style = style with { ListStyle = lower };
+                    break;
+                case "margin" when documentCss is not null:
+                    style = style.ReadMargins(lower, baseSize, ref incomplete);
+                    break;
+                case "margin-left" or "margin-right" or "margin-top" or "margin-bottom" or "text-indent" when documentCss is not null:
+                    style = style.ReadParagraphLength(key, lower, baseSize, ref incomplete);
+                    break;
+                case "line-height" when documentCss is not null:
+                    if (lower == "normal") break;
+                    var leading = Leading(lower, baseSize);
+                    if (leading is not null && TextParagraphLayout.ValidLeading(leading))
+                        style = style with { Layout = (style.Layout ?? new()) with { LineSpacing = leading } };
+                    else incomplete = true;
+                    break;
+                case "page-break-before" or "break-before" when documentCss is not null:
+                    style = style with { BreakBefore = lower is "page" or "always" };
+                    incomplete |= lower is not ("page" or "always" or "auto");
+                    break;
+                case "letter-spacing" when documentCss is not null:
+                    if (lower == "normal" || Size(lower, baseSize, signed: true) is { })
+                        style = style with { Text = style.Text with { CharacterSpacing = lower == "normal" ? null : Size(lower, baseSize, signed: true) } };
+                    else incomplete = true;
+                    break;
+                case "vertical-align" when documentCss is not null && node.Name is "span" or "sup" or "sub":
+                    if (lower is "super" or "sub" or "baseline")
+                        style = style with { Text = style.Text with { Baseline = lower == "super" ? TextBaseline.Superscript :
+                            lower == "sub" ? TextBaseline.Subscript : TextBaseline.Normal } };
+                    else incomplete = true;
+                    break;
+                case "border-collapse" when documentCss is not null && node.Name == "table":
+                    incomplete |= lower is not ("collapse" or "separate");
+                    break;
                 default:
                     incomplete = true;
                     break;
@@ -110,7 +165,42 @@ internal readonly record struct ClipboardHtmlStyle(TextFormat Text, ParagraphAli
         return style;
     }
 
-    private ClipboardHtmlStyle SetAlignment(string value, ref bool incomplete)
+    private TextHtmlStyle ReadMargins(string value, double points, ref bool incomplete)
+    {
+        var parts = value.Split([' ', '\t'], StringSplitOptions.RemoveEmptyEntries);
+        if (parts.Length is < 1 or > 4) { incomplete = true; return this; }
+        var style = ReadParagraphLength("margin-top", parts[0], points, ref incomplete);
+        style = style.ReadParagraphLength("margin-right", parts.Length >= 2 ? parts[1] : parts[0], points, ref incomplete);
+        style = style.ReadParagraphLength("margin-bottom", parts.Length >= 3 ? parts[2] : parts[0], points, ref incomplete);
+        return style.ReadParagraphLength("margin-left", parts.Length == 4 ? parts[3] : parts.Length >= 2 ? parts[1] : parts[0], points, ref incomplete);
+    }
+
+    private TextHtmlStyle ReadParagraphLength(string key, string value, double points, ref bool incomplete)
+    {
+        if (value.EndsWith('%') || Size(value, points, signed: true) is not { } size ||
+            !(key is "margin-top" or "margin-bottom" ? TextParagraphLayout.ValidSpace(size) : TextParagraphLayout.ValidIndent(size)))
+        { incomplete = true; return this; }
+        var layout = Layout ?? new();
+        return this with { Layout = key switch
+        {
+            "margin-top" => layout with { SpaceBefore = size },
+            "margin-bottom" => layout with { SpaceAfter = size },
+            "margin-left" => layout with { LeftIndent = size },
+            "margin-right" => layout with { RightIndent = size },
+            _ => layout with { FirstLineIndent = size }
+        } };
+    }
+
+    private static TextLineSpacing? Leading(string value, double points)
+    {
+        bool percentage = value.EndsWith('%');
+        if (double.TryParse(percentage ? value.AsSpan(0, value.Length - 1) : value, NumberStyles.Float,
+            CultureInfo.InvariantCulture, out double scale))
+            return new(TextLineSpacingRule.Multiple, percentage ? scale / 100 : scale);
+        return Size(value, points) is { } size ? new(TextLineSpacingRule.Exact, size) : null;
+    }
+
+    private TextHtmlStyle SetAlignment(string value, ref bool incomplete)
     {
         if (value is "left" or "start" or "center" or "right" or "end" or "justify")
             return this with { ExplicitAlignment = true, Alignment = value switch
@@ -132,17 +222,21 @@ internal readonly record struct ClipboardHtmlStyle(TextFormat Text, ParagraphAli
         return null;
     }
 
-    private static double? Size(string? source, double baseSize)
+    private static double? Size(string? source, double baseSize, bool signed = false)
     {
         if (source is null) return null;
         var value = source.Trim().ToLowerInvariant().AsSpan();
         double unit = .75;
         if (value.EndsWith("pt")) { value = value[..^2]; unit = 1; }
         else if (value.EndsWith("px")) value = value[..^2];
+        else if (value.EndsWith("in")) { value = value[..^2]; unit = 72; }
+        else if (value.EndsWith("cm")) { value = value[..^2]; unit = 72 / 2.54; }
+        else if (value.EndsWith("mm")) { value = value[..^2]; unit = 72 / 25.4; }
+        else if (value.EndsWith("rem")) { value = value[..^3]; unit = 11; }
         else if (value.EndsWith("em")) { value = value[..^2]; unit = baseSize; }
         else if (value.EndsWith("%")) { value = value[..^1]; unit = baseSize / 100; }
         return double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out double amount) &&
-            double.IsFinite(amount * unit) && amount * unit > 0 ? Math.Min(14_400, amount * unit) : null;
+            double.IsFinite(amount * unit) && (signed || amount > 0) ? Math.Clamp(amount * unit, -14_400, 14_400) : null;
     }
 
     private static double? Dimension(string? value, double points, ref bool incomplete)
@@ -158,7 +252,7 @@ internal readonly record struct ClipboardHtmlStyle(TextFormat Text, ParagraphAli
         value = value.Trim();
         if (value is { Length: 4 } && value[0] == '#' && value.AsSpan(1).IndexOfAnyExcept("0123456789abcdefABCDEF") < 0)
             return string.Concat("#", new string(value[1], 2), new string(value[2], 2), new string(value[3], 2)).ToUpperInvariant();
-        if (WorksClipboard.ValidColor(value)) return value.ToUpperInvariant();
+        if (value is { Length: 7 } && value[0] == '#' && value.AsSpan(1).IndexOfAnyExcept("0123456789abcdefABCDEF") < 0) return value.ToUpperInvariant();
         string lower = value.ToLowerInvariant();
         if (lower is "transparent" or "inherit" or "initial") return null;
         if (lower.StartsWith("rgb(", StringComparison.Ordinal) && lower.EndsWith(')'))

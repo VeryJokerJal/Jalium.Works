@@ -7,7 +7,7 @@ using System.Text.Json.Serialization;
 
 namespace Jalium.Works.Engine;
 
-public enum DocumentFormat { Works, Text, Csv, Tsv, Docx, Xlsx, Pptx, Pdf, Potx, Ppsx, Pptm, Potm, Ppsm, Odp, Ppt, Xlsm, Xltx, Xltm, Docm, Dotx, Dotm, Odt, Ods, Rtf, Doc, Dot, Xls, Xlt }
+public enum DocumentFormat { Works, Text, Csv, Tsv, Docx, Xlsx, Pptx, Pdf, Potx, Ppsx, Pptm, Potm, Ppsm, Odp, Ppt, Xlsm, Xltx, Xltm, Docm, Dotx, Dotm, Odt, Ods, Rtf, Doc, Dot, Xls, Xlt, Html }
 public enum CompatibilityImpact { Information, Limited, PotentialLoss }
 
 public sealed record CompatibilityNotice(string Code, string Location, CompatibilityImpact Impact, string Message);
@@ -60,7 +60,7 @@ public static partial class DocumentStore
         DocumentFormat.Tsv => ".tsv", DocumentFormat.Docx => ".docx", DocumentFormat.Xlsx => ".xlsx",
         DocumentFormat.Docm => ".docm", DocumentFormat.Dotx => ".dotx", DocumentFormat.Dotm => ".dotm", DocumentFormat.Odt => ".odt",
         DocumentFormat.Xlsm => ".xlsm", DocumentFormat.Xltx => ".xltx", DocumentFormat.Xltm => ".xltm", DocumentFormat.Ods => ".ods",
-        DocumentFormat.Rtf => ".rtf", DocumentFormat.Doc => ".doc", DocumentFormat.Dot => ".dot",
+        DocumentFormat.Rtf => ".rtf", DocumentFormat.Doc => ".doc", DocumentFormat.Dot => ".dot", DocumentFormat.Html => ".html",
         DocumentFormat.Xls => ".xls", DocumentFormat.Xlt => ".xlt",
         DocumentFormat.Pptx => ".pptx", DocumentFormat.Potx => ".potx", DocumentFormat.Ppsx => ".ppsx",
         DocumentFormat.Pptm => ".pptm", DocumentFormat.Potm => ".potm", DocumentFormat.Ppsm => ".ppsm",
@@ -84,7 +84,7 @@ public static partial class DocumentStore
         ".tsv" => DocumentFormat.Tsv, ".docx" => DocumentFormat.Docx, ".xlsx" => DocumentFormat.Xlsx,
         ".docm" => DocumentFormat.Docm, ".dotx" => DocumentFormat.Dotx, ".dotm" => DocumentFormat.Dotm, ".odt" => DocumentFormat.Odt,
         ".xlsm" => DocumentFormat.Xlsm, ".xltx" => DocumentFormat.Xltx, ".xltm" => DocumentFormat.Xltm, ".ods" => DocumentFormat.Ods,
-        ".rtf" => DocumentFormat.Rtf, ".doc" => DocumentFormat.Doc, ".dot" => DocumentFormat.Dot,
+        ".rtf" => DocumentFormat.Rtf, ".doc" => DocumentFormat.Doc, ".dot" => DocumentFormat.Dot, ".html" or ".htm" => DocumentFormat.Html,
         ".xls" => DocumentFormat.Xls, ".xlt" => DocumentFormat.Xlt,
         ".pptx" => DocumentFormat.Pptx, ".potx" => DocumentFormat.Potx, ".ppsx" => DocumentFormat.Ppsx,
         ".pptm" => DocumentFormat.Pptm, ".potm" => DocumentFormat.Potm, ".ppsm" => DocumentFormat.Ppsm,
@@ -110,7 +110,7 @@ public static partial class DocumentStore
     {
         token.ThrowIfCancellationRequested();
         var (document, format, notices, foreign) = Read(bytes, fullPath, password, MaximumFileBytes, token,
-            out int? nativeVersion, out var workbookLayout, out var wordLayout, out var presentationLayout, out var protection);
+            out int? nativeVersion, out var workbookLayout, out var wordLayout, out var presentationLayout, out var protection, localFile: true);
         bool readOnly = document.Kind == DocumentKind.Pdf || new FileInfo(fullPath).IsReadOnly;
         return new DocumentSession(document, fullPath, new SourceFile(format, digest ?? Digest(bytes), document, foreign, NativeVersion: nativeVersion,
             WorkbookLayout: workbookLayout, WordLayout: wordLayout, PresentationLayout: presentationLayout),
@@ -379,7 +379,8 @@ public static partial class DocumentStore
 
     private static bool CanReuseOriginal(OfficeDocument document, SourceFile? source, DocumentFormat format, WorkbookSaveView view)
     {
-        if (source is null || format != source.Format || !ReferenceEquals(document, source.Original)) return false;
+        // An HTML copy packages the editable view and any local images together.
+        if (format == DocumentFormat.Html || source is null || format != source.Format || !ReferenceEquals(document, source.Original)) return false;
         return document is not WorkbookDocument book || !format.IsWorkbookPackage() && !format.IsBinaryWorkbook() && format != DocumentFormat.Works ||
             SameWorkbookView(book, source, view);
     }
@@ -600,7 +601,8 @@ public static partial class DocumentStore
         bool matches = (document.Kind, format) switch
         {
             (DocumentKind.Pdf, DocumentFormat.Pdf) => true,
-            (DocumentKind.Text, _) => format.IsWordPackage() || format is DocumentFormat.Odt or DocumentFormat.Rtf or DocumentFormat.Text or DocumentFormat.Works,
+            (DocumentKind.Text, _) => format.IsWordPackage() ||
+                format is DocumentFormat.Odt or DocumentFormat.Rtf or DocumentFormat.Text or DocumentFormat.Works or DocumentFormat.Html,
             (DocumentKind.Workbook, _) => format.IsWorkbookPackage() || format.IsBinaryWorkbook() ||
                 format is DocumentFormat.Csv or DocumentFormat.Tsv or DocumentFormat.Ods or DocumentFormat.Works,
             (DocumentKind.Presentation, _) => format is DocumentFormat.Works or DocumentFormat.Odp || format.IsPresentationPackage(),
@@ -703,11 +705,13 @@ public static partial class DocumentStore
             floatingTables.Tables.Any(table => table.FloatingPosition is not null))
             notices.Add(new("EXPORT-FLOATING-TABLE-POSITION", "表格", CompatibilityImpact.PotentialLoss,
                 "此格式会把浮动表格保存为正文表格。DOCX 和 JWORK 保留浮动位置和环绕。"));
-        if (document is TextDocument { FontTable: not null } && format is DocumentFormat.Odt or DocumentFormat.Rtf or DocumentFormat.Text)
+        if (document is TextDocument { FontTable: not null } && format is DocumentFormat.Odt or DocumentFormat.Rtf or DocumentFormat.Text or DocumentFormat.Html)
             notices.Add(new("EXPORT-WORD-FONT-TABLE", "文档字体", CompatibilityImpact.PotentialLoss,
                 "此格式会省略文档嵌入字体和替换规则。DOCX 和 JWORK 可保留字体清单。"));
         if (document is TextDocument rtf && format == DocumentFormat.Rtf)
             RichTextFormat.Preview(rtf, notices);
+        if (document is TextDocument web && format == DocumentFormat.Html)
+            TextHtmlFormat.Preview(web, notices);
         if (document is WorkbookDocument ods && format == DocumentFormat.Ods)
             OpenDocumentSpreadsheet.Preview(ods, notices);
         if (document is WorkbookDocument simulations && format is (DocumentFormat.Ods or DocumentFormat.Csv or DocumentFormat.Tsv))
@@ -790,7 +794,7 @@ public static partial class DocumentStore
     private static (OfficeDocument Document, DocumentFormat Format, ImmutableArray<CompatibilityNotice> Notices, bool Foreign)
         Read(byte[] bytes, string path, string? password, int maximumBytes, CancellationToken token,
             out int? nativeVersion, out WorkbookPackageLayout? workbookLayout, out WordPackageLayout? wordLayout,
-            out PresentationPackageLayout? presentationLayout, out OfficePackageEncryption? protection)
+            out PresentationPackageLayout? presentationLayout, out OfficePackageEncryption? protection, bool localFile = false)
     {
         nativeVersion = null;
         workbookLayout = null;
@@ -836,6 +840,11 @@ public static partial class DocumentStore
             return (new PdfDocument(StableIds.From("pdf", Digest(bytes)), ImmutableArray.Create(bytes)), DocumentFormat.Pdf, [], false);
 
         var extension = Path.GetExtension(path).ToLowerInvariant();
+        if (extension is ".htm" or ".html" || TextHtmlFormat.Matches(prefix))
+        {
+            var (document, diagnostics) = TextHtmlFormat.Read(bytes, Digest(bytes), localFile ? path : null, token);
+            return (document, DocumentFormat.Html, diagnostics, true);
+        }
         if (extension is not (".txt" or ".csv" or ".tsv"))
             throw new NotSupportedException("未识别到可打开的文档格式。");
         string content = DecodeText(bytes);
@@ -892,6 +901,7 @@ public static partial class DocumentStore
             DocumentFormat.Xls or DocumentFormat.Xlt => BinaryWorkbook.Write(
                 WorkbookDataTables.MaterializeResults((WorkbookDocument)document, token), format, token),
             DocumentFormat.Rtf => RichTextFormat.Write((TextDocument)document, token, metadataSource),
+            DocumentFormat.Html => TextHtmlFormat.Write((TextDocument)document, token),
             _ when format.IsWordPackage() || format.IsWorkbookPackage() || format.IsPresentationPackage() =>
                 OpenXmlFormat.Write(document, format, token),
             DocumentFormat.Pdf => ((PdfDocument)document).Bytes.ToArray(),
