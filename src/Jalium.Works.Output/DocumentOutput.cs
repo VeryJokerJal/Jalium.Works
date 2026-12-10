@@ -1,5 +1,7 @@
 using System.Collections.Immutable;
 using System.Globalization;
+using System.Numerics;
+using System.Security.Cryptography;
 using System.Text;
 using Jalium.Works.Engine;
 
@@ -94,8 +96,12 @@ public static partial class DocumentOutput
         PngPageOptions options, CancellationToken token = default)
         => RenderPagePngAsync(snapshot, output, options, null, token);
 
-    internal static Task<PngPageReceipt> RenderPagePngAsync(DocumentSnapshot snapshot, Stream output,
+    internal static async Task<PngPageReceipt> RenderPagePngAsync(DocumentSnapshot snapshot, Stream output,
         PngPageOptions options, PresentationPageCache? presentationPages, CancellationToken token)
+        => (await RenderPagePngCoreAsync(snapshot, output, options, presentationPages, null, token).ConfigureAwait(false)).Image;
+
+    private static Task<RenderedPngPage> RenderPagePngCoreAsync(DocumentSnapshot snapshot, Stream output, PngPageOptions options,
+        PresentationPageCache? presentationPages, IncrementalHash? pixelHash, CancellationToken token)
         => Task.Run(async () =>
         {
             ArgumentNullException.ThrowIfNull(output);
@@ -104,41 +110,42 @@ public static partial class DocumentOutput
                 throw new ArgumentException("输出流需要可写。", nameof(output));
             var culture = options.CultureName is { } name ? CultureInfo.GetCultureInfo(name) : null;
             PngPageWriter.ValidateOptions(options);
-            if (snapshot.Document is PresentationDocument deck)
+            // Worksheet layout also uses the culture from this render task for row height measurement.
+            if (pixelHash is not null && culture is not null) CultureInfo.CurrentCulture = culture;
+            if (snapshot.Document is PresentationDocument deck &&
+                GraphicsSlidePng.Prepare(snapshot, deck, options, presentationPages, token) is { } graphics)
             {
-                if (GraphicsSlidePng.Prepare(snapshot, deck, options, presentationPages, token) is { } graphics)
-                {
-                    await PngPageWriter.WriteAsync(output, graphics, token).ConfigureAwait(false);
-                    return graphics.Receipt;
-                }
-                if (PrepareManagedPresentationPng(snapshot, deck, options, token, presentationPages) is { } presentation)
-                {
-                    await PngPageWriter.WriteManagedAsync(output, presentation.Receipt, presentation.DrawTile, token).ConfigureAwait(false);
-                    return presentation.Receipt;
-                }
+                await PngPageWriter.WriteAsync(output, graphics, token, pixelHash).ConfigureAwait(false);
+                return new RenderedPngPage(graphics.Receipt, deck.Width, deck.Height, "works-png-graphics-1", null);
             }
-            if (snapshot.Document is TextDocument text &&
-                PrepareManagedWordPng(snapshot, text, options, culture, token) is { } word)
-            {
-                await PngPageWriter.WriteManagedAsync(output, word.Receipt, word.DrawTile, token).ConfigureAwait(false);
-                return word.Receipt;
-            }
-            if (snapshot.Document is WorkbookDocument workbook &&
-                PrepareManagedWorksheetPng(snapshot, workbook, options, culture, token) is { } worksheet)
-            {
-                await PngPageWriter.WriteManagedAsync(output, worksheet.Receipt, worksheet.DrawTile, token).ConfigureAwait(false);
-                return worksheet.Receipt;
-            }
-            return await RenderFixedPagePngAsync(snapshot, output, options, presentationPages, culture, token).ConfigureAwait(false);
-        }, token);
 
-    private static async Task<PngPageReceipt> RenderFixedPagePngAsync(DocumentSnapshot snapshot, Stream output, PngPageOptions options,
-        PresentationPageCache? presentationPages, CultureInfo? culture, CancellationToken token)
-    {
-        using var renderer = new PageRenderer(snapshot, token, options.CalculationTime, presentationPages, culture)
-            { WorksheetSource = options.WorksheetSource };
-        return await renderer.WritePngPageAsync(output, options).ConfigureAwait(false);
-    }
+            var fonts = pixelHash is null ? null : new FixedPageFontCollector();
+            var (prepared, version) = snapshot.Document switch
+            {
+                PresentationDocument presentation => (PrepareManagedPresentationPng(snapshot, presentation, options, token,
+                    presentationPages, fonts, pixelHash is null ? null : culture), "works-png-managed-presentation-1"),
+                TextDocument text => (PrepareManagedWordPng(snapshot, text, options, culture, token, fonts), "works-png-managed-word-1"),
+                WorkbookDocument workbook => (PrepareManagedWorksheetPng(snapshot, workbook, options, culture, token, fonts),
+                    "works-png-managed-worksheet-1"),
+                _ => (null, "")
+            };
+            if (prepared is not null)
+            {
+                await PngPageWriter.WriteManagedAsync(output, prepared.Receipt, prepared.DrawTile, token, pixelHash: pixelHash)
+                    .ConfigureAwait(false);
+                return new RenderedPngPage(prepared.Receipt, prepared.Width, prepared.Height, version, fonts);
+            }
+
+            fonts = pixelHash is null ? null : new FixedPageFontCollector();
+            using var renderer = new PageRenderer(snapshot, token, options.CalculationTime, presentationPages, culture)
+            {
+                WorksheetSource = options.WorksheetSource,
+                FontUsage = fonts,
+                TrackPngFontEvidence = fonts is not null
+            };
+            var (receipt, width, height) = await renderer.WritePngPageWithGeometryAsync(output, options, pixelHash).ConfigureAwait(false);
+            return new RenderedPngPage(receipt, width, height, "works-png-fixed-page-1", fonts);
+        }, token);
 
     public static Task<PngPageReceipt> ExportPagePngAsync(DocumentSnapshot snapshot, string path, PngPageOptions options,
         bool overwrite, CancellationToken token = default) =>
@@ -211,6 +218,10 @@ public static partial class DocumentOutput
 
     private delegate FixedPageCanvas? BeginPage(int number, double width, double height, uint background);
     private sealed record PageTarget(BeginPage Begin, Action End, int? LastPage = null);
+    internal sealed record PreparedPngPage(PngPageReceipt Receipt, double Width, double Height,
+        Action<FixedRasterSurface, Matrix3x2, CancellationToken> DrawTile);
+    private sealed record RenderedPngPage(PngPageReceipt Image, double Width, double Height, string RendererVersion,
+        FixedPageFontCollector? FontUsage);
     private sealed record RecordedPngPage(FixedPageRecording Drawing, PngPageReceipt Receipt, uint Background, double Width, double Height);
 
     private sealed partial class PageRenderer(DocumentSnapshot snapshot, CancellationToken token,
@@ -224,6 +235,7 @@ public static partial class DocumentOutput
         private WordPdfNavigation? _wordPdfNavigation;
         private CancellationToken Cancellation => token;
         internal PdfWordTagPlan? WordTags { private get; init; }
+        internal bool TrackPngFontEvidence { private get; init; }
 
         internal PdfArtifact CreatePdf(string title, bool archival)
         {
@@ -270,6 +282,8 @@ public static partial class DocumentOutput
                 var slide = visible[options.PageNumber - 1];
                 var selected = PngPageWriter.Prepare(snapshot.Revision, options, deck.Width, deck.Height);
                 var drawing = presentationPages.Acquire(deck, slide, () => RecordSlide(deck, slide));
+                FontUsage?.Merge(drawing.Fonts, drawing.FontManifestComplete);
+                RecordPngSlideMetricEvidence(slide, FontUsage);
                 return new(drawing.Drawing, selected, PageBackground(options, Color(slide.Background, FixedPageColor.White)),
                     deck.Width, deck.Height);
             }
@@ -285,14 +299,18 @@ public static partial class DocumentOutput
             return page ?? throw new ArgumentOutOfRangeException(nameof(options), "指定的页面不存在。");
         }
 
-        internal async Task<PngPageReceipt> WritePngPageAsync(Stream output, PngPageOptions options)
+        internal async Task<PngPageReceipt> WritePngPageAsync(Stream output, PngPageOptions options) =>
+            (await WritePngPageWithGeometryAsync(output, options, null).ConfigureAwait(false)).Receipt;
+
+        internal async Task<(PngPageReceipt Receipt, double Width, double Height)> WritePngPageWithGeometryAsync(
+            Stream output, PngPageOptions options, IncrementalHash? pixelHash)
         {
             var page = RecordPngPage(options);
             var printColors = PrintColors();
             using var raster = ReplayPageRaster(page, token, printColors);
             await PngPageWriter.WriteManagedAsync(output, page.Receipt, raster.DrawTile, token,
-                binary: printColors?.IsBinary == true).ConfigureAwait(false);
-            return page.Receipt;
+                binary: printColors?.IsBinary == true, pixelHash: pixelHash).ConfigureAwait(false);
+            return (page.Receipt, page.Width, page.Height);
         }
 
         private static ManagedPageRaster ReplayPageRaster(RecordedPngPage page, CancellationToken token,
@@ -1880,6 +1898,7 @@ public static partial class DocumentOutput
                 var canvas = Begin(target, deck.Width, deck.Height, Color(slide.Background, FixedPageColor.White));
                 if (canvas is null)
                     continue;
+                if (TrackPngFontEvidence) RecordPngSlideMetricEvidence(slide, FontUsage);
                 if (presentationPages is null)
                     RenderSlide(canvas, deck, slide);
                 else

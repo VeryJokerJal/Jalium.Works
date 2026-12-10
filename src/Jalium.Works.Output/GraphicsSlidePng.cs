@@ -1,4 +1,5 @@
 using System.Numerics;
+using System.Security.Cryptography;
 using Jalium.Works.Engine;
 
 namespace Jalium.Works.Output;
@@ -92,16 +93,17 @@ internal static partial class PngPageWriter
         return true;
     }
 
-    internal static Task WriteAsync(Stream output, GraphicsSlidePng page, CancellationToken token)
-        => WriteManagedAsync(output, page.Receipt, page.DrawTile, token);
+    internal static Task WriteAsync(Stream output, GraphicsSlidePng page, CancellationToken token, IncrementalHash? pixelHash = null)
+        => WriteManagedAsync(output, page.Receipt, page.DrawTile, token, pixelHash: pixelHash);
 
     internal static Task WriteManagedAsync(Stream output, PngPageReceipt receipt,
-        Action<FixedRasterSurface, Matrix3x2, CancellationToken> draw, CancellationToken token, bool binary = false)
+        Action<FixedRasterSurface, Matrix3x2, CancellationToken> draw, CancellationToken token, bool binary = false,
+        IncrementalHash? pixelHash = null)
     {
         var surface = new FixedRasterSurface(TileWidth + Guard * 2, TileHeight + Guard * 2);
         var pageToDevice = PageToDevice(receipt);
         return WriteTilesAsync(output, receipt, (tile, band) =>
-            DrawManagedTile(surface, tile, band, pageToDevice, draw, token, binary), token);
+            DrawManagedTile(surface, tile, band, pageToDevice, draw, token, binary), token, pixelHash);
     }
 
     internal static byte[] RenderManagedPixels(PngPageReceipt receipt,

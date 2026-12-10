@@ -25,5 +25,6 @@ internal sealed partial class ServiceJson : JsonSerializerContext;
 [JsonSerializable(typeof(PdfTextRecoveryReport))]
 [JsonSerializable(typeof(WorksConversionReport))]
 [JsonSerializable(typeof(PngPageReceipt))]
+[JsonSerializable(typeof(PngRenderEnvironment))]
 [JsonSerializable(typeof(WorksDocumentValidationReport))]
 internal sealed partial class WorkerJson : JsonSerializerContext;

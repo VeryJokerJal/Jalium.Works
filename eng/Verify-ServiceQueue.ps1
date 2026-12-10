@@ -235,7 +235,48 @@ function Read-QueuePngInt([byte[]]$Bytes, [int]$Offset) {
     [Net.IPAddress]::NetworkToHostOrder([BitConverter]::ToInt32($Bytes, $Offset))
 }
 
-function Assert-QueuePngArtifact($Job, $Status, [int]$Page) {
+function Get-QueueJobFolder($Job) {
+    Join-Path $store "$($Job.Principal.Registration.tenantId.ToString('N'))/$(([guid]$Job.Id).ToString('N'))"
+}
+
+function Get-QueuePngPixelDigest([byte[]]$File, [int]$Width, [int]$Height) {
+    $compressed = [IO.MemoryStream]::new()
+    try {
+        $declaredSrgb = $false
+        $ended = $false
+        for ($offset = 33; $offset + 12 -le $File.Length;) {
+            $length = Read-QueuePngInt $File $offset
+            if ($length -lt 0 -or $length -gt ($File.Length - $offset - 12)) { throw 'Malformed PNG chunk.' }
+            $type = [Text.Encoding]::ASCII.GetString($File, $offset + 4, 4)
+            if ($type -ceq 'sRGB' -and $length -eq 1 -and $compressed.Length -eq 0) { $declaredSrgb = $true }
+            if ($type -ceq 'IDAT') { $compressed.Write($File, $offset + 8, $length) }
+            $offset += 12 + $length
+            if ($type -ceq 'IEND') {
+                $ended = $length -eq 0 -and $offset -eq $File.Length
+                break
+            }
+        }
+        if (!$declaredSrgb -or !$ended -or $compressed.Length -eq 0) { throw 'The PNG is missing complete sRGB image data.' }
+        $compressed.Position = 0
+        $inflated = [IO.Compression.ZLibStream]::new($compressed, [IO.Compression.CompressionMode]::Decompress, $true)
+        $hash = [Security.Cryptography.IncrementalHash]::CreateHash([Security.Cryptography.HashAlgorithmName]::SHA256)
+        try {
+            $row = [byte[]]::new(1 + $Width * 4)
+            for ($y = 0; $y -lt $Height; $y++) {
+                $inflated.ReadExactly($row, 0, $row.Length)
+                if ($row[0] -ne 0) { throw 'The PNG does not use the expected unfiltered scanlines.' }
+                $hash.AppendData($row, 1, $row.Length - 1)
+            }
+            if ($inflated.ReadByte() -ne -1) { throw 'The PNG contains scanlines beyond its declared height.' }
+            [Convert]::ToHexString($hash.GetHashAndReset())
+        } finally {
+            $hash.Dispose()
+            $inflated.Dispose()
+        }
+    } finally { $compressed.Dispose() }
+}
+
+function Assert-QueuePngArtifact($Job, $Status, [int]$Page, [DateTimeOffset]$ExpectedTime, [switch]$Legacy) {
     $image = $Status.pngPage
     if ($Status.state -cne 'Succeeded' -or $Status.format -cne 'Png' -or $Status.attempt -ne 1 -or
         $image.pageNumber -ne $Page -or $image.dpi -ne 72 -or $image.pixelWidth -ne 240 -or $image.pixelHeight -ne 92 -or
@@ -246,7 +287,7 @@ function Assert-QueuePngArtifact($Job, $Status, [int]$Page) {
     $path = Join-Path $run "$($Job.Id).png"
     $response = Invoke-WebRequest "$origin/v1/jobs/$($Job.Id)/artifact" -Headers $Job.Principal.Headers -TimeoutSec 5 -OutFile $path -PassThru
     $file = [IO.File]::ReadAllBytes($path)
-    $attemptPath = Join-Path $store "$($Job.Principal.Registration.tenantId.ToString('N'))/$(([guid]$Job.Id).ToString('N'))/result-1.png"
+    $attemptPath = Join-Path (Get-QueueJobFolder $Job) 'result-1.png'
     if (@($response.Headers['Content-Type'])[0] -cne 'image/png' -or $file.Length -ne $Status.bytes -or
         (Get-ProofDigest $file) -cne $Status.sha256 -or
         (Get-FileHash -LiteralPath $attemptPath -Algorithm SHA256).Hash -cne $Status.sha256) {
@@ -255,19 +296,69 @@ function Assert-QueuePngArtifact($Job, $Status, [int]$Page) {
     if ($file.Length -lt 45 -or [Convert]::ToHexString($file, 0, 8) -cne '89504E470D0A1A0A' -or
         (Read-QueuePngInt $file 8) -ne 13 -or [Text.Encoding]::ASCII.GetString($file, 12, 4) -cne 'IHDR' -or
         (Read-QueuePngInt $file 16) -ne $image.pixelWidth -or (Read-QueuePngInt $file 20) -ne $image.pixelHeight -or
-        $file[24] -ne 8 -or $file[25] -ne 6) {
+        $file[24] -ne 8 -or $file[25] -ne 6 -or $file[26] -ne 0 -or $file[27] -ne 0 -or $file[28] -ne 0) {
         throw 'PNG signature, dimensions or RGBA header did not match the requested image.'
     }
-    $declaredSrgb = $false
-    for ($offset = 33; $offset + 12 -le $file.Length;) {
-        $length = Read-QueuePngInt $file $offset
-        if ($length -lt 0 -or $length -gt ($file.Length - $offset - 12)) { throw 'Malformed PNG chunk.' }
-        $type = [Text.Encoding]::ASCII.GetString($file, $offset + 4, 4)
-        if ($type -ceq 'IDAT') { break }
-        if ($type -ceq 'sRGB' -and $length -eq 1) { $declaredSrgb = $true }
-        $offset += 12 + $length
+    $pixelHash = Get-QueuePngPixelDigest $file $image.pixelWidth $image.pixelHeight
+    $environment = $Status.pngEnvironment
+    if ($Legacy) {
+        if ($null -ne $environment) { throw 'The older PNG record acquired environment evidence it never collected.' }
+        return
     }
-    if (!$declaredSrgb) { throw 'PNG did not declare sRGB before its image data.' }
+    $runtime = if ($IsWindows) { 'win-x64' } else { 'linux-x64' }
+    if (!$environment.layoutVersion -or !$environment.rendererVersion -or $environment.runtimeIdentifier -cne $runtime -or
+        $environment.pageWidth -ne 360 -or $environment.pageHeight -ne 288 -or
+        !$environment.fontManifestComplete -or $environment.fontManifestSha256 -cnotmatch '^[0-9A-F]{64}$' -or
+        $environment.pixelSha256 -cne $pixelHash -or
+        $environment.settings.cultureName -cne 'en-US' -or $environment.settings.timeZoneId -cne 'UTC' -or
+        [DateTimeOffset]$environment.settings.calculationTime -ne $ExpectedTime) {
+        throw "Wrong PNG rendering environment. $($environment | ConvertTo-Json -Depth 8 -Compress)"
+    }
+    $fonts = @($environment.fonts)
+    if (!$fonts.Count -or @($fonts | Where-Object {
+        !$_.resolvedFamily -or $_.fingerprint.sha256 -cnotmatch '^[0-9A-F]{64}$' -or $_.missingCodePoints.Count -ne 0
+    }).Count) {
+        throw 'The environment did not identify all fonts used to render the Latin text.'
+    }
+}
+
+function Assert-QueuePngReplay($Original, $Replayed) {
+    if ($Replayed.id -eq $Original.id -or $Replayed.replayedFromJobId -ne $Original.id -or
+        $Replayed.sha256 -cne $Original.sha256 -or $Replayed.priority -cne $Original.priority -or
+        $Replayed.maximumAttempts -ne $Original.maximumAttempts -or
+        (ConvertTo-Json -InputObject $Replayed.pngOptions -Depth 6 -Compress) -cne
+        (ConvertTo-Json -InputObject $Original.pngOptions -Depth 6 -Compress) -or
+        (ConvertTo-Json -InputObject $Replayed.pngEnvironment -Depth 8 -Compress) -cne
+        (ConvertTo-Json -InputObject $Original.pngEnvironment -Depth 8 -Compress)) {
+        throw 'The PNG replay changed the original request, measured environment or encoded bytes.'
+    }
+}
+
+function Initialize-PngReplayCompatibility($Png) {
+    $legacyPath = Join-Path (Get-QueueJobFolder $Png.LegacyJob) 'job.json'
+    $legacy = [Text.Json.Nodes.JsonNode]::Parse([IO.File]::ReadAllText($legacyPath))
+    if (!$legacy['status'].AsObject().Remove('pngEnvironment')) { throw 'The legacy fixture had no environment to remove.' }
+    [IO.File]::WriteAllText($legacyPath, $legacy.ToJsonString())
+
+    $replayFolder = Get-QueueJobFolder $Png.ReplayJob
+    $record = [Text.Json.Nodes.JsonNode]::Parse([IO.File]::ReadAllText((Join-Path $replayFolder 'job.json')))
+    $status = $record['status'].AsObject()
+    $job = @{ Id = [guid]::NewGuid(); Principal = $Png.Job.Principal }
+    $status['id'] = [Text.Json.Nodes.JsonValue]::Create($job.Id.ToString('D'))
+    $status['state'] = [Text.Json.Nodes.JsonValue]::Create('Queued')
+    $status['attempt'] = [Text.Json.Nodes.JsonValue]::Create(0)
+    $status['stage'] = [Text.Json.Nodes.JsonValue]::Create('PNG mismatch fixture')
+    $record['key'] = [Text.Json.Nodes.JsonValue]::Create([guid]::NewGuid().ToString('D'))
+    [void]$record.AsObject().Remove('publishedAttempt')
+    foreach ($name in 'pngEnvironment', 'pngPage', 'sha256', 'bytes', 'pageCount') { [void]$status.Remove($name) }
+    $originalPixelHash = $record['pngReplay']['environment']['pixelSha256'].GetValue[string]()
+    $changed = if ($originalPixelHash.StartsWith('0')) { '1' } else { '0' }
+    $record['pngReplay']['environment']['pixelSha256'] = [Text.Json.Nodes.JsonValue]::Create($changed + $originalPixelHash.Substring(1))
+    $folder = Get-QueueJobFolder $job
+    [void][IO.Directory]::CreateDirectory($folder)
+    [IO.File]::Copy((Join-Path $replayFolder 'input.docx'), (Join-Path $folder 'input.docx'))
+    [IO.File]::WriteAllText((Join-Path $folder 'job.json'), $record.ToJsonString())
+    $job
 }
 
 function Test-QueuePng($Owner, $Foreign) {
@@ -303,14 +394,28 @@ function Test-QueuePng($Owner, $Foreign) {
     $null = Invoke-QueueRequest $jobPath $Foreign -Expected 404 -Code 'JOB_NOT_FOUND'
     $null = Invoke-QueueRequest "$jobPath/artifact" $Foreign -Expected 404 -Code 'JOB_NOT_FOUND'
     $finished = Wait-QueueTerminal $job
-    Assert-QueuePngArtifact $job $finished 2
+    $effectiveTime = [DateTimeOffset]$second.createdAt
+    Assert-QueuePngArtifact $job $finished 2 $effectiveTime
+
+    $replayRequest = @{ Principal = $Owner; Method = 'Post'; Expected = 202; Key = [guid]::NewGuid() }
+    $replayPath = "$jobPath/replay"
+    $null = Invoke-QueueRequest $replayPath $Foreign -Method Post -Expected 404 -Code 'JOB_NOT_FOUND' -Key $replayRequest.Key
+    $queuedReplay = (Invoke-QueueRequest $replayPath @replayRequest).Content | ConvertFrom-Json
+    $sameReplay = (Invoke-QueueRequest $replayPath @replayRequest).Content | ConvertFrom-Json
+    if ($queuedReplay.id -ne $sameReplay.id) { throw 'An idempotent PNG replay created multiple jobs.' }
+    $replayJob = @{ Id = $queuedReplay.id; Principal = $Owner }
+    $renderedReplay = Wait-QueueTerminal $replayJob
+    Assert-QueuePngArtifact $replayJob $renderedReplay 2 $effectiveTime
+    Assert-QueuePngReplay $finished $renderedReplay
 
     $request.Key = [guid]::NewGuid()
     $first = (Invoke-QueueRequest "$($route)?page=1&$options" @request -Expected 202).Content | ConvertFrom-Json
     $firstJob = @{ Id = $first.id; Principal = $Owner }
     $firstImage = Wait-QueueTerminal $firstJob
-    Assert-QueuePngArtifact $firstJob $firstImage 1
-    if ($firstImage.sha256 -ceq $finished.sha256) { throw 'Different pages produced the same image.' }
+    Assert-QueuePngArtifact $firstJob $firstImage 1 ([DateTimeOffset]$first.createdAt)
+    if ($firstImage.sha256 -ceq $finished.sha256 -or $firstImage.pngEnvironment.pixelSha256 -ceq $finished.pngEnvironment.pixelSha256) {
+        throw 'Different pages produced the same image.'
+    }
 
     $request.Key = [guid]::NewGuid()
     $outside = (Invoke-QueueRequest "$($route)?page=3&$options" @request -Expected 202).Content | ConvertFrom-Json
@@ -320,7 +425,10 @@ function Test-QueuePng($Owner, $Foreign) {
         throw "Out-of-range source page did not fail once without publishing a PNG. $($failed | ConvertTo-Json -Depth 8 -Compress)"
     }
     $null = Invoke-QueueRequest "/v1/jobs/$($outside.id)/artifact" $Owner -Expected 409 -Code 'ARTIFACT_NOT_READY'
-    @{ Job = $job; Sha256 = $finished.sha256; Request = $secondPath; Key = $key; Input = $request.Payload }
+    @{
+        Job = $job; Original = $finished; EffectiveTime = $effectiveTime; Request = $secondPath; Key = $key; Input = $request.Payload
+        ReplayJob = $replayJob; ReplayPath = $replayPath; ReplayRequest = $replayRequest; LegacyJob = $firstJob; LegacyHash = $firstImage.sha256
+    }
 }
 
 function Assert-QueueValidationArtifact {
@@ -517,6 +625,7 @@ try {
     $child = $null
     Stop-QueueService $process
 
+    $pngMismatch = Initialize-PngReplayCompatibility $png
     $child = Start-QueueService 'restart'
     $delayedStatus = Read-QueueStatus $delayed
     if ($delayedStatus.state -cne 'Queued' -or [DateTimeOffset]$delayedStatus.nextAttemptAt -ne $due -or $delayedStatus.attempt -ne 1) {
@@ -602,11 +711,31 @@ try {
         throw 'Cancellation replaced a previously committed result.'
     }
     $reopened = Read-QueueStatus $png.Job
-    if ($reopened.sha256 -cne $png.Sha256 -or $reopened.pngOptions.pageNumber -ne 2 -or
+    if ($reopened.sha256 -cne $png.Original.sha256 -or $reopened.pngOptions.pageNumber -ne 2 -or
         $reopened.pngOptions.clip.height -ne 92 -or $reopened.pngOptions.cultureName -cne 'en-US') {
         throw 'Restart lost the PNG job options or artifact hash.'
     }
-    Assert-QueuePngArtifact $png.Job $reopened 2
+    Assert-QueuePngArtifact $png.Job $reopened 2 $png.EffectiveTime
+    $reopenedReplay = Read-QueueStatus $png.ReplayJob
+    Assert-QueuePngArtifact $png.ReplayJob $reopenedReplay 2 $png.EffectiveTime
+    Assert-QueuePngReplay $png.Original $reopenedReplay
+    $replayRequest = $png.ReplayRequest
+    $repeatReplay = (Invoke-QueueRequest $png.ReplayPath @replayRequest).Content | ConvertFrom-Json
+    if ($repeatReplay.id -ne $png.ReplayJob.Id) { throw 'Restart lost the PNG replay idempotency record.' }
+
+    $legacyPng = Read-QueueStatus $png.LegacyJob
+    if ($legacyPng.sha256 -cne $png.LegacyHash) { throw 'Restart lost the older PNG artifact hash.' }
+    Assert-QueuePngArtifact $png.LegacyJob $legacyPng 1 -Legacy
+    $legacyPath = "/v1/jobs/$($png.LegacyJob.Id)/replay"
+    $null = Invoke-QueueRequest $legacyPath $owner -Method Post -Expected 409 -Code 'REPLAY_NOT_AVAILABLE' -Key ([guid]::NewGuid())
+
+    $mismatch = Wait-QueueTerminal $pngMismatch
+    if ($mismatch.state -cne 'Failed' -or $mismatch.attempt -ne 1 -or $mismatch.deadLettered -or $mismatch.nextAttemptAt -or
+        $mismatch.error.code -cne 'RENDER_ENVIRONMENT_MISMATCH' -or $mismatch.pngPage -or $mismatch.pngEnvironment -or
+        (Get-ChildItem -LiteralPath (Get-QueueJobFolder $pngMismatch) -File -Filter 'result-*.png')) {
+        throw "A changed PNG pixel expectation did not fail before publication. $($mismatch | ConvertTo-Json -Depth 8 -Compress)"
+    }
+    $null = Invoke-QueueRequest "/v1/jobs/$($pngMismatch.Id)/artifact" $owner -Expected 409 -Code 'ARTIFACT_NOT_READY'
     $repeatRequest = @{ Principal = $owner; Method = 'Post'; Expected = 202; Key = $png.Key
         Filename = 'two-pages.docx'; Payload = $png.Input }
     $repeated = (Invoke-QueueRequest $png.Request @repeatRequest).Content | ConvertFrom-Json
@@ -632,6 +761,7 @@ try {
     }
     $null = Invoke-QueueRequest "/v1/jobs/$($unavailable.id)/artifact" $owner -Expected 409 -Code 'ARTIFACT_NOT_READY'
     Write-Output 'WORKS_SERVICE_QUEUE_VALIDATION_OK'
+    Write-Output 'WORKS_SERVICE_QUEUE_PNG_REPLAY_OK'
     Write-Output 'WORKS_SERVICE_QUEUE_PNG_OK'
     Write-Output 'WORKS_SERVICE_QUEUE_OK'
 } catch {

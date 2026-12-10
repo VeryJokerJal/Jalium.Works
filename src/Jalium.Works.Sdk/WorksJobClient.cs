@@ -54,6 +54,11 @@ public sealed record WorksJob(Guid Id, WorksJobState State, string Format, DateT
     public PngPageOptions? PngOptions { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public PngPageReceipt? PngPage { get; init; }
+
+    /// <summary>The render settings and pixel digest for a completed PNG job, when recorded.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public PngRenderEnvironment? PngEnvironment { get; init; }
+
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public WorksDocumentValidationReport? Validation { get; init; }
 }
@@ -147,7 +152,7 @@ public sealed class WorksJobClient
     public Task<WorksJob> CancelAsync(Guid id, CancellationToken token = default)
         => _transport.ReadAsync(new HttpRequestMessage(HttpMethod.Delete, $"v1/jobs/{id:D}"), WorksProtocolJson.Default.WorksJob, token);
 
-    /// <summary>Re-renders the retained input against the original export's fixed-page environment.</summary>
+    /// <summary>Re-renders retained input against the original PDF or PNG render environment.</summary>
     public Task<WorksJob> ReplayAsync(Guid id, Guid idempotencyKey, CancellationToken cancellationToken = default)
         => SubmitRetainedAsync(id, idempotencyKey, "replay", cancellationToken);
 

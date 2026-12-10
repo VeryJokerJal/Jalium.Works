@@ -521,7 +521,9 @@ internal static class RemoteExample
         var result = await WaitForConversionAsync(client, pending, token);
         if (result.State != WorksJobState.Succeeded || result.Format != "Png" || result.PngOptions != options ||
             result.Priority != WorksJobPriority.High || result.MaximumAttempts != 2 ||
-            result.PngPage is not { PageNumber: 1, PixelWidth: 160, PixelHeight: 64, ColorSpace: "sRGB", Background: PngBackground.Transparent })
+            result.PngPage is not { PageNumber: 1, PixelWidth: 160, PixelHeight: 64, ColorSpace: "sRGB", Background: PngBackground.Transparent } ||
+            result.PngEnvironment is not { FontManifestComplete: true, PixelSha256.Length: 64 } measured || measured.Fonts.IsDefaultOrEmpty ||
+            measured.Settings.CultureName != "en-US" || measured.Settings.TimeZoneId != "UTC" || !measured.Settings.CalculationTime.EqualsExact(time))
             throw new InvalidDataException("The service did not return the requested PNG page and its image receipt.");
         using var image = new MemoryStream();
         await client.DownloadAsync(result.Id, image, token);
@@ -529,6 +531,21 @@ internal static class RemoteExample
         if (!bytes.AsSpan().StartsWith(new byte[] { 137, 80, 78, 71, 13, 10, 26, 10 }) ||
             Convert.ToHexString(SHA256.HashData(bytes)) != result.Sha256)
             throw new InvalidDataException("The downloaded PNG bytes did not match the published hash.");
+
+        var key = Guid.NewGuid();
+        var replay = await client.ReplayAsync(result.Id, key, token);
+        if ((await client.ReplayAsync(result.Id, key, token)).Id != replay.Id)
+            throw new InvalidDataException("The queued PNG replay was not idempotent.");
+        replay = await WaitForConversionAsync(client, replay, token);
+        if (replay.State != WorksJobState.Succeeded || replay.ReplayedFromJobId != result.Id || replay.PngOptions != options ||
+            replay.Sha256 != result.Sha256 || replay.PngEnvironment is not { } repeated || !measured.Matches(repeated))
+            throw new InvalidDataException("The queued PNG replay did not reproduce the original image.");
+        using var replayedImage = new MemoryStream();
+        await client.DownloadAsync(replay.Id, replayedImage, token);
+        if (!replayedImage.ToArray().AsSpan().SequenceEqual(bytes))
+            throw new InvalidDataException("The replayed PNG bytes changed.");
+
+        Console.WriteLine("WORKS_SDK_QUEUE_PNG_REPLAY_OK");
         Console.WriteLine("WORKS_SDK_QUEUE_PNG_OK");
     }
 

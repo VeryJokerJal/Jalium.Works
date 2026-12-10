@@ -6,18 +6,16 @@ namespace Jalium.Works.Output;
 
 public static partial class DocumentOutput
 {
-    internal static (PngPageReceipt Receipt, Action<FixedRasterSurface, Matrix3x2, CancellationToken> DrawTile)?
-        PrepareManagedWordPng(DocumentSnapshot snapshot, TextDocument document,
-        PngPageOptions options, CultureInfo? culture, CancellationToken token)
+    internal static PreparedPngPage? PrepareManagedWordPng(DocumentSnapshot snapshot, TextDocument document,
+        PngPageOptions options, CultureInfo? culture, CancellationToken token, FixedPageFontCollector? fonts = null)
     {
-        using var renderer = new PageRenderer(snapshot, token, options.CalculationTime, culture: culture);
+        using var renderer = new PageRenderer(snapshot, token, options.CalculationTime, culture: culture) { FontUsage = fonts };
         return renderer.PrepareManagedWordPng(document, options);
     }
 
     private sealed partial class PageRenderer
     {
-        internal (PngPageReceipt Receipt, Action<FixedRasterSurface, Matrix3x2, CancellationToken> DrawTile)?
-            PrepareManagedWordPng(TextDocument document, PngPageOptions options)
+        internal PreparedPngPage? PrepareManagedWordPng(TextDocument document, PngPageOptions options)
         {
             if (!TryGetNativeWordLayout(document, out var sections, out int remainingCharacters, managed: true))
                 return null;
@@ -29,7 +27,7 @@ public static partial class DocumentOutput
                 if (output.Failed) return null;
                 if (output.Receipt is not { } receipt)
                     throw new ArgumentOutOfRangeException(nameof(options), "指定的页面不存在。");
-                return (receipt, output.DrawTile);
+                return new(receipt, output.Width, output.Height, output.DrawTile);
             }
             catch (ManagedWordFontUnavailableException) { return null; }
         }
@@ -58,6 +56,8 @@ public static partial class DocumentOutput
             private RasterClip _paper;
 
             internal PngPageReceipt? Receipt { get; private set; }
+            internal double Width => _pageWidth;
+            internal double Height => _pageHeight;
             public int? LastPage => options.PageNumber;
             public bool Failed { get; private set; }
 

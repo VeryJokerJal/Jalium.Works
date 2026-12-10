@@ -55,15 +55,19 @@ public static partial class DocumentOutput
         (style ?? new CellStyle()) with { FontFamily = style?.FontFamily ?? font.Family, PointSize = style?.PointSize ?? font.Points };
 
     internal static WorksheetGridLayout CreateWorksheetGeometry(Worksheet sheet, WorkbookCalculation? calculation,
-        WorksheetRowVisibility rows, WorksheetColumnVisibility columns, CancellationToken token = default)
+        WorksheetRowVisibility rows, WorksheetColumnVisibility columns, CancellationToken token = default,
+        FixedPageFontCollector? pngFonts = null)
     {
+        // The shared digit-width cache stores the metric without its measuring fonts.
+        if (!sheet.ColumnWidths.IsEmpty && calculation?.GridFont is not null)
+            pngFonts?.Merge([], isComplete: false);
         int digitWidth = sheet.ColumnWidths.IsEmpty ? 7 : WorksheetDigitWidth(calculation);
         var raw = new WorksheetGridLayout(sheet, rows, columns, null, digitWidth);
         if (calculation is null) return raw;
         var sheets = RowHeightCache.GetValue(calculation, _ => new());
         if (!sheets.TryGetValue(sheet.Id, out var heights))
         {
-            heights = CalculateRowHeights(sheet, calculation, raw, rows, columns, digitWidth, token);
+            heights = CalculateRowHeights(sheet, calculation, raw, rows, columns, digitWidth, token, pngFonts);
             sheets.TryAdd(sheet.Id, heights);
         }
         return heights.Count == 0 ? raw : new WorksheetGridLayout(sheet, rows, columns, heights, digitWidth);
@@ -112,7 +116,8 @@ public static partial class DocumentOutput
     }
 
     private static IReadOnlyDictionary<int, double> CalculateRowHeights(Worksheet sheet, WorkbookCalculation calculation,
-        WorksheetGridLayout layout, WorksheetRowVisibility rows, WorksheetColumnVisibility columns, int digitWidth, CancellationToken token)
+        WorksheetGridLayout layout, WorksheetRowVisibility rows, WorksheetColumnVisibility columns, int digitWidth, CancellationToken token,
+        FixedPageFontCollector? pngFonts)
     {
         var heights = new Dictionary<int, double>();
         var merged = new List<(int Start, int End, double Height)>();
@@ -137,6 +142,8 @@ public static partial class DocumentOutput
             var value = calculation.Inspect(sheet.Id, address).DisplayValue;
             var display = value.Present(style, culture, calculation.DateSystem);
             if (display.Text.Length == 0) continue;
+            // Automatic row height uses shared text metrics outside the renderer's font collector.
+            if (pngFonts is { IsComplete: true }) pngFonts.Merge([], isComplete: false);
             var text = WorksheetCellTextLayout.Arrange(display, ResolveWorksheetFont(style, calculation.GridFont), value.Kind,
                 width, 0, MeasureWorksheetText, preview: true, rich: WorksheetRichInput(sheet, calculation, address),
                 measureRich: MeasureRichWorksheetText);

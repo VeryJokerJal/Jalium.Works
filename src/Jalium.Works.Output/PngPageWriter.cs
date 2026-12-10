@@ -1,5 +1,6 @@
 using System.Buffers.Binary;
 using System.IO.Compression;
+using System.Security.Cryptography;
 using Jalium.Works.Engine;
 
 namespace Jalium.Works.Output;
@@ -89,7 +90,7 @@ internal static partial class PngPageWriter
     }
 
     private static async Task WriteTilesAsync(Stream output, PngPageReceipt receipt,
-        Action<PngTile, byte[]> draw, CancellationToken token)
+        Action<PngTile, byte[]> draw, CancellationToken token, IncrementalHash? pixelHash = null)
     {
         int width = receipt.PixelWidth, height = receipt.PixelHeight;
         int rowBytes = checked(width * 4);
@@ -117,6 +118,7 @@ internal static partial class PngPageWriter
                 for (int y = 0; y < tile.Rows; y++)
                 {
                     band.AsSpan(y * rowBytes, rowBytes).CopyTo(row.AsSpan(1));
+                    pixelHash?.AppendData(row, 1, rowBytes);
                     await compressed.WriteAsync(row, token).ConfigureAwait(false);
                 }
             }

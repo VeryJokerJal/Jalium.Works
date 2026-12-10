@@ -403,8 +403,24 @@ try {
     $pngRepeated = Invoke-RestMethod @pngUpload
     if ($pngRestored.state -ne $pngBeforeBackup.state -or $pngRepeated.id -ne $pngJob.id -or
         ($pngRestored.pngPage | ConvertTo-Json -Depth 5 -Compress) -cne ($pngBeforeBackup.pngPage | ConvertTo-Json -Depth 5 -Compress) -or
+        !$pngRestored.pngEnvironment.fontManifestComplete -or
+        ($pngRestored.pngEnvironment | ConvertTo-Json -Depth 9 -Compress) -cne
+            ($pngBeforeBackup.pngEnvironment | ConvertTo-Json -Depth 9 -Compress) -or
         (Download-Hash "$pngUrl/artifact" (Join-Path $run 'restored-render.png')) -ne $pngBeforeBackup.sha256) {
         throw 'Restored PNG job, idempotency, receipt or artifact changed.'
+    }
+    $pngReplayHeaders = $owner.Headers.Clone()
+    $pngReplayHeaders['Idempotency-Key'] = [guid]::NewGuid().ToString('D')
+    $pngReplay = Invoke-RestMethod -Uri "$pngUrl/replay" -Method Post -Headers $pngReplayHeaders -TimeoutSec 20
+    for ($i = 0; $i -lt 100; $i++) {
+        $restoredReplay = Get-Json "$origin/v1/jobs/$($pngReplay.id)"
+        if ($restoredReplay.state -notin @('Queued', 'Running')) { break }
+        Start-Sleep -Milliseconds 100
+    }
+    if ($restoredReplay.state -ne $pngBeforeBackup.state -or $restoredReplay.replayedFromJobId -ne $pngJob.id -or
+        $restoredReplay.sha256 -ne $pngBeforeBackup.sha256 -or
+        $restoredReplay.pngEnvironment.pixelSha256 -ne $pngBeforeBackup.pngEnvironment.pixelSha256) {
+        throw 'The restored PNG environment could not produce the same replay artifact.'
     }
     Write-Output 'WORKS_SERVICE_BACKUP_PNG_OK'
     $validationRestored = Get-Json $validationUrl

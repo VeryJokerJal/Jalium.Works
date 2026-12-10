@@ -25,7 +25,8 @@ internal sealed record PdfRecoveryReport(string Path, long Revision, string Mode
     ImmutableArray<PdfRecoveredPage> Pages, ImmutableArray<CompatibilityNotice> Notices);
 internal sealed record PdfExportReport(string Path, long Revision, int PageCount, ImmutableArray<CompatibilityNotice> Notices,
     FixedPageEnvironment Environment);
-internal sealed record PngExportReport(string Path, PngPageReceipt Image, ImmutableArray<CompatibilityNotice> Notices);
+internal sealed record PngExportReport(string Path, PngPageReceipt Image, ImmutableArray<CompatibilityNotice> Notices,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] PngRenderEnvironment? Environment = null);
 internal sealed record CellReport(string Sheet, string Address, string? Input, FormulaValue Value, string Display, CellStyle? DisplayStyle);
 internal sealed record CompatibilityFailure(string Error, SavePreview Preview);
 internal sealed record CliFailure(string Error, string Message);

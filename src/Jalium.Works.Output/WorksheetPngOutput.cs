@@ -1,27 +1,26 @@
 using System.Globalization;
-using System.Numerics;
 using Jalium.Works.Engine;
 
 namespace Jalium.Works.Output;
 
 public static partial class DocumentOutput
 {
-    internal static (PngPageReceipt Receipt, Action<FixedRasterSurface, Matrix3x2, CancellationToken> DrawTile)?
-        PrepareManagedWorksheetPng(DocumentSnapshot snapshot, WorkbookDocument workbook, PngPageOptions options,
-        CultureInfo? culture, CancellationToken token)
+    internal static PreparedPngPage? PrepareManagedWorksheetPng(DocumentSnapshot snapshot, WorkbookDocument workbook, PngPageOptions options,
+        CultureInfo? culture, CancellationToken token, FixedPageFontCollector? fonts = null)
     {
         if (workbook.Sheets.IsDefaultOrEmpty) return null;
         using var renderer = new PageRenderer(snapshot, token, options.CalculationTime, culture: culture)
         {
-            WorksheetSource = options.WorksheetSource
+            WorksheetSource = options.WorksheetSource,
+            FontUsage = fonts,
+            TrackPngFontEvidence = fonts is not null
         };
         return renderer.PrepareManagedWorksheetPng(workbook, options);
     }
 
     private sealed partial class PageRenderer
     {
-        internal (PngPageReceipt Receipt, Action<FixedRasterSurface, Matrix3x2, CancellationToken> DrawTile)?
-            PrepareManagedWorksheetPng(WorkbookDocument workbook, PngPageOptions options)
+        internal PreparedPngPage? PrepareManagedWorksheetPng(WorkbookDocument workbook, PngPageOptions options)
         {
             if (!ManagedWordFonts.TryCreate(token, default, out _managedWordFonts, allowUnnamedLinuxFallback: true, culture: culture))
                 return null;
@@ -38,7 +37,7 @@ public static partial class DocumentOutput
                 RenderWorkbook(target, workbook);
                 if (raster is null) throw new ArgumentOutOfRangeException(nameof(options), "指定的页面不存在。");
                 raster.VerifyState();
-                return (raster.Receipt, raster.DrawTile);
+                return new(raster.Receipt, raster.Width, raster.Height, raster.DrawTile);
             }
             catch (ManagedWordFontUnavailableException) { return null; }
             finally { raster?.Dispose(); }

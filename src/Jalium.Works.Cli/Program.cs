@@ -32,7 +32,7 @@ try
                          本地验证须设置 JALIUM_WORKS_VERAPDF_JAR，可选 JALIUM_WORKS_JAVA。
             validate-document <input> <output.json>
             render-png <input> <output.png> [--page n] [--dpi n] [--crop x,y,width,height]
-                       [--background document|white|transparent] [--at ISO-8601] [--culture name] [--overwrite]
+                       [--background document|white|transparent] [--at ISO-8601] [--culture name] [--overwrite] [--report-environment]
             """);
         return 0;
     }
@@ -186,13 +186,24 @@ try
         }
         case ["render-png", var input, var output, .. var flags]:
         {
-            var (options, overwrite) = ParsePngOptions(flags);
+            var (options, overwrite, reportEnvironment) = ParsePngOptions(flags);
             var destination = Path.GetFullPath(output);
             if (!string.Equals(Path.GetExtension(destination), ".png", StringComparison.OrdinalIgnoreCase))
                 throw new ArgumentException("请使用 .png 作为图像输出扩展名。");
             var session = await DocumentStore.OpenAsync(input, token);
-            var image = await DocumentOutput.ExportPagePngAsync(session.Snapshot, destination, options, overwrite, token);
-            Json(new PngExportReport(destination, image, session.Notices), json.PngExportReport);
+            PngExportReport report;
+            if (reportEnvironment)
+            {
+                var rendered = await AtomicFile.WriteAsync(destination, overwrite,
+                    (stream, cancellation) => DocumentOutput.RenderPagePngWithEnvironmentAsync(session.Snapshot, stream, options, cancellation), token);
+                report = new(destination, rendered.Image, session.Notices, rendered.Environment);
+            }
+            else
+            {
+                var image = await DocumentOutput.ExportPagePngAsync(session.Snapshot, destination, options, overwrite, token);
+                report = new(destination, image, session.Notices);
+            }
+            Json(report, json.PngExportReport);
             return 0;
         }
         default:
@@ -268,7 +279,7 @@ static PdfTextRecoveryOptions ParseRecoveryPages(string value)
     return new(first, last);
 }
 
-static (PngPageOptions Options, bool Overwrite) ParsePngOptions(string[] flags)
+static (PngPageOptions Options, bool Overwrite, bool ReportEnvironment) ParsePngOptions(string[] flags)
 {
     var options = new PngPageOptions();
     var seen = new HashSet<string>(StringComparer.Ordinal);
@@ -277,7 +288,7 @@ static (PngPageOptions Options, bool Overwrite) ParsePngOptions(string[] flags)
         string name = flags[position];
         if (!seen.Add(name))
             throw new ArgumentException($"PNG 选项 {name} 重复出现。");
-        if (name == "--overwrite")
+        if (name is "--overwrite" or "--report-environment")
             continue;
         if (++position == flags.Length)
             throw new ArgumentException($"PNG 选项 {name} 缺少值。");
@@ -304,7 +315,7 @@ static (PngPageOptions Options, bool Overwrite) ParsePngOptions(string[] flags)
             _ => throw new ArgumentException($"PNG 选项 {name} 或它的值无效。")
         };
     }
-    return (options, seen.Contains("--overwrite"));
+    return (options, seen.Contains("--overwrite"), seen.Contains("--report-environment"));
 
     static double Number(string value) =>
         double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out double number) && double.IsFinite(number)

@@ -1,13 +1,12 @@
-using System.Numerics;
+using System.Globalization;
 using Jalium.Works.Engine;
 
 namespace Jalium.Works.Output;
 
 public static partial class DocumentOutput
 {
-    internal static (PngPageReceipt Receipt, Action<FixedRasterSurface, Matrix3x2, CancellationToken> DrawTile)?
-        PrepareManagedPresentationPng(DocumentSnapshot snapshot, PresentationDocument deck, PngPageOptions options,
-        CancellationToken token, PresentationPageCache? cache = null)
+    internal static PreparedPngPage? PrepareManagedPresentationPng(DocumentSnapshot snapshot, PresentationDocument deck, PngPageOptions options,
+        CancellationToken token, PresentationPageCache? cache = null, FixedPageFontCollector? fonts = null, CultureInfo? culture = null)
     {
         var visible = deck.Slides.Where(slide => !slide.Hidden).ToArray();
         if (options.PageNumber < 1 || options.PageNumber > visible.Length) return null;
@@ -19,21 +18,31 @@ public static partial class DocumentOutput
 
         var scene = cache?.PeekGraphics(deck, slide) ?? new GraphicsSlideReader(deck).Read(slide, token, includeText: true);
         if (scene is null || !scene.HasText) return null;
-        using var renderer = new PageRenderer(snapshot, token);
+        using var renderer = new PageRenderer(snapshot, token, culture: culture) { FontUsage = fonts };
         var prepared = renderer.PrepareManagedSlidePng(receipt, deck, background, scene);
-        if (prepared is not null) cache?.UseGraphics(deck, slide, scene, token);
+        if (prepared is not null)
+        {
+            RecordPngSlideMetricEvidence(slide, fonts);
+            cache?.UseGraphics(deck, slide, scene, token);
+        }
         return prepared;
+    }
+
+    private static void RecordPngSlideMetricEvidence(Slide slide, FixedPageFontCollector? fonts)
+    {
+        // GrowShape measures with a separate renderer and caches the fitted geometry without font evidence.
+        if (fonts is not null && slide.DrawingObjects.Any(UsesGrowingSlideTextFrame))
+            fonts.Merge([], isComplete: false);
     }
 
     private sealed partial class PageRenderer
     {
-        internal (PngPageReceipt Receipt, Action<FixedRasterSurface, Matrix3x2, CancellationToken> DrawTile)?
-            PrepareManagedSlidePng(PngPageReceipt receipt, PresentationDocument deck, uint background,
+        internal PreparedPngPage? PrepareManagedSlidePng(PngPageReceipt receipt, PresentationDocument deck, uint background,
             GraphicsSlideScene scene)
         {
             var bullets = scene.Items.Select(item => item.Text).OfType<SlideObject>()
                 .SelectMany(SlidePictureAssets.EffectiveBullets).Select(bullet => deck.Assets[bullet.AssetId]);
-            if (!ManagedWordFonts.TryCreate(token, default, out _managedWordFonts) ||
+            if (!ManagedWordFonts.TryCreate(token, default, out _managedWordFonts, culture: culture) ||
                 GraphicsSlidePng.DecodeImages(scene, token, bullets) is not { } images)
                 return null;
             using var raster = new ManagedPageRaster(receipt, deck.Width, deck.Height, background, token);
@@ -53,7 +62,7 @@ public static partial class DocumentOutput
                     raster.Restore();
                 }
                 raster.VerifyState();
-                return (receipt, raster.DrawTile);
+                return new(receipt, raster.Width, raster.Height, raster.DrawTile);
             }
             catch (Exception error) when (error is ManagedWordFontUnavailableException or ArgumentOutOfRangeException)
             {

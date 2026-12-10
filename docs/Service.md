@@ -54,7 +54,7 @@ dotnet run --project src/Jalium.Works.Server --no-build -- --urls http://127.0.0
 | POST | `/v1/render-jobs/png?page=1&dpi=144` | 使用同样的文件内容与请求头提交单页 PNG，返回 `202`、作业状态及状态地址 |
 | POST | `/v1/validation-jobs?priority=Normal&maximumAttempts=3` | 使用同样的文件内容与请求头提交只读文档验证，返回 `202`、作业状态及状态地址 |
 | GET | `/v1/jobs/{id}` | 阶段、优先级、已开始的尝试次数、下次尝试时间和失败原因。成功时提供 SHA-256、字节数和可用的页数 |
-| POST | `/v1/jobs/{id}/replay` | 按已完成作业的原始输入和固定页面环境创建新作业。使用新的 `Idempotency-Key` |
+| POST | `/v1/jobs/{id}/replay` | 按已完成的 PDF 或 PNG 作业的原始输入和渲染环境创建新作业。使用新的 `Idempotency-Key` |
 | POST | `/v1/jobs/{id}/retry` | 为本人已耗尽重试次数的作业创建新作业，沿用原始输入、格式、优先级和尝试预算。使用新的 `Idempotency-Key` |
 | DELETE | `/v1/jobs/{id}` | 请求取消；运行中的任务提交取消后会终止转换子进程 |
 | GET | `/v1/jobs/{id}/artifact` | 成功提交的文件，支持范围下载。PNG 使用 `image/png`，验证报告使用 `application/json` |
@@ -73,11 +73,11 @@ dotnet run --project src/Jalium.Works.Server --no-build -- --urls http://127.0.0
 
 PNG 页码从 1 开始，允许 1 至 1,000，默认 1。`dpi` 允许 36 至 600，默认 144。`crop=x,y,width,height` 以页面左上角为原点，单位为点，每英寸 72 点。省略时输出整页。`background` 接受 `Document`、`White`、`Transparent`，默认 `Document`。裁剪必须在实际页幅内。每边最多 32,768 像素，单张最多 1.6 亿像素。
 
-`at` 使用带时区偏移的 ISO 8601 时间。省略时以原作业受理时间计算日期等字段，自动和手动重试沿用该时间。`culture` 可指定 `zh-CN` 等区域，默认使用不变区域。PNG 参数也参与幂等校验。状态的 `format` 为 `Png`，`pngOptions` 记录请求参数，成功后的 `pngPage` 包含文档修订、页码、DPI、像素宽高、页面区域、背景和 sRGB 色彩空间。非法参数在提交时返回 `400`。页码超出文档实际页数或裁剪超出页面时，作业失败，生成的文件不会发布。
+`at` 使用带时区偏移的 ISO 8601 时间。省略时以原作业受理时间计算日期等字段，自动和手动重试沿用该时间。`culture` 可指定 `zh-CN` 等区域，默认使用不变区域。PNG 参数也参与幂等校验。状态的 `format` 为 `Png`，`pngOptions` 记录请求参数，成功后的 `pngPage` 包含文档修订、页码、DPI、像素宽高、页面区域、背景和 sRGB 色彩空间。`pngEnvironment` 提供实际排版与渲染版本、运行平台、UTC 计算时间、区域、原始页幅和字体清单，包括参与分页和绘制准备的字体指纹、替换与缺字诊断。使用缺少字体来源的旧布局度量时，`fontManifestComplete` 为 `false`。`pixelSha256` 按图像自上而下、从左到右的 RGBA 像素字节计算，排除 PNG 滤镜及压缩数据。非法参数在提交时返回 `400`。页码超出文档实际页数或裁剪超出页面时，作业失败，生成的文件不会发布。
 
 取消和完成在同一作业锁下提交。先提交取消时，运行中的子进程被终止，制品不可下载。先完成时，后来取消返回原成功状态和制品。每次尝试使用独立的文件路径，只有成功记录引用的文件可以发布。重启会清理已登记作业的未提交制品，旧版成功作业的原文件名仍可下载及备份。如果尝试状态在文件写入重试后仍无法持久化，服务会停止处理。恢复存储并重启后，按最后提交的记录继续。
 
-生成 PDF 的作业返回 `renderEnvironment`，包含区域、时区、计算时间、布局版本、运行平台、实际字体及缺字信息。服务保存该报告和输入摘要。SDK 的 `WorksJobClient.ReplayAsync` 使用原始输入和同一计算设置重放，并校验真实字号布局所形成的页数、文字位置和字体清单。匹配失败时作业报告 `RENDER_ENVIRONMENT_MISMATCH`，制品下载只接受成功的作业。源文件直接复制及清单不完整的作业不提供重放。
+生成 PDF 的作业返回 `renderEnvironment`，包含区域、时区、计算时间、布局版本、运行平台、实际字体及缺字信息。服务保存该报告和输入摘要。SDK 的 `WorksJobClient.ReplayAsync` 使用原始输入和同一计算设置重放，并校验真实字号布局所形成的页数、文字位置和字体清单。匹配失败时作业报告 `RENDER_ENVIRONMENT_MISMATCH`，制品下载只接受成功的作业。PNG 重放沿用原始页码、DPI、裁剪、背景和有效计算时间，核对原始输入、页幅、字体清单、像素摘要和已编码 PNG 摘要后再发布。有输出但缺少完整环境的作业，包括旧版 PNG 作业，仍可下载。对此类作业请求重放返回 `REPLAY_NOT_AVAILABLE`。
 
 PDF 到 DOCX 的任务使用 `format=Docx&allowLoss=true`，从文字层生成可编辑段落。成功状态为 `SucceededWithWarnings`，`pdfTextRecovery` 提供页码、恢复段落范围、阅读顺序策略、无文字页和图形省略说明。源 PDF 保留在作业数据中。这一路径每次最多处理 160 页。
 

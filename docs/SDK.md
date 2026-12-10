@@ -1453,7 +1453,7 @@ var png = await document.RenderPagePngAsync(output,
 
 输出为 sRGB RGBA，写入 DPI 元数据并返回修订号、区域和像素尺寸。分辨率支持 36 到 600 DPI，背景可使用文档颜色、白色或透明。大图按页面固定像素坐标分块，单边上限为 32,768 像素，总量上限为 1.6 亿像素。工作簿默认采用本地当前时间。用 `CalculationTime` 固定时间及偏移可复现含日期、时间公式的输出。同一版本、字体和渲染环境下，重复请求应得到相同像素。流写入被取消或遇到 I/O 错误时，调用方应舍弃未完成的内容。
 
-无窗口 PNG 接口当前覆盖文字、工作簿和演示。CLI 的文件输出使用原子替换。覆盖已有目标须显式添加 `--overwrite`。
+无窗口 PNG 接口当前覆盖文字、工作簿和演示。`DocumentOutput.RenderPagePngWithEnvironmentAsync` 在正常渲染时采集字体清单和像素摘要，返回 `PngPageRenderReport`。为 `render-png` 添加 `--report-environment` 可将同一报告写入命令结果。CLI 的文件输出使用原子替换。覆盖已有目标须显式添加 `--overwrite`。
 
 工作表使用与 PDF 相同的分页和绘制顺序，按图块输出 PNG，支持透明背景和像素对齐的裁剪。Windows 上，普通 Word 与工作表的小字号在与坐标轴对齐时可使用系统 DirectWrite 的灰度字形。
 
@@ -1495,7 +1495,7 @@ var pendingPng = await jobs.SubmitPngAsync(input, "report.docx", pngOptions,
     idempotencyKey, cancellationToken: cancellationToken);
 ```
 
-用 `pendingPng.Id` 调用 `GetAsync` 查询作业。成功后，`WorksJob.PngPage` 提供真实像素尺寸、裁剪和色彩空间，`DownloadAsync` 将 PNG 写入目标流。保留 `idempotencyKey` 可安全地重试同一次提交。 [PNG 参数与作业状态](Service.md#v1-接口)
+用 `pendingPng.Id` 调用 `GetAsync` 查询作业。成功后，`WorksJob.PngPage` 提供真实像素尺寸、裁剪和色彩空间，`PngEnvironment` 提供字体指纹、排版设置与 RGBA 像素摘要。保留 `idempotencyKey` 可安全地重试同一次提交。完整环境的 PNG 可通过 `ReplayAsync` 使用新的幂等键创建验证作业，成功后调用 `DownloadAsync` 获取图片。 [PNG 参数、重放与作业状态](Service.md#v1-接口)
 
 使用 `SubmitValidationAsync` 提交文档结构验证。以下示例沿用上面的已认证客户端，使用普通优先级及默认尝试预算。
 

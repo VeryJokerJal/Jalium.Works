@@ -20,12 +20,17 @@ internal sealed record JobRecord(WorksJob Status, Guid TenantId, Guid SubjectId,
     string InputExtension, DocumentFormat? OutputFormat, bool AllowLoss)
 {
     public FixedPageEnvironment? ReplayEnvironment { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public PngReplay? PngReplay { get; init; }
     public Guid? AuditTraceId { get; init; }
     public int? PublishedAttempt { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public SharedPdfPreviewMode? SharedPdfPreview { get; init; }
 
     internal bool IsValidation => Status.Format == "Validation";
+
+    internal DateTimeOffset EffectivePngTime() =>
+        PngReplay?.Environment.Settings.CalculationTime ?? Status.PngOptions?.CalculationTime ?? Status.CreatedAt;
 
     internal string OutputExtension() => IsValidation ? ".json" :
         OutputFormat is { } format ? DocumentStore.Extension(format) : ".png";
@@ -36,6 +41,7 @@ internal sealed record JobRecord(WorksJob Status, Guid TenantId, Guid SubjectId,
 
     internal bool HasValidOutput()
     {
+        if (Status.PngOptions is null && (Status.PngEnvironment is not null || PngReplay is not null)) return false;
         if (SharedPdfPreview is { } preview)
         {
             if (!Enum.IsDefined(preview) || OutputFormat != DocumentFormat.Pdf || Status.Format != nameof(DocumentFormat.Pdf) ||
@@ -70,10 +76,23 @@ internal sealed record JobRecord(WorksJob Status, Guid TenantId, Guid SubjectId,
         try
         {
             if (RemotePngOptions.Normalize(options) != options) return false;
-            if (Status.State is not (WorksJobState.Succeeded or WorksJobState.SucceededWithWarnings)) return Status.PngPage is null;
+            if (PngReplay is { } replay)
+            {
+                if (Status.ReplayedFromJobId is null && Status.RetriedFromJobId is null ||
+                    !ServiceBackupInventory.IsDigest(replay.Sha256) ||
+                    replay.Environment is not { FontManifestComplete: true, Settings: { } captured })
+                    return false;
+                RemotePngReceipt.ValidateEnvironment(options, options.CalculationTime ?? captured.CalculationTime, replay.Environment);
+            }
+            else if (Status.ReplayedFromJobId is not null) return false;
+
+            if (Status.State is not (WorksJobState.Succeeded or WorksJobState.SucceededWithWarnings))
+                return Status.PngPage is null && Status.PngEnvironment is null;
             if (Status.PngPage is not { } receipt || PublishedAttempt is null) return false;
             RemotePngReceipt.Validate(options, receipt);
-            return true;
+            if (Status.PngEnvironment is not { } environment) return PngReplay is null;
+            RemotePngReceipt.ValidateEnvironment(options, EffectivePngTime(), environment, receipt);
+            return PngReplay is null || PngReplay.Matches(environment, Status.Sha256);
         }
         catch (Exception error) when (error is ArgumentException or InvalidDataException) { return false; }
     }
@@ -231,6 +250,9 @@ internal sealed partial class ConversionQueue : BackgroundService
                 var entry = new JobRecord(status, principal.TenantId, principal.SubjectId, key, digest, extension, outputFormat, allowLoss)
                 {
                     ReplayEnvironment = replayedJob?.Status.RenderEnvironment ?? retriedJob?.ReplayEnvironment,
+                    PngReplay = replayedJob?.Status.PngEnvironment is { } environment
+                        ? new(environment, replayedJob.Status.Sha256!)
+                        : retriedJob?.PngReplay,
                     AuditTraceId = auditTraceId,
                     SharedPdfPreview = sharedPdfPreview
                 };
@@ -270,9 +292,11 @@ internal sealed partial class ConversionQueue : BackgroundService
         try
         {
             original = Authorize(principal, id);
-            if (original.Status.State is not (WorksJobState.Succeeded or WorksJobState.SucceededWithWarnings) ||
-                original.Status.RenderEnvironment is not { FontManifestComplete: true })
-                throw Failure(409, "REPLAY_NOT_AVAILABLE", "作业没有可用于重放的固定页面环境。", "先成功生成 PDF。");
+            bool canReplay = original.Status.PngOptions is not null
+                ? original.Status.PngEnvironment is { FontManifestComplete: true } && ServiceBackupInventory.IsDigest(original.Status.Sha256)
+                : original.Status.RenderEnvironment is { FontManifestComplete: true };
+            if (!IsSuccessful(original) || !canReplay)
+                throw Failure(409, "REPLAY_NOT_AVAILABLE", "作业没有可用于重放的固定页面环境。", "先成功生成具有完整渲染报告的 PDF 或 PNG。");
         }
         finally { _gate.Release(); }
 
@@ -316,7 +340,7 @@ internal sealed partial class ConversionQueue : BackgroundService
         }
         await using var retained = input;
         var png = original.Status.PngOptions;
-        if (png is { CalculationTime: null }) png = png with { CalculationTime = original.Status.CreatedAt };
+        if (retry && png is { CalculationTime: null }) png = png with { CalculationTime = original.EffectivePngTime() };
         return await SubmitCore(principal, retained, key, original.InputExtension, original.OutputFormat, png, original.AllowLoss, token,
             replayedJob: retry ? null : original, auditTraceId: auditTraceId,
             options: new(original.Status.Priority, original.Status.MaximumAttempts), retriedJob: retry ? original : null);
@@ -520,6 +544,7 @@ internal sealed partial class ConversionQueue : BackgroundService
                         PdfTextRecovery = converted.PdfTextRecovery,
                         Conversion = converted.Conversion,
                         PngPage = converted.PngPage,
+                        PngEnvironment = converted.PngEnvironment,
                         Validation = converted.Validation
                     } };
                     try { File.Move(temporary, Output(updated)); }
@@ -620,7 +645,7 @@ internal sealed partial class ConversionQueue : BackgroundService
         if (previewMode is { } requestedPreview)
             start.ArgumentList.Add(SharedPdfPreviewArgument(requestedPreview));
         else if (png is not null)
-            AddPngWorkerArguments(start, png, png.CalculationTime ?? entry.Status.CreatedAt);
+            AddPngWorkerArguments(start, png, entry.EffectivePngTime());
         else
         {
             if (entry.AllowLoss) start.ArgumentList.Add("--allow-loss");
@@ -695,7 +720,12 @@ internal sealed partial class ConversionQueue : BackgroundService
             if (png is not null)
             {
                 var page = ReadPngWorkerReceipt(json.RootElement, png, source);
-                return new WorkerReceipt(digest, info.Length, null, warnings, null, null, null, page);
+                var pngEnvironment = ReadPngEnvironment(json.RootElement, png, entry.EffectivePngTime(), page);
+                if (entry.PngReplay is { } expectedReplay && !expectedReplay.Matches(pngEnvironment, digest))
+                    throw Failure(409, "RENDER_ENVIRONMENT_MISMATCH", "当前环境生成的字体、版式或图像与原作业不同。",
+                        "恢复原始渲染环境后重试。");
+                return new WorkerReceipt(digest, info.Length, null, warnings, null, null, null, page,
+                    PngEnvironment: pngEnvironment);
             }
             if (json.RootElement.TryGetProperty("pageCount", out var count) && count.TryGetInt32(out int number)) pages = number;
             if (json.RootElement.TryGetProperty("environment", out var rendered))
@@ -854,5 +884,6 @@ internal sealed partial class ConversionQueue : BackgroundService
 
     private readonly record struct WorkerReceipt(string Digest, long Length, int? PageCount, bool Warning,
         FixedPageEnvironment? Environment, PdfTextRecoveryReport? PdfTextRecovery, WorksConversionReport? Conversion,
-        PngPageReceipt? PngPage = null, WorksDocumentValidationReport? Validation = null);
+        PngPageReceipt? PngPage = null, WorksDocumentValidationReport? Validation = null,
+        PngRenderEnvironment? PngEnvironment = null);
 }

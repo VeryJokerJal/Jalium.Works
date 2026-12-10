@@ -7,10 +7,17 @@ using Jalium.Works.Sdk;
 
 namespace Jalium.Works.Server;
 
+internal sealed record PngReplay(PngRenderEnvironment Environment, string Sha256)
+{
+    internal bool Matches(PngRenderEnvironment environment, string? digest) =>
+        string.Equals(Sha256, digest, StringComparison.OrdinalIgnoreCase) && Environment.Matches(environment);
+}
+
 internal sealed partial class ConversionQueue
 {
     private static void AddPngWorkerArguments(ProcessStartInfo start, PngPageOptions options, DateTimeOffset effectiveTime)
     {
+        start.ArgumentList.Add("--report-environment");
         start.ArgumentList.Add("--page");
         start.ArgumentList.Add(options.PageNumber.ToString(CultureInfo.InvariantCulture));
         start.ArgumentList.Add("--dpi");
@@ -43,6 +50,19 @@ internal sealed partial class ConversionQueue
         RemotePngReceipt.Validate(expected, receipt);
         ValidatePngEncoding(png, receipt);
         return receipt;
+    }
+
+    private static PngRenderEnvironment ReadPngEnvironment(JsonElement report, PngPageOptions expected,
+        DateTimeOffset effectiveTime, PngPageReceipt receipt)
+    {
+        if (!report.TryGetProperty("environment", out var value) || value.ValueKind != JsonValueKind.Object ||
+            !value.TryGetProperty("fontManifestComplete", out var complete) ||
+            complete.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
+            throw new JsonException("PNG 工作进程报告缺少渲染环境。");
+        var environment = value.Deserialize(WorkerJson.Default.PngRenderEnvironment)
+            ?? throw new JsonException("PNG 工作进程未返回渲染环境。");
+        RemotePngReceipt.ValidateEnvironment(expected, effectiveTime, environment, receipt);
+        return environment;
     }
 
     private static void ValidatePngEncoding(Stream png, PngPageReceipt receipt)

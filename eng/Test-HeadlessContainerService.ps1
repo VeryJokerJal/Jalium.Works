@@ -303,7 +303,23 @@ if ($pngBytes.Length -lt 45 -or [Convert]::ToHexString($pngBytes, 0, 8) -cne '89
     $pngBytes[24] -ne 8 -or $pngBytes[25] -ne 6) {
     throw 'The binary PNG header did not match the queued RGBA render.'
 }
-Write-Host 'Verified the cropped PNG receipt, MIME type, dimensions and artifact hash.'
+$pngEnvironment = $png.pngEnvironment
+$pngFonts = @($pngEnvironment.fonts)
+if (!$pngEnvironment.fontManifestComplete -or $pngEnvironment.pixelSha256 -cnotmatch '\A[0-9A-F]{64}\z' -or
+    !$pngEnvironment.layoutVersion -or $pngEnvironment.settings.timeZoneId -cne 'UTC' -or
+    !([DateTimeOffset]$pngEnvironment.settings.calculationTime).EqualsExact($calculationTime) -or
+    $pngFonts.Count -eq 0 -or @($pngFonts | Where-Object { $_.fingerprint.sha256 -ine $FontSha256 }).Count -ne 0) {
+    throw 'The PNG environment did not use the explicitly mounted font and fixed UTC calculation context.'
+}
+$pngReplayId = Submit-ContainerJob "/v1/jobs/$pngId/replay" 'Png' ([Guid]::NewGuid())
+$pngReplayJob = (Wait-ContainerJob $pngReplayId).Body
+if ($pngReplayId -eq $pngId -or $pngReplayJob.state -cne 'Succeeded' -or
+    $pngReplayJob.replayedFromJobId -ne $png.id -or $pngReplayJob.sha256 -cne $png.sha256 -or
+    $pngReplayJob.pngEnvironment.pixelSha256 -cne $pngEnvironment.pixelSha256) {
+    throw 'Container PNG replay changed the rendered pixels or artifact.'
+}
+$null = Receive-ContainerArtifact $pngReplayJob 'image/png' 'replay.png'
+Write-Host 'Verified the cropped PNG receipt, mounted font, pixel and artifact hashes, and deterministic replay.'
 
 Assert-ContainerValidation $pdfArtifact.Path 'Valid' $searchText
 $privateMarker = 'PrivateDamaged' + $TenantId.ToString('N')

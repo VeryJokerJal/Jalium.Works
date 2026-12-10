@@ -28,6 +28,8 @@ public static partial class DocumentOutput
                 CancellationToken token)
             {
                 Receipt = receipt;
+                Width = width;
+                Height = height;
                 _background = background;
                 _token = token;
                 _transform = PngPageWriter.PageToDevice(receipt);
@@ -35,6 +37,8 @@ public static partial class DocumentOutput
             }
 
             internal PngPageReceipt Receipt { get; }
+            internal double Width { get; }
+            internal double Height { get; }
 
             internal void ReserveText(string text)
             {

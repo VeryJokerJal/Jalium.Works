@@ -10,10 +10,7 @@ public static partial class DocumentOutput
 
     internal static SlideObject FitSlideTextFrame(SlideObject item)
     {
-        if (item.TextBox?.Fit != SlideTextFit.GrowShape ||
-            item.Kind is not (SlideObjectKind.Text or SlideObjectKind.Rectangle or SlideObjectKind.Ellipse) ||
-            item.Text.Length == 0 && item.RichText is null)
-            return item;
+        if (!UsesGrowingSlideTextFrame(item)) return item;
 
         return FittedSlideTextFrames.GetValue(item, static shape =>
         {
@@ -21,6 +18,10 @@ public static partial class DocumentOutput
             return shape.Bounds == bounds ? shape : shape with { Bounds = bounds };
         });
     }
+
+    private static bool UsesGrowingSlideTextFrame(SlideObject item) => item.TextBox?.Fit == SlideTextFit.GrowShape &&
+        item.Kind is SlideObjectKind.Text or SlideObjectKind.Rectangle or SlideObjectKind.Ellipse &&
+        (item.Text.Length != 0 || item.RichText is not null);
 
     internal static (LogicalBounds Bounds, double FontScale, bool Overflow) InspectSlideTextFit(SlideObject item)
     {

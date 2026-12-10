@@ -18,7 +18,8 @@ public static partial class DocumentOutput
             WorksheetRowVisibility visibility, WorksheetColumnVisibility columnVisibility, WorksheetPrintSettings settings)
         {
             const double point = WorksheetGridLayout.PointsPerPixel;
-            var layout = CreateWorksheetGeometry(sheet, calculation, visibility, columnVisibility, token);
+            var layout = CreateWorksheetGeometry(sheet, calculation, visibility, columnVisibility, token,
+                TrackPngFontEvidence ? FontUsage : null);
             var mergeLayout = sheet.Merges.IsEmpty ? null : new WorksheetPrintMergeLayout(layout);
             var objects = settings.Draft ? [] : sheet.Charts.Where(chart => chart.PrintWithSheet)
                 .Select(chart => new WorksheetPrintObject(chart.DrawingOrder, layout.ChartBounds(chart.Anchor), Chart: chart))
