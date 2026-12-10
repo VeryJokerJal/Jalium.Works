@@ -16,7 +16,7 @@ if (!$Origin.IsAbsoluteUri -or $Origin.Scheme -cne 'https' -or $Origin.Host -cne
     throw 'The container proof requires a loopback HTTPS origin with an ephemeral port and an isolated tenant.'
 }
 
-$curlPath = (Get-Command curl -CommandType Application).Source
+$curlPath = (Get-Command curl -CommandType Application | Select-Object -First 1).Source
 $certificate = (Resolve-Path -LiteralPath $CertificatePath).ProviderPath
 $proofRoot = (Resolve-Path -LiteralPath $OutputDirectory).ProviderPath
 $run = Join-Path $proofRoot ('service-proof-' + [Guid]::NewGuid().ToString('N'))
