@@ -138,6 +138,19 @@ python3 "$4" "$application" "$3" "$budget" "$neighbor"
             "-p:ArtifactsPath=$intermediate")
     }
 
+    $worker = Publish-NativeApplication $workerProject 'Jalium.Works.Cli'
+    $server = Publish-NativeApplication $serverProject 'Jalium.Works.Server'
+    if ($CheckHeadlessContainer) {
+        $container = @{
+            ServerPath = $server
+            WorkerPath = $worker
+            OutputDirectory = $work
+            FontPath = $containerFont
+            Image = 'mcr.microsoft.com/dotnet/runtime-deps@sha256:f80a5cfc950fa1efdc421c53d5f7fefffb372977a8ea4c91aa8472d0f5cba6dd'
+        }
+        & "$PSScriptRoot/Verify-HeadlessContainer.ps1" @container
+    }
+
     $consumer = Join-Path $work 'consumer'
     $feed = Join-Path $consumer 'artifacts/nuget'
     [void][IO.Directory]::CreateDirectory($feed)
@@ -167,22 +180,10 @@ python3 "$4" "$application" "$3" "$budget" "$neighbor"
         $null = Publish-NativeApplication $embeddedProject 'Jalium.Works.Sdk.Embedded'
     }
 
-    $worker = Publish-NativeApplication $workerProject 'Jalium.Works.Cli'
-    $server = Publish-NativeApplication $serverProject 'Jalium.Works.Server'
     & "$PSScriptRoot/Verify-Service.ps1" -ServerPath $server -WorkerPath $worker -SdkSamplePath $sample -OutputDirectory $work
     & "$PSScriptRoot/Verify-ServiceQueue.ps1" -ServerPath $server -WorkerPath $worker -OutputDirectory $work
     $sharedLinks = Publish-NativeApplication 'eng/acceptance/SharedLinks' 'SharedLinks' @('-p:PublishAot=true') -UnlockedRestore
     & "$PSScriptRoot/Verify-ServiceAccessLinks.ps1" -ServerPath $server -WorkerPath $worker -ProbePath $sharedLinks -OutputDirectory $work -RequireNative -PdfPreviewOnly
-    if ($CheckHeadlessContainer) {
-        $container = @{
-            ServerPath = $server
-            WorkerPath = $worker
-            OutputDirectory = $work
-            FontPath = $containerFont
-            Image = 'mcr.microsoft.com/dotnet/runtime-deps@sha256:f80a5cfc950fa1efdc421c53d5f7fefffb372977a8ea4c91aa8472d0f5cba6dd'
-        }
-        & "$PSScriptRoot/Verify-HeadlessContainer.ps1" @container
-    }
     Write-Host 'Native AOT SDK and service verification passed.'
 } finally {
     Pop-Location

@@ -95,7 +95,7 @@ function Invoke-ContainerRequest {
     )
 
     $arguments = @(
-        '--disable', '--silent', '--show-error', '--noproxy', '*', '--proto', '=https',
+        '--disable', '--silent', '--show-error', '--noproxy', '127.0.0.1', '--proto', '=https',
         '--cacert', $certificate, '--connect-timeout', '3', '--max-time', '8',
         '--request', $Method, '--header', '@-', '--output', $Destination,
         '--write-out', '%{http_code}\n%{content_type}\n%header{location}'
@@ -108,9 +108,28 @@ function Invoke-ContainerRequest {
         $arguments += @('--header', ('X-Works-Filename: ' + $name),
             '--header', 'Content-Type: application/octet-stream', '--data-binary', ('@' + $UploadPath))
     }
-    # Keep the test bearer in curl's stdin, away from argv and logs.
-    $response = @("Authorization: Bearer $Token" | & $curlPath @arguments "$url$Route")
-    if ($LASTEXITCODE -ne 0 -or $response.Count -lt 2) {
+    # Pass each argument literally, and keep the test bearer on stdin.
+    $start = [Diagnostics.ProcessStartInfo]::new($curlPath)
+    $start.UseShellExecute = $false
+    $start.RedirectStandardInput = $true
+    $start.RedirectStandardOutput = $true
+    foreach ($argument in ($arguments + @('--url', "$url$Route"))) {
+        $start.ArgumentList.Add($argument)
+    }
+    $process = [Diagnostics.Process]::Start($start)
+    try {
+        $stdout = $process.StandardOutput.ReadToEndAsync()
+        $process.StandardInput.WriteLine("Authorization: Bearer $Token")
+        $process.StandardInput.Close()
+        if (!$process.WaitForExit(12000)) {
+            $process.Kill($true)
+            $process.WaitForExit()
+            throw "$Method $Route exceeded the HTTP verification budget."
+        }
+        $response = $stdout.GetAwaiter().GetResult() -split '\r?\n'
+        $curlExit = $process.ExitCode
+    } finally { $process.Dispose() }
+    if ($curlExit -ne 0 -or $response.Count -lt 2) {
         throw "$Method $Route failed over the pinned loopback connection."
     }
     if ($response[0] -cne $ExpectedStatus.ToString([Globalization.CultureInfo]::InvariantCulture)) {

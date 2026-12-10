@@ -94,7 +94,7 @@ function Start-HeadlessService([string] $Name, [string] $Store, [string] $FontDi
     while ($waiting.Elapsed.TotalSeconds -lt 40) {
         $running = Invoke-CheckedDocker @('inspect', '--format', '{{.State.Running}}', $Name)
         if ($running -ne 'true') { throw 'The headless service exited before startup.' }
-        $health = & curl --silent --fail --noproxy '*' --connect-timeout 1 --max-time 2 --cacert $certificatePem "$origin/healthz"
+        $health = & curl --disable --silent --fail --noproxy 127.0.0.1 --connect-timeout 1 --max-time 2 --cacert $certificatePem "$origin/healthz"
         if ($LASTEXITCODE -eq 0 -and ($health | ConvertFrom-Json).status -eq 'ready') {
             $ready = $true
             break
