@@ -200,6 +200,38 @@ try {
     $event = (Get-Json "$url/audit").events | Where-Object { $_.operation -eq 'EditDocument' -and $_.httpStatus -eq 200 }
     if (@($event).Count -ne 1) { throw 'The original audit event was unavailable.' }
 
+    $headers['X-Works-Filename'] = 'sync-conflict-fixture.txt'
+    $headers['Idempotency-Key'] = [guid]::NewGuid().ToString('D')
+    $syncDocument = Invoke-RestMethod @credentials
+    $syncUrl = "$origin/v1/documents/$($syncDocument.id)"
+    $localRevision = Post-Json "$syncUrl/commands" @{
+        baseRevision = 0; idempotencyKey = [guid]::NewGuid()
+        edits = @(@{ type = 'setPageSetup'; page = @{ width = 520; height = 700 } })
+    }
+    $localArtifact = Join-Path $run 'offline input.jwork'
+    $localHash = Download-Hash "$syncUrl/artifact?revision=$($localRevision.revision)" $localArtifact
+    $localBytes = [IO.File]::ReadAllBytes($localArtifact)
+    $head = Post-Json "$syncUrl/commands" @{
+        baseRevision = $localRevision.revision; idempotencyKey = [guid]::NewGuid()
+        edits = @(@{ type = 'setPageSetup'; page = @{ width = 600; height = 760 } })
+    }
+    $uploads = "$origin/v1/documents/uploads"
+    $uploadRequest = @{
+        key = [guid]::NewGuid()
+        source = @{ name = 'offline input.jwork'; bytes = $localBytes.Length; sha256 = $localHash }
+        revisionTarget = @{ documentId = $syncDocument.id; baseRevision = 0; baseSha256 = $syncDocument.currentVersion.sha256 }
+    }
+    $upload = Post-Json $uploads $uploadRequest
+    $uploadHeaders = $owner.Headers.Clone()
+    $uploadHeaders['X-Works-Chunk-Sha256'] = $localHash
+    Invoke-RestMethod "$uploads/$($upload.id)/chunks/0" -Headers $uploadHeaders -Method Put -ContentType 'application/octet-stream' -Body $localBytes | Out-Null
+    $conflict = Post-Json "$uploads/$($upload.id)/complete-revision" $uploadRequest
+    $conflictNotice = (Get-Json "$origin/v1/inbox").items | Where-Object { $_.documentId -eq $conflict.documentId -and $_.kind -eq 'SyncConflict' }
+    if (!$conflict.isConflictCopy -or $conflict.version.sha256 -ne $localHash -or @($conflictNotice).Count -ne 1 -or
+        $conflictNotice.conflict.kind -ne 1 -or $conflictNotice.conflict.baseRevision -ne 0 -or
+        $conflictNotice.conflict.comparedRevision -ne $head.revision) { throw 'The offline conflict copy and its private notice did not commit.' }
+    Post-Json "$origin/v1/inbox/read" @{ ids = @($conflictNotice.id) } | Out-Null
+
     $jobHeaders = $owner.Headers.Clone()
     $jobHeaders['X-Works-Filename'] = 'job-fixture.txt'
     $jobHeaders['Idempotency-Key'] = [guid]::NewGuid().ToString('D')
@@ -270,7 +302,7 @@ try {
     Request $url Get $foreign $null 404 | Out-Null
     $restoredInbox = Get-Json "$origin/v1/inbox" $reader
     if ($restoredInbox.preferences.reviewMentions -ne $false -or $restoredInbox.preferences.reviewTasks -ne $true -or
-        $restoredInbox.preferences.approvals -ne $true -or
+        $restoredInbox.preferences.approvals -ne $true -or $restoredInbox.preferences.syncConflicts -ne $true -or
         @($restoredInbox.items | Where-Object { $_.id -eq $invite.id -and $_.isRead }).Count -ne 1) {
         throw 'Restored inbox preferences or read notification changed.'
     }
@@ -289,6 +321,14 @@ try {
         @((Get-Json "$origin/v1/inbox").items | Where-Object { $_.approvalId -eq $approval.id -and $_.kind -eq 'ApprovalDecided' }).Count -ne 1) {
         throw 'Restored approval, decision history or approval notices changed.'
     }
+    $conflictUrl = "$origin/v1/documents/$($conflict.documentId)"
+    $restoredConflict = (Get-Json "$origin/v1/inbox").items | Where-Object { $_.id -eq $conflictNotice.id }
+    if (@($restoredConflict).Count -ne 1 -or !$restoredConflict.isRead -or $restoredConflict.revision -ne 0 -or
+        $restoredConflict.conflict.comparedRevision -ne $head.revision -or
+        (Download-Hash "$conflictUrl/artifact?revision=0" (Join-Path $run 'restored offline copy.jwork')) -ne $localHash) {
+        throw 'The restored conflict copy or its private notification changed.'
+    }
+    Request $conflictUrl Get $reader $null 404 | Out-Null
     $history = Get-Json "$url/versions" $reader
     if ($history.versions.Count -ne 2 -or $history.versions[1].sha256 -ne $edited.sha256 -or
         (Post-Json "$url/commands" $edit).revision -ne 1) { throw 'History or edit idempotency changed.' }
@@ -330,6 +370,6 @@ try {
         principalConfigOptIn = $true; revisions = 2; aclRestored = $true; assetIdentical = $true
         jobAndArtifactRestored = $true; auditIntegrityRestored = $true; digest = $bundleHash
     } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $run 'result.json') -Encoding utf8
-    Write-Output 'Verified cold service backup and fresh-root restore with live HTTP, ACL, artifact, inbox, review task, approval and audit proofs.'
+    Write-Output 'Verified cold service backup and fresh-root restore with live HTTP, ACL, artifact, inbox, review task, approval, conflict and audit proofs.'
 }
 finally { Stop-Isolated $child }

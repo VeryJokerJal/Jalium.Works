@@ -6,7 +6,12 @@ using System.Text.Json.Serialization.Metadata;
 namespace Jalium.Works.Sdk;
 
 [JsonConverter(typeof(JsonStringEnumConverter<RemoteInboxEventKind>))]
-public enum RemoteInboxEventKind { DocumentShared = 1, ReviewMention, ReviewTaskAssigned, ApprovalRequested, ApprovalDecided }
+public enum RemoteInboxEventKind { DocumentShared = 1, ReviewMention, ReviewTaskAssigned, ApprovalRequested, ApprovalDecided, SyncConflict }
+
+public enum RemoteSyncConflictKind { OfflineCopy = 1, SharedMerge }
+
+/// <summary>The base revision and the newer server revision compared during a conflicting synchronization.</summary>
+public sealed record RemoteSyncConflict(RemoteSyncConflictKind Kind, long BaseRevision, long ComparedRevision);
 
 /// <summary>An event references an accessible document revision. It carries no share secret or comment text.</summary>
 public sealed record RemoteInboxItem(Guid Id, RemoteInboxEventKind Kind, Guid DocumentId, string DocumentName,
@@ -17,11 +22,15 @@ public sealed record RemoteInboxItem(Guid Id, RemoteInboxEventKind Kind, Guid Do
 
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public Guid? ApprovalId { get; init; }
+
+    /// <summary>For an offline branch the item opens the preserved copy. For a shared merge it references the competing revision.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public RemoteSyncConflict? Conflict { get; init; }
 }
 
 [method: JsonConstructor]
 public sealed record RemoteInboxPreferences(bool DocumentShares = true, bool ReviewMentions = true,
-    DateTimeOffset? QuietUntil = null, bool ReviewTasks = true, bool Approvals = true)
+    DateTimeOffset? QuietUntil = null, bool ReviewTasks = true, bool Approvals = true, bool SyncConflicts = true)
 {
     public RemoteInboxPreferences(bool documentShares, bool reviewMentions, DateTimeOffset? quietUntil)
         : this(documentShares, reviewMentions, quietUntil, ReviewTasks: true) { }
@@ -29,11 +38,17 @@ public sealed record RemoteInboxPreferences(bool DocumentShares = true, bool Rev
     public RemoteInboxPreferences(bool documentShares, bool reviewMentions, DateTimeOffset? quietUntil, bool reviewTasks)
         : this(documentShares, reviewMentions, quietUntil, reviewTasks, Approvals: true) { }
 
+    public RemoteInboxPreferences(bool documentShares, bool reviewMentions, DateTimeOffset? quietUntil, bool reviewTasks, bool approvals)
+        : this(documentShares, reviewMentions, quietUntil, reviewTasks, approvals, SyncConflicts: true) { }
+
     public void Deconstruct(out bool documentShares, out bool reviewMentions, out DateTimeOffset? quietUntil) =>
         (documentShares, reviewMentions, quietUntil) = (DocumentShares, ReviewMentions, QuietUntil);
 
     public void Deconstruct(out bool documentShares, out bool reviewMentions, out DateTimeOffset? quietUntil, out bool reviewTasks) =>
         (documentShares, reviewMentions, quietUntil, reviewTasks) = (DocumentShares, ReviewMentions, QuietUntil, ReviewTasks);
+
+    public void Deconstruct(out bool documentShares, out bool reviewMentions, out DateTimeOffset? quietUntil, out bool reviewTasks, out bool approvals) =>
+        (documentShares, reviewMentions, quietUntil, reviewTasks, approvals) = (DocumentShares, ReviewMentions, QuietUntil, ReviewTasks, Approvals);
 }
 
 /// <summary>The currently delivered notifications and the account's delivery preferences.</summary>

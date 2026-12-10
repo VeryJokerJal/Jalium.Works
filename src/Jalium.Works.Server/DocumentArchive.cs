@@ -305,7 +305,7 @@ internal sealed partial class DocumentArchive
             record.Versions.IsDefaultOrEmpty || record.Versions.Length > MaximumVersions ||
             record.Versions.Where((entry, position) => entry.Public.Revision != position || !IsDigest(entry.Public.Sha256)).Any() ||
             !ValidLinkStore(record.Owner, record.Links, record.LinkDelegations) || !ValidReviewTasks(record) ||
-            !ValidApprovals(record) || !ValidInboxEvents(record))
+            !ValidApprovals(record) || !ValidSharedConflictNoticeIds(record) || !ValidInboxEvents(record))
             throw new InvalidDataException("版本索引无效。");
         return record;
     }
@@ -413,6 +413,7 @@ internal sealed partial class DocumentArchive
         private readonly ImmutableArray<ArchiveInboxEvent> _inboxEvents = [];
         private readonly ImmutableArray<ArchiveReviewTask> _reviewTasks = [];
         private readonly ImmutableArray<ArchiveApproval> _approvals = [];
+        private readonly ImmutableArray<Guid> _sharedConflictNoticeIds = [];
 
         public ImmutableDictionary<Guid, ArchiveLink> Links
         {
@@ -442,6 +443,12 @@ internal sealed partial class DocumentArchive
         {
             get => _approvals;
             init => _approvals = value.IsDefault ? [] : value;
+        }
+
+        public ImmutableArray<Guid> SharedConflictNoticeIds
+        {
+            get => _sharedConflictNoticeIds;
+            init => _sharedConflictNoticeIds = value.IsDefault ? [] : value;
         }
 
         [JsonIgnore]

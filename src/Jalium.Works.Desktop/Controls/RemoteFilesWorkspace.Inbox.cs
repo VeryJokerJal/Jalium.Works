@@ -3,6 +3,7 @@ using System.Diagnostics.CodeAnalysis;
 using System.Net.Http;
 using Jalium.UI;
 using Jalium.UI.Controls;
+using Jalium.Works.Engine;
 using Jalium.Works.Sdk;
 
 namespace Jalium.Works.Desktop;
@@ -15,6 +16,8 @@ internal sealed class NotificationInboxPane : Control
 
 internal sealed partial class RemoteFilesWorkspace
 {
+    private readonly Func<Stream, string, RemoteDocumentVersion, CancellationToken, Task> _openConflictCopy;
+
     private sealed partial class View
     {
         private async Task OpenInboxAsync(CancellationToken token)
@@ -34,6 +37,8 @@ internal sealed partial class RemoteFilesWorkspace
                 dialog.IsPrimaryButtonEnabled = inbox.CanOpen;
                 dialog.PrimaryButtonText = inbox.Selected?.Item switch
                 {
+                    { Kind: RemoteInboxEventKind.SyncConflict, Conflict.Kind: RemoteSyncConflictKind.OfflineCopy } => "编辑冲突副本",
+                    { Kind: RemoteInboxEventKind.SyncConflict, Conflict.Kind: RemoteSyncConflictKind.SharedMerge } => "打开冲突时的修订",
                     { ApprovalId: not null } => "查看审批",
                     { ReviewTaskId: not null } => "查看审阅任务",
                     _ => "打开相关修订"
@@ -47,7 +52,9 @@ internal sealed partial class RemoteFilesWorkspace
             finally { inbox.PropertyChanged -= EnableOpen; }
 
             if (result != ContentDialogResult.Primary || inbox.Selected is not { Item: var item }) return;
-            if (item.ApprovalId is { } approvalId)
+            if (item.Kind == RemoteInboxEventKind.SyncConflict)
+                await OpenSyncConflictAsync(documents, item, token);
+            else if (item.ApprovalId is { } approvalId)
             {
                 if (!await OpenApprovalsAsync(item.DocumentId, token, approvalId)) return;
             }
@@ -64,6 +71,29 @@ internal sealed partial class RemoteFilesWorkspace
                 await client.MarkReadAsync(new(Ids: [item.Id]), timeout.Token);
             }
         }
+
+        private async Task OpenSyncConflictAsync(WorksDocumentClient documents, RemoteInboxItem item, CancellationToken token)
+        {
+            if (item.Conflict is not { BaseRevision: >= 0 } conflict || conflict.ComparedRevision <= conflict.BaseRevision)
+                throw new InvalidDataException("通知缺少有效的冲突修订。");
+            if (conflict.Kind == RemoteSyncConflictKind.SharedMerge && item.Revision == conflict.ComparedRevision)
+            {
+                await OpenReviewRevisionAsync(documents, item.DocumentId, item.DocumentName, item.Revision, token);
+                return;
+            }
+            if (conflict.Kind != RemoteSyncConflictKind.OfflineCopy || item.Revision != 0)
+                throw new InvalidDataException("通知中的冲突类型或修订无效。");
+
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
+            timeout.CancelAfter(OperationTimeout);
+            var branch = await ReadStoredRevisionAsync(documents, item.DocumentId, item.Revision, timeout.Token);
+            if (branch.Format != DocumentFormat.Works || branch.ConflictOf is null || branch.ConflictBaseRevision != conflict.BaseRevision)
+                throw new InvalidDataException("找不到与通知对应的冲突副本。");
+
+            using var content = new MemoryStream((int)branch.Bytes);
+            await DownloadVerifiedAsync(documents, item.DocumentId, branch, content, timeout.Token);
+            await _owner._openConflictCopy(content, item.DocumentName, branch, timeout.Token);
+        }
     }
 }
 
@@ -76,7 +106,7 @@ internal sealed class NotificationInboxView : Bindable, IAsyncDisposable
     private InboxRow? _selected;
     private long _preferencesVersion;
     private RemoteInboxPreferences _loadedPreferences = new();
-    private bool _documentShares = true, _reviewMentions = true, _reviewTasks = true, _approvals = true, _quiet, _busy;
+    private bool _documentShares = true, _reviewMentions = true, _reviewTasks = true, _approvals = true, _syncConflicts = true, _quiet, _busy;
     private string _status = "";
 
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(NotificationInboxView))]
@@ -99,10 +129,19 @@ internal sealed class NotificationInboxView : Bindable, IAsyncDisposable
         {
             if (!Set(ref _selected, value)) return;
             Notify(nameof(CanOpen));
+            Notify(nameof(ConflictGuidance));
+            Notify(nameof(ConflictGuidanceVisibility));
             MarkSelected.Requery();
         }
     }
     public bool CanOpen => !_busy && Selected is not null;
+    public string ConflictGuidance => Selected?.Item.Conflict?.Kind switch
+    {
+        RemoteSyncConflictKind.OfflineCopy => "打开后可独立编辑并另存到本机。",
+        RemoteSyncConflictKind.SharedMerge => "要继续处理未同步的修改，请在保存草稿的设备打开该共享文档。",
+        _ => ""
+    };
+    public Visibility ConflictGuidanceVisibility => UiState.Visible(ConflictGuidance.Length > 0);
     public Visibility EmptyVisibility => UiState.Visible(_snapshot is { Items.IsEmpty: true });
     public string Summary => _snapshot is { } page ? $"{page.UnreadCount} 条未读" : "正在读取通知";
     public string QuietStatus => _snapshot?.Preferences.QuietUntil is { } until
@@ -112,6 +151,7 @@ internal sealed class NotificationInboxView : Bindable, IAsyncDisposable
     public bool ReviewMentions { get => _reviewMentions; set { if (Set(ref _reviewMentions, value)) Save.Requery(); } }
     public bool ReviewTasks { get => _reviewTasks; set { if (Set(ref _reviewTasks, value)) Save.Requery(); } }
     public bool Approvals { get => _approvals; set { if (Set(ref _approvals, value)) Save.Requery(); } }
+    public bool SyncConflicts { get => _syncConflicts; set { if (Set(ref _syncConflicts, value)) Save.Requery(); } }
     public bool Quiet { get => _quiet; set { if (Set(ref _quiet, value)) Save.Requery(); } }
 
     public WorksCommand Refresh { get; }
@@ -121,7 +161,8 @@ internal sealed class NotificationInboxView : Bindable, IAsyncDisposable
 
     private bool HasPreferenceChange => DocumentShares != _loadedPreferences.DocumentShares ||
         ReviewMentions != _loadedPreferences.ReviewMentions || ReviewTasks != _loadedPreferences.ReviewTasks ||
-        Approvals != _loadedPreferences.Approvals || Quiet != _loadedPreferences.QuietUntil.HasValue;
+        Approvals != _loadedPreferences.Approvals || SyncConflicts != _loadedPreferences.SyncConflicts ||
+        Quiet != _loadedPreferences.QuietUntil.HasValue;
 
     private WorksCommand Command(Func<CancellationToken, Task> action, Func<bool>? enabled = null) =>
         new(() => _operation = RunAsync(action), () => !_busy && !_lifetime.IsCancellationRequested && (enabled?.Invoke() ?? true));
@@ -136,7 +177,7 @@ internal sealed class NotificationInboxView : Bindable, IAsyncDisposable
     {
         var now = DateTimeOffset.UtcNow;
         DateTimeOffset? until = Quiet ? _loadedPreferences.QuietUntil > now ? _loadedPreferences.QuietUntil : now.AddHours(1) : null;
-        var preferences = new RemoteInboxPreferences(DocumentShares, ReviewMentions, until, ReviewTasks, Approvals);
+        var preferences = new RemoteInboxPreferences(DocumentShares, ReviewMentions, until, ReviewTasks, Approvals, SyncConflicts);
         Show(await _client.SetPreferencesAsync(new(_preferencesVersion, preferences), token), loadPreferences: true);
         Status = "通知偏好已保存。";
     }
@@ -153,6 +194,7 @@ internal sealed class NotificationInboxView : Bindable, IAsyncDisposable
             ReviewMentions = page.Preferences.ReviewMentions;
             ReviewTasks = page.Preferences.ReviewTasks;
             Approvals = page.Preferences.Approvals;
+            SyncConflicts = page.Preferences.SyncConflicts;
             Quiet = page.Preferences.QuietUntil.HasValue;
         }
         Rows = [.. page.Items.Select(item => new InboxRow(item))];
@@ -195,13 +237,21 @@ internal sealed class NotificationInboxView : Bindable, IAsyncDisposable
     internal sealed record InboxRow(RemoteInboxItem Item)
     {
         public string Title => Item.DocumentName;
-        public string Detail => $"{Item.Sender} · {Item.CreatedAt.ToLocalTime():MM-dd HH:mm}";
+        public string Detail => Item.Conflict is { } conflict
+            ? $"基线 {conflict.BaseRevision} · 服务修订 {conflict.ComparedRevision} · {Item.CreatedAt.ToLocalTime():MM-dd HH:mm}"
+            : $"{Item.Sender} · {Item.CreatedAt.ToLocalTime():MM-dd HH:mm}";
         public string EventLabel => Item.Kind switch
         {
             RemoteInboxEventKind.ReviewMention => "在批注中提及你",
             RemoteInboxEventKind.ReviewTaskAssigned => "向你分派了审阅任务",
             RemoteInboxEventKind.ApprovalRequested => "请你审批此修订",
             RemoteInboxEventKind.ApprovalDecided => "审批结果已更新",
+            RemoteInboxEventKind.SyncConflict => Item.Conflict?.Kind switch
+            {
+                RemoteSyncConflictKind.OfflineCopy => "离线修改已保存为冲突副本",
+                RemoteSyncConflictKind.SharedMerge => "共享修改与服务修订冲突",
+                _ => "同步冲突"
+            },
             _ => "与你分享了文档"
         };
         public string AccessibleName => $"{Title}，{EventLabel}，{Detail}，{(Item.IsRead ? "已读" : "未读")}";

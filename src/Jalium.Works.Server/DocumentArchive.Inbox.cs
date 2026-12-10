@@ -6,7 +6,7 @@ using Jalium.Works.Sdk;
 namespace Jalium.Works.Server;
 
 internal sealed record ArchiveInboxEvent(Guid Id, Guid Recipient, Guid Sender, RemoteInboxEventKind Kind,
-    long Revision, DateTimeOffset CreatedAt, Guid? ApprovalId = null);
+    long Revision, DateTimeOffset CreatedAt, Guid? ApprovalId = null, RemoteSyncConflict? Conflict = null);
 
 internal sealed record InboxAccountState(int Schema, Guid Subject, long PreferencesVersion, RemoteInboxPreferences Preferences,
     DateTimeOffset? QuietFrom, ImmutableArray<Guid> Seen);
@@ -111,7 +111,7 @@ internal sealed partial class DocumentArchive
                      orderby notice.CreatedAt descending, notice.Id descending
                      select new RemoteInboxItem(notice.Id, notice.Kind, document.Id, EffectiveName(document, Placement(space, document.Id)),
                          notice.Revision, InboxDisplayName(caller.TenantId, notice.Sender), notice.CreatedAt, seen.Contains(notice.Id))
-                     { ApprovalId = notice.ApprovalId })
+                     { ApprovalId = notice.ApprovalId, Conflict = notice.Conflict })
             .Take(InboxPageSize).ToImmutableArray();
         return new(state.PreferencesVersion, preferences, items.Count(item => !item.IsRead), items);
     }
@@ -178,6 +178,15 @@ internal sealed partial class DocumentArchive
             [new(Guid.NewGuid(), recipient, sender, kind, revision, DateTimeOffset.UtcNow, approvalId)]) : record;
     }
 
+    private async Task<ArchiveDocument> AddSyncConflictNoticeAsync(ArchiveDocument record, Guid noticeId, Guid subject,
+        long revision, RemoteSyncConflict conflict, CancellationToken token)
+    {
+        if (!HasDocumentAccountAccess(record, subject) || record.InboxEvents.Any(entry => entry.Id == noticeId)) return record;
+        var account = await ReadInboxAccountAsync(new(record.Tenant, subject), token);
+        return account.Preferences.SyncConflicts ? AddInboxEvents(record,
+            [new(noticeId, subject, subject, RemoteInboxEventKind.SyncConflict, revision, DateTimeOffset.UtcNow, Conflict: conflict)]) : record;
+    }
+
     private static ArchiveDocument AddInboxEvents(ArchiveDocument record, ImmutableArray<ArchiveInboxEvent> events)
     {
         if (events.IsEmpty) return record;
@@ -194,20 +203,38 @@ internal sealed partial class DocumentArchive
         var ids = new HashSet<Guid>();
         return !record.InboxEvents.IsDefault && record.InboxEvents.Length <= MaximumInboxEventsPerDocument &&
             record.InboxEvents.All(entry => entry is not null && entry.Id != Guid.Empty && ids.Add(entry.Id) &&
-                entry.Recipient != Guid.Empty && entry.Sender != Guid.Empty && entry.Sender != entry.Recipient &&
+                entry.Recipient != Guid.Empty && entry.Sender != Guid.Empty &&
+                (entry.Sender == entry.Recipient) == (entry.Kind == RemoteInboxEventKind.SyncConflict) &&
                 entry.Revision >= 0 && entry.Revision < record.Versions.Length && Enum.IsDefined(entry.Kind) &&
                 entry.CreatedAt != default && entry.CreatedAt.Offset == TimeSpan.Zero &&
                 ValidInboxReference(record, entry));
     }
 
-    private static bool ValidInboxReference(ArchiveDocument record, ArchiveInboxEvent entry) =>
-        entry.Kind switch
+    private static bool ValidInboxReference(ArchiveDocument record, ArchiveInboxEvent entry)
+    {
+        if (entry.Kind == RemoteInboxEventKind.SyncConflict)
+        {
+            if (entry.ApprovalId is not null || entry.Conflict is not { BaseRevision: >= 0 } conflict ||
+                conflict.ComparedRevision <= conflict.BaseRevision) return false;
+            return conflict.Kind switch
+            {
+                RemoteSyncConflictKind.OfflineCopy => entry.Id == record.Id && entry.Revision == 0 && record.Owner == entry.Recipient &&
+                    record.Versions[0].Public.ConflictOf is { } source && source != Guid.Empty &&
+                    record.Versions[0].Public.ConflictBaseRevision == conflict.BaseRevision,
+                RemoteSyncConflictKind.SharedMerge => entry.Revision == conflict.ComparedRevision &&
+                    record.SharedConflictNoticeIds.Contains(entry.Id),
+                _ => false
+            };
+        }
+
+        return entry.Conflict is null && (entry.Kind switch
         {
             RemoteInboxEventKind.ApprovalRequested or RemoteInboxEventKind.ApprovalDecided => ValidApprovalInboxEvent(record, entry),
             RemoteInboxEventKind.ReviewTaskAssigned => entry.ApprovalId is null && record.ReviewTasks.Any(task => task.Id == entry.Id &&
                 task.Creator == entry.Sender && task.Assignee == entry.Recipient && task.Source.Revision == entry.Revision),
             _ => entry.ApprovalId is null
-        };
+        });
+    }
 
     private string InboxDisplayName(Guid tenant, Guid subject) =>
         _configuration.DisplayName(tenant, subject) ?? "审阅者 " + Convert.ToHexString(ReviewIdentity(new(tenant, subject)).AsSpan(16, 4));

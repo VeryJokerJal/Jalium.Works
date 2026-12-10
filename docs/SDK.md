@@ -1588,7 +1588,7 @@ if (review.Approvals.FirstOrDefault(approval => approval.CanDecide) is { } pendi
 
 ### 通知收件箱
 
-登录服务后，`WorksInboxClient.GetAsync` 读取最近 120 条已到达并且仍可访问的文件直接分享、批注提及、审阅任务分派和版本审批通知。每条通知含文档 ID、修订号、发送者显示名及阅读状态。可将修订号传给 `WorksDocumentClient.DownloadAsync` 打开相关版本。单条或多条已读请求传入 `Ids`，使用 `All: true` 可处理当前收件箱中的全部通知。
+登录服务后，`WorksInboxClient.GetAsync` 读取最近 120 条已到达并且仍可访问的文件直接分享、批注提及、审阅任务分派、版本审批和同步冲突通知。每条通知含文档 ID、修订号、发送者显示名及阅读状态。可将修订号传给 `WorksDocumentClient.DownloadAsync` 打开相关版本。单条或多条已读请求传入 `Ids`，使用 `All: true` 可处理当前收件箱中的全部通知。
 
 共享 Word、Excel、PowerPoint 或 PDF 批注时，`CanMention` 表示当前审阅者同时拥有账户访问权。用 `ListReviewRecipientsAsync` 读取当前文档中已有账户访问权的协作者。传入最多八个不同的 `SubjectId`，通知与批注一起提交。同一请求用原幂等键重试时会返回原修订。
 
@@ -1613,7 +1613,9 @@ var preferences = received.Preferences with { QuietUntil = DateTimeOffset.UtcNow
 await inbox.SetPreferencesAsync(new(received.PreferencesVersion, preferences), token);
 ```
 
-偏好按账户保存，`DocumentShares`、`ReviewMentions`、`ReviewTasks` 和 `Approvals` 可分别退订新通知。免打扰期间收到的新通知会在到期或恢复接收后出现。撤销文件访问权会移除对应通知，打开相关修订时服务会再次核对权限。 [服务接口](Service.md#通知收件箱)
+`SyncConflict` 通知带有 `Conflict.BaseRevision` 和 `Conflict.ComparedRevision`。当 `Conflict.Kind` 为 `OfflineCopy` 时，通知的 `DocumentId` 和 `Revision` 指向提交者的冲突副本。当其为 `SharedMerge` 时，这两个字段指向参与比较的服务器修订，共享编辑草稿仍由本机恢复机制管理。可以用 `WorksDocumentClient.DownloadAsync` 读取通知定位的版本。
+
+偏好按账户保存，`DocumentShares`、`ReviewMentions`、`ReviewTasks`、`Approvals` 和 `SyncConflicts` 可分别退订新通知。免打扰期间收到的新通知会在到期或恢复接收后出现。撤销文件访问权会移除对应通知，打开相关修订时服务会再次核对权限。 [服务接口](Service.md#通知收件箱)
 
 ### 协作会话
 

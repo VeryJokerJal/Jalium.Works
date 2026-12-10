@@ -32,11 +32,13 @@ internal sealed partial class RemoteFilesWorkspace : Control, IDisposable
         Func<WorksOfflineFileCache, WorksOfflineFile, CancellationToken, Task> openOfflineEditing, Action<WorksOfflineCatalog> applyOfflineCatalog,
         Func<WorksOfflineFile, Task<bool>> confirmOfflineRemoval, Func<SharedDocumentConnection, CancellationToken, Task> openSharedEditor,
         Func<Stream, string, SharedDocumentPreview, CancellationToken, Task> openSharedPreview,
-        Func<Stream, string, RemoteDocumentVersion, CancellationToken, Task> openHistorySnapshot)
+        Func<Stream, string, RemoteDocumentVersion, CancellationToken, Task> openHistorySnapshot,
+        Func<Stream, string, RemoteDocumentVersion, CancellationToken, Task> openConflictCopy)
     {
         _openSharedEditor = openSharedEditor;
         _openSharedPreview = openSharedPreview;
         _openHistorySnapshot = openHistorySnapshot;
+        _openConflictCopy = openConflictCopy;
         _view = new(this, workspaceDirectory, openCopy, openOffline, openOfflineEditing, applyOfflineCatalog, confirmOfflineRemoval, _lifetime.Token);
         Unloaded += OnUnloaded;
     }

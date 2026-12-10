@@ -1,5 +1,6 @@
 using System.Collections.Immutable;
 using System.Net.Http.Headers;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using Jalium.Works.Engine;
@@ -205,6 +206,7 @@ internal static class RemoteExample
                 throw new InvalidDataException("The remote SDK could not complete the task while preserving its review context.");
             Console.WriteLine("WORKS_REVIEW_TASKS_SDK_OK");
             await VerifyApprovalsAsync(owner, submitter, new WorksApprovalClient(http), inbox, document.Id, receipt, recipient, token);
+            await VerifySyncConflictsAsync(owner, http, inbox, endpoint, recipient, token);
         }
         finally { await owner.RevokeLinkAsync(document.Id, link.Link.Id, token); }
     }
@@ -242,6 +244,70 @@ internal static class RemoteExample
             historical.Status != RemoteApprovalStatus.Approved || historical.Revision != source.Revision)
             throw new InvalidDataException("The SDK displayed the approval as current after changing document content.");
         Console.WriteLine("WORKS_APPROVALS_SDK_OK");
+    }
+
+    private static async Task VerifySyncConflictsAsync(WorksDocumentClient owner, HttpClient editorHttp, WorksInboxClient inbox,
+        Uri endpoint, Guid editorId, CancellationToken token)
+    {
+        var original = TextParagraph.Create("Proposed inventory balance");
+        var source = new TextDocument(Guid.NewGuid(), [original], new PageSetup());
+        await using var initial = WorksSdk.FromDocument(source);
+        using var package = new MemoryStream();
+        await initial.SaveCopyAsync(package, DocumentFormat.Works, cancellationToken: token);
+        package.Position = 0;
+        var file = await owner.ImportAsync(package, "Sample sync conflict.jwork", Guid.NewGuid(), token);
+        var baseline = file.CurrentVersion;
+        await owner.ShareAsync(file.Id, new(editorId, RemoteDocumentRole.Editor), token);
+
+        var competing = await owner.ApplyCommandsAsync(file.Id, new(baseline.Revision, Guid.NewGuid(), [
+            new ReplaceTextRanges([new(original.Id, 0, original.Text, "Recorded balance")], "Service editor", DateTimeOffset.UtcNow)
+        ]), token);
+        var local = original with { Runs = [new TextRun("Offline inventory proposal")] };
+        await using var draft = WorksSdk.FromDocument(source with { Paragraphs = [local] });
+        using var localPackage = new MemoryStream();
+        await draft.SaveCopyAsync(localPackage, DocumentFormat.Works, cancellationToken: token);
+        byte[] bytes = localPackage.ToArray();
+        string digest = Convert.ToHexString(SHA256.HashData(bytes));
+        var editor = new WorksDocumentClient(editorHttp);
+        var request = new RemoteBeginDocumentUpload(Guid.NewGuid(), new("Offline inventory.jwork", bytes.LongLength, digest))
+        {
+            RevisionTarget = new(file.Id, baseline.Revision, baseline.Sha256)
+        };
+        var upload = await editor.BeginUploadAsync(request, token);
+        await editor.UploadChunkAsync(upload.Id, 0, bytes, token);
+        var copy = await editor.CompleteRevisionUploadAsync(upload.Id, request, token);
+        var replay = await editor.BeginUploadAsync(request, token);
+        if (!copy.IsConflictCopy || replay.PublishedRevision?.DocumentId != copy.DocumentId || copy.Version.Sha256 != digest ||
+            (await inbox.GetAsync(token)).Items.Single(item => item.DocumentId == copy.DocumentId && item.Kind == RemoteInboxEventKind.SyncConflict)
+                is not { Revision: 0, Conflict: { Kind: RemoteSyncConflictKind.OfflineCopy } conflict } ||
+            conflict.BaseRevision != baseline.Revision || conflict.ComparedRevision != competing.Revision)
+            throw new InvalidDataException("The remote SDK did not receive an exact, deduplicated offline conflict copy notice.");
+
+        var grant = await owner.CreateLinkAsync(file.Id,
+            new(RemoteLinkAudience.Organization, RemoteLinkAccess.Edit, DateTimeOffset.UtcNow.AddMinutes(15)), token);
+        try
+        {
+            var editorShared = new WorksSharedDocumentClient(editorHttp);
+            var edit = await editorShared.OpenAsync(WorksSharedDocumentClient.GetLinkAddress(endpoint, grant), token: token);
+            Guid operation = Guid.NewGuid();
+            for (int attempt = 0; attempt < 2; attempt++)
+            {
+                using var input = new MemoryStream(bytes, writable: false);
+                try
+                {
+                    await edit.MergeWordEditingSnapshotAsync(input, baseline.Revision, operation, token);
+                    throw new InvalidDataException("The shared merge overwrote overlapping text.");
+                }
+                catch (WorksSdkException error) when (error.Diagnostic.Code == "REVISION_CONFLICT") { }
+            }
+            var shared = (await inbox.GetAsync(token)).Items.Single(item => item.DocumentId == file.Id && item.Kind == RemoteInboxEventKind.SyncConflict);
+            if (shared.Revision != competing.Revision ||
+                shared.Conflict != new RemoteSyncConflict(RemoteSyncConflictKind.SharedMerge, baseline.Revision, competing.Revision) ||
+                (await owner.GetAsync(file.Id, token)).CurrentVersion.Sha256 != competing.Sha256)
+                throw new InvalidDataException("The shared conflict notice did not retain the unchanged competing document revision.");
+        }
+        finally { await owner.RevokeLinkAsync(file.Id, grant.Link.Id, token); }
+        Console.WriteLine("WORKS_SYNC_CONFLICT_INBOX_SDK_OK");
     }
 
     private static async Task VerifyServiceAuditAsync(WorksDocumentClient client, RemoteDocument document,

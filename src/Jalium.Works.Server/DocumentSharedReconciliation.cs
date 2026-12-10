@@ -1,4 +1,6 @@
 using System.Collections.Immutable;
+using System.Security.Cryptography;
+using System.Text;
 using Jalium.Works.Engine;
 using Jalium.Works.Sdk;
 
@@ -7,6 +9,7 @@ namespace Jalium.Works.Server;
 internal sealed partial class DocumentArchive
 {
     private const int MergeAttempts = 3;
+    private const int MaximumSharedConflictNoticeIds = 4096;
 
     internal async Task<RemoteDocumentVersion> MergeSharedAsync(LinkTicket ticket, DocumentKind kind, long baseline,
         Guid key, Stream input, CancellationToken token)
@@ -53,7 +56,9 @@ internal sealed partial class DocumentArchive
                 }
                 catch (EditConflictException error)
                 {
-                    throw Error(409, "REVISION_CONFLICT", error.Message, "保留本机副本，并核对最新修订。");
+                    capture = await ReadHead((before.Revision, error));
+                    if (capture.Replay is { } accepted) return accepted;
+                    continue;
                 }
 
                 await using var working = WorksSdk.FromDocument(merged);
@@ -88,12 +93,18 @@ internal sealed partial class DocumentArchive
             },
                 "文档仍有新的提交。", "稍后使用同一草稿重试合并。", true);
 
-            Task<(ArchiveDocument Record, RemoteDocumentVersion? Replay)> ReadHead() => Locked(async () =>
+            Task<(ArchiveDocument Record, RemoteDocumentVersion? Replay)> ReadHead(
+                (long Revision, EditConflictException Error)? rejectedMerge = null) => Locked(async () =>
             {
                 var record = await RequireSharedMergeAsync(ticket, kind, token);
                 if (Replay(record, ticket.Principal, key, signature) is { } repeated) return (record, repeated);
                 if (baseline >= record.Current.Revision)
                     throw Error(409, "REVISION_CONFLICT", "合并需要当前版本以前的共同基线。", "核对草稿的基线修订。");
+                if (rejectedMerge is { } rejected && record.Current.Revision == rejected.Revision)
+                {
+                    await RecordSharedConflictAsync(record, ticket, key, baseline, token);
+                    throw Error(409, "REVISION_CONFLICT", rejected.Error.Message, "保留本机副本，并核对最新修订。");
+                }
                 await RequirePresentationWriteAsync(record, ticket.Subject, key, ticket, token);
                 return (record, (RemoteDocumentVersion?)null);
             }, token);
@@ -104,6 +115,27 @@ internal sealed partial class DocumentArchive
             EndWork(incoming);
         }
     }
+
+    // Track the decision to deliver separately from the bounded inbox, including opted-out attempts.
+    // Keeping the original IDs prevents evicted or revoked notices from reappearing on retry.
+    private async Task RecordSharedConflictAsync(ArchiveDocument record, LinkTicket ticket, Guid key, long baseline, CancellationToken token)
+    {
+        if (ticket.Subject == ticket.Identity.Link || !HasDocumentAccountAccess(record, ticket.Subject) ||
+            record.SharedConflictNoticeIds.Length >= MaximumSharedConflictNoticeIds) return;
+        var scope = $"merge-conflict/{record.Tenant:N}/{record.Id:N}/{ticket.Identity.Link:N}/{ticket.Subject:N}/{key:N}";
+        var noticeId = new Guid(SHA256.HashData(Encoding.UTF8.GetBytes(scope)).AsSpan(0, 16));
+        if (record.SharedConflictNoticeIds.Contains(noticeId)) return;
+
+        var conflict = new RemoteSyncConflict(RemoteSyncConflictKind.SharedMerge, baseline, record.Current.Revision);
+        var recorded = record with { SharedConflictNoticeIds = record.SharedConflictNoticeIds.Add(noticeId) };
+        var notified = await AddSyncConflictNoticeAsync(recorded, noticeId, ticket.Subject, record.Current.Revision, conflict, token);
+        await Commit(notified, null, token);
+    }
+
+    internal static bool ValidSharedConflictNoticeIds(ArchiveDocument record) =>
+        !record.SharedConflictNoticeIds.IsDefault && record.SharedConflictNoticeIds.Length <= MaximumSharedConflictNoticeIds &&
+        !record.SharedConflictNoticeIds.Contains(Guid.Empty) &&
+        record.SharedConflictNoticeIds.Distinct().Count() == record.SharedConflictNoticeIds.Length;
 
     internal async Task<(Stream Content, long Revision)> OpenSharedMergeAsync(LinkTicket ticket, DocumentKind kind,
         Guid key, bool before, CancellationToken token)

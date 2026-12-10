@@ -16,6 +16,16 @@ internal sealed partial class WorkspaceModel
     private Task OpenHistorySnapshotAsync(Stream input, string name, RemoteDocumentVersion version, CancellationToken token) =>
         OpenReadOnlySnapshotAsync(input, version.Name, $"{Path.GetFileNameWithoutExtension(name)} · 修订 {version.Revision}", token);
 
+    private async Task OpenConflictCopyAsync(Stream input, string name, RemoteDocumentVersion version, CancellationToken token)
+    {
+        var session = await DocumentStore.OpenAsync(input, version.Name, cancellationToken: token);
+        token.ThrowIfCancellationRequested();
+        if (_group.Quitting || _group.Restoring || _group.IsChangingWindows || _window.IsClosingWorkspace)
+            throw new InvalidOperationException("工作区暂时无法打开冲突副本。");
+        string title = $"{Path.GetFileNameWithoutExtension(name)} · 本地副本";
+        AddSession(new WorkspaceDocument(session, title, Storage.RecoveryPath(Guid.NewGuid())), activate: true);
+    }
+
     private async Task OpenReadOnlySnapshotAsync(Stream input, string fileName, string title, CancellationToken token)
     {
         var session = await DocumentStore.OpenAsync(input, fileName, readOnly: true, cancellationToken: token);

@@ -298,7 +298,7 @@ try {
             }
             if ($client.ExitCode -ne 0) { throw "The packaged SDK sample exited with code $($client.ExitCode)." }
             $sampleOutput = Get-Content -LiteralPath $sampleArguments.RedirectStandardOutput
-            foreach ($marker in 'WORKS_INBOX_SDK_OK','WORKS_REVIEW_TASKS_SDK_OK','WORKS_APPROVALS_SDK_OK') {
+            foreach ($marker in 'WORKS_INBOX_SDK_OK','WORKS_REVIEW_TASKS_SDK_OK','WORKS_APPROVALS_SDK_OK','WORKS_SYNC_CONFLICT_INBOX_SDK_OK') {
                 if ($marker -cnotin $sampleOutput) { throw "The remote SDK sample did not report $marker." }
                 Write-Output $marker
             }

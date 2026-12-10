@@ -139,6 +139,17 @@ if (args.Contains("--approval-restart"))
     await ApprovalProof.VerifyRestartAsync(ownerHttp, memberHttp, folder);
     return;
 }
+if (args.Contains("--sync-conflict-inbox"))
+{
+    using var linkOnly = Client("APPROVER");
+    await SyncConflictInboxProof.VerifyAsync(origin, ownerHttp, memberHttp, linkOnly, foreignHttp, anonymousHttp, folder);
+    return;
+}
+if (args.Contains("--sync-conflict-inbox-restart"))
+{
+    await SyncConflictInboxProof.VerifyRestartAsync(memberHttp, folder);
+    return;
+}
 if (args.Contains("--folders"))
 {
     await FolderLinkProof.VerifyAsync(origin, ownerHttp, memberHttp, foreignHttp, anonymousHttp, folder);

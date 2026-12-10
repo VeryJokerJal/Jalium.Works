@@ -65,7 +65,9 @@ internal sealed partial class DocumentArchive
                 var copy = new ArchiveDocument(id, caller.TenantId, caller.SubjectId, conflictName, record.Kind, verified.Compatibility,
                     [new ArchiveVersion(copyVersion, request.Key, signature)], ImmutableDictionary<Guid, RemoteShare>.Empty);
                 RequireDocumentCapacity(caller.TenantId);
-                await Commit(copy, temporary, token);
+                var conflict = new RemoteSyncConflict(RemoteSyncConflictKind.OfflineCopy, target.BaseRevision, record.Current.Revision);
+                var notified = await AddSyncConflictNoticeAsync(copy, id, caller.SubjectId, copyVersion.Revision, conflict, token);
+                await Commit(notified, temporary, token);
                 return new RemoteRevisionUploadReceipt(id, copyVersion, true);
             }, token);
         }

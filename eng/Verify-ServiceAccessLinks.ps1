@@ -112,6 +112,7 @@ try {
     [void]$oldManifest.Remove('inboxEvents')
     [void]$oldManifest.Remove('reviewTasks')
     [void]$oldManifest.Remove('approvals')
+    [void]$oldManifest.Remove('sharedConflictNoticeIds')
     $oldManifest | ConvertTo-Json -Depth 64 | Set-Content -LiteralPath $manifestPath -Encoding utf8
     $service = Start-Service 'restart'
     $restored = Invoke-RestMethod ($origin + "v1/documents/$($newDocument.id)") -Headers $ownerHeaders
@@ -122,7 +123,7 @@ try {
     if ($legacyApprovals.approvals.Count -ne 0 -or $legacyApprovals.current.sha256 -ne $newDocument.currentVersion.sha256) {
         throw 'A legacy manifest did not offer its current revision on an empty approval board.'
     }
-    Write-Output 'Verified an archive manifest predating links, inbox events, review tasks and approvals.'
+    Write-Output 'Verified an archive manifest predating links, inbox events, review tasks, approvals and conflict receipts.'
     Verify 'persisted' '--restart'
     Verify 'folder' '--folders'
     Stop-OwnedProcess $service
@@ -177,6 +178,10 @@ try {
     Stop-OwnedProcess $service
     $service = Start-Service 'version-history-restart'
     Verify 'version-history-persisted' '--version-history-restart'
+    Verify 'sync-conflict-inbox' '--sync-conflict-inbox'
+    Stop-OwnedProcess $service
+    $service = Start-Service 'sync-conflict-inbox-restart'
+    Verify 'persisted-sync-conflict-inbox' '--sync-conflict-inbox-restart'
 }
 finally { Stop-OwnedProcess $service }
 

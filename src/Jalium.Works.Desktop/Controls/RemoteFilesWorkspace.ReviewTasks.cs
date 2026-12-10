@@ -51,16 +51,23 @@ internal sealed partial class RemoteFilesWorkspace
         {
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
             timeout.CancelAfter(OperationTimeout);
-            var versions = await documents.ListVersionsAsync(document, after: revision - 1, limit: 1, token: timeout.Token);
-            if (versions.Versions.FirstOrDefault(version => version.Revision == revision) is not { } selected ||
-                selected.Bytes is < 1 or > 96L * 1024 * 1024 || selected.Sha256 is not { Length: 64 })
-                throw new InvalidDataException("找不到关联的有效文档修订。");
+            var selected = await ReadStoredRevisionAsync(documents, document, revision, timeout.Token);
             if (expectedSha256 is not null && !string.Equals(selected.Sha256, expectedSha256, StringComparison.OrdinalIgnoreCase))
                 throw new InvalidDataException("修订的内容摘要与签核记录不一致。");
 
             using var content = new MemoryStream((int)selected.Bytes);
             await DownloadVerifiedAsync(documents, document, selected, content, timeout.Token);
             await _owner._openHistorySnapshot(content, name, selected, timeout.Token);
+        }
+
+        private static async Task<RemoteDocumentVersion> ReadStoredRevisionAsync(WorksDocumentClient documents, Guid document,
+            long revision, CancellationToken token)
+        {
+            var versions = await documents.ListVersionsAsync(document, after: revision - 1, limit: 1, token);
+            if (versions.Versions.FirstOrDefault(version => version.Revision == revision) is not { } selected ||
+                selected.Bytes is < 1 or > 96L * 1024 * 1024 || selected.Sha256 is not { Length: 64 })
+                throw new InvalidDataException("找不到关联的有效文档修订。");
+            return selected;
         }
     }
 }
