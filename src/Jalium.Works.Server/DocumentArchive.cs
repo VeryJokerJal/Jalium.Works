@@ -409,6 +409,8 @@ internal sealed partial class DocumentArchive
     {
         private readonly ImmutableDictionary<Guid, ArchiveLink> _links = ImmutableDictionary<Guid, ArchiveLink>.Empty;
         private readonly ImmutableDictionary<Guid, RemoteLinkDelegation> _linkDelegations = ImmutableDictionary<Guid, RemoteLinkDelegation>.Empty;
+        private readonly ImmutableArray<ArchiveInboxEvent> _inboxEvents = [];
+        private readonly ImmutableArray<ArchiveReviewTask> _reviewTasks = [];
 
         public ImmutableDictionary<Guid, ArchiveLink> Links
         {
@@ -422,8 +424,17 @@ internal sealed partial class DocumentArchive
             init => _linkDelegations = value ?? ImmutableDictionary<Guid, RemoteLinkDelegation>.Empty;
         }
 
-        public ImmutableArray<ArchiveInboxEvent> InboxEvents { get; init; } = [];
-        public ImmutableArray<ArchiveReviewTask> ReviewTasks { get; init; } = [];
+        public ImmutableArray<ArchiveInboxEvent> InboxEvents
+        {
+            get => _inboxEvents;
+            init => _inboxEvents = value.IsDefault ? [] : value;
+        }
+
+        public ImmutableArray<ArchiveReviewTask> ReviewTasks
+        {
+            get => _reviewTasks;
+            init => _reviewTasks = value.IsDefault ? [] : value;
+        }
 
         [JsonIgnore]
         public RemoteDocumentVersion Current => Versions[^1].Public;

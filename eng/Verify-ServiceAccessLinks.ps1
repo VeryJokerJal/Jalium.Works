@@ -105,11 +105,15 @@ try {
     $oldManifest = Get-Content -LiteralPath $manifestPath -Raw | ConvertFrom-Json -AsHashtable -Depth 64
     if ($oldManifest.links.Count -ne 0) { throw 'The pre-link archive fixture already has links.' }
     [void]$oldManifest.Remove('links')
+    [void]$oldManifest.Remove('inboxEvents')
+    [void]$oldManifest.Remove('reviewTasks')
     $oldManifest | ConvertTo-Json -Depth 64 | Set-Content -LiteralPath $manifestPath -Encoding utf8
     $service = Start-Service 'restart'
     $restored = Invoke-RestMethod ($origin + "v1/documents/$($newDocument.id)") -Headers $ownerHeaders
     if ($restored.currentVersion.sha256 -ne $newDocument.currentVersion.sha256) { throw 'A pre-link manifest lost its archived version.' }
-    Write-Output 'Verified an archive manifest from before link storage.'
+    $legacyTasks = Invoke-RestMethod ($origin + 'v1/review-tasks') -Headers $ownerHeaders
+    if ($legacyTasks.total -ne 0) { throw 'A legacy manifest unexpectedly contained review tasks.' }
+    Write-Output 'Verified an archive manifest predating links, inbox events and review tasks.'
     Verify 'persisted' '--restart'
     Verify 'folder' '--folders'
     Stop-OwnedProcess $service
