@@ -1,26 +1,41 @@
 using System.Collections.Immutable;
+using System.Text.Json.Serialization;
 
 namespace Jalium.Works.Engine;
 
+/// <summary>A rectangle of table cells bounded by stable row IDs and inclusive zero-based grid columns.</summary>
+public sealed record TextBookmarkTableColumns(Guid TableId, Guid FirstRowId, Guid LastRowId, int FirstColumn, int LastColumn);
+
 /// <summary>A named range in the main Word story, with UTF-16 offsets inside its endpoint paragraphs.</summary>
-public sealed record TextBookmarkRange(Guid Id, string Name, TextRangePoint Start, TextRangePoint End);
+public sealed record TextBookmarkRange(Guid Id, string Name, TextRangePoint Start, TextRangePoint End)
+{
+    /// <summary>The exact table rectangle when the selected cells form a discontiguous text range.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public TextBookmarkTableColumns? TableColumns { get; init; }
+}
 
 /// <summary>Creates, updates, or removes one bookmark without replacing other navigation metadata.</summary>
 public sealed record SetTextBookmark(Guid BookmarkId, TextBookmarkRange? Bookmark) : DocumentEdit
 {
-    public override ImmutableArray<Guid> Targets => Bookmark is { } mark
-        ? [BookmarkId, .. new[] { mark.Start.ParagraphId, mark.End.ParagraphId }.Distinct()] : [BookmarkId];
+    public override ImmutableArray<Guid> Targets => Bookmark switch
+    {
+        { TableColumns: { } columns } => [BookmarkId, columns.TableId, .. new[] { columns.FirstRowId, columns.LastRowId }.Distinct()],
+        { } mark => [BookmarkId, .. new[] { mark.Start.ParagraphId, mark.End.ParagraphId }.Distinct()],
+        _ => [BookmarkId]
+    };
 
     internal override OfficeDocument Apply(OfficeDocument document)
     {
         if (document is not TextDocument text)
             throw new InvalidOperationException("当前文档不支持正文书签。");
-        if (BookmarkId == Guid.Empty || Bookmark is { } range &&
-            (range.Id != BookmarkId || !TextNavigation.IsBookmarkName(range.Name) || !TextNavigation.CanLocate(text, range)))
+        var normalized = Bookmark is { } range ? TextNavigation.NormalizeTableBookmark(text, range) : null;
+        if (BookmarkId == Guid.Empty || Bookmark is not null &&
+            (normalized is null || normalized.Id != BookmarkId || !TextNavigation.IsBookmarkName(normalized.Name) ||
+                !TextNavigation.CanLocate(text, normalized)))
             throw new InvalidDataException("书签名称或范围无效。");
         var current = TextNavigation.Bookmarks(text).FirstOrDefault(bookmark => bookmark.Id == BookmarkId);
-        if (current == Bookmark) return text;
-        var updated = TextNavigation.UpdateBookmarks(text, new Dictionary<Guid, TextBookmarkRange?> { [BookmarkId] = Bookmark });
+        if (current == normalized) return text;
+        var updated = TextNavigation.UpdateBookmarks(text, new Dictionary<Guid, TextBookmarkRange?> { [BookmarkId] = normalized });
         DocumentValidation.TextBody(updated.Paragraphs, updated.Tables, updated.Assets, updated.PagePictures);
         return updated;
     }
@@ -43,14 +58,16 @@ public static partial class TextNavigation
     {
         ArgumentOutOfRangeException.ThrowIfNegative(maximumLength);
         var text = new System.Text.StringBuilder();
+        bool scoped = bookmark.TableColumns is not null;
         bool inside = false;
-        foreach (var paragraph in Story(document))
+        var paragraphs = scoped ? TableBookmarkParagraphs(document, bookmark) : Story(document);
+        foreach (var paragraph in paragraphs)
         {
-            bool first = paragraph.Id == bookmark.Start.ParagraphId;
-            if (!inside && !first) continue;
+            bool first = !scoped && paragraph.Id == bookmark.Start.ParagraphId;
+            if (!scoped && !inside && !first) continue;
             if (inside && text.Length < maximumLength) text.Append('\n');
             inside = true;
-            bool last = paragraph.Id == bookmark.End.ParagraphId;
+            bool last = !scoped && paragraph.Id == bookmark.End.ParagraphId;
             string content = paragraph.Text;
             int start = first ? bookmark.Start.Offset : 0;
             int length = (last ? bookmark.End.Offset : content.Length) - start;
@@ -65,7 +82,7 @@ public static partial class TextNavigation
 
     internal static TextBookmarkRange Range(TextParagraph paragraph, ParagraphBookmark bookmark) =>
         new(bookmark.Id, bookmark.Name, new(paragraph.Id, bookmark.Start),
-            bookmark.End ?? new(paragraph.Id, bookmark.Start + bookmark.Length));
+            bookmark.End ?? new(paragraph.Id, bookmark.Start + bookmark.Length)) { TableColumns = bookmark.TableColumns };
 
     internal static IEnumerable<TextParagraph> Story(TextDocument document) =>
         new TextTableHierarchy(document.Tables).BodyParagraphs(document.Paragraphs);
@@ -78,28 +95,38 @@ public static partial class TextNavigation
         var story = new BookmarkStory(document);
         var counts = new Dictionary<Guid, int>();
         var updates = new Dictionary<Guid, TextBookmarkRange?>();
-        foreach (var bookmark in bookmarks)
+        foreach (var imported in bookmarks)
         {
+            if (NormalizeTableBookmark(document, imported) is not { } bookmark)
+            {
+                reportLoss();
+                continue;
+            }
             int count = counts.GetValueOrDefault(bookmark.Start.ParagraphId);
-            if (count >= MaximumPerParagraph || !story.Contains(bookmark))
+            if (count >= MaximumPerParagraph || !story.Contains(bookmark) || !updates.TryAdd(bookmark.Id, bookmark))
             {
                 reportLoss();
                 continue;
             }
             counts[bookmark.Start.ParagraphId] = count + 1;
-            updates.Add(bookmark.Id, bookmark);
         }
         return UpdateBookmarks(document, updates);
     }
 
     internal static void ValidateBookmarkEnds(TextDocument document)
     {
-        if (!TextComments.Paragraphs(document).Any(paragraph => paragraph.Bookmarks.Any(mark => mark.End is not null))) return;
+        if (!TextComments.Paragraphs(document).Any(paragraph =>
+            paragraph.Bookmarks.Any(mark => mark.End is not null || mark.TableColumns is not null))) return;
         var story = new BookmarkStory(document);
         foreach (var paragraph in story.Paragraphs)
             foreach (var bookmark in paragraph.Bookmarks)
-                if (bookmark.End is { } end && (end.ParagraphId == paragraph.Id || !story.Contains(Range(paragraph, bookmark))))
+            {
+                var range = Range(paragraph, bookmark);
+                if (bookmark.TableColumns is not null && NormalizeTableBookmark(document, range) != range)
+                    throw new InvalidDataException("表格列书签必须覆盖同一表格内的有效单元格。");
+                if (bookmark.End is { } end && (end.ParagraphId == paragraph.Id || !story.Contains(range)))
                     throw new InvalidDataException("跨段书签的终点必须位于正文中，且不能早于书签起点。");
+            }
     }
 
     internal static TextDocument UpdateBookmarks(TextDocument document, IReadOnlyDictionary<Guid, TextBookmarkRange?> updates)
@@ -112,7 +139,8 @@ public static partial class TextNavigation
             var bookmarks = paragraph.Bookmarks.Where(mark => !updates.ContainsKey(mark.Id)).Concat(incoming[paragraph.Id].Select(mark =>
                 mark.Start.ParagraphId == mark.End.ParagraphId
                     ? new ParagraphBookmark(mark.Id, mark.Name, mark.Start.Offset, mark.End.Offset - mark.Start.Offset)
-                    : new ParagraphBookmark(mark.Id, mark.Name, mark.Start.Offset) { End = mark.End }))
+                        { TableColumns = mark.TableColumns }
+                    : new ParagraphBookmark(mark.Id, mark.Name, mark.Start.Offset) { End = mark.End, TableColumns = mark.TableColumns }))
                 .OrderBy(mark => mark.Start).ToImmutableArray();
             return paragraph.Bookmarks.SequenceEqual(bookmarks) ? paragraph : paragraph with { Bookmarks = bookmarks };
         });
@@ -132,6 +160,7 @@ public static partial class TextNavigation
         foreach (var paragraph in old.Paragraphs)
         foreach (var bookmark in paragraph.Bookmarks)
         {
+            if (bookmark.TableColumns is not null) continue;
             if (bookmark.End is null && (spanningOnly || sameSequence ||
                 !structural.ContainsKey(paragraph.Id) && next.Index.ContainsKey(paragraph.Id))) continue;
             if (bookmark.End is null && !next.Index.ContainsKey(paragraph.Id) &&

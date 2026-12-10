@@ -65,7 +65,7 @@ internal static partial class OpenDocumentText
             if (paragraph.Runs.Any(run => run.Picture is { Svg: null, AssetId: var asset, Crop: not null } && asset == Guid.Empty))
                 Loss("EXPORT-ODT-PICTURE-CROP", "图片", "缺少原图尺寸，百分比裁剪无法写入 ODT。更新图片预览后可保留裁剪。");
             if (!paragraph.Fields.IsEmpty || paragraph.Runs.Any(run => run.Equation is not null || run.ContentControl is not null) ||
-                paragraph.Bookmarks.Any(bookmark => bookmark.End is not null))
+                paragraph.Bookmarks.Any(bookmark => bookmark.End is not null && bookmark.TableColumns is null))
                 Loss("EXPORT-ODT-INLINE", "正文", "域、公式、内容控件和跨段书签需要源文件保留其完整语义。");
             if (paragraph.Runs.Any(run => run.Text.Contains(TextParagraphPagination.PageBreak) || run.Text.Contains(TextColumnLayout.Break)) ||
                 paragraph.Typography is not null || paragraph.SuppressLineNumbering ||

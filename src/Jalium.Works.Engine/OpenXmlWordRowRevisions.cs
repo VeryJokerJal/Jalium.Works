@@ -6,7 +6,8 @@ internal static partial class OpenXmlFormat
 {
     private sealed record WordRowSourceRevision(XElement Mark, XElement Projection);
 
-    private static Dictionary<int, WordRowSourceRevision> ReadWordRowRevisions(XElement[] rows, WordRevisionReader revisions)
+    private static Dictionary<int, WordRowSourceRevision> ReadWordRowRevisions(XElement[] rows, WordRevisionReader revisions,
+        TextNavigationReader navigation)
     {
         var marks = new Dictionary<int, WordRowSourceRevision>();
         for (int index = 0; index < rows.Length; index++)
@@ -14,7 +15,7 @@ internal static partial class OpenXmlFormat
             var row = rows[index];
             var candidates = Child(row, "trPr")?.Elements().Where(element => element.Name.LocalName is "ins" or "del").ToArray() ?? [];
             if (candidates.Length == 0) continue;
-            if (candidates.Length != 1 || NormalizeWordRowRevision(row, candidates[0]) is not { } projection)
+            if (candidates.Length != 1 || NormalizeWordRowRevision(row, candidates[0], navigation) is not { } projection)
             {
                 revisions.Loss();
                 return [];
@@ -30,18 +31,20 @@ internal static partial class OpenXmlFormat
         return marks;
     }
 
-    private static XElement? NormalizeWordRowRevision(XElement row, XElement mark)
+    private static XElement? NormalizeWordRowRevision(XElement row, XElement mark, TextNavigationReader navigation)
     {
-        if (row.Elements().Any(item => item.Name.LocalName is not ("trPr" or "tblPrEx" or "tc"))) return null;
+        if (row.Elements().Any(item => item.Name.LocalName is not ("trPr" or "tblPrEx" or "tc") &&
+            !navigation.IsColumnBookmarkMarker(item))) return null;
         bool deleted = mark.Name.LocalName == "del";
         bool companions = false;
         foreach (var cell in Items(row, "tc"))
         {
-            if (cell.Elements().Any(item => item.Name.LocalName is not ("tcPr" or "p")) ||
-                cell.Descendants().Any(item => item.Name.LocalName is "bookmarkStart" or "bookmarkEnd" or "hyperlink" or "fldSimple" or
+            if (cell.Elements().Any(item => item.Name.LocalName is not ("tcPr" or "p") && !navigation.IsColumnBookmarkMarker(item)) ||
+                cell.Descendants().Any(item => item.Name.LocalName is ("bookmarkStart" or "bookmarkEnd" or "hyperlink" or "fldSimple" or
                     "fldChar" or "instrText" or "commentRangeStart" or "commentRangeEnd" or "commentReference" or "permStart" or "permEnd" or
                     "footnoteReference" or "endnoteReference" or "drawing" or "object" or "pict" or "sdt" or "oMath" or "oMathPara" or
-                    "moveFrom" or "moveTo" or "moveFromRangeStart" or "moveToRangeStart" or "hMerge" or "cellMerge" or "cellIns" or "cellDel"))
+                    "moveFrom" or "moveTo" or "moveFromRangeStart" or "moveToRangeStart" or "hMerge" or "cellMerge" or "cellIns" or "cellDel") &&
+                    !navigation.IsColumnBookmarkMarker(item)))
                 return null;
             foreach (var paragraph in Items(cell, "p"))
             {
@@ -54,7 +57,7 @@ internal static partial class OpenXmlFormat
                 if (paragraph.Descendants().Any(item => item.Name.LocalName is "ins" or "pPrChange" or "rPrChange") ||
                     paragraph.Descendants().Count(item => item.Name.LocalName == "del") != wrapped.Length + boundaries.Length ||
                     wrapped.Length > 0 && (boundaries.Length == 0 || paragraph.Elements().Any(item => item.Name.LocalName is not
-                        ("pPr" or "proofErr" or "del")) || wrapped.Any(item => !Companion(item) || item.Elements().Any(run =>
+                        ("pPr" or "proofErr" or "del") && !navigation.IsColumnBookmarkMarker(item)) || wrapped.Any(item => !Companion(item) || item.Elements().Any(run =>
                             run.Name.LocalName != "r" || UnsupportedWordRunFormat(Child(run, "rPr")) ||
                             run.Elements().Any(leaf => leaf.Name.LocalName is not
                                 ("rPr" or "t" or "delText" or "tab" or "br" or "cr" or "noBreakHyphen" or "lastRenderedPageBreak"))))))

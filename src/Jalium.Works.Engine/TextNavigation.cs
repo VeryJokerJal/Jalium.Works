@@ -17,6 +17,10 @@ public sealed record ParagraphBookmark(Guid Id, string Name, int Start, int Leng
     /// <summary>The endpoint in another paragraph. Length describes bookmarks contained in this paragraph.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public TextRangePoint? End { get; init; }
+
+    /// <summary>The exact rectangle for a bookmark that selects table columns.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public TextBookmarkTableColumns? TableColumns { get; init; }
 }
 
 public sealed record SetParagraphNavigation(Guid ParagraphId, ImmutableArray<ParagraphLink> Links, ImmutableArray<ParagraphBookmark> Bookmarks)

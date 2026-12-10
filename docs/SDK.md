@@ -617,6 +617,8 @@ PNG 页码与 `Sides` 的纸面顺序一致。PDF 保留可搜索文字，将有
 
 `WordSdk.GetBookmarks(session, revision)` 返回含起点和终点的 `TextBookmarkRange`。`SetBookmark(session, bookmark, expectedRevision)` 设置一个书签，`RemoveBookmark` 按标识移除。两个端点使用段落标识和 UTF-16 偏移，可以位于同一段落，也可以跨正文或表格段落。书签名称在文档中唯一，查找时忽略大小写。`TextNavigation.BookmarkText` 以换行符连接跨段选区。DOCX 和 JWORK 保留范围、名称和稳定标识。
 
+`WordSdk.SetTableColumnBookmark(session, bookmarkId, name, tableId, selection, expectedRevision)` 将表格逻辑网格中的矩形命名为书签。`CellRange` 的行列从零开始，首尾均包含。读取时 `TextBookmarkRange.TableColumns` 提供表格与边界行标识，`TextNavigation.TryGetTableBookmarkRange` 返回当前坐标。跨行读取及 REF 域只包含选中列的单元格，合并单元格只计算一次。插入和删除行列时，书签随保留的单元格调整。DOCX 使用原生列范围标记，PDF 内部链接定位首个选中单元格。
+
 `SetParagraphNavigation` 设置单段的 `ParagraphLink` 和书签。链接目标可以是书签名或外部地址。打开链接前，宿主可调用 `TextNavigation.TryBrowserTarget` 解析 HTTP、HTTPS 和 mailto 地址，或调用 `TextNavigation.TryFileTarget` 按源文档目录解析 Works 支持的本地文件。解析过程只计算目标地址。`WordEditor.FileLinkRequested` 响应用户在侧栏的打开操作，宿主用自己的文件打开方式处理事件，并可调用目标编辑器的 `NavigateToBookmark`。
 
 `session.ExportAsync`、`PdfSdk.ExportArchiveAsync` 和 `PdfSdk.ExportTaggedAsync` 把 Word 的书签起点写为 PDF 命名目的地，并把可见书签按正文顺序加入 PDF 大纲。内部链接和 HTTP、HTTPS、mailto 地址保留可点击区域，范围与固定页面实际绘制的文字一致。选中的 PDF 文档可以经 `PdfSdk.ReadNavigationAsync` 读取大纲、目标页码和位置。缺失书签或本地文件地址的链接以原文字样式呈现，其目标随可编辑文档保存。

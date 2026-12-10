@@ -72,7 +72,7 @@ internal static partial class RichTextFormat
                     var bookmark = starts[nextStart++];
                     Identity(BookmarkKey(bookmark.Name), bookmark.Id);
                     Bookmark("bkmkstart", bookmark.Name);
-                    if (bookmark.End is null && bookmark.Length == 0) Bookmark("bkmkend", bookmark.Name);
+                    if (bookmark.TableColumns is not null || bookmark.End is null && bookmark.Length == 0) Bookmark("bkmkend", bookmark.Name);
                 }
                 while (nextRange < ranges.Length && ranges[nextRange].Start <= offset)
                 {

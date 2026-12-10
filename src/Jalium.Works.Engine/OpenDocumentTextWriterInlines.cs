@@ -10,7 +10,7 @@ internal static partial class OpenDocumentText
         {
             var sequence = new List<object>();
             var links = paragraph.Links.OrderBy(item => item.Start).ToArray();
-            var markers = paragraph.Bookmarks.SelectMany(bookmark => bookmark.Length == 0 || bookmark.End is not null
+            var markers = paragraph.Bookmarks.SelectMany(bookmark => bookmark.Length == 0 || bookmark.End is not null || bookmark.TableColumns is not null
                 ? new[] { (At: bookmark.Start, Xml: Bookmark("bookmark", bookmark)) }
                 : new[] { (At: bookmark.Start, Xml: Bookmark("bookmark-start", bookmark)),
                     (At: bookmark.Start + bookmark.Length, Xml: Bookmark("bookmark-end", bookmark)) })

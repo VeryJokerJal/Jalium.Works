@@ -46,10 +46,12 @@ public static partial class WordSdk
         EditTable(session, tableId, revision, (_, table) => WordTableStructure.ChangeAxis(table, index, rows: true, insert: false));
 
     public static EditResult InsertTableColumn(WorksSession session, Guid tableId, int index, double width = 90, long? revision = null) =>
-        EditTable(session, tableId, revision, (_, table) => WordTableStructure.ChangeAxis(table, index, rows: false, insert: true, width));
+        EditTable(session, tableId, revision, (_, table) => WordTableStructure.ChangeAxis(table, index, rows: false, insert: true, width),
+            new(tableId, index, Insert: true));
 
     public static EditResult DeleteTableColumn(WorksSession session, Guid tableId, int index, long? revision = null) =>
-        EditTable(session, tableId, revision, (_, table) => WordTableStructure.ChangeAxis(table, index, rows: false, insert: false));
+        EditTable(session, tableId, revision, (_, table) => WordTableStructure.ChangeAxis(table, index, rows: false, insert: false),
+            new(tableId, index, Insert: false));
 
     public static EditResult SetTableColumnWidth(WorksSession session, Guid tableId, int column, double points, long? revision = null) =>
         EditTable(session, tableId, revision, (document, table) => WordTableStructure.SetColumnWidth(table, column, points,
@@ -83,14 +85,16 @@ public static partial class WordSdk
         document.Tables.FirstOrDefault(table => table.Id == id) ??
         throw new ArgumentException("找不到指定的正文表格。", nameof(id));
 
-    private static EditResult EditTable(WorksSession session, Guid tableId, long? revision, Func<TextDocument, TextTable, TextTable> change) =>
+    private static EditResult EditTable(WorksSession session, Guid tableId, long? revision, Func<TextDocument, TextTable, TextTable> change,
+        TextTableColumnChange? columnChange = null) =>
         EditTables(session, revision, document =>
         {
             var original = FindTable(document, tableId);
             return WordTableStructure.ReplaceTable(document, original, change(document, original));
-        });
+        }, columnChange);
 
-    private static EditResult EditTables(WorksSession session, long? revision, Func<TextDocument, ImmutableArray<TextTable>> change)
+    private static EditResult EditTables(WorksSession session, long? revision, Func<TextDocument, ImmutableArray<TextTable>> change,
+        TextTableColumnChange? columnChange = null)
     {
         ArgumentNullException.ThrowIfNull(session);
         var snapshot = session.GetSnapshot(revision);
@@ -98,7 +102,7 @@ public static partial class WordSdk
             throw new ArgumentException("表格编辑需要正文会话。", nameof(session));
         return session.ApplyCommands(new(document.Id, snapshot.Revision, Guid.NewGuid(), "word.table",
             [new ReplaceParagraphs(document.Paragraphs, change(document),
-                RevisionAuthor: "Works SDK", RevisionTime: DateTimeOffset.UtcNow)]));
+                RevisionAuthor: "Works SDK", RevisionTime: DateTimeOffset.UtcNow) { TableColumnChange = columnChange }]));
     }
 }
 

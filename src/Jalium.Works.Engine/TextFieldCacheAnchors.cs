@@ -14,7 +14,9 @@ internal static class TextFieldCacheAnchors
     {
         if (changes.Count == 0) return document;
         var story = document.CommentThreads.IsEmpty ? null : new TextCommentStory(before);
-        return TextNavigation.RemapBookmarks(before, document, changes) with
+        var rebased = TextNavigation.RemapBookmarks(before, document, changes);
+        rebased = TextNavigation.RemapTableBookmarks(before, rebased, change: null, navigationSupplied: false);
+        return rebased with
         {
             Notes = Map(document.Notes, note => note with { Offset = Point(note.ParagraphId, note.Offset) }),
             EditableRanges = Map(document.EditableRanges, range => range with

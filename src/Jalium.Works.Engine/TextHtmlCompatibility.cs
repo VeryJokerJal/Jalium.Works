@@ -33,7 +33,8 @@ internal static partial class TextHtmlFormat
             paragraph.Runs.Any(run => run.ContentControl is not null || run.Equation is not null)))
             Loss("FIELD", "域、控件与公式", "域、内容控件和公式会写为当前显示文字，原编辑结构与数据绑定会省略。");
 
-        if (paragraphs.Any(paragraph => paragraph.Bookmarks.Any(bookmark => bookmark.Length != 0 || bookmark.End is not null) ||
+        if (paragraphs.Any(paragraph => paragraph.Bookmarks.Any(bookmark =>
+                bookmark.TableColumns is null && (bookmark.Length != 0 || bookmark.End is not null)) ||
             paragraph.Links.Any(link => link.ScreenTip is not null || link.TargetAnchor is not null ||
                 link.Kind == TextLinkKind.External && !CanUseExternalLink(link.Target))))
             Loss("NAVIGATION", "书签与链接", "书签范围将转换为网页定位点。超链接的专用提示及无法写入网页的地址会省略。");

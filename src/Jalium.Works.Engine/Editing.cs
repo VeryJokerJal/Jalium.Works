@@ -215,6 +215,12 @@ public abstract record DocumentEdit
                 SetParagraphContentControl or DeleteParagraphContentControl or ReplaceTextParagraphSpan or InsertTextParagraphBoundary or
                 DeleteTextParagraphBoundary or InsertTextSectionBreak or RemoveTextSectionBreak or ReplaceParagraphs { UseSuppliedNavigation: true }))
                 current = TextNavigation.RemapBookmarks(previous, current);
+            if (this is not (SetTextBookmark or SetParagraphNavigation))
+            {
+                var replacement = this as ReplaceParagraphs;
+                current = TextNavigation.RemapTableBookmarks(previous, current, replacement?.TableColumnChange,
+                    navigationSupplied: replacement?.UseSuppliedNavigation == true);
+            }
             if (current.Paragraphs != previous.Paragraphs || current.Tables != previous.Tables)
                 TextNavigation.ValidateBookmarkEnds(current);
             TextStructureRevisions.CheckEdit(previous, current);
@@ -262,6 +268,9 @@ public sealed record ReplaceParagraphs(ImmutableArray<TextParagraph> Paragraphs,
 
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public ImmutableArray<TextFieldSpan> FieldSpans { get; init; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public TextTableColumnChange? TableColumnChange { get; init; }
 
     public override ImmutableArray<Guid> Targets => Paragraphs.Select(paragraph => paragraph.Id).ToImmutableArray();
 

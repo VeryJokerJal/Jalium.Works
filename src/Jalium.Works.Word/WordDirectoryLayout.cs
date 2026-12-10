@@ -10,6 +10,7 @@ public static partial class WordSdk
 {
     private sealed class DirectoryLayout
     {
+        private readonly TextDocument _document;
         private readonly Dictionary<string, TextBookmarkRange> _bookmarks;
         private readonly Dictionary<Guid, int> _paragraphOrder;
         private readonly DirectoryEntry[] _entries;
@@ -19,6 +20,7 @@ public static partial class WordSdk
 
         internal DirectoryLayout(TextDocument document, TextParagraph[] paragraphs, CancellationToken token)
         {
+            _document = document;
             _token = token;
             _bookmarks = TextNavigation.Bookmarks(document).ToDictionary(bookmark => bookmark.Name, StringComparer.OrdinalIgnoreCase);
             _paragraphOrder = paragraphs.Select((paragraph, index) => (paragraph.Id, index)).ToDictionary(item => item.Id, item => item.index);
@@ -38,7 +40,7 @@ public static partial class WordSdk
                 if (last != range.Start)
                 {
                     if (last.Offset > 0) last = last with { Offset = last.Offset - 1 };
-                    else if (end > 0)
+                    else if (end > 0 && range.TableColumns is null)
                     {
                         var previous = paragraphs[end - 1];
                         last = new TextRangePoint(previous.Id, previous.Text.Length);
@@ -68,11 +70,13 @@ public static partial class WordSdk
             var entries = new List<DirectoryPage>();
             TextBookmarkRange? scope = null;
             if (options.Scope is { } name && !_bookmarks.TryGetValue(name, out scope)) return null;
+            var selectedParagraphs = scope is { TableColumns: not null }
+                ? TextNavigation.TableBookmarkParagraphs(_document, scope).Select(paragraph => paragraph.Id).ToHashSet() : null;
             for (int index = 0; index < _entries.Length; index++)
             {
                 _token.ThrowIfCancellationRequested();
                 var item = _entries[index];
-                if (!Includes(item.Mark, options, scope)) continue;
+                if (!InScope(item.Mark.Position) || !Includes(item.Mark, options)) continue;
                 if (layout is null || !layout.Locations.TryGetValue(Anchor(item.Start), out var first) ||
                     !layout.Locations.TryGetValue(Anchor(item.End), out var last))
                     return null;
@@ -102,6 +106,10 @@ public static partial class WordSdk
             }
 
             return new(text.ToString(), links.ToImmutable(), ReplaceLinks: true);
+
+            bool InScope(TextRangePoint position) => selectedParagraphs is not null
+                ? selectedParagraphs.Contains(position.ParagraphId)
+                : scope is null || Compare(position, scope.Start) >= 0 && Compare(position, scope.End) <= 0;
 
             void WriteIndex(IEnumerable<DirectoryPage> branch, int depth)
             {
@@ -166,13 +174,9 @@ public static partial class WordSdk
             static string Number(int value) => value.ToString(CultureInfo.InvariantCulture);
         }
 
-        private bool Includes(WordDirectoryMark mark, WordDirectoryCode options, TextBookmarkRange? scope)
-        {
-            if (scope is not null && (Compare(mark.Position, scope.Start) < 0 || Compare(mark.Position, scope.End) > 0)) return false;
-            return options.Kind == WordDirectoryKind.Index
-                ? mark.IndexEntry?.Identifier.Equals(options.Identifier, StringComparison.OrdinalIgnoreCase) == true
-                : mark.Citation is { } citation && CitationCategory(citation, _categories) == options.Category;
-        }
+        private bool Includes(WordDirectoryMark mark, WordDirectoryCode options) => options.Kind == WordDirectoryKind.Index
+            ? mark.IndexEntry?.Identifier.Equals(options.Identifier, StringComparison.OrdinalIgnoreCase) == true
+            : mark.Citation is { } citation && CitationCategory(citation, _categories) == options.Category;
 
         private int Compare(TextRangePoint a, TextRangePoint b)
         {

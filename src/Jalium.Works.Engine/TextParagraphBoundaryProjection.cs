@@ -331,10 +331,11 @@ internal static class TextParagraphBoundaryProjection
     private static TextDocument RewriteAnchors(TextDocument before, TextDocument after, Func<TextRangePoint, bool, TextRangePoint> point,
         Func<TextRevision, TextRevision> revision)
     {
-        var updates = TextNavigation.Bookmarks(before).Select(bookmark => bookmark with
-        {
-            Start = point(bookmark.Start, false), End = point(bookmark.End, bookmark.End != bookmark.Start)
-        }).ToDictionary(bookmark => bookmark.Id, bookmark => (TextBookmarkRange?)bookmark);
+        var updates = TextNavigation.Bookmarks(before).ToDictionary(bookmark => bookmark.Id, bookmark =>
+            bookmark.TableColumns is not null ? TextNavigation.NormalizeTableBookmark(after, bookmark) : bookmark with
+            {
+                Start = point(bookmark.Start, false), End = point(bookmark.End, bookmark.End != bookmark.Start)
+            });
         var updated = TextNavigation.UpdateBookmarks(after, updates);
         return updated with
         {

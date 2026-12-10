@@ -497,9 +497,9 @@ public partial class WordEditor : DocumentPane
         }
     }
 
-    internal bool ChangeTables(ImmutableArray<TextTable> tables)
+    internal bool ChangeTables(ImmutableArray<TextTable> tables, TextTableColumnChange? columnChange = null)
         => Session?.Snapshot.Document is TextDocument doc && Execute(new ReplaceParagraphs(doc.Paragraphs, tables,
-            RevisionAuthor: CurrentRevisionAuthor, RevisionTime: DateTimeOffset.UtcNow));
+            RevisionAuthor: CurrentRevisionAuthor, RevisionTime: DateTimeOffset.UtcNow) { TableColumnChange = columnChange });
 
     internal bool ApplyTableStylePreset(Guid tableId, WordTableStylePreset preset)
     {

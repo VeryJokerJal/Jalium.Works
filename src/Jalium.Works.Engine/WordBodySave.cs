@@ -72,6 +72,13 @@ internal sealed record WordBodySave(ImmutableArray<WordParagraphTextChange> Para
         bool CollectParagraph(TextParagraph previous, TextParagraph current, bool structureChanged = false)
         {
             if (current == previous) return true;
+            if (previous.Bookmarks.Any(mark => mark.TableColumns is not null) || current.Bookmarks.Any(mark => mark.TableColumns is not null))
+            {
+                // The column annotations are written on table rows and cells. Text-only patches can preserve them in place.
+                if (!ColumnBookmarks(previous).SequenceEqual(ColumnBookmarks(current))) return false;
+                previous = previous with { Bookmarks = [.. previous.Bookmarks.Where(mark => mark.TableColumns is null)] };
+                current = current with { Bookmarks = [.. current.Bookmarks.Where(mark => mark.TableColumns is null)] };
+            }
             if (spans?.Covers(previous.Id) == true)
                 return layout.TextParagraphs.TryGetValue(previous.Id, out var spanningSource) && spans.Collect(previous, current, spanningSource);
             if (layout.TextParagraphs.TryGetValue(previous.Id, out var native))
@@ -106,6 +113,9 @@ internal sealed record WordBodySave(ImmutableArray<WordParagraphTextChange> Para
             runChanges.Add(new(source.Position, current));
             return true;
         }
+
+        static IEnumerable<(Guid Id, string Name, TextBookmarkTableColumns? Scope)> ColumnBookmarks(TextParagraph paragraph) =>
+            paragraph.Bookmarks.Where(mark => mark.TableColumns is not null).Select(mark => (mark.Id, mark.Name, mark.TableColumns));
 
         bool CollectDirectory(TextParagraph previous, TextParagraph current, WordSourceParagraph source)
         {

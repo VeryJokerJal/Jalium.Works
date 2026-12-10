@@ -732,6 +732,10 @@ public static partial class DocumentStore
         if (document is TextDocument { FontTable: not null } && format is DocumentFormat.Odt or DocumentFormat.Rtf or DocumentFormat.Text or DocumentFormat.Html)
             notices.Add(new("EXPORT-WORD-FONT-TABLE", "文档字体", CompatibilityImpact.PotentialLoss,
                 "此格式会省略文档嵌入字体和替换规则。DOCX 和 JWORK 可保留字体清单。"));
+        if (document is TextDocument tableBookmarks && format is DocumentFormat.Odt or DocumentFormat.Rtf or DocumentFormat.Html &&
+            TextNavigation.Bookmarks(tableBookmarks).Any(bookmark => bookmark.TableColumns is not null))
+            notices.Add(new("EXPORT-WORD-TABLE-BOOKMARKS", "表格列书签", CompatibilityImpact.PotentialLoss,
+                "此副本将表格列书签写为定位点。DOCX 和 JWORK 保留所选单元格范围。"));
         if (document is TextDocument rtf && format == DocumentFormat.Rtf)
             RichTextFormat.Preview(rtf, notices);
         if (document is TextDocument web && format == DocumentFormat.Html)

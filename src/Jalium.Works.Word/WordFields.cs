@@ -339,13 +339,19 @@ public static partial class WordSdk
             headings = outline.Where(entry => entry.Kind != WordOutlineEntryKind.Heading || InHeadingLevels(entry.Level));
         }
 
+        var selectedParagraphs = scope is { TableColumns: not null }
+            ? TextNavigation.TableBookmarkParagraphs(document, scope).Select(paragraph => paragraph.Id).ToHashSet() : null;
         var entries = headings.Where(entry =>
-            (scope is null || Compare(entry, scope.Start) >= 0 && Compare(entry, scope.End) < 0) &&
+            InScope(entry) &&
             (entry.Kind == WordOutlineEntryKind.Heading || code.IncludeMarks && entry.Kind == WordOutlineEntryKind.ContentsMark &&
                 entry.Level >= (rule?.FirstEntryLevel ?? 1) && entry.Level <= (rule?.LastEntryLevel ?? 9) &&
                 (code.MarkType is null || string.Equals(entry.ContentsType ?? "C", code.MarkType, StringComparison.OrdinalIgnoreCase))))
             .ToImmutableArray();
         return new(entries, Status: entries.IsEmpty && scope is not null ? "未找到目录项。" : null);
+
+        bool InScope(WordOutlineEntry entry) => selectedParagraphs is not null
+            ? selectedParagraphs.Contains(entry.ParagraphId)
+            : scope is null || Compare(entry, scope.Start) >= 0 && Compare(entry, scope.End) < 0;
 
         bool InHeadingLevels(int level) => code.IncludeHeadings && level >= code.FirstLevel && level <= code.LastLevel;
 

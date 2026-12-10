@@ -22,7 +22,7 @@ internal static partial class OpenXmlFormat
         notes.Load();
         var revisions = new WordRevisionReader(package, part, notices);
         var permissions = new WordPermissionReader(package, part, notices);
-        var navigation = new TextNavigationReader(package, part, notices, comments, permissions);
+        var navigation = new TextNavigationReader(package, part, body, notices, comments, permissions);
         var fieldSpans = new WordFieldSpanReader(package, body);
         var pictures = new WordPictureReader(package, part, notices);
         var figures = new WordFigureReader(package, part, notices);
@@ -328,6 +328,7 @@ internal static partial class OpenXmlFormat
             return false;
 
         int insertAt = tables.Count;
+        Guid tableId = package.Identity(tableKey);
         var tableProperties = Child(node, "tblPr");
         bool unsupportedLayout = !package.UsesWorksIdentities &&
             tableProperties?.Elements().Any(item => item.Name.LocalName is not ("tblW" or "tblLayout" or "tblCellMar" or
@@ -344,7 +345,7 @@ internal static partial class OpenXmlFormat
         }
         var rows = ImmutableArray.CreateBuilder<TextTableRow>(rowElements.Length);
         var rowMarks = new List<(int Index, XElement Element)>();
-        var rowRevisions = ReadWordRowRevisions(rowElements, revisions);
+        var rowRevisions = ReadWordRowRevisions(rowElements, revisions, navigation);
         var vertical = new List<(CellRange Range, int CellIndex)>();
         var active = new Dictionary<int, int>();
         bool orphanMerge = false, recoveredContent = false;
@@ -362,6 +363,8 @@ internal static partial class OpenXmlFormat
                 rowMarks.Add((rowNumber, change.Mark));
             }
             string rowKey = $"{tableKey}:row:{rowNumber}";
+            Guid rowId = package.Identity(rowKey);
+            navigation.TableRow(sourceRow, tableId, rowId);
             var cells = ImmutableArray.CreateBuilder<TextTableCell>();
             var next = new Dictionary<int, int>();
             var rowProperties = Child(row, "trPr");
@@ -464,7 +467,7 @@ internal static partial class OpenXmlFormat
             }
             for (; occupied < columns; occupied++)
                 cells.Add(Empty($"{rowKey}:cell:{sourceCell++}"));
-            rows.Add(new TextTableRow(package.Identity(rowKey), cells.ToImmutable(), PageFlag(Child(rowProperties, "tblHeader")))
+            rows.Add(new TextTableRow(rowId, cells.ToImmutable(), PageFlag(Child(rowProperties, "tblHeader")))
             {
                 KeepTogether = Child(rowProperties, "cantSplit") is { } keep ? PageFlag(keep) : null,
                 CellMargins = rowMargins,
@@ -496,7 +499,6 @@ internal static partial class OpenXmlFormat
                 return row with { Cells = cells };
             }).ToImmutableArray();
         }
-        Guid tableId = package.Identity(tableKey);
         modelRows = revisions.ProjectRows(tableId, modelRows, rowMarks);
         tables.Insert(insertAt, new TextTable(tableId, anchor, widths, modelRows)
         {
@@ -929,8 +931,9 @@ internal static partial class OpenXmlFormat
                             WriteWordTableMargins("tcMar", cell.Margins),
                             cell.VerticalAlignment != TextTableVerticalAlignment.Top ? new XElement(W + "vAlign",
                                 new XAttribute(W + "val", cell.VerticalAlignment == TextTableVerticalAlignment.Center ? "center" : "bottom")) : null),
+                        slot.Index == 0 ? navigation.OpenTableBookmarks(row.Id) : null,
                         CellBlocks(cell, cellKey));
-                }));
+                }), navigation.CloseTableBookmarks(row.Id));
         });
         return new XElement(W + "tbl", properties, grid, rows);
 

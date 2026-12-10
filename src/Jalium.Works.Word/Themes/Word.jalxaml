@@ -1679,11 +1679,12 @@
                     <TextBlock Style="{StaticResource Works.BodyText}" Text="{Binding Navigation.Subject}" FontWeight="SemiBold"
                                TextTrimming="CharacterEllipsis" Margin="0,0,0,8" />
                     <TextBlock Style="{StaticResource Works.GroupLabel}" Text="{Binding Navigation.TargetLabel}" Margin="0,0,0,4" />
-                    <TextBox Style="{StaticResource Works.Field}" Height="36" MaxLength="4096" IsReadOnly="{Binding Navigation.TargetReadOnly}"
+                    <TextBox x:Name="PART_NavigationTarget" Style="{StaticResource Works.Field}" Height="36" MaxLength="4096"
+                             IsReadOnly="{Binding Navigation.TargetReadOnly}"
                              PlaceholderText="{Binding Navigation.TargetHint}" Text="{Binding Navigation.Target, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
                              automation:AutomationProperties.Name="链接地址或书签名称" />
                     <StackPanel Orientation="Horizontal" Margin="0,5,0,0" Visibility="{Binding Navigation.RowActions}">
-                      <sdk:WorkButton Content="定位原文" Height="32" Command="{Binding Navigation.Locate}" />
+                      <sdk:WorkButton Content="{Binding Navigation.LocateLabel}" Height="32" Command="{Binding Navigation.Locate}" />
                       <sdk:WorkButton Content="打开链接" Height="32" Command="{Binding Navigation.Follow}" Visibility="{Binding Navigation.LinkActions}" />
                       <sdk:WorkButton Content="移除" Height="32" Command="{Binding Navigation.Remove}" />
                     </StackPanel>
@@ -3718,6 +3719,8 @@
                   <sdk:WorkButton Height="30" Content="合并单元格" Command="{Binding MergeCommand}"
                                   ToolTip="合并选区，并按行保留各单元格的内容" />
                   <sdk:WorkButton Height="30" Content="取消合并" Command="{Binding SplitCommand}" Margin="0,0,6,0" />
+                  <sdk:WorkButton Height="30" Content="添加书签" Command="{Binding BookmarkSelectionCommand}"
+                                  ToolTip="为选中的表格单元格添加书签" />
                   <sdk:WorkButton Height="30" Content="样式" Command="{Binding Styles.ToggleCommand}" IsCurrent="{Binding Styles.IsOpen}"
                                   AccessibleName="表格样式和底纹" />
                   <sdk:WorkButton Height="30" Content="边框" Command="{Binding Borders.ToggleCommand}" IsCurrent="{Binding Borders.IsOpen}"

@@ -49,7 +49,7 @@ internal static partial class RichTextFormat
                 .ToDictionary(item => item.Id, item => item.Number);
             _markers = TextNumbering.Resolve(document);
             _bookmarkEnds = _hierarchy.BodyParagraphs(document.Paragraphs).SelectMany(paragraph =>
-                paragraph.Bookmarks.Select(bookmark => (Id: bookmark.End?.ParagraphId ?? paragraph.Id,
+                paragraph.Bookmarks.Where(bookmark => bookmark.TableColumns is null).Select(bookmark => (Id: bookmark.End?.ParagraphId ?? paragraph.Id,
                     Offset: bookmark.End?.Offset ?? bookmark.Start + bookmark.Length, Bookmark: bookmark)))
                 .ToLookup(item => item.Id, item => (item.Offset, item.Bookmark));
             Font(_resolver.ApplyTheme(_sheet.Defaults ?? new()).Font ?? "Calibri");

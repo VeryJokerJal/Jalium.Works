@@ -135,15 +135,25 @@ public sealed partial class WordTables : Control
             return false;
         var address = owner.Range.Start;
 
-        Select(target.TableId);
+        return SelectRange(table.Id, new(address, address), focus);
+    }
+
+    internal bool SelectRange(Guid tableId, CellRange range, bool focus)
+    {
+        Select(tableId);
+        if (Current?.Id != tableId) return false;
         if (_grid is null) ApplyTemplate();
         if (_grid is not { } grid) return false;
-        grid.Select(address, address, scroll: true);
-        _editor?.TrackInlineTableSelection(table.Id, grid.Anchor);
+        grid.Select(range.Start, range.End, scroll: false);
+        var anchor = grid.Anchor;
+        var selection = grid.Selection;
+        grid.ScrollSelectionCellIntoView(anchor);
+        _editor?.TrackInlineTableSelection(tableId, anchor);
         if (focus && !grid.Focus())
             Dispatcher.BeginInvoke(() =>
             {
-                if (ReferenceEquals(_grid, grid) && IsVisible && Current?.Id == target.TableId && grid.Anchor == address)
+                if (ReferenceEquals(_grid, grid) && IsVisible && Current?.Id == tableId &&
+                    grid.Anchor == anchor && grid.Selection == selection)
                     grid.Focus();
             });
         return true;
@@ -243,6 +253,18 @@ public sealed partial class WordTables : Control
             _editor?.TrackInlineTableSelection(table.Id, grid.Anchor);
     }
 
+    private void BookmarkSelection()
+    {
+        if (_editor is not { } editor || !editor.TryCommitPendingInput() || Current is not { } table || _grid is not { } grid ||
+            editor.Session?.Snapshot is not { } snapshot) return;
+        if (!ReferenceEquals(snapshot.Document, _document))
+        {
+            editor.Report?.Invoke("表格已变化，请重新选定范围。");
+            return;
+        }
+        editor.StartTableBookmark(table.Id, grid.Selection, snapshot);
+    }
+
     private long SelectedCellCount => _grid?.Selection.Count ?? 0;
     private long ActiveMergeCount => _grid is { Sheet: { } sheet } grid ? sheet.MergeAt(grid.Anchor)?.Range.Count ?? 1 : 0;
     private bool CanMerge => CanEdit && SelectedCellCount > ActiveMergeCount;
@@ -269,10 +291,11 @@ public sealed partial class WordTables : Control
     private void ChangeAxis(bool rows, bool insert)
     {
         Commit();
-        if (_grid is not { } grid || Current is null) return;
+        if (_grid is not { } grid || Current is not { } current) return;
         var anchor = grid.Anchor;
         int index = (rows ? anchor.Row : anchor.Column) + (insert ? 1 : 0);
-        if (Apply(table => WordTableStructure.ChangeAxis(table, index, rows, insert)) && insert)
+        TextTableColumnChange? columnChange = rows ? null : new(current.Id, index, insert);
+        if (Apply(table => WordTableStructure.ChangeAxis(table, index, rows, insert), columnChange) && insert)
         {
             var target = rows ? new CellAddress(index, anchor.Column) : new CellAddress(anchor.Row, index);
             grid.Select(target, target, scroll: true);
@@ -427,13 +450,14 @@ public sealed partial class WordTables : Control
         return string.Join(" › ", path);
     }
 
-    private bool Apply(Func<TextTable, TextTable> change)
+    private bool Apply(Func<TextTable, TextTable> change, TextTableColumnChange? columnChange = null)
     {
         if (!CanEdit || Current is not { } table) return false;
         try
         {
             var replacement = change(table);
-            return !ReferenceEquals(table, replacement) && _editor!.ChangeTables(WordTableStructure.ReplaceTable(_document!, table, replacement));
+            return !ReferenceEquals(table, replacement) &&
+                _editor!.ChangeTables(WordTableStructure.ReplaceTable(_document!, table, replacement), columnChange);
         }
         catch (Exception error) when (error is not OutOfMemoryException)
         {
@@ -474,6 +498,7 @@ public sealed partial class WordTables : Control
             Formulas = new(owner, OpenFormulas);
             Positioning = new(owner, OpenPositioning);
             CopyCommand = new(owner.CopyTable, () => owner.Current is not null);
+            BookmarkSelectionCommand = new(owner.BookmarkSelection, () => owner.CanEdit && owner.Current is not null && owner._grid is not null);
             MergeCommand = new(owner.MergeCells, () => owner.CanMerge);
             SplitCommand = new(owner.SplitCell, () => owner.CanSplit);
             AddRowCommand = new(() => owner.ChangeAxis(rows: true, insert: true), () => owner.CanEdit && owner.Current?.Rows.Length < 12_000);
@@ -510,6 +535,7 @@ public sealed partial class WordTables : Control
         public Visibility ParentVisibility => UiState.Visible(_owner.ContainingCell is not null);
         public Visibility ChildrenVisibility => UiState.Visible(ChildTabs.Count != 0);
         public WorksCommand CopyCommand { get; }
+        public WorksCommand BookmarkSelectionCommand { get; }
         public WorksCommand MergeCommand { get; }
         public WorksCommand SplitCommand { get; }
         public WorksCommand AddRowCommand { get; }
@@ -614,7 +640,8 @@ public sealed partial class WordTables : Control
             Notify(nameof(TablePath)); Notify(nameof(ParentVisibility)); Notify(nameof(ChildrenVisibility));
             InsertChildCommand.Requery(); ParentCommand.Requery();
             Notify(nameof(Dimensions)); Notify(nameof(GridVisibility)); Notify(nameof(EmptyVisibility)); Notify(nameof(ReadOnly));
-            CopyCommand.Requery(); MergeCommand.Requery(); SplitCommand.Requery(); AddRowCommand.Requery(); RemoveRowCommand.Requery();
+            CopyCommand.Requery(); BookmarkSelectionCommand.Requery();
+            MergeCommand.Requery(); SplitCommand.Requery(); AddRowCommand.Requery(); RemoveRowCommand.Requery();
             AddColumnCommand.Requery(); RemoveColumnCommand.Requery(); RemoveTableCommand.Requery();
             LayoutCommand.Requery();
             Styles.Refresh();

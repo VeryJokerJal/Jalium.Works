@@ -6,13 +6,14 @@ namespace Jalium.Works.Engine;
 
 internal static partial class OpenXmlFormat
 {
-    private sealed class TextNavigationReader(PackageReader package, string part, ImmutableArray<CompatibilityNotice>.Builder notices,
+    private sealed class TextNavigationReader(PackageReader package, string part, XElement body, ImmutableArray<CompatibilityNotice>.Builder notices,
         WordCommentReader comments, WordPermissionReader permissions)
     {
         private readonly HashSet<string> _bookmarks = new(StringComparer.OrdinalIgnoreCase);
         private readonly Dictionary<string, (string Name, TextRangePoint Point)> _starts = new(StringComparer.Ordinal);
         private readonly List<TextBookmarkRange> _ranges = [];
         private readonly List<XElement> _bodyMarkers = [];
+        private readonly WordColumnBookmarkReader _columns = new(body, package.Cancellation);
         private bool _reported;
 
         internal ParagraphReader StartParagraph(Guid id)
@@ -23,9 +24,12 @@ internal static partial class OpenXmlFormat
         }
 
         internal void CommentBoundary(XElement marker) => comments.Boundary(marker);
+        internal bool IsColumnBookmarkMarker(XElement marker) => _columns.Contains(marker);
+        internal void TableRow(XElement row, Guid table, Guid id) => _columns.RegisterRow(row, table, id);
 
         internal void BodyMark(XElement marker)
         {
+            if (IsColumnBookmarkMarker(marker)) return;
             if (_bodyMarkers.Count < TextNavigation.MaximumBookmarkCount) _bodyMarkers.Add(marker);
             else Loss();
         }
@@ -45,7 +49,7 @@ internal static partial class OpenXmlFormat
         {
             if (_reported) return;
             _reported = true;
-            notices.Add(OpenXmlFormat.Loss("DOC-NAVIGATION", part, "部分书签或扩展链接无法转换到可编辑正文，例如按表格列标记的书签。"));
+            notices.Add(OpenXmlFormat.Loss("DOC-NAVIGATION", part, "部分书签或扩展链接无法转换到可编辑正文。"));
         }
 
         private ParagraphLink? Link(Guid paragraph, int index, XElement element, int start, int length)
@@ -76,11 +80,22 @@ internal static partial class OpenXmlFormat
                 ApplyBodyMarks(new(last.Id, last.Text.Length));
             }
             if (_starts.Count != 0) Loss();
+            foreach (var (name, scope) in _columns.Ranges(Loss))
+            {
+                if (_ranges.Count == TextNavigation.MaximumBookmarkCount || !_bookmarks.Add(name))
+                {
+                    Loss();
+                    continue;
+                }
+                var empty = new TextRangePoint(Guid.Empty, 0);
+                _ranges.Add(new(package.Identity(ColumnBookmarkKey(scope.TableId, name)), name, empty, empty) { TableColumns = scope });
+            }
             return _ranges.Count == 0 ? document : TextNavigation.AttachImportedBookmarks(document, _ranges, Loss);
         }
 
         private void Mark(XElement marker, TextRangePoint point)
         {
+            if (IsColumnBookmarkMarker(marker)) return;
             string? id = Attr(marker, "id");
             if (id is not { Length: >= 1 and <= 24 } || marker.Attributes().Any(attribute =>
                 !attribute.IsNamespaceDeclaration && attribute.Name.LocalName is not ("id" or "name")))
@@ -143,10 +158,11 @@ internal static partial class OpenXmlFormat
         WordRevisionWriter revisions, WordNoteWriter notes, WordPermissionWriter permissions, string hyperlinkStyleId)
     {
         private readonly Dictionary<string, string> _external = new(StringComparer.Ordinal);
-        private readonly Dictionary<Guid, (TextBookmarkRange Range, int Number)> _spanning = TextNavigation.Bookmarks(document)
-            .Where(mark => mark.Start.ParagraphId != mark.End.ParagraphId)
+        private readonly Dictionary<Guid, (TextBookmarkRange Range, int Number)> _numbered = TextNavigation.Bookmarks(document)
+            .Where(mark => mark.TableColumns is not null || mark.Start.ParagraphId != mark.End.ParagraphId)
             .Select((mark, index) => (Range: mark, Number: index)).ToDictionary(item => item.Range.Id);
         private ILookup<Guid, (TextBookmarkRange Range, int Number)>? _ending;
+        private ILookup<Guid, (TextBookmarkRange Range, int Number)>? _tableStarts, _tableEnds;
         private readonly ILookup<Guid, TextFieldSpan> _openingFields = document.FieldSpans.Select((span, ordinal) =>
         {
             package.Identity(WordFieldSpanKey(ordinal), span.Id);
@@ -155,7 +171,9 @@ internal static partial class OpenXmlFormat
         private readonly ILookup<Guid, TextFieldSpan> _closingFields = document.FieldSpans.ToLookup(span => span.End.ParagraphId);
         private int _nextBookmark;
         private ILookup<Guid, (TextBookmarkRange Range, int Number)> Ending =>
-            _ending ??= _spanning.Values.ToLookup(item => item.Range.End.ParagraphId);
+            _ending ??= _numbered.Values.Where(item => item.Range.TableColumns is null).ToLookup(item => item.Range.End.ParagraphId);
+        private IEnumerable<(TextBookmarkRange Range, int Number)> TableBookmarks =>
+            _numbered.Values.Where(item => item.Range.TableColumns is not null);
         private readonly HashSet<uint> _paragraphIds = [];
         internal bool HasLinks { get; private set; }
         internal XAttribute? NativeParagraphIdentity(TextParagraph paragraph) => paragraph.NativeParagraphId is > 0 and <= int.MaxValue &&
@@ -172,14 +190,33 @@ internal static partial class OpenXmlFormat
         internal (string Id, string Type, string Target)[] Relationships
             => _external.Select(relation => (relation.Value, "hyperlink", relation.Key)).ToArray();
 
+        internal IEnumerable<XElement> OpenTableBookmarks(Guid row)
+        {
+            _tableStarts ??= TableBookmarks.ToLookup(item => item.Range.TableColumns!.FirstRowId);
+            foreach (var (bookmark, number) in _tableStarts[row])
+            {
+                var scope = bookmark.TableColumns!;
+                package.Identity(ColumnBookmarkKey(scope.TableId, bookmark.Name), bookmark.Id);
+                yield return new XElement(W + "bookmarkStart", BookmarkId(number), new XAttribute(W + "name", bookmark.Name),
+                    new XAttribute(W + "colFirst", scope.FirstColumn), new XAttribute(W + "colLast", scope.LastColumn));
+            }
+        }
+
+        internal IEnumerable<XElement> CloseTableBookmarks(Guid row)
+        {
+            _tableEnds ??= TableBookmarks.ToLookup(item => item.Range.TableColumns!.LastRowId);
+            foreach (var (_, number) in _tableEnds[row])
+                yield return new XElement(W + "bookmarkEnd", BookmarkId(number));
+        }
+
         internal void Append(XElement element, TextParagraph paragraph, Func<TextRun, XElement> writeContent)
         {
             package.CheckCancellation();
             paragraph = TextReferenceFields.WithoutExportedLinks(paragraph);
-            var bookmarks = paragraph.Bookmarks.Select(bookmark =>
+            var bookmarks = paragraph.Bookmarks.Where(bookmark => bookmark.TableColumns is null).Select(bookmark =>
             {
                 package.Identity(BookmarkKey(paragraph.Id, bookmark.Name), bookmark.Id);
-                return (Bookmark: bookmark, Number: _spanning.TryGetValue(bookmark.Id, out var cross) ? cross.Number : _spanning.Count + _nextBookmark++);
+                return (Bookmark: bookmark, Number: _numbered.TryGetValue(bookmark.Id, out var cross) ? cross.Number : _numbered.Count + _nextBookmark++);
             }).ToArray();
             var starts = bookmarks.ToLookup(item => item.Bookmark.Start);
             var ends = bookmarks.Where(item => item.Bookmark.Length > 0)
@@ -288,4 +325,5 @@ internal static partial class OpenXmlFormat
 
     private static string LinkKey(Guid paragraph, int index) => $"paragraph:{paragraph:N}:link:{index}";
     private static string BookmarkKey(Guid paragraph, string name) => $"paragraph:{paragraph:N}:bookmark:{name}";
+    private static string ColumnBookmarkKey(Guid table, string name) => $"table:{table:N}:bookmark:{name}";
 }
