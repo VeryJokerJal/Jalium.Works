@@ -135,6 +135,13 @@ internal static partial class SharedRoutes
             return page;
         }).WithAudit(RemoteServiceOperation.ReadSharedReview);
 
+        shared.MapGet("/review/recipients", async (HttpContext context, DocumentArchive archive, CancellationToken token) =>
+        {
+            var ticket = Ticket(context);
+            ServiceAuditScope.SetResource(context, ticket.ResourceId, relatedSubject: ticket.Identity.Link);
+            return await archive.ListReviewRecipientsAsync(ticket, token);
+        }).WithAudit(RemoteServiceOperation.ReadReviewRecipients);
+
         shared.MapPost("/review", async (HttpContext context, DocumentArchive archive, CancellationToken token) =>
         {
             var ticket = Ticket(context);

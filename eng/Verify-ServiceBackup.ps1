@@ -158,6 +158,13 @@ try {
     Post-Json "$url/shares" @{ subjectId = $reader.Key.subjectId; role = 'Reader' } | Out-Null
     Post-Json "$url/shares" @{ subjectId = $revoked.Key.subjectId; role = 'Editor' } | Out-Null
     Request "$url/shares/$($revoked.Key.subjectId)" Delete $owner $null 204 | Out-Null
+    $inbox = Get-Json "$origin/v1/inbox" $reader
+    $invite = $inbox.items | Where-Object { $_.documentId -eq $document.id -and $_.kind -eq 'DocumentShared' }
+    if (@($invite).Count -ne 1) { throw 'The invitation did not enter the authorized inbox.' }
+    Request "$origin/v1/inbox/read" Post $reader @{ ids = @($invite.id) } | Out-Null
+    Request "$origin/v1/inbox/preferences" Put $reader @{
+        baseVersion = $inbox.preferencesVersion; preferences = @{ documentShares = $true; reviewMentions = $false }
+    } | Out-Null
     $event = (Get-Json "$url/audit").events | Where-Object { $_.operation -eq 'EditDocument' -and $_.httpStatus -eq 200 }
     if (@($event).Count -ne 1) { throw 'The original audit event was unavailable.' }
 
@@ -182,7 +189,8 @@ try {
     if ('configuration/principals.json' -in (Get-Files $publicConfig)) { throw 'A default backup contained principal configuration.' }
     Expect-Command @('backup', '--data', $store, '--output', $bundle, '--keys', $keys) 0 'SERVICE_BACKUP_CREATED'
     $entries = Get-Files $bundle
-    if ('configuration/principals.json' -notin $entries -or 'audit/integrity.key' -notin $entries -or
+    $inboxPath = 'documents/{0:N}/inbox/{1:N}.json' -f $reader.Key.tenantId, $reader.Key.subjectId
+    if ($inboxPath -notin $entries -or 'configuration/principals.json' -notin $entries -or 'audit/integrity.key' -notin $entries -or
         'unrelated.secret' -in $entries -or '.queue.lock' -in $entries -or 'manifest.json' -notin $entries) {
         throw 'Backup inventory leaked unrelated files or omitted required recovery state.'
     }
@@ -228,6 +236,11 @@ try {
     Request "$url/artifact" Get $revoked $null 404 | Out-Null
     Request "$url/audit" Get $reader $null 403 | Out-Null
     Request $url Get $foreign $null 404 | Out-Null
+    $restoredInbox = Get-Json "$origin/v1/inbox" $reader
+    if ($restoredInbox.preferences.reviewMentions -ne $false -or
+        @($restoredInbox.items | Where-Object { $_.id -eq $invite.id -and $_.isRead }).Count -ne 1) {
+        throw 'Restored inbox preferences or read notification changed.'
+    }
     $history = Get-Json "$url/versions" $reader
     if ($history.versions.Count -ne 2 -or $history.versions[1].sha256 -ne $edited.sha256 -or
         (Post-Json "$url/commands" $edit).revision -ne 1) { throw 'History or edit idempotency changed.' }
@@ -269,6 +282,6 @@ try {
         principalConfigOptIn = $true; revisions = 2; aclRestored = $true; assetIdentical = $true
         jobAndArtifactRestored = $true; auditIntegrityRestored = $true; digest = $bundleHash
     } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $run 'result.json') -Encoding utf8
-    Write-Output 'Verified cold service backup and fresh-root restore with live HTTP, ACL, artifact and audit proofs.'
+    Write-Output 'Verified cold service backup and fresh-root restore with live HTTP, ACL, artifact, inbox and audit proofs.'
 }
 finally { Stop-Isolated $child }

@@ -51,6 +51,11 @@
     #review-repair { border: 1px solid #dbe7db; background: white; border-radius: 8px; padding: 10px; margin-top: 10px; }
     #review-repair-quote { width: 100%; }
     #review-status:empty { display: none; }
+    #review-mention-picker { border: 1px solid #dbe7db; background: white; border-radius: 8px; padding: 7px 9px; margin: 7px 0; }
+    #review-mention-list { max-height: 120px; overflow: auto; }
+    #review-mention-list label { display: flex; align-items: center; gap: 7px; margin: 3px 0; min-height: 27px; overflow-wrap: anywhere; }
+    #review-mention-list input { width: auto; min-height: 0; margin: 0; accent-color: #226349; }
+    #review-mention-empty { margin: 0; font-size: 13px; }
     .review textarea { font: inherit; width: 100%; min-height: 72px; border: 1px solid #cdd8ce; border-radius: 8px; padding: 8px; resize: vertical; color: inherit; }
     .review textarea:focus-visible { outline: 3px solid #548160; outline-offset: 2px; }
     .presence-panel { border: 1px solid #dbe7db; background: #f7faf6; border-radius: 10px; padding: 12px 14px; margin-top: 12px; }
@@ -168,7 +173,14 @@
             </div>
             <label id="review-body-label" for="review-body">批注内容</label>
             <textarea id="review-body" maxlength="8192"></textarea>
-            <div class="actions"><button id="review-post" type="submit" class="primary" disabled>发布批注</button></div>
+            <div id="review-mention-picker" role="group" aria-label="选择提及的协作者" hidden>
+              <div id="review-mention-list"></div>
+              <p id="review-mention-empty" hidden>暂无可提及的协作者</p>
+            </div>
+            <div class="actions">
+              <button id="review-mention" type="button" aria-controls="review-mention-picker" aria-expanded="false" hidden>提及</button>
+              <button id="review-post" type="submit" class="primary" disabled>发布批注</button>
+            </div>
           </form>
           <p id="review-status" role="status"></p>
         </aside>

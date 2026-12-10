@@ -119,7 +119,8 @@ internal sealed partial class DocumentArchive
 
     private Task<RemoteDocumentVersion> CommitCommandsAsync(ServicePrincipal caller, long baseline, Guid key, string signature,
         bool allowLoss, Func<Task<(ArchiveDocument Record, bool CommentsOnly)>> authorize,
-        Func<OfficeDocument, bool, ImmutableArray<DocumentEdit>> prepare, CancellationToken token, LinkTicket? ticket = null) =>
+        Func<OfficeDocument, bool, ImmutableArray<DocumentEdit>> prepare, CancellationToken token, LinkTicket? ticket = null,
+        ImmutableArray<Guid> mentionedSubjects = default) =>
         CommitPreparedVersionAsync(caller, baseline, key, signature, authorize, async (record, commentsOnly, temporary) =>
         {
             var before = record.Current;
@@ -138,11 +139,12 @@ internal sealed partial class DocumentArchive
             destination.Flush(flushToDisk: true);
             return new(Path.GetFileNameWithoutExtension(record.Name) + ".jwork", output.Sha256, output.ByteLength, output.Format,
                 true, result.Targets);
-        }, token, ticket);
+        }, token, ticket, mentionedSubjects);
 
     private async Task<RemoteDocumentVersion> CommitPreparedVersionAsync(ServicePrincipal caller, long baseline, Guid key, string signature,
         Func<Task<(ArchiveDocument Record, bool CommentsOnly)>> authorize,
-        Func<ArchiveDocument, bool, string, Task<PreparedVersion>> prepare, CancellationToken token, LinkTicket? ticket = null)
+        Func<ArchiveDocument, bool, string, Task<PreparedVersion>> prepare, CancellationToken token, LinkTicket? ticket = null,
+        ImmutableArray<Guid> mentionedSubjects = default)
     {
         var initial = await Locked(async () =>
         {
@@ -166,6 +168,8 @@ internal sealed partial class DocumentArchive
                 RequireRevision(record, baseline);
                 var version = new RemoteDocumentVersion(before.Revision + 1, output.Name, before.ModelId, DateTimeOffset.UtcNow,
                     caller.SubjectId, output.Sha256, output.Bytes, output.Format, Targets: output.Targets);
+                if (!mentionedSubjects.IsDefaultOrEmpty)
+                    record = await RecordReviewMentionsAsync(record, ticket!, version, mentionedSubjects, token);
                 await Append(record, version, key, signature, output.HasOutput ? temporary : null, token, ticket);
                 return version;
             }, token);
@@ -207,7 +211,11 @@ internal sealed partial class DocumentArchive
                 request.ExpiresAt is { } expires && expires <= DateTimeOffset.UtcNow)
                 throw Invalid("分享对象、权限或期限无效。");
             var grant = new RemoteShare(request.SubjectId, request.Role, request.ExpiresAt);
-            await Commit(record with { Shares = record.Shares.SetItem(grant.SubjectId, grant) }, null, token);
+            if (record.Shares.GetValueOrDefault(grant.SubjectId) == grant) return grant;
+            var updated = record with { Shares = record.Shares.SetItem(grant.SubjectId, grant) };
+            if (RoleFor(record, new(caller.TenantId, grant.SubjectId)) is null)
+                updated = updated with { InboxEvents = RemoveInboxEventsFor(record, grant.SubjectId) };
+            await Commit(await RecordShareAsync(updated, grant.SubjectId, token), null, token);
             return grant;
         }, token);
 
@@ -218,7 +226,7 @@ internal sealed partial class DocumentArchive
             var (record, _) = await Authorize(caller, id, RemoteDocumentRole.Owner, token);
             observedRevision?.Invoke(record.Current.Revision);
             if (!record.Shares.ContainsKey(subject)) return false;
-            await Commit(record with { Shares = record.Shares.Remove(subject) }, null, token);
+            await Commit(record with { Shares = record.Shares.Remove(subject), InboxEvents = RemoveInboxEventsFor(record, subject) }, null, token);
             return true;
         }, token);
 
@@ -296,7 +304,7 @@ internal sealed partial class DocumentArchive
         if (record is null || record.Id != id || record.Tenant != tenant || record.Owner == Guid.Empty ||
             record.Versions.IsDefaultOrEmpty || record.Versions.Length > MaximumVersions ||
             record.Versions.Where((entry, position) => entry.Public.Revision != position || !IsDigest(entry.Public.Sha256)).Any() ||
-            !ValidLinkStore(record.Owner, record.Links, record.LinkDelegations))
+            !ValidLinkStore(record.Owner, record.Links, record.LinkDelegations) || !ValidInboxEvents(record))
             throw new InvalidDataException("版本索引无效。");
         return record;
     }
@@ -413,6 +421,8 @@ internal sealed partial class DocumentArchive
             get => _linkDelegations;
             init => _linkDelegations = value ?? ImmutableDictionary<Guid, RemoteLinkDelegation>.Empty;
         }
+
+        public ImmutableArray<ArchiveInboxEvent> InboxEvents { get; init; } = [];
 
         [JsonIgnore]
         public RemoteDocumentVersion Current => Versions[^1].Public;

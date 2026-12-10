@@ -4,7 +4,7 @@
 
 ## 本地启动
 
-构建解决方案。在仅当前账户可访问的目录中创建 JSON 密钥清单，每条记录包含 `tenantId`、`subjectId` 和 `tokenSha256`。为每位调用方分配使用安全随机源生成的高熵令牌，服务保存令牌的 UTF-8 SHA-256 十六进制摘要。每个租户和调用方使用 GUID。调用方可通过 SDK 将实际令牌保存在 Windows 凭据管理器，或使用宿主的系统凭据库。下面的命令使用已准备好的密钥清单。[SDK 凭据配置](SDK.md#远程转换)
+构建解决方案。在仅当前账户可访问的目录中创建 JSON 密钥清单，每条记录包含 `tenantId`、`subjectId` 和 `tokenSha256`。为每位调用方分配使用安全随机源生成的高熵令牌，服务保存令牌的 UTF-8 SHA-256 十六进制摘要。每个租户和调用方使用 GUID。可以通过可选的 `displayName` 为同一账户配置协作者列表和通知中的显示名。调用方可通过 SDK 将实际令牌保存在 Windows 凭据管理器，或使用宿主的系统凭据库。下面的命令使用已准备好的密钥清单。[SDK 凭据配置](SDK.md#远程转换)
 
 ```powershell
 dotnet build Jalium.Works.slnx --no-restore
@@ -118,6 +118,18 @@ PDF 到 DOCX 的任务使用 `format=Docx&allowLoss=true`，从文字层生成�
 线程状态与重新定位沿用文档修订及幂等键，提交前再次核对编辑权限和目标。审计记录分别使用 `SetSharedReviewResolution` 和 `RepairSharedReviewAnchor`。Word 失去定位的线程保留原引用，只向编辑会话提供。 [审阅 SDK](SDK.md#共享审阅)
 
 编辑授权响应提供 `draftScope`，用于跨会话及服务重启匹配本机草稿。它绑定租户、链接、文件和实际访问者。读取和提交继续使用当前有效的链接会话。恢复同步前，SDK 查询当前授权。服务在读取编辑上传流前及正式提交前分别核验访问权限。 [离线草稿接口](SDK.md#离线共享草稿)
+
+### 通知收件箱
+
+| 方法 | 路径 | 行为 |
+| --- | --- | --- |
+| GET | `/v1/shared/review/recipients` | 具有当前文档账户访问权的审阅者读取可提及的协作者 |
+| POST | `/v1/shared/review` | 可在 `RemoteReviewPost.mentionedSubjects` 中选择最多八个协作者 |
+| GET | `/v1/inbox` | 使用账户凭据读取当前已到达的通知、未读数及偏好 |
+| PUT | `/v1/inbox/preferences` | 按 `baseVersion` 保存文件分享、批注提及与免打扰设置 |
+| POST | `/v1/inbox/read` | 用 `ids` 标记选中通知，或用 `all: true` 标记当前已到达通知 |
+
+通知随直接分享或批注修订一起原子提交。重试批注沿用同一幂等键，重复相同的文件授权沿用现有通知。提及接收者必须仍具有该文档的账户访问权。查看收件箱及打开所关联的历史修订均会重新核对文件权限。备份包含通知事件、阅读状态和接收偏好。 [SDK 访问示例](SDK.md#通知收件箱)
 
 ### Word 共享正文合并
 

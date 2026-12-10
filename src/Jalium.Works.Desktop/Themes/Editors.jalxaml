@@ -26,6 +26,10 @@
       </StackPanel>
     </Border>
   </DataTemplate>
+  <DataTemplate x:Key="SharedReview.MentionChoice">
+    <CheckBox Content="{Binding Name}" IsChecked="{Binding Selected, Mode=TwoWay}" IsEnabled="{Binding Enabled}"
+              automation:AutomationProperties.Name="{Binding Name}" MinHeight="29" Margin="0,1,0,1" />
+  </DataTemplate>
   <Style TargetType="{x:Type works:SharedReviewPane}">
     <Setter Property="Template">
       <ControlTemplate TargetType="{x:Type works:SharedReviewPane}">
@@ -122,8 +126,21 @@
                 <TextBox Style="{StaticResource Works.Field}" Height="74" MaxLength="8192" AcceptsReturn="True" TextWrapping="Wrap"
                          PlaceholderText="输入批注内容" Text="{Binding Body, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
                          automation:AutomationProperties.Name="共享批注内容" />
-                <widgets:WorkButton Style="{StaticResource Works.Primary}" Height="33" HorizontalAlignment="Right"
-                                    Content="{Binding PostLabel}" Command="{Binding Post}" Margin="0,6,0,0" />
+                <Border Background="{DynamicResource Works.Paper}" CornerRadius="7" Padding="9,6" Margin="0,6,0,0"
+                        Visibility="{Binding MentionPickerVisibility}">
+                  <StackPanel>
+                    <TextBlock Style="{StaticResource Works.SecondaryText}" Text="暂无可提及的协作者" Visibility="{Binding EmptyMentionsVisibility}" />
+                    <ScrollViewer MaxHeight="104" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                      <widgets:WorkItemsControl ItemsSource="{Binding MentionChoices}" ItemTemplate="{StaticResource SharedReview.MentionChoice}" />
+                    </ScrollViewer>
+                  </StackPanel>
+                </Border>
+                <DockPanel LastChildFill="False" Margin="0,6,0,0">
+                  <widgets:WorkButton Style="{StaticResource Works.Outline}" Height="33" Content="{Binding MentionLabel}"
+                                      Command="{Binding ToggleMentions}" Visibility="{Binding MentionActionVisibility}" AccessibleName="提及协作者" />
+                  <widgets:WorkButton DockPanel.Dock="Right" Style="{StaticResource Works.Primary}" Height="33"
+                                      Content="{Binding PostLabel}" Command="{Binding Post}" />
+                </DockPanel>
               </StackPanel>
               <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Status}" TextWrapping="Wrap" Margin="0,5,0,0" />
             </StackPanel>

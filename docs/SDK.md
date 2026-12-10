@@ -1538,6 +1538,35 @@ if (current.CanManageThreads && current.Target is { } anchor && current.Messages
 
 Word 编辑会话可在 `DetachedThreadCount` 大于零时调用 `ReadDetachedReviewAsync`。每个位置对应一个失去定位的线程，`Target.Id` 是线程标识，`Target.Excerpt` 是原引用。消息继续按偏移量分页。重新定位时，用普通审阅读取要指定的新段落，然后向 `RepairReviewAnchorAsync` 提交该段落标识和失去定位的线程标识。两次读取应使用同一修订；可选的 `Quote` 必须在新段落中唯一匹配。成功后消息及状态历史随线程移至选定位置。同一写入可用原请求和幂等键重试。 [远程 SDK 示例](../samples/Jalium.Works.Sdk.Headless/RemoteExample.cs)
 
+### 通知收件箱
+
+登录服务后，`WorksInboxClient.GetAsync` 读取最近 120 条已到达并且仍可访问的文件直接分享和批注提及通知。每条通知含文档 ID、修订号、发送者显示名及阅读状态。可将修订号传给 `WorksDocumentClient.DownloadAsync` 打开相关版本。单条或多条已读请求传入 `Ids`，使用 `All: true` 可处理当前收件箱中的全部通知。
+
+共享 Word、Excel、PowerPoint 或 PDF 批注时，`CanMention` 表示当前审阅者同时拥有账户访问权。用 `ListReviewRecipientsAsync` 读取当前文档中已有账户访问权的协作者。传入最多八个不同的 `SubjectId`，通知与批注一起提交。同一请求用原幂等键重试时会返回原修订。
+
+```csharp
+var page = await shared.ReadReviewAsync(token: token);
+if (page.CanMention && page.Target is { CanPost: true } target &&
+    (await shared.ListReviewRecipientsAsync(token)).Recipients.FirstOrDefault() is { } person)
+{
+    var post = new RemoteReviewPost(page.Revision, Guid.NewGuid(), target.Id,
+        "请复核这个数字。", target.Cell,
+        ThreadId: target.Cell is null ? null : page.Messages.FirstOrDefault()?.ThreadId)
+    {
+        MentionedSubjects = [person.SubjectId],
+        PdfPlacement = target.PdfPageNumber is { } pageNumber ? new(pageNumber) : null
+    };
+    await shared.PostReviewAsync(post, token);
+}
+
+var inbox = new WorksInboxClient(authenticatedHttp);
+var received = await inbox.GetAsync(token);
+var preferences = received.Preferences with { QuietUntil = DateTimeOffset.UtcNow.AddHours(1) };
+await inbox.SetPreferencesAsync(new(received.PreferencesVersion, preferences), token);
+```
+
+偏好按账户保存，`DocumentShares` 和 `ReviewMentions` 可分别退订新通知。免打扰期间收到的新通知会在到期或恢复接收后出现。撤销文件访问权会移除对应通知，打开相关修订时服务会再次核对权限。 [服务接口](Service.md#通知收件箱)
+
 ### 协作会话
 
 `WorksSharedDocumentSession` 和 `WorksDocumentClient` 提供 `ReadPresenceAsync`、`PulsePresenceAsync` 和 `LeavePresenceAsync`。后者需要文档 ID 并按普通文档权限授权。读取只返回当前在线列表。发布从随机连接 ID 和序号零开始，随后递增。参与者列表返回会话期间有效的匿名别名和公开参与者 ID。

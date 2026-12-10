@@ -1,0 +1,90 @@
+<ResourceDictionary xmlns="http://schemas.jalium.ui/2024"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                    xmlns:works="clr-namespace:Jalium.Works.Desktop"
+                    xmlns:sdk="clr-namespace:Jalium.Works.Sdk.UI;assembly=Jalium.Works.Sdk"
+                    xmlns:automation="clr-namespace:Jalium.UI.Automation;assembly=Jalium.UI.Managed">
+  <DataTemplate x:Key="Inbox.Notification">
+    <Grid Margin="8,6" automation:AutomationProperties.Name="{Binding AccessibleName}">
+      <Grid.ColumnDefinitions>
+        <ColumnDefinition Width="16" />
+        <ColumnDefinition Width="*" />
+      </Grid.ColumnDefinitions>
+      <Ellipse Width="6" Height="6" Fill="{DynamicResource Works.Accent}" Visibility="{Binding Unread}"
+               HorizontalAlignment="Left" VerticalAlignment="Top" Margin="2,7,0,0" />
+      <StackPanel Grid.Column="1">
+        <TextBlock Style="{StaticResource Works.BodyText}" Text="{Binding Title}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+        <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding EventLabel}" TextTrimming="CharacterEllipsis" Margin="0,3,0,0" />
+        <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Detail}" TextTrimming="CharacterEllipsis" Margin="0,2,0,0" />
+      </StackPanel>
+    </Grid>
+  </DataTemplate>
+
+  <Style TargetType="{x:Type works:NotificationInboxPane}">
+    <Setter Property="Template">
+      <ControlTemplate TargetType="{x:Type works:NotificationInboxPane}">
+        <Grid MinHeight="332">
+          <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="*" />
+            <ColumnDefinition Width="14" />
+            <ColumnDefinition Width="186" />
+          </Grid.ColumnDefinitions>
+          <Grid.RowDefinitions>
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+          </Grid.RowDefinitions>
+          <Grid>
+            <Grid.RowDefinitions>
+              <RowDefinition Height="Auto" />
+              <RowDefinition Height="Auto" />
+              <RowDefinition Height="*" />
+            </Grid.RowDefinitions>
+            <DockPanel LastChildFill="True" Margin="0,0,0,8">
+              <sdk:WorkButton DockPanel.Dock="Right" Style="{StaticResource Works.IconButton}" Icon="&#xE72C;"
+                              Height="31" Width="33" Command="{Binding Refresh}" AccessibleName="刷新通知" ToolTip="刷新通知" />
+              <TextBlock Style="{StaticResource Works.GroupLabel}" Text="{Binding Summary}" VerticalAlignment="Center" />
+            </DockPanel>
+            <WrapPanel Grid.Row="1" Margin="0,0,0,8">
+              <sdk:WorkButton Style="{StaticResource Works.Outline}" Content="标为已读" Height="30" Margin="0,0,5,0"
+                              Command="{Binding MarkSelected}" AccessibleName="将选中的通知标为已读" />
+              <sdk:WorkButton Content="全部已读" Height="30" Command="{Binding MarkAll}" AccessibleName="将当前通知全部标为已读" />
+            </WrapPanel>
+            <Border Grid.Row="2" BorderBrush="{DynamicResource Works.Line}" BorderThickness="1" CornerRadius="8"
+                    Background="{DynamicResource Works.Surface}">
+              <Grid>
+                <ListBox ItemsSource="{Binding Rows}" SelectedItem="{Binding Selected, Mode=TwoWay}" MaxHeight="365"
+                         ItemTemplate="{StaticResource Inbox.Notification}" Background="Transparent" BorderThickness="0"
+                         automation:AutomationProperties.Name="通知列表">
+                  <ListBox.ItemContainerStyle>
+                    <Style TargetType="ListBoxItem">
+                      <Setter Property="Padding" Value="2" />
+                      <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                    </Style>
+                  </ListBox.ItemContainerStyle>
+                </ListBox>
+                <TextBlock Style="{StaticResource Works.SecondaryText}" Text="暂无通知" Visibility="{Binding EmptyVisibility}"
+                           HorizontalAlignment="Center" VerticalAlignment="Center" IsHitTestVisible="False" />
+              </Grid>
+            </Border>
+          </Grid>
+          <Border Grid.Column="2" Background="{DynamicResource Works.Paper}" CornerRadius="8" Padding="12"
+                  BorderThickness="1" BorderBrush="{DynamicResource Works.Line}">
+            <StackPanel>
+              <TextBlock Style="{StaticResource Works.GroupLabel}" Text="接收偏好" />
+              <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding QuietStatus}" TextWrapping="Wrap" Margin="0,5,0,10" />
+              <CheckBox Content="文件分享" IsChecked="{Binding DocumentShares, Mode=TwoWay}" MinHeight="32"
+                        automation:AutomationProperties.Name="接收文件分享通知" />
+              <CheckBox Content="批注提及" IsChecked="{Binding ReviewMentions, Mode=TwoWay}" MinHeight="32"
+                        automation:AutomationProperties.Name="接收批注提及通知" />
+              <CheckBox Content="免打扰 1 小时" IsChecked="{Binding Quiet, Mode=TwoWay}" MinHeight="32"
+                        automation:AutomationProperties.Name="免打扰一小时" />
+              <sdk:WorkButton Style="{StaticResource Works.Outline}" Content="保存偏好" Height="32"
+                              HorizontalAlignment="Left" Command="{Binding Save}" Margin="0,8,0,0" />
+            </StackPanel>
+          </Border>
+          <TextBlock Grid.Row="1" Grid.ColumnSpan="3" Style="{StaticResource Works.SecondaryText}" Text="{Binding Status}"
+                     TextWrapping="Wrap" Margin="0,7,0,0" />
+        </Grid>
+      </ControlTemplate>
+    </Setter>
+  </Style>
+</ResourceDictionary>

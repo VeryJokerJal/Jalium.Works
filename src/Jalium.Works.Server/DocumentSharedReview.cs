@@ -38,7 +38,8 @@ internal sealed partial class DocumentArchive
                 return page with
                 {
                     CanManageThreads = canManage,
-                    DetachedThreadCount = canManage ? page.DetachedThreadCount : 0
+                    DetachedThreadCount = canManage ? page.DetachedThreadCount : 0,
+                    CanMention = !detached && page.Target?.CanPost == true && CanMentionInReview(current, ticket)
                 };
             }, token);
         }
@@ -66,7 +67,7 @@ internal sealed partial class DocumentArchive
                     using var bytes = new MemoryStream(ImmutableCollectionsMarshal.AsArray(updated.Bytes)!, writable: false);
                     var hash = await ConversionQueue.WriteInput(bytes, temporary, token);
                     return new(Path.ChangeExtension(before.Name, ".pdf"), hash, bytes.Length, DocumentFormat.Pdf, true, [request.TargetId]);
-                }, token, ticket);
+                }, token, ticket, request.MentionedSubjects);
         }
 
         return CommitCommandsAsync(principal, request.BaseRevision, request.IdempotencyKey, "review:" + digest, false,
@@ -76,7 +77,7 @@ internal sealed partial class DocumentArchive
                 ImmutableArray<DocumentEdit> edits = [SharedReviewComments.CreateEdit(document, request, authorId, author, token)];
                 RequireAppendOnlyComments(document, edits);
                 return edits;
-            }, token, ticket);
+            }, token, ticket, request.MentionedSubjects);
 
         async Task<(ArchiveDocument, bool)> Authorize() => ((await RequireReviewer(ticket, false, token)).Record, true);
     }
@@ -117,9 +118,11 @@ internal sealed partial class DocumentArchive
 
     private static (Guid Id, string Name) ReviewAuthor(LinkTicket ticket)
     {
-        var principal = ticket.Principal;
-        var participant = SHA256.HashData(Encoding.UTF8.GetBytes($"shared-review/{principal.TenantId:N}/{principal.SubjectId:N}"));
+        var participant = ReviewIdentity(ticket.Principal);
         string name = (ticket.Subject == ticket.Identity.Link ? "访客 " : "审阅者 ") + Convert.ToHexString(participant.AsSpan(16, 4));
         return (new Guid(participant.AsSpan(0, 16)), name);
     }
+
+    private static byte[] ReviewIdentity(ServicePrincipal principal) =>
+        SHA256.HashData(Encoding.UTF8.GetBytes($"shared-review/{principal.TenantId:N}/{principal.SubjectId:N}"));
 }

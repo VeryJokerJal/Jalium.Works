@@ -156,6 +156,10 @@ internal static class SharedReviewComments
     internal static void Validate(RemoteReviewPost post)
     {
         bool needsBody = post.ThreadId.HasValue || post.PdfPlacement?.Kind is null or RemotePdfReviewKind.Note;
+        if (!post.MentionedSubjects.IsDefaultOrEmpty &&
+            (post.MentionedSubjects.Length > RemoteReviewPost.MaximumMentionedSubjects || post.MentionedSubjects.Contains(Guid.Empty) ||
+                post.MentionedSubjects.Distinct().Count() != post.MentionedSubjects.Length))
+            throw Invalid("请最多选择八位不同的批注接收者。");
         if (post.BaseRevision < 0 || post.IdempotencyKey == Guid.Empty || post.TargetId == Guid.Empty ||
             post.ThreadId == Guid.Empty || post.Body is null || post.Body.Length > MaximumBodyLength ||
             needsBody && string.IsNullOrWhiteSpace(post.Body) ||

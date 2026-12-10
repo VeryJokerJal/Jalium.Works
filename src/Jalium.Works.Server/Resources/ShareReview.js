@@ -6,13 +6,16 @@ function createSharedReview(byId, request, showPdfPage, refreshPreview) {
     const body = byId("review-body");
     const quote = byId("review-quote");
     const repairQuote = byId("review-repair-quote");
+    const mentionList = byId("review-mention-list");
+    const mentionLimit = 8;
+    const mentions = new Set();
     const position = byId("review-position");
     const cell = byId("review-cell");
     const actions = ["prev", "next", "jump", "locate", "earlier", "later", "refresh", "post", "cancel",
-        "detached", "start-repair", "repair-anchor", "cancel-repair"];
+        "detached", "start-repair", "repair-anchor", "cancel-repair", "mention"];
     const button = name => byId("review-" + name);
     let documentId, session, board, reply, pending, preview, repairing, repairRequest;
-    let busy = false, documentPosition = 1;
+    let busy = false, documentPosition = 1, mentionsOpen = false;
 
     function setDocument(opened, revision) {
         const incomingId = opened?.document.documentId;
@@ -29,6 +32,7 @@ function createSharedReview(byId, request, showPdfPage, refreshPreview) {
         reply = undefined;
         documentPosition = 1;
         clearRepair();
+        clearMentions();
         render();
         setVisible(false);
         button("toggle").hidden = !session;
@@ -46,6 +50,7 @@ function createSharedReview(byId, request, showPdfPage, refreshPreview) {
         board = undefined;
         reply = undefined;
         clearRepair();
+        clearMentions();
         render();
         status.textContent = message ?? "";
         if (!message) setVisible(false);
@@ -100,6 +105,7 @@ function createSharedReview(byId, request, showPdfPage, refreshPreview) {
         if (board?.isDetached !== next.isDetached || board?.target?.id !== next.target?.id || board?.target?.cell !== next.target?.cell)
             reply = undefined;
         board = next;
+        if (!board.canMention && !board.isDetached && !repairing) clearMentions();
         if (!board.isDetached) documentPosition = Math.max(1, board.position);
         if (next.target?.pdfPageNumber) showPdfPage(next.target.pdfPageNumber);
         render();
@@ -206,6 +212,13 @@ function createSharedReview(byId, request, showPdfPage, refreshPreview) {
         button("post").disabled = busy || !!repairing || !pending && (!board?.target?.canPost || !body.value.trim() ||
             Number(position.value) !== board.position || !!board.target.cell && cell.value.trim().toUpperCase() !== board.target.cell);
         button("post").textContent = pending ? "重试提交" : thread() ? "发送回复" : "发布批注";
+        button("mention").hidden = !board?.canMention;
+        button("mention").disabled = busy || !!pending;
+        button("mention").setAttribute("aria-expanded", String(mentionsOpen));
+        button("mention").textContent = mentions.size ? "提及（" + mentions.size + "）" : "提及";
+        byId("review-mention-picker").hidden = !(board?.canMention && mentionsOpen);
+        for (const input of mentionList.querySelectorAll("input"))
+            input.disabled = busy || !!pending || !input.checked && mentions.size >= mentionLimit;
     }
 
     async function run(operation) {
@@ -222,6 +235,7 @@ function createSharedReview(byId, request, showPdfPage, refreshPreview) {
                 board = undefined;
                 reply = undefined;
                 clearRepair();
+                clearMentions();
                 render();
             }
             status.textContent = error.message || "服务连接中断。可重试或刷新批注确认当前状态。";
@@ -239,6 +253,7 @@ function createSharedReview(byId, request, showPdfPage, refreshPreview) {
         pending ??= { baseRevision: board.revision, idempotencyKey: crypto.randomUUID(), targetId: board.target.id,
             body: body.value.trim(), cell: board.target.cell, threadId: thread(),
             quote: byId("review-quote-field").hidden ? null : quote.value.trim(),
+            mentionedSubjects: board.canMention && mentions.size ? [...mentions] : undefined,
             pdfPlacement: board.target.pdfPageNumber ? { pageNumber: board.target.pdfPageNumber } : undefined };
         const submitted = pending;
         let receipt;
@@ -247,6 +262,12 @@ function createSharedReview(byId, request, showPdfPage, refreshPreview) {
                 headers: { "Content-Type": "application/json" }, body: JSON.stringify(submitted) })).json();
         } catch (error) {
             if (active !== session) return;
+            if (error.code === "REVIEW_RECIPIENT_UNAVAILABLE") {
+                pending = undefined;
+                await load(boardAtSend.position, boardAtSend.target.cell, boardAtSend.offset);
+                if (active === session && board.canMention) await loadMentionChoices(active);
+                throw new Error("提及名单已更新。请确认收件人后重新发送。");
+            }
             if (["INVALID_ARGUMENT", "REVISION_CONFLICT", "SHARE_REVIEW_UNSUPPORTED"].includes(error.code)) pending = undefined;
             if (error.code === "REVISION_CONFLICT") throw new Error("文档已更新。草稿已保留，刷新批注后请确认位置。");
             throw error;
@@ -255,6 +276,7 @@ function createSharedReview(byId, request, showPdfPage, refreshPreview) {
         pending = undefined;
         if (body.value.trim() === submitted.body) body.value = "";
         if (quote.value.trim() === submitted.quote) quote.value = "";
+        clearMentions();
         reply = undefined;
         try {
             await load(boardAtSend.position, boardAtSend.target.cell, submitted.threadId ? boardAtSend.offset : boardAtSend.messageCount);
@@ -307,8 +329,39 @@ function createSharedReview(byId, request, showPdfPage, refreshPreview) {
         }
     }
 
+    function clearMentions() {
+        mentions.clear();
+        mentionsOpen = false;
+        mentionList.replaceChildren();
+    }
+
+    async function loadMentionChoices(active) {
+        const available = await (await request(active, "/review/recipients")).json();
+        if (active !== session) return;
+        const availableIds = new Set(available.recipients.map(person => person.subjectId));
+        for (const subject of mentions) if (!availableIds.has(subject)) mentions.delete(subject);
+        mentionList.replaceChildren(...available.recipients.map(person => {
+            const label = document.createElement("label");
+            const checkbox = document.createElement("input");
+            checkbox.type = "checkbox";
+            checkbox.checked = mentions.has(person.subjectId);
+            checkbox.addEventListener("change", () => {
+                if (checkbox.checked) mentions.add(person.subjectId);
+                else mentions.delete(person.subjectId);
+                controls();
+            });
+            const name = document.createElement("span");
+            name.textContent = person.name;
+            label.append(checkbox, name);
+            return label;
+        }));
+        byId("review-mention-empty").hidden = available.recipients.length !== 0;
+        mentionsOpen = true;
+        controls();
+    }
+
     function hasDraft() {
-        return body.value.trim() || pending || repairRequest || repairQuote.value.trim();
+        return body.value.trim() || pending || mentions.size || repairRequest || repairQuote.value.trim();
     }
 
     button("toggle").addEventListener("click", () => panel.hidden ? open() : setVisible(false));
@@ -324,6 +377,10 @@ function createSharedReview(byId, request, showPdfPage, refreshPreview) {
     button("later").addEventListener("click", () => run(() => load(board.position, board.target.cell, board.nextOffset)));
     button("refresh").addEventListener("click", () => run(() => load(board?.position || 1, board?.target?.cell, board?.offset ?? 0)));
     button("cancel").addEventListener("click", () => { reply = undefined; controls(); });
+    button("mention").addEventListener("click", () => run(async () => {
+        if (mentionsOpen) mentionsOpen = false;
+        else await loadMentionChoices(session);
+    }));
     button("detached").addEventListener("click", () => run(() =>
         load(board.isDetached ? documentPosition : 1, null, 0, !board.isDetached)));
     button("start-repair").addEventListener("click", async () => {

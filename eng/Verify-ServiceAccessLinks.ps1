@@ -25,6 +25,8 @@ function New-Principal([guid] $TenantId) {
 $owner = New-Principal $tenant
 $member = New-Principal $tenant
 $foreign = New-Principal ([guid]::NewGuid())
+$owner.Config.displayName = 'Inbox owner'
+$member.Config.displayName = 'Inbox member'
 @($owner.Config, $member.Config, $foreign.Config) | ConvertTo-Json | Set-Content -LiteralPath $keyFile -Encoding utf8
 $legacyFolder = [guid]::NewGuid()
 $tenantDirectory = Join-Path $data ("documents/" + $tenant.ToString('N'))
@@ -114,8 +116,10 @@ try {
     $service = Start-Service 'folder-restart'
     Verify 'folder-persisted' '--folder-restart'
     Verify 'review' '--review'
+    Verify 'review-inbox' '--inbox'
     Stop-OwnedProcess $service
     $service = Start-Service 'draft-service'
+    Verify 'persisted-inbox' '--inbox-restart'
     Verify 'draft' '--draft'
     Stop-OwnedProcess $service
     $service = Start-Service 'delegation-service'

@@ -355,6 +355,8 @@
                                 Visibility="{Binding TitleActions}" Margin="0,0,6,0" />
                 <sdk:WorkButton Style="{StaticResource Works.Outline}" Content="管理空间" Height="34" Command="{Binding Organize}"
                                 Visibility="{Binding TitleActions}" Margin="0,0,5,0" />
+                <sdk:WorkButton Style="{StaticResource Works.Outline}" Content="通知" Height="34" Command="{Binding Inbox}"
+                                Visibility="{Binding TitleActions}" Margin="0,0,5,0" AccessibleName="打开通知收件箱" />
                 <sdk:WorkButton Style="{StaticResource Works.IconButton}" Icon="&#xE72C;" Height="34" Width="36" Command="{Binding Refresh}"
                                 Visibility="{Binding TitleActions}" AccessibleName="刷新文件空间" ToolTip="刷新文件空间" />
                 <sdk:WorkButton Content="断开" Height="34" Command="{Binding Disconnect}" Visibility="{Binding TitleActions}" AccessibleName="断开文件空间" />

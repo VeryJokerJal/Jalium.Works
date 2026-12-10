@@ -24,6 +24,7 @@ internal sealed class ServiceBackupInventory(string root)
             foreach (var document in Directories(tenant.Folder))
                 await ReadDocumentAsync(tenant.Id, document.Id, token);
             await ReadFileSpaceAsync(tenant.Id, token);
+            await ReadInboxAccountsAsync(tenant.Id, token);
         }
         foreach (var tenant in Directories(root))
         {
@@ -56,7 +57,7 @@ internal sealed class ServiceBackupInventory(string root)
         var record = await ReadRecordAsync(path, ServiceJson.Default.ArchiveDocument, token);
         if (record.Tenant != tenant || record.Id != document || record.Owner == Guid.Empty ||
             record.Versions.IsDefaultOrEmpty || record.Versions.Length > 128 || record.Shares is null ||
-            !DocumentArchive.ValidLinkStore(record.Owner, record.Links, record.LinkDelegations) ||
+            !DocumentArchive.ValidLinkStore(record.Owner, record.Links, record.LinkDelegations) || !DocumentArchive.ValidInboxEvents(record) ||
             record.Shares.Any(pair => pair.Value is null || pair.Key == Guid.Empty || pair.Key == record.Owner ||
                 pair.Key != pair.Value.SubjectId || pair.Value.Role is not (RemoteDocumentRole.Reader or RemoteDocumentRole.Editor)))
             throw InvalidData();
@@ -85,6 +86,20 @@ internal sealed class ServiceBackupInventory(string root)
                 placement.TeamId is null && placement.FolderId is { } folder && folders[folder].Owner != owner) throw InvalidData();
         }
         if (state.Activity.Any(value => !_documentOwners.ContainsKey((tenant, value.DocumentId)))) throw InvalidData();
+    }
+
+    private async Task ReadInboxAccountsAsync(Guid tenant, CancellationToken token)
+    {
+        string prefix = $"documents/{tenant:N}/{InboxAccountStore.DirectoryName}";
+        string folder = FullPath(root, prefix);
+        if (!Directory.Exists(folder)) return;
+        RejectLink(folder);
+        foreach (string file in Directory.EnumerateFiles(folder, "*.json"))
+        {
+            if (!CanonicalId(Path.GetFileNameWithoutExtension(file), out Guid subject)) continue;
+            var registered = Register($"{prefix}/{subject:N}.json");
+            _ = await InboxAccountStore.ReadAsync(registered.FilePath, subject, token);
+        }
     }
 
     private async Task ReadJobAsync(Guid tenant, Guid job, CancellationToken token)
@@ -168,6 +183,8 @@ internal sealed class ServiceBackupInventory(string root)
             ["configuration", "principals.json"] or ["audit", "integrity.key"] => true,
             ["audit", var ledger] => ledger.EndsWith(".json", StringComparison.Ordinal) && CanonicalId(ledger[..^5], out _),
             ["documents", var tenant, FileSpaceStore.Name] => CanonicalId(tenant, out _),
+            ["documents", var tenant, InboxAccountStore.DirectoryName, var state] => CanonicalId(tenant, out _) &&
+                state.EndsWith(".json", StringComparison.Ordinal) && CanonicalId(state[..^5], out _),
             ["documents", var tenant, var doc, var file] => CanonicalId(tenant, out _) && CanonicalId(doc, out _) &&
                 (file == "versions.json" || file.EndsWith(".snapshot", StringComparison.Ordinal) && IsDigest(file[..^9])),
             [var tenant, var job, var file] => CanonicalId(tenant, out _) && CanonicalId(job, out _) && IsJobFile(file),
@@ -190,6 +207,8 @@ internal sealed class ServiceBackupInventory(string root)
         PrincipalsPath => 1024 * 1024,
         "audit/integrity.key" => 32,
         _ when path.EndsWith("/" + FileSpaceStore.Name, StringComparison.Ordinal) => FileSpaceStore.MaximumBytes,
+        _ when path.StartsWith("documents/", StringComparison.Ordinal) &&
+            path.Contains("/" + InboxAccountStore.DirectoryName + "/", StringComparison.Ordinal) => InboxAccountStore.MaximumBytes,
         _ when path.EndsWith(".json", StringComparison.Ordinal) => MaximumMetadataBytes,
         _ when path.EndsWith(".snapshot", StringComparison.Ordinal) => 512L * 1024 * 1024,
         _ => ConversionQueue.MaximumInputBytes

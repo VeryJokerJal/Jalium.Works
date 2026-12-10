@@ -270,7 +270,11 @@ try {
             FilePath = $sample
             WorkingDirectory = (Split-Path $sample)
             ArgumentList = @('--remote', $address)
-            Environment = @{ JALIUM_WORKS_SAMPLE_TOKEN = $ownerKey }
+            Environment = @{
+                JALIUM_WORKS_SAMPLE_TOKEN = $ownerKey
+                JALIUM_WORKS_SAMPLE_INBOX_RECIPIENT = $member.ToString('D')
+                JALIUM_WORKS_SAMPLE_INBOX_TOKEN = $memberKey
+            }
             RedirectStandardOutput = (Join-Path $run.FullName 'sdk.out.txt')
             RedirectStandardError = (Join-Path $run.FullName 'sdk.err.txt')
             PassThru = $true
@@ -285,7 +289,7 @@ try {
                 $credentials = [Jalium.Works.Sdk.WorksServiceCredentials]::OpenWindows($endpoint, $profile)
                 $credentials.SaveAsync($ownerKey, [Threading.CancellationToken]::None).GetAwaiter().GetResult()
                 $sampleArguments.ArgumentList = @('--remote', $endpoint.AbsoluteUri, '--credential-profile', $profile)
-                $sampleArguments.Environment = @{ JALIUM_WORKS_SAMPLE_TOKEN = $null }
+                $sampleArguments.Environment.JALIUM_WORKS_SAMPLE_TOKEN = $null
             }
             $client = Start-Process @sampleArguments
             if (!$client.WaitForExit(30000)) {
@@ -293,6 +297,10 @@ try {
                 throw 'The packaged SDK sample exceeded the service test budget.'
             }
             if ($client.ExitCode -ne 0) { throw "The packaged SDK sample exited with code $($client.ExitCode)." }
+            if ('WORKS_INBOX_SDK_OK' -notin (Get-Content -LiteralPath $sampleArguments.RedirectStandardOutput)) {
+                throw 'The SDK sample did not verify reviewer notifications.'
+            }
+            Write-Output 'WORKS_INBOX_SDK_OK'
         } finally {
             if ($credentials) { $credentials.RemoveAsync([Threading.CancellationToken]::None).GetAwaiter().GetResult() }
         }

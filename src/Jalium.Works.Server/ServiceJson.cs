@@ -12,6 +12,7 @@ internal sealed record HealthStatus(string Status);
 [JsonSerializable(typeof(ServiceConfiguration.KeyEntry[]))]
 [JsonSerializable(typeof(JobRecord))]
 [JsonSerializable(typeof(DocumentArchive.ArchiveDocument))]
+[JsonSerializable(typeof(InboxAccountState))]
 [JsonSerializable(typeof(PendingDocumentUpload))]
 [JsonSerializable(typeof(AuditLedger))]
 [JsonSerializable(typeof(ServiceBackupManifest))]

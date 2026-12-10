@@ -107,7 +107,11 @@ internal static class RemoteExample
         await VerifyPivotCommandsAsync(client, token);
         await VerifyProtectedEditingAsync(client, token);
         await VerifyFixedArrayCommandsAsync(client, token);
-        await VerifySharedReviewAsync(client, new WorksSharedDocumentClient(http, credentials), endpoint, token);
+        var shared = new WorksSharedDocumentClient(http, credentials);
+        await VerifySharedReviewAsync(client, shared, endpoint, token);
+        if (Guid.TryParse(Environment.GetEnvironmentVariable("JALIUM_WORKS_SAMPLE_INBOX_RECIPIENT"), out var recipient) &&
+            Environment.GetEnvironmentVariable("JALIUM_WORKS_SAMPLE_INBOX_TOKEN") is { Length: > 0 } receiverToken)
+            await VerifyInboxAsync(client, shared, endpoint, recipient, receiverToken, token);
         return 0;
     }
 
@@ -148,6 +152,42 @@ internal static class RemoteExample
         }
         finally { await owner.RevokeLinkAsync(imported.Id, link.Link.Id, token); }
         Console.WriteLine("SHARED_REVIEW_WORKFLOW_OK");
+    }
+
+    private static async Task VerifyInboxAsync(WorksDocumentClient owner, WorksSharedDocumentClient shared, Uri endpoint,
+        Guid recipient, string receiverToken, CancellationToken token)
+    {
+        using var http = new HttpClient { BaseAddress = endpoint };
+        http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", receiverToken);
+        var inbox = new WorksInboxClient(http);
+        using var content = new MemoryStream(Encoding.UTF8.GetBytes("Review the inventory total."));
+        var document = await owner.ImportAsync(content, "Sample mention.txt", Guid.NewGuid(), token);
+        var share = new RemoteShareRequest(recipient, RemoteDocumentRole.Reader);
+        await owner.ShareAsync(document.Id, share, token);
+        await owner.ShareAsync(document.Id, share, token);
+        var link = await owner.CreateLinkAsync(document.Id,
+            new(RemoteLinkAudience.Organization, RemoteLinkAccess.Comment, DateTimeOffset.UtcNow.AddMinutes(15)), token);
+        try
+        {
+            var session = await shared.OpenAsync(WorksSharedDocumentClient.GetLinkAddress(endpoint, link), token: token);
+            var page = await session.ReadReviewAsync(token: token);
+            if (!page.CanMention || (await session.ListReviewRecipientsAsync(token)).Recipients.Single().SubjectId != recipient)
+                throw new InvalidDataException("The remote SDK could not select the registered reviewer.");
+            var post = new RemoteReviewPost(page.Revision, Guid.NewGuid(), page.Target!.Id, "Please confirm the inventory total.")
+            { MentionedSubjects = [recipient] };
+            var receipt = await session.PostReviewAsync(post, token);
+            var replay = await session.PostReviewAsync(post, token);
+            var notifications = (await inbox.GetAsync(token)).Items.Where(item => item.DocumentId == document.Id).ToArray();
+            if (replay.Revision != receipt.Revision || notifications is not [
+                    { Kind: RemoteInboxEventKind.ReviewMention, Revision: var revision, IsRead: false },
+                    { Kind: RemoteInboxEventKind.DocumentShared, IsRead: false }] || revision != receipt.Revision)
+                throw new InvalidDataException("The remote SDK did not receive one share and one mention at the committed revision.");
+            var acknowledged = await inbox.MarkReadAsync(new(Ids: [.. notifications.Select(item => item.Id)]), token);
+            if (acknowledged.Items.Count(item => item.DocumentId == document.Id && item.IsRead) != 2)
+                throw new InvalidDataException("The remote SDK could not mark the notifications as read.");
+            Console.WriteLine("WORKS_INBOX_SDK_OK");
+        }
+        finally { await owner.RevokeLinkAsync(document.Id, link.Link.Id, token); }
     }
 
     private static async Task VerifyServiceAuditAsync(WorksDocumentClient client, RemoteDocument document,

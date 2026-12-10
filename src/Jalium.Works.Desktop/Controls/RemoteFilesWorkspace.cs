@@ -123,6 +123,7 @@ internal sealed partial class RemoteFilesWorkspace : Control, IDisposable
             OpenLocal = Command(token => FetchCopyAsync(openInEditor: true, token), () => ActiveFile);
             Download = Command(token => FetchCopyAsync(openInEditor: false, token), () => ActiveFile);
             History = new(() => _ = RunAsync(ShowHistoryAsync, useTimeout: false), () => ActiveFile && _documents is not null && _operation is null);
+            Inbox = new(() => _ = RunAsync(OpenInboxAsync, useTimeout: false), () => _http is not null && _operation is null);
             Favorite = Command(token => WithSelectedAsync((file, ct) => ChangeAsync(new SetRemoteFileFavorite(file.DocumentId, !file.Favorite), ct), token), () => ActiveFile);
             Rename = Command(token => WithSelectedAsync((file, ct) => ChangeAsync(new MoveRemoteFile(file.DocumentId, file.TeamId, file.FolderId, FileName), ct), token), () => OwnActiveFile);
             Trash = Command(token => WithSelectedAsync((file, ct) => ChangeAsync(new SetRemoteFileTrash(file.DocumentId, true), ct), token), () => OwnActiveFile);
@@ -164,6 +165,7 @@ internal sealed partial class RemoteFilesWorkspace : Control, IDisposable
         public WorksCommand OpenLocal { get; }
         public WorksCommand Download { get; }
         public WorksCommand History { get; }
+        public WorksCommand Inbox { get; }
         public WorksCommand Favorite { get; }
         public WorksCommand Rename { get; }
         public WorksCommand Trash { get; }
@@ -574,6 +576,7 @@ internal sealed partial class RemoteFilesWorkspace : Control, IDisposable
                 Parent, Organize, CreateTeam, CreateFolder, RenameFolder, DeleteFolder, AddMember, RemoveMember, Export, ShareRead, ShareEdit, Revoke,
                 ManageLinks, ManageFolderLinks, DelegateDocumentLinks, DelegateFolderLinks, ReceivedDelegations, OpenLink,
                 ToggleOffline, SaveOffline, SyncOffline }) action.Requery();
+            Inbox.Requery();
             foreach (var item in Lists) item.Open.Requery();
             foreach (var item in Rows) item.Open.Requery();
             foreach (var item in Destinations) item.Open.Requery();

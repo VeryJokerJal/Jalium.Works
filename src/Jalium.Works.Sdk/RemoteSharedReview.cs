@@ -51,6 +51,10 @@ public sealed record RemoteReviewPage(long Revision, int Position, int TargetCou
     /// <summary>Whether the current grant allows workflow changes to these threads.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public bool CanManageThreads { get; init; }
+
+    /// <summary>Whether the current reviewer can select recipients from the document's granted accounts.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool CanMention { get; init; }
 }
 
 /// <summary>Appends a comment or reply to a target obtained from the current review revision.</summary>
@@ -59,7 +63,16 @@ public sealed record RemoteReviewPost(long BaseRevision, Guid IdempotencyKey, Gu
 {
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public RemotePdfReviewPlacement? PdfPlacement { get; init; }
+
+    public const int MaximumMentionedSubjects = 8;
+
+    /// <summary>Explicit inbox recipients selected from the available document review recipients.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public ImmutableArray<Guid> MentionedSubjects { get; init; }
 }
+
+public sealed record RemoteReviewRecipient(Guid SubjectId, string Name);
+public sealed record RemoteReviewRecipients(ImmutableArray<RemoteReviewRecipient> Recipients);
 
 /// <summary>Sets the status of a Word, Excel or PowerPoint thread at its current visible target.</summary>
 public sealed record RemoteReviewResolution(long BaseRevision, Guid IdempotencyKey, Guid TargetId, Guid ThreadId,
@@ -77,6 +90,10 @@ public sealed partial class WorksSharedDocumentSession
     /// <summary>For a Word editing grant, reads one thread at its original, detached anchor.</summary>
     public Task<RemoteReviewPage> ReadDetachedReviewAsync(int position = 1, int offset = 0, CancellationToken token = default) =>
         ReadReviewPageAsync(position, null, offset, detached: true, token);
+
+    /// <summary>Lists accounts with direct document access when the reviewer is also a registered document reader.</summary>
+    public Task<RemoteReviewRecipients> ListReviewRecipientsAsync(CancellationToken token = default) =>
+        Read(Request(HttpMethod.Get, "/review/recipients"), WorksProtocolJson.Default.RemoteReviewRecipients, token);
 
     public Task<RemoteDocumentVersion> PostReviewAsync(RemoteReviewPost post, CancellationToken token = default) =>
         WriteReviewAsync("/review", post, WorksProtocolJson.Default.RemoteReviewPost, token);

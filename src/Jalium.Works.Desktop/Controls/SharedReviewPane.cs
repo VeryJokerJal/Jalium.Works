@@ -31,6 +31,7 @@ internal sealed partial class SharedReviewWorkspace : Bindable, IDisposable
 
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(SharedReviewWorkspace))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(ReviewRow))]
+    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(MentionChoice))]
     public SharedReviewWorkspace(SharedDocumentConnection connection, RemoteReviewPage page, long previewRevision)
     {
         _connection = connection;
@@ -50,6 +51,7 @@ internal sealed partial class SharedReviewWorkspace : Bindable, IDisposable
         StartRepair = Command(StartRepairAsync, () => StartRepairVisibility == Visibility.Visible);
         RepairAnchor = Command(RepairAnchorAsync, CanRepair);
         CancelRepair = new(ResetRepair, () => !_busy && _repairThread.HasValue);
+        ToggleMentions = Command(ToggleMentionsAsync, () => _page.CanMention);
         PlacePdfMark = new(BeginPdfMark, () => !_busy && _pending is null && _pdfReader is not null &&
             _page.Target is { CanPost: true, PdfPageNumber: not null } && EffectiveThread is null);
         ClearPdfMark = new(() => ResetPdfMark(), () => !_busy && _pending is null && (_pdfArmed || _pdfMark is not null));
@@ -193,11 +195,26 @@ internal sealed partial class SharedReviewWorkspace : Bindable, IDisposable
             EffectiveThread, QuoteVisibility == Visibility.Visible ? Quote.Trim() : null)
         {
             PdfPlacement = _page.Target.PdfPageNumber is { } page
-                ? RequestPdfPlacement(page) : null
+                ? RequestPdfPlacement(page) : null,
+            MentionedSubjects = _page.CanMention ? SelectedMentions() : default
         };
         var request = _pending;
         RemoteDocumentVersion accepted;
         try { accepted = await UseSessionAsync((session, ct) => session.PostReviewAsync(request, ct), token); }
+        catch (WorksSdkException error) when (error.Diagnostic.Code == "REVIEW_RECIPIENT_UNAVAILABLE")
+        {
+            _pending = null;
+            await ReadAsync(Math.Max(1, _page.Position), _page.Target?.Cell, _page.Offset, token);
+            if (_disposed) return;
+            if (_page.CanMention)
+            {
+                await RefreshMentionChoicesAsync(token);
+                _mentionPicker = true;
+                Notify(nameof(MentionPickerVisibility));
+            }
+            Status = "提及名单已更新。请确认收件人后重新发送。";
+            return;
+        }
         catch (WorksSdkException error) when (error.Diagnostic.Code is "REVISION_CONFLICT" or "INVALID_ARGUMENT" or "SHARE_PERMISSION_DENIED" or "SHARE_UNAVAILABLE" or "SHARE_REVIEW_UNSUPPORTED")
         {
             _pending = null;
@@ -208,6 +225,7 @@ internal sealed partial class SharedReviewWorkspace : Bindable, IDisposable
         _pending = null;
         if (Body.Trim() == request.Body) Body = "";
         if (Quote.Trim() == request.Quote) Quote = "";
+        ClearMentions();
         SetReply(null);
         if (request.PdfPlacement is not null) ResetPdfMark();
         int offset = request.ThreadId.HasValue ? _page.Offset : _page.MessageCount;
@@ -254,6 +272,7 @@ internal sealed partial class SharedReviewWorkspace : Bindable, IDisposable
         if (IsPdf && (_page.Target?.Id != page.Target?.Id || _page.Revision != page.Revision))
             ResetPdfMark();
         _page = page;
+        if (!page.CanMention && !page.IsDetached && !_repairThread.HasValue) ClearMentions();
         if (!page.IsDetached) _documentPosition = Math.Max(1, page.Position);
         if (page.Target?.PdfPageNumber is { } pdfPage) _pdfReader?.SelectReviewPage(pdfPage);
         Position = page.Position.ToString(CultureInfo.InvariantCulture);
@@ -304,13 +323,16 @@ internal sealed partial class SharedReviewWorkspace : Bindable, IDisposable
         Notify(nameof(DetachedNavLabel));
         Notify(nameof(StartRepairVisibility));
         Notify(nameof(RepairVisibility));
+        Notify(nameof(MentionActionVisibility));
+        Notify(nameof(MentionPickerVisibility));
     }
 
     private void Requery()
     {
         foreach (var command in new[] { PreviousTarget, NextTarget, Jump, LocateCell, Refresh, PreviousMessages, NextMessages, Post,
-                     CancelReply, ToggleDetached, StartRepair, RepairAnchor, CancelRepair })
+                     CancelReply, ToggleDetached, StartRepair, RepairAnchor, CancelRepair, ToggleMentions })
             command.Requery();
+        OnMentionsChanged();
         PlacePdfMark.Requery();
         ClearPdfMark.Requery();
         foreach (var row in Messages)
