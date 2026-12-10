@@ -17,31 +17,38 @@ internal sealed partial class DocumentArchive
             throw Invalid("请检查审阅位置。");
         var (record, _) = await Locked(() => RequireReviewer(ticket, detached, token), token);
         if (detached && record.Kind != DocumentKind.Text) throw Invalid("仅文字文档支持查看失去定位的批注。");
+        var page = await LoadReviewPageAsync(record, position, cell, offset, detached, token);
+        return await Locked(async () =>
+        {
+            var (current, access) = await RequireReviewer(ticket, detached, token);
+            RequireRevision(current, record.Current.Revision);
+            bool canManage = access == RemoteLinkAccess.Edit &&
+                current.Kind is DocumentKind.Text or DocumentKind.Workbook or DocumentKind.Presentation;
+            bool accountAccess = CanMentionInReview(current, ticket);
+            return page with
+            {
+                CanManageThreads = canManage,
+                DetachedThreadCount = canManage ? page.DetachedThreadCount : 0,
+                CanMention = accountAccess && !detached && page.Target?.CanPost == true,
+                CanAssignTasks = accountAccess && !detached && page.Target is not null,
+                Messages = accountAccess ? AddReviewTaskCounts(current, ticket.Subject, page) : page.Messages
+            };
+        }, token);
+    }
+
+    private async Task<RemoteReviewPage> LoadReviewPageAsync(ArchiveDocument record, int position, string? cell, int offset,
+        bool detached, CancellationToken token)
+    {
         var version = record.Current;
         string temporary = await BeginWork(token);
         try
         {
             await using var session = await OpenAsync(Blob(record, version.Sha256), version.Name, true, token);
-            RemoteReviewPage page;
             if (detached)
-                page = SharedReviewComments.ReadDetached(session.GetSnapshot().Document, version.Revision, position, offset);
-            else if (record.Kind == DocumentKind.Pdf)
-                page = await SharedPdfReview.ReadAsync(session, record.Id, version.Revision, position, offset, token);
-            else
-                page = SharedReviewComments.Read(session.GetSnapshot().Document, version.Revision, position, cell, offset, token);
-            return await Locked(async () =>
-            {
-                var (current, access) = await RequireReviewer(ticket, detached, token);
-                RequireRevision(current, version.Revision);
-                bool canManage = access == RemoteLinkAccess.Edit &&
-                    current.Kind is DocumentKind.Text or DocumentKind.Workbook or DocumentKind.Presentation;
-                return page with
-                {
-                    CanManageThreads = canManage,
-                    DetachedThreadCount = canManage ? page.DetachedThreadCount : 0,
-                    CanMention = !detached && page.Target?.CanPost == true && CanMentionInReview(current, ticket)
-                };
-            }, token);
+                return SharedReviewComments.ReadDetached(session.GetSnapshot().Document, version.Revision, position, offset);
+            if (record.Kind == DocumentKind.Pdf)
+                return await SharedPdfReview.ReadAsync(session, record.Id, version.Revision, position, offset, token);
+            return SharedReviewComments.Read(session.GetSnapshot().Document, version.Revision, position, cell, offset, token);
         }
         finally { EndWork(temporary); }
     }

@@ -301,6 +301,10 @@ try {
                 throw 'The SDK sample did not verify reviewer notifications.'
             }
             Write-Output 'WORKS_INBOX_SDK_OK'
+            if ('WORKS_REVIEW_TASKS_SDK_OK' -notin (Get-Content -LiteralPath $sampleArguments.RedirectStandardOutput)) {
+                throw 'The remote SDK did not exercise review tasks.'
+            }
+            Write-Output 'WORKS_REVIEW_TASKS_SDK_OK'
         } finally {
             if ($credentials) { $credentials.RemoveAsync([Threading.CancellationToken]::None).GetAwaiter().GetResult() }
         }

@@ -1538,9 +1538,33 @@ if (current.CanManageThreads && current.Target is { } anchor && current.Messages
 
 Word 编辑会话可在 `DetachedThreadCount` 大于零时调用 `ReadDetachedReviewAsync`。每个位置对应一个失去定位的线程，`Target.Id` 是线程标识，`Target.Excerpt` 是原引用。消息继续按偏移量分页。重新定位时，用普通审阅读取要指定的新段落，然后向 `RepairReviewAnchorAsync` 提交该段落标识和失去定位的线程标识。两次读取应使用同一修订；可选的 `Quote` 必须在新段落中唯一匹配。成功后消息及状态历史随线程移至选定位置。同一写入可用原请求和幂等键重试。 [远程 SDK 示例](../samples/Jalium.Works.Sdk.Headless/RemoteExample.cs)
 
+### 审阅任务
+
+在共享 Word、Excel、PowerPoint 或 PDF 审阅中，`CanAssignTasks` 表示当前注册账户可以从可见线程分派任务。用 `ListReviewRecipientsAsync` 取得有权访问文档的协作者以及 `Self`。任务请求包含读到的修订、位置、目标、线程、可选单元格和消息页偏移。
+
+```csharp
+var page = await shared.ReadReviewAsync(token: token);
+if (page.CanAssignTasks && page.Target is { } target &&
+    page.Messages.FirstOrDefault(message => !message.IsReply) is { } root &&
+    (await shared.ListReviewRecipientsAsync(token)).Recipients.FirstOrDefault() is { } assignee)
+{
+    var anchor = new RemoteReviewTaskAnchor(page.Position, target.Id, root.ThreadId, target.Cell, page.Offset);
+    var assignment = new RemoteReviewTaskAssignment(page.Revision, Guid.NewGuid(), anchor,
+        assignee.SubjectId, "核对库存合计", Due: DateOnly.FromDateTime(DateTime.Today.AddDays(7)));
+    var task = await shared.AssignReviewTaskAsync(assignment, token);
+}
+
+var tasks = new WorksReviewTaskClient(authenticatedHttp);
+var todo = await tasks.GetAsync(RemoteReviewTaskScope.AssignedToMe, completed: false, cancellationToken: token);
+if (todo.Tasks.FirstOrDefault() is { } assigned)
+    await tasks.SetStateAsync(assigned.DocumentId, assigned.Id, new(assigned.Version, Completed: true), token);
+```
+
+使用原请求和幂等键重试分派。创建者、负责人和文档所有者可查看并更新任务，服务每次都会复核当前访问权。`Source` 保留原修订、位置、作者和批注摘录。用其 `Revision` 下载历史文件。状态更新使用独立的任务版本，版本过期时刷新列表后继续。收件箱分派事件的 `ReviewTaskId` 可传给 `GetAsync(reveal: id)` 定位任务所在页。 [审阅任务服务接口](Service.md#审阅任务)
+
 ### 通知收件箱
 
-登录服务后，`WorksInboxClient.GetAsync` 读取最近 120 条已到达并且仍可访问的文件直接分享和批注提及通知。每条通知含文档 ID、修订号、发送者显示名及阅读状态。可将修订号传给 `WorksDocumentClient.DownloadAsync` 打开相关版本。单条或多条已读请求传入 `Ids`，使用 `All: true` 可处理当前收件箱中的全部通知。
+登录服务后，`WorksInboxClient.GetAsync` 读取最近 120 条已到达并且仍可访问的文件直接分享、批注提及和审阅任务分派通知。每条通知含文档 ID、修订号、发送者显示名及阅读状态。可将修订号传给 `WorksDocumentClient.DownloadAsync` 打开相关版本。单条或多条已读请求传入 `Ids`，使用 `All: true` 可处理当前收件箱中的全部通知。
 
 共享 Word、Excel、PowerPoint 或 PDF 批注时，`CanMention` 表示当前审阅者同时拥有账户访问权。用 `ListReviewRecipientsAsync` 读取当前文档中已有账户访问权的协作者。传入最多八个不同的 `SubjectId`，通知与批注一起提交。同一请求用原幂等键重试时会返回原修订。
 
@@ -1565,7 +1589,7 @@ var preferences = received.Preferences with { QuietUntil = DateTimeOffset.UtcNow
 await inbox.SetPreferencesAsync(new(received.PreferencesVersion, preferences), token);
 ```
 
-偏好按账户保存，`DocumentShares` 和 `ReviewMentions` 可分别退订新通知。免打扰期间收到的新通知会在到期或恢复接收后出现。撤销文件访问权会移除对应通知，打开相关修订时服务会再次核对权限。 [服务接口](Service.md#通知收件箱)
+偏好按账户保存，`DocumentShares`、`ReviewMentions` 和 `ReviewTasks` 可分别退订新通知。免打扰期间收到的新通知会在到期或恢复接收后出现。撤销文件访问权会移除对应通知，打开相关修订时服务会再次核对权限。 [服务接口](Service.md#通知收件箱)
 
 ### 协作会话
 

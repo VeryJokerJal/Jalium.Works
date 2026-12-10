@@ -30,7 +30,9 @@ internal sealed partial class RemoteFilesWorkspace
             };
             void EnableOpen(object? sender, PropertyChangedEventArgs args)
             {
-                if (args.PropertyName == nameof(NotificationInboxView.CanOpen)) dialog.IsPrimaryButtonEnabled = inbox.CanOpen;
+                if (args.PropertyName != nameof(NotificationInboxView.CanOpen)) return;
+                dialog.IsPrimaryButtonEnabled = inbox.CanOpen;
+                dialog.PrimaryButtonText = inbox.Selected?.Item.ReviewTaskId is null ? "打开相关修订" : "查看审阅任务";
             }
             inbox.PropertyChanged += EnableOpen;
             dialog.Opened += (_, _) => inbox.Refresh.Execute(null);
@@ -40,17 +42,18 @@ internal sealed partial class RemoteFilesWorkspace
             finally { inbox.PropertyChanged -= EnableOpen; }
 
             if (result != ContentDialogResult.Primary || inbox.Selected is not { Item: var item }) return;
-            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
-            timeout.CancelAfter(OperationTimeout);
-            var versions = await documents.ListVersionsAsync(item.DocumentId, after: item.Revision - 1, limit: 1, token: timeout.Token);
-            if (versions.Versions.FirstOrDefault(version => version.Revision == item.Revision) is not { } selected ||
-                selected.Bytes is < 1 or > 96L * 1024 * 1024 || selected.Sha256 is not { Length: 64 })
-                throw new InvalidDataException("找不到通知对应的有效文档修订。");
+            if (item.ReviewTaskId is { } taskId)
+            {
+                if (!await OpenReviewTasksAsync(token, taskId)) return;
+            }
+            else await OpenReviewRevisionAsync(documents, item.DocumentId, item.DocumentName, item.Revision, token);
 
-            using var content = new MemoryStream((int)selected.Bytes);
-            await DownloadVerifiedAsync(documents, item.DocumentId, selected, content, timeout.Token);
-            await _owner._openHistorySnapshot(content, item.DocumentName, selected, timeout.Token);
-            if (!item.IsRead) await client.MarkReadAsync(new(Ids: [item.Id]), timeout.Token);
+            if (!item.IsRead)
+            {
+                using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
+                timeout.CancelAfter(OperationTimeout);
+                await client.MarkReadAsync(new(Ids: [item.Id]), timeout.Token);
+            }
         }
     }
 }
@@ -64,7 +67,7 @@ internal sealed class NotificationInboxView : Bindable, IAsyncDisposable
     private InboxRow? _selected;
     private long _preferencesVersion;
     private RemoteInboxPreferences _loadedPreferences = new();
-    private bool _documentShares = true, _reviewMentions = true, _quiet, _busy;
+    private bool _documentShares = true, _reviewMentions = true, _reviewTasks = true, _quiet, _busy;
     private string _status = "";
 
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(NotificationInboxView))]
@@ -98,6 +101,7 @@ internal sealed class NotificationInboxView : Bindable, IAsyncDisposable
     public string Status { get => _status; private set => Set(ref _status, value); }
     public bool DocumentShares { get => _documentShares; set { if (Set(ref _documentShares, value)) Save.Requery(); } }
     public bool ReviewMentions { get => _reviewMentions; set { if (Set(ref _reviewMentions, value)) Save.Requery(); } }
+    public bool ReviewTasks { get => _reviewTasks; set { if (Set(ref _reviewTasks, value)) Save.Requery(); } }
     public bool Quiet { get => _quiet; set { if (Set(ref _quiet, value)) Save.Requery(); } }
 
     public WorksCommand Refresh { get; }
@@ -106,7 +110,8 @@ internal sealed class NotificationInboxView : Bindable, IAsyncDisposable
     public WorksCommand Save { get; }
 
     private bool HasPreferenceChange => DocumentShares != _loadedPreferences.DocumentShares ||
-        ReviewMentions != _loadedPreferences.ReviewMentions || Quiet != _loadedPreferences.QuietUntil.HasValue;
+        ReviewMentions != _loadedPreferences.ReviewMentions || ReviewTasks != _loadedPreferences.ReviewTasks ||
+        Quiet != _loadedPreferences.QuietUntil.HasValue;
 
     private WorksCommand Command(Func<CancellationToken, Task> action, Func<bool>? enabled = null) =>
         new(() => _operation = RunAsync(action), () => !_busy && !_lifetime.IsCancellationRequested && (enabled?.Invoke() ?? true));
@@ -121,7 +126,7 @@ internal sealed class NotificationInboxView : Bindable, IAsyncDisposable
     {
         var now = DateTimeOffset.UtcNow;
         DateTimeOffset? until = Quiet ? _loadedPreferences.QuietUntil > now ? _loadedPreferences.QuietUntil : now.AddHours(1) : null;
-        var preferences = new RemoteInboxPreferences(DocumentShares, ReviewMentions, until);
+        var preferences = new RemoteInboxPreferences(DocumentShares, ReviewMentions, until) { ReviewTasks = ReviewTasks };
         Show(await _client.SetPreferencesAsync(new(_preferencesVersion, preferences), token), loadPreferences: true);
         Status = "通知偏好已保存。";
     }
@@ -136,6 +141,7 @@ internal sealed class NotificationInboxView : Bindable, IAsyncDisposable
             _preferencesVersion = page.PreferencesVersion;
             DocumentShares = page.Preferences.DocumentShares;
             ReviewMentions = page.Preferences.ReviewMentions;
+            ReviewTasks = page.Preferences.ReviewTasks;
             Quiet = page.Preferences.QuietUntil.HasValue;
         }
         Rows = [.. page.Items.Select(item => new InboxRow(item))];
@@ -179,7 +185,12 @@ internal sealed class NotificationInboxView : Bindable, IAsyncDisposable
     {
         public string Title => Item.DocumentName;
         public string Detail => $"{Item.Sender} · {Item.CreatedAt.ToLocalTime():MM-dd HH:mm}";
-        public string EventLabel => Item.Kind == RemoteInboxEventKind.ReviewMention ? "在批注中提及你" : "与你分享了文档";
+        public string EventLabel => Item.Kind switch
+        {
+            RemoteInboxEventKind.ReviewMention => "在批注中提及你",
+            RemoteInboxEventKind.ReviewTaskAssigned => "向你分派了审阅任务",
+            _ => "与你分享了文档"
+        };
         public string AccessibleName => $"{Title}，{EventLabel}，{Detail}，{(Item.IsRead ? "已读" : "未读")}";
         public Visibility Unread => UiState.Visible(!Item.IsRead);
     }

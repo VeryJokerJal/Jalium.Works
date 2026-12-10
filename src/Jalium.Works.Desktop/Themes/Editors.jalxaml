@@ -23,6 +23,11 @@
                               Visibility="{Binding ResolutionVisibility}" />
           <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding State}" VerticalAlignment="Center" />
         </DockPanel>
+        <DockPanel LastChildFill="True" Margin="0,4,0,0" Visibility="{Binding AssignVisibility}">
+          <widgets:WorkButton DockPanel.Dock="Right" Style="{StaticResource Works.Outline}" Content="分派任务"
+                              AccessibleName="从此批注分派任务" Command="{Binding StartTask}" Height="28" />
+          <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding TaskCount}" VerticalAlignment="Center" />
+        </DockPanel>
       </StackPanel>
     </Border>
   </DataTemplate>
@@ -99,6 +104,39 @@
                     <widgets:WorkButton Content="取消" Height="31" Command="{Binding CancelRepair}" />
                     <widgets:WorkButton Style="{StaticResource Works.Primary}" Content="确认位置" Height="31" Margin="5,0,0,0"
                                         Command="{Binding RepairAnchor}" AccessibleName="确认批注的新位置" />
+                  </StackPanel>
+                </StackPanel>
+              </Border>
+              <Border Background="{DynamicResource Works.Paper}" BorderBrush="{DynamicResource Works.Line}"
+                      BorderThickness="1" Padding="10" CornerRadius="8" Visibility="{Binding TaskEditorVisibility}">
+                <StackPanel>
+                  <TextBlock Style="{StaticResource Works.GroupLabel}" Text="分派审阅任务" Margin="0,0,0,7" />
+                  <StackPanel IsEnabled="{Binding TaskEditorEnabled}">
+                    <TextBox Style="{StaticResource Works.Field}" Height="32" MaxLength="160" PlaceholderText="任务标题"
+                             Text="{Binding TaskTitle, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                             automation:AutomationProperties.Name="审阅任务标题" Margin="0,0,0,6" />
+                    <Grid Margin="0,0,0,6">
+                      <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" /><ColumnDefinition Width="8" /><ColumnDefinition Width="126" />
+                      </Grid.ColumnDefinitions>
+                      <TextBlock Style="{StaticResource Works.SecondaryText}" Text="负责人" />
+                      <TextBlock Grid.Column="2" Style="{StaticResource Works.SecondaryText}" Text="截止日期（可选）" />
+                    </Grid>
+                    <Grid>
+                      <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" /><ColumnDefinition Width="8" /><ColumnDefinition Width="126" />
+                      </Grid.ColumnDefinitions>
+                      <ComboBox ItemsSource="{Binding TaskPeople}" SelectedIndex="{Binding TaskAssignee, Mode=TwoWay}" Height="32"
+                                automation:AutomationProperties.Name="审阅任务负责人" />
+                      <TextBox Grid.Column="2" Style="{StaticResource Works.Field}" Height="32" MaxLength="10" PlaceholderText="YYYY-MM-DD"
+                               Text="{Binding TaskDue, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                               automation:AutomationProperties.Name="审阅任务截止日期" />
+                    </Grid>
+                  </StackPanel>
+                  <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,8,0,0">
+                    <widgets:WorkButton Content="取消" Height="31" Command="{Binding CancelTask}" />
+                    <widgets:WorkButton Style="{StaticResource Works.Primary}" Content="{Binding AssignTaskLabel}" Height="31"
+                                        Margin="5,0,0,0" Command="{Binding AssignTask}" AccessibleName="分派审阅任务" />
                   </StackPanel>
                 </StackPanel>
               </Border>

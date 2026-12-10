@@ -151,6 +151,7 @@ SharedRoutes.Map(app, Principal, context => context.Items[subjectKey] as Service
 PresenceRoutes.Map(app, Principal);
 FileSpaceRoutes.Map(app, Principal);
 InboxRoutes.Map(app, Principal);
+ReviewTaskRoutes.Map(app, Principal);
 ServicePortabilityRoutes.Map(app, Principal);
 ServiceAuditRoutes.Map(app, Principal);
 

@@ -7,6 +7,10 @@ function createSharedReview(byId, request, showPdfPage, refreshPreview) {
     const quote = byId("review-quote");
     const repairQuote = byId("review-repair-quote");
     const mentionList = byId("review-mention-list");
+    const taskForm = byId("review-task");
+    const taskTitle = byId("review-task-title");
+    const taskAssignee = byId("review-task-assignee");
+    const taskDue = byId("review-task-due");
     const mentionLimit = 8;
     const mentions = new Set();
     const position = byId("review-position");
@@ -16,6 +20,7 @@ function createSharedReview(byId, request, showPdfPage, refreshPreview) {
     const button = name => byId("review-" + name);
     let documentId, session, board, reply, pending, preview, repairing, repairRequest;
     let busy = false, documentPosition = 1, mentionsOpen = false;
+    let taskOrigin, pendingTask, taskSourceChanged;
 
     function setDocument(opened, revision) {
         const incomingId = opened?.document.documentId;
@@ -33,6 +38,7 @@ function createSharedReview(byId, request, showPdfPage, refreshPreview) {
         documentPosition = 1;
         clearRepair();
         clearMentions();
+        clearTask();
         render();
         setVisible(false);
         button("toggle").hidden = !session;
@@ -51,6 +57,7 @@ function createSharedReview(byId, request, showPdfPage, refreshPreview) {
         reply = undefined;
         clearRepair();
         clearMentions();
+        clearTask();
         render();
         status.textContent = message ?? "";
         if (!message) setVisible(false);
@@ -176,6 +183,24 @@ function createSharedReview(byId, request, showPdfPage, refreshPreview) {
                 });
                 rowActions.append(resolve);
             }
+            if (board.canAssignTasks && target && !message.isReply) {
+                const assign = document.createElement("button");
+                assign.type = "button";
+                assign.textContent = "分派任务";
+                assign.setAttribute("aria-label", "从此批注分派任务");
+                assign.setAttribute("aria-controls", "review-task");
+                assign.dataset.reviewTaskThread = message.threadId;
+                assign.addEventListener("click", async () => {
+                    await run(() => startTask(message));
+                    if (taskOrigin) taskTitle.focus();
+                });
+                if (message.openTasks > 0) {
+                    const count = document.createElement("small");
+                    count.textContent = message.openTasks + " 项待办";
+                    rowActions.append(count);
+                }
+                rowActions.append(assign);
+            }
             article.append(author, meta);
             if (message.body) article.append(text);
             if (rowActions.childElementCount) article.append(rowActions);
@@ -186,8 +211,9 @@ function createSharedReview(byId, request, showPdfPage, refreshPreview) {
 
     function controls() {
         for (const action of actions) button(action).disabled = busy;
+        const assigning = !!taskOrigin;
         for (const action of byId("review-messages").querySelectorAll("button"))
-            action.disabled = busy || !!pending || !!repairing;
+            action.disabled = busy || !!pending || !!repairing || assigning;
         button("prev").disabled = busy || !!pending || !(board?.position > 1);
         button("next").disabled = busy || !!pending || !(board?.position < board?.targetCount);
         button("jump").disabled = busy || !!pending || !board?.targetCount;
@@ -205,7 +231,15 @@ function createSharedReview(byId, request, showPdfPage, refreshPreview) {
         byId("review-repair").hidden = !repairing;
         button("repair-anchor").disabled = busy || !repairing || !board?.canManageThreads || !board?.target ||
             Number(position.value) !== board.position;
-        byId("review-form").hidden = !!(board?.isDetached || repairing);
+        byId("review-form").hidden = !!(board?.isDetached || repairing || assigning);
+        taskForm.hidden = !assigning;
+        for (const input of [taskTitle, taskAssignee, taskDue]) input.disabled = busy || !!pendingTask;
+        button("task-cancel").disabled = busy;
+        button("task-submit").textContent = pendingTask ? "重试分派" : "分派任务";
+        button("task-submit").disabled = !assigning || busy || taskSourceChanged ||
+            !pendingTask && (!taskTitle.value.trim() || !taskAssignee.value);
+        if (assigning) for (const action of ["prev", "next", "jump", "locate", "earlier", "later", "refresh", "detached", "start-repair"])
+            button(action).disabled = true;
         byId("review-reply").hidden = !thread();
         byId("review-body-label").textContent = board?.target?.pdfPageNumber && !thread() ? "本页便笺" : "批注内容";
         byId("review-quote-field").hidden = session?.document.kind !== 0 || !!thread() || !board?.target;
@@ -236,6 +270,7 @@ function createSharedReview(byId, request, showPdfPage, refreshPreview) {
                 reply = undefined;
                 clearRepair();
                 clearMentions();
+                clearTask();
                 render();
             }
             status.textContent = error.message || "服务连接中断。可重试或刷新批注确认当前状态。";
@@ -360,8 +395,77 @@ function createSharedReview(byId, request, showPdfPage, refreshPreview) {
         controls();
     }
 
+    function clearTask() {
+        taskOrigin = undefined;
+        pendingTask = undefined;
+        taskSourceChanged = false;
+        taskTitle.value = "";
+        taskDue.value = "";
+        taskAssignee.replaceChildren();
+    }
+
+    function focusTaskThread(threadId) {
+        Array.from(byId("review-messages").querySelectorAll("[data-review-task-thread]"))
+            .find(action => action.dataset.reviewTaskThread === threadId)?.focus();
+    }
+
+    async function loadTaskAssignees(active) {
+        const available = await (await request(active, "/review/recipients")).json();
+        if (active !== session) return;
+        taskAssignee.replaceChildren(new Option("选择负责人", ""));
+        if (available.self) taskAssignee.add(new Option("我 · " + available.self.name, available.self.subjectId));
+        for (const person of available.recipients) taskAssignee.add(new Option(person.name, person.subjectId));
+    }
+
+    async function startTask(message) {
+        const active = session;
+        const origin = { baseRevision: board.revision, anchor: { position: board.position, targetId: board.target.id,
+            threadId: message.threadId, cell: board.target.cell, offset: board.offset } };
+        await loadTaskAssignees(active);
+        if (active !== session) return;
+        taskOrigin = origin;
+        taskTitle.value = message.body.replace(/[\s\u0000-\u001f\u007f-\u009f]+/gu, " ").trim().slice(0, 160).replace(/[\uD800-\uDBFF]$/u, "");
+    }
+
+    async function assignTask() {
+        const active = session;
+        pendingTask ??= { ...taskOrigin, idempotencyKey: crypto.randomUUID(), assigneeId: taskAssignee.value,
+            title: taskTitle.value.trim(), due: taskDue.value || null };
+        const submitted = pendingTask;
+        let accepted;
+        try {
+            accepted = await (await request(active, "/review/tasks", { method: "POST",
+                headers: { "Content-Type": "application/json" }, body: JSON.stringify(submitted) })).json();
+        } catch (error) {
+            if (active !== session) return;
+            if (error.code === "REVIEW_RECIPIENT_UNAVAILABLE") {
+                pendingTask = undefined;
+                await loadTaskAssignees(active);
+                if (active === session) status.textContent = "负责人名单已更新，请重新选择。";
+                return;
+            }
+            if (error.code === "REVISION_CONFLICT" || error.code === "REVIEW_TASK_SOURCE_UPDATED") {
+                pendingTask = undefined;
+                taskSourceChanged = true;
+                status.textContent = "批注位置已更新。请取消、刷新批注并重新选择任务来源。";
+                return;
+            }
+            if (error.code === "INVALID_ARGUMENT") pendingTask = undefined;
+            throw error;
+        }
+        if (active !== session) return;
+        clearTask();
+        try {
+            await load(submitted.anchor.position, submitted.anchor.cell, submitted.anchor.offset);
+            if (active === session) status.textContent = "任务已分派，关联修订 " + accepted.source.revision + "。";
+        } catch (error) {
+            if (error.code === "SHARE_UNAVAILABLE" || error.code === "SHARE_PERMISSION_DENIED") throw error;
+            if (active === session) status.textContent = "任务已分派。请刷新批注列表。";
+        }
+    }
+
     function hasDraft() {
-        return body.value.trim() || pending || mentions.size || repairRequest || repairQuote.value.trim();
+        return body.value.trim() || pending || mentions.size || repairRequest || repairQuote.value.trim() || taskOrigin;
     }
 
     button("toggle").addEventListener("click", () => panel.hidden ? open() : setVisible(false));
@@ -396,10 +500,24 @@ function createSharedReview(byId, request, showPdfPage, refreshPreview) {
         event.preventDefault();
         if (!button("post").disabled) run(post);
     });
-    for (const input of [position, body, cell]) input.addEventListener("input", controls);
+    taskForm.addEventListener("submit", async event => {
+        event.preventDefault();
+        if (button("task-submit").disabled || !taskOrigin) return;
+        const threadId = taskOrigin.anchor.threadId;
+        await run(assignTask);
+        if (!taskOrigin) focusTaskThread(threadId);
+    });
+    button("task-cancel").addEventListener("click", () => {
+        if (!taskOrigin) return;
+        const threadId = taskOrigin.anchor.threadId;
+        clearTask();
+        controls();
+        focusTaskThread(threadId);
+    });
+    for (const input of [position, body, cell, taskTitle, taskAssignee]) input.addEventListener("input", controls);
     window.addEventListener("beforeunload", event => {
         if (hasDraft()) { event.preventDefault(); event.returnValue = ""; }
     });
     return { setDocument, suspend, open, updatePreview, presencePosition,
-        confirmLeave: () => !hasDraft() || window.confirm("此文档有待提交的批注。要离开审阅吗？") };
+        confirmLeave: () => !hasDraft() || window.confirm("此文档有待提交的审阅内容。要离开审阅吗？") };
 }

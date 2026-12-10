@@ -119,11 +119,13 @@ if (args.Contains("--review"))
 if (args.Contains("--inbox"))
 {
     await InboxProof.VerifyAsync(origin, ownerHttp, memberHttp, foreignHttp, anonymousHttp, folder);
+    await ReviewTasksProof.VerifyAsync(origin, ownerHttp, memberHttp, foreignHttp, anonymousHttp, folder);
     return;
 }
 if (args.Contains("--inbox-restart"))
 {
     await InboxProof.VerifyRestartAsync(memberHttp, folder);
+    await ReviewTasksProof.VerifyRestartAsync(memberHttp, folder);
     return;
 }
 if (args.Contains("--folders"))

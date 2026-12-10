@@ -75,6 +75,8 @@
                         automation:AutomationProperties.Name="接收文件分享通知" />
               <CheckBox Content="批注提及" IsChecked="{Binding ReviewMentions, Mode=TwoWay}" MinHeight="32"
                         automation:AutomationProperties.Name="接收批注提及通知" />
+              <CheckBox Content="审阅任务" IsChecked="{Binding ReviewTasks, Mode=TwoWay}" MinHeight="32"
+                        automation:AutomationProperties.Name="接收审阅任务通知" />
               <CheckBox Content="免打扰 1 小时" IsChecked="{Binding Quiet, Mode=TwoWay}" MinHeight="32"
                         automation:AutomationProperties.Name="免打扰一小时" />
               <sdk:WorkButton Style="{StaticResource Works.Outline}" Content="保存偏好" Height="32"

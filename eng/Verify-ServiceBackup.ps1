@@ -165,6 +165,29 @@ try {
     Request "$origin/v1/inbox/preferences" Put $reader @{
         baseVersion = $inbox.preferencesVersion; preferences = @{ documentShares = $true; reviewMentions = $false }
     } | Out-Null
+    $headers['X-Works-Filename'] = 'review-task-fixture.txt'
+    $headers['Idempotency-Key'] = [guid]::NewGuid().ToString('D')
+    $taskDocument = Invoke-RestMethod @credentials
+    $taskUrl = "$origin/v1/documents/$($taskDocument.id)"
+    Post-Json "$taskUrl/shares" @{ subjectId = $reader.Key.subjectId; role = 'Reader' } | Out-Null
+    $link = Post-Json "$taskUrl/links" @{ audience = 1; access = 1; expiresAt = [datetimeoffset]::UtcNow.AddHours(1) }
+    $opened = Post-Json "$origin/v1/shared/open" @{ key = $link.key }
+    $shared = @{ Headers = @{ Authorization = 'Bearer ' + $opened.ticket } }
+    $reviewUrl = "$origin/v1/shared/review"
+    $review = Get-Json $reviewUrl $shared
+    $body = 'Retain the discussion with the restoration task.'
+    Request $reviewUrl Post $shared @{
+        baseRevision = $review.revision; targetId = $review.target.id; body = $body; idempotencyKey = [guid]::NewGuid()
+    } | Out-Null
+    $review = Get-Json $reviewUrl $shared
+    $task = (Request "$reviewUrl/tasks" Post $shared @{
+        baseRevision = $review.revision; idempotencyKey = [guid]::NewGuid(); title = 'Check restored document'
+        anchor = @{ position = $review.position; targetId = $review.target.id; threadId = $review.messages[0].threadId }
+        assigneeId = $reader.Key.subjectId
+    }).Content | ConvertFrom-Json
+    Request "$origin/v1/review-tasks/$($taskDocument.id)/$($task.id)/state" Post $reader @{
+        baseVersion = $task.version; completed = $true
+    } | Out-Null
     $event = (Get-Json "$url/audit").events | Where-Object { $_.operation -eq 'EditDocument' -and $_.httpStatus -eq 200 }
     if (@($event).Count -ne 1) { throw 'The original audit event was unavailable.' }
 
@@ -237,9 +260,16 @@ try {
     Request "$url/audit" Get $reader $null 403 | Out-Null
     Request $url Get $foreign $null 404 | Out-Null
     $restoredInbox = Get-Json "$origin/v1/inbox" $reader
-    if ($restoredInbox.preferences.reviewMentions -ne $false -or
+    if ($restoredInbox.preferences.reviewMentions -ne $false -or $restoredInbox.preferences.reviewTasks -ne $true -or
         @($restoredInbox.items | Where-Object { $_.id -eq $invite.id -and $_.isRead }).Count -ne 1) {
         throw 'Restored inbox preferences or read notification changed.'
+    }
+    $recoveredTasks = Get-Json "$origin/v1/review-tasks?completed=true&reveal=$($task.id)" $reader
+    $recoveredTask = $recoveredTasks.tasks | Where-Object { $_.id -eq $task.id }
+    if (@($recoveredTask).Count -ne 1 -or $recoveredTask.version -ne 1 -or $null -eq $recoveredTask.completedAt -or
+        $recoveredTask.source.revision -ne $review.revision -or $recoveredTask.source.excerpt -ne $body -or
+        @($restoredInbox.items | Where-Object { $_.reviewTaskId -eq $task.id }).Count -ne 1) {
+        throw 'Restored review task status, original context or assignment notification changed.'
     }
     $history = Get-Json "$url/versions" $reader
     if ($history.versions.Count -ne 2 -or $history.versions[1].sha256 -ne $edited.sha256 -or
@@ -282,6 +312,6 @@ try {
         principalConfigOptIn = $true; revisions = 2; aclRestored = $true; assetIdentical = $true
         jobAndArtifactRestored = $true; auditIntegrityRestored = $true; digest = $bundleHash
     } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $run 'result.json') -Encoding utf8
-    Write-Output 'Verified cold service backup and fresh-root restore with live HTTP, ACL, artifact, inbox and audit proofs.'
+    Write-Output 'Verified cold service backup and fresh-root restore with live HTTP, ACL, artifact, inbox, review task and audit proofs.'
 }
 finally { Stop-Isolated $child }

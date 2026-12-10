@@ -50,6 +50,11 @@
     #review-excerpt { max-height: 5.4rem; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
     #review-repair { border: 1px solid #dbe7db; background: white; border-radius: 8px; padding: 10px; margin-top: 10px; }
     #review-repair-quote { width: 100%; }
+    #review-task { border: 1px solid #dbe7db; background: white; border-radius: 8px; padding: 10px; margin-top: 10px; }
+    #review-task input, #review-task select { width: 100%; min-width: 0; }
+    #review-task select { font: inherit; min-height: 35px; border: 1px solid #cdd8ce; border-radius: 8px; padding: 4px 7px; color: inherit; background: white; }
+    #review-task .task-fields { display: grid; grid-template-columns: minmax(0, 1fr) minmax(120px, auto); gap: 7px; }
+    #review-task-submit { margin-left: auto; }
     #review-status:empty { display: none; }
     #review-mention-picker { border: 1px solid #dbe7db; background: white; border-radius: 8px; padding: 7px 9px; margin: 7px 0; }
     #review-mention-list { max-height: 120px; overflow: auto; }
@@ -160,6 +165,25 @@
             <div class="actions">
               <button id="review-cancel-repair" type="button">取消</button>
               <button id="review-repair-anchor" type="submit" class="primary">确认位置</button>
+            </div>
+          </form>
+          <form id="review-task" aria-labelledby="review-task-heading" autocomplete="off" hidden>
+            <strong id="review-task-heading">分派审阅任务</strong>
+            <label for="review-task-title">任务标题</label>
+            <input id="review-task-title" maxlength="160" required>
+            <div class="task-fields">
+              <div>
+                <label for="review-task-assignee">负责人</label>
+                <select id="review-task-assignee" required></select>
+              </div>
+              <div>
+                <label for="review-task-due">截止日期（可选）</label>
+                <input id="review-task-due" type="date" max="9999-12-31">
+              </div>
+            </div>
+            <div class="actions">
+              <button id="review-task-cancel" type="button">取消</button>
+              <button id="review-task-submit" type="submit" class="primary">分派任务</button>
             </div>
           </form>
           <form id="review-form" autocomplete="off">

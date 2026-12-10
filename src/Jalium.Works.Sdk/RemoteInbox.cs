@@ -6,14 +6,26 @@ using System.Text.Json.Serialization.Metadata;
 namespace Jalium.Works.Sdk;
 
 [JsonConverter(typeof(JsonStringEnumConverter<RemoteInboxEventKind>))]
-public enum RemoteInboxEventKind { DocumentShared = 1, ReviewMention }
+public enum RemoteInboxEventKind { DocumentShared = 1, ReviewMention, ReviewTaskAssigned }
 
 /// <summary>An event references an accessible document revision. It carries no share secret or comment text.</summary>
 public sealed record RemoteInboxItem(Guid Id, RemoteInboxEventKind Kind, Guid DocumentId, string DocumentName,
-    long Revision, string Sender, DateTimeOffset CreatedAt, bool IsRead);
+    long Revision, string Sender, DateTimeOffset CreatedAt, bool IsRead)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Guid? ReviewTaskId => Kind == RemoteInboxEventKind.ReviewTaskAssigned ? Id : null;
+}
 
+[method: JsonConstructor]
 public sealed record RemoteInboxPreferences(bool DocumentShares = true, bool ReviewMentions = true,
-    DateTimeOffset? QuietUntil = null);
+    DateTimeOffset? QuietUntil = null, bool ReviewTasks = true)
+{
+    public RemoteInboxPreferences(bool documentShares, bool reviewMentions, DateTimeOffset? quietUntil)
+        : this(documentShares, reviewMentions, quietUntil, ReviewTasks: true) { }
+
+    public void Deconstruct(out bool documentShares, out bool reviewMentions, out DateTimeOffset? quietUntil) =>
+        (documentShares, reviewMentions, quietUntil) = (DocumentShares, ReviewMentions, QuietUntil);
+}
 
 /// <summary>The currently delivered notifications and the account's delivery preferences.</summary>
 public sealed record RemoteInboxSnapshot(long PreferencesVersion, RemoteInboxPreferences Preferences, int UnreadCount,

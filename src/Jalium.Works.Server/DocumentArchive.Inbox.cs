@@ -133,15 +133,18 @@ internal sealed partial class DocumentArchive
             .Where(subject => CanReceiveReviewMention(record, ticket.Subject, subject))
             .Select(subject => new RemoteReviewRecipient(subject, InboxDisplayName(record.Tenant, subject)))
             .OrderBy(person => person.Name, StringComparer.Ordinal).ThenBy(person => person.SubjectId);
-        return new RemoteReviewRecipients([.. recipients]);
+        return new RemoteReviewRecipients([.. recipients])
+        { Self = new(ticket.Subject, InboxDisplayName(record.Tenant, ticket.Subject)) };
     }, token);
 
     private bool CanMentionInReview(ArchiveDocument record, LinkTicket ticket) =>
-        ticket.Subject != ticket.Identity.Link && CanReceiveReviewMention(record, Guid.Empty, ticket.Subject);
+        ticket.Subject != ticket.Identity.Link && HasDocumentAccountAccess(record, ticket.Subject);
 
     private bool CanReceiveReviewMention(ArchiveDocument record, Guid sender, Guid recipient) =>
-        sender != recipient && _configuration.ContainsSubject(record.Tenant, recipient) &&
-        RoleFor(record, new(record.Tenant, recipient)) is not null;
+        sender != recipient && HasDocumentAccountAccess(record, recipient);
+
+    private bool HasDocumentAccountAccess(ArchiveDocument record, Guid subject) =>
+        _configuration.ContainsSubject(record.Tenant, subject) && RoleFor(record, new(record.Tenant, subject)) is not null;
 
     private async Task<ArchiveDocument> RecordReviewMentionsAsync(ArchiveDocument record, LinkTicket ticket, RemoteDocumentVersion version,
         ImmutableArray<Guid> recipients, CancellationToken token)
@@ -183,7 +186,9 @@ internal sealed partial class DocumentArchive
             record.InboxEvents.All(entry => entry is not null && entry.Id != Guid.Empty && ids.Add(entry.Id) &&
                 entry.Recipient != Guid.Empty && entry.Sender != Guid.Empty && entry.Sender != entry.Recipient &&
                 entry.Revision >= 0 && entry.Revision < record.Versions.Length && Enum.IsDefined(entry.Kind) &&
-                entry.CreatedAt != default && entry.CreatedAt.Offset == TimeSpan.Zero);
+                entry.CreatedAt != default && entry.CreatedAt.Offset == TimeSpan.Zero &&
+                (entry.Kind != RemoteInboxEventKind.ReviewTaskAssigned || record.ReviewTasks.Any(task => task.Id == entry.Id &&
+                    task.Creator == entry.Sender && task.Assignee == entry.Recipient && task.Source.Revision == entry.Revision)));
     }
 
     private string InboxDisplayName(Guid tenant, Guid subject) =>

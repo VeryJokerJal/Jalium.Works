@@ -118,11 +118,19 @@ internal static class InboxProof
             var version = await review.PostReviewAsync(new(target.Revision, Guid.NewGuid(), target.Target!.Id, "Review the new document.",
                 Cell: target.Target.Cell)
             {
-                PdfPlacement = pdfPage is { } page ? new(page) : null,
+                PdfPlacement = pdfPage is { } pageNumber ? new(pageNumber) : null,
                 MentionedSubjects = [subject]
             });
             Require((await Notices(document.Id)).Single() is { Kind: RemoteInboxEventKind.ReviewMention, IsRead: false } item &&
                 item.Revision == version.Revision, "The comment notification was not linked to the committed revision.");
+            var page = await review.ReadReviewAsync(target.Position, target.Target.Cell);
+            var assignment = await review.AssignReviewTaskAsync(new(page.Revision, Guid.NewGuid(),
+                new(page.Position, page.Target!.Id, page.Messages.Single().ThreadId, page.Target.Cell, page.Offset),
+                subject, "Review the new document"));
+            Require(assignment.Source.Anchor.Position == target.Position && assignment.Source.Anchor.Cell == target.Target.Cell &&
+                assignment.Source.Revision == version.Revision && assignment.Source.Excerpt == "Review the new document." &&
+                (await Notices(document.Id)).Any(item => item.ReviewTaskId == assignment.Id),
+                "A workbook, slide or PDF task lost its original review location or notification.");
         }
     }
 

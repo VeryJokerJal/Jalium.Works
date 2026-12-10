@@ -152,6 +152,14 @@ internal static partial class SharedRoutes
             return version;
         }).WithAudit(RemoteServiceOperation.PostSharedComment);
 
+        shared.MapPost("/review/tasks", async (HttpContext context, DocumentArchive archive, CancellationToken token) =>
+        {
+            var ticket = Ticket(context);
+            var request = await DocumentRoutes.ReadJson(context, WorksProtocolJson.Default.RemoteReviewTaskAssignment, token, 4096);
+            Record(context, ticket, request.BaseRevision);
+            return await archive.AssignReviewTaskAsync(ticket, request, token);
+        }).WithAudit(RemoteServiceOperation.AssignReviewTask);
+
         shared.MapPost("/review/resolution", async (HttpContext context, DocumentArchive archive, CancellationToken token) =>
         {
             var ticket = Ticket(context);

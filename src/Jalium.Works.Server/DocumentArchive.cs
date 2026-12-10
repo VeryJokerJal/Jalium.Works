@@ -304,7 +304,7 @@ internal sealed partial class DocumentArchive
         if (record is null || record.Id != id || record.Tenant != tenant || record.Owner == Guid.Empty ||
             record.Versions.IsDefaultOrEmpty || record.Versions.Length > MaximumVersions ||
             record.Versions.Where((entry, position) => entry.Public.Revision != position || !IsDigest(entry.Public.Sha256)).Any() ||
-            !ValidLinkStore(record.Owner, record.Links, record.LinkDelegations) || !ValidInboxEvents(record))
+            !ValidLinkStore(record.Owner, record.Links, record.LinkDelegations) || !ValidReviewTasks(record) || !ValidInboxEvents(record))
             throw new InvalidDataException("版本索引无效。");
         return record;
     }
@@ -423,6 +423,7 @@ internal sealed partial class DocumentArchive
         }
 
         public ImmutableArray<ArchiveInboxEvent> InboxEvents { get; init; } = [];
+        public ImmutableArray<ArchiveReviewTask> ReviewTasks { get; init; } = [];
 
         [JsonIgnore]
         public RemoteDocumentVersion Current => Versions[^1].Public;

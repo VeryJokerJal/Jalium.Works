@@ -52,6 +52,8 @@ internal sealed partial class SharedReviewWorkspace : Bindable, IDisposable
         RepairAnchor = Command(RepairAnchorAsync, CanRepair);
         CancelRepair = new(ResetRepair, () => !_busy && _repairThread.HasValue);
         ToggleMentions = Command(ToggleMentionsAsync, () => _page.CanMention);
+        AssignTask = Command(AssignTaskAsync, CanAssignTask, allowTaskDraft: true);
+        CancelTask = new(ResetTaskDraft, () => !_busy && _taskOrigin is not null);
         PlacePdfMark = new(BeginPdfMark, () => !_busy && _pending is null && _pdfReader is not null &&
             _page.Target is { CanPost: true, PdfPageNumber: not null } && EffectiveThread is null);
         ClearPdfMark = new(() => ResetPdfMark(), () => !_busy && _pending is null && (_pdfArmed || _pdfMark is not null));
@@ -84,7 +86,7 @@ internal sealed partial class SharedReviewWorkspace : Bindable, IDisposable
     public string PostLabel => _pending is not null ? "重试提交" : EffectiveThread is not null ? "发送回复" : "发布批注";
     public Visibility CellVisibility => UiState.Visible(IsWorksheet);
     public Visibility QuoteVisibility => UiState.Visible(_kind == DocumentKind.Text && EffectiveThread is null && _page.Target is not null);
-    public Visibility ComposerVisibility => UiState.Visible(!_page.IsDetached && !_repairThread.HasValue);
+    public Visibility ComposerVisibility => UiState.Visible(!_page.IsDetached && !_repairThread.HasValue && _taskOrigin is null);
     public Visibility DetachedNavVisibility => UiState.Visible(!_repairThread.HasValue && (_page.IsDetached || _page.DetachedThreadCount > 0));
     public Visibility StartRepairVisibility => UiState.Visible(_page.IsDetached && _page.CanManageThreads && _page.Target is not null);
     public Visibility RepairVisibility => UiState.Visible(_repairThread.HasValue);
@@ -107,12 +109,13 @@ internal sealed partial class SharedReviewWorkspace : Bindable, IDisposable
     public WorksCommand CancelRepair { get; }
 
     internal bool HasDraft => !string.IsNullOrWhiteSpace(Body) || _pending is not null || _pdfMark is not null ||
-        _pendingRepair is not null || !string.IsNullOrWhiteSpace(RepairQuote);
+        _pendingRepair is not null || !string.IsNullOrWhiteSpace(RepairQuote) || _taskOrigin is not null;
     private bool IsWorksheet => _kind == DocumentKind.Workbook;
     private Guid? EffectiveThread => _reply ?? (IsWorksheet ? _page.Messages.FirstOrDefault()?.ThreadId : null);
 
-    private WorksCommand Command(Func<CancellationToken, Task> action, Func<bool>? enabled = null, bool allowPending = false) =>
-        new(() => _ = RunAsync(action), () => !_busy && !_disposed && (allowPending || _pending is null) && (enabled?.Invoke() ?? true));
+    private WorksCommand Command(Func<CancellationToken, Task> action, Func<bool>? enabled = null, bool allowPending = false,
+        bool allowTaskDraft = false) => new(() => _ = RunAsync(action), () => !_busy && !_disposed &&
+            (allowPending || _pending is null) && (allowTaskDraft || _taskOrigin is null) && (enabled?.Invoke() ?? true));
 
     private bool CanPost() => _pending is not null ||
         !_repairThread.HasValue && _page.Target is { CanPost: true } target && CanComposePost() &&
@@ -293,13 +296,16 @@ internal sealed partial class SharedReviewWorkspace : Bindable, IDisposable
     {
         RemoteReviewResolution? resolution = page is { CanManageThreads: true, IsDetached: false, Target: { } target } && !message.IsReply
             ? new(page.Revision, Guid.NewGuid(), target.Id, message.ThreadId, !message.IsResolved, target.Cell) : null;
+        bool canAssign = page.CanAssignTasks && !message.IsReply;
         return new ReviewRow(message.Author, ReviewLabel(message),
             message.CreatedAt?.ToLocalTime().ToString("MM-dd HH:mm") ?? "", message.Body, message.IsResolved ? "已解决" : "",
-            new(() => SetReply(message.ThreadId), () => !_busy && _pending is null && !_repairThread.HasValue && message.CanReply),
-            new(() => LocatePdfMark(page, message), () => !_busy && _pending is null && message.PdfMarkup is not null),
+            new(() => SetReply(message.ThreadId), () => !_busy && _pending is null && _taskOrigin is null && !_repairThread.HasValue && message.CanReply),
+            new(() => LocatePdfMark(page, message), () => !_busy && _pending is null && _taskOrigin is null && message.PdfMarkup is not null),
             UiState.Visible(message.CanReply), UiState.Visible(message.PdfMarkup is not null),
             message.IsResolved ? "重开线程" : "解决线程", UiState.Visible(resolution is not null),
-            Command(ct => SetResolvedAsync(resolution!, ct), () => resolution is not null && !_repairThread.HasValue));
+            Command(ct => SetResolvedAsync(resolution!, ct), () => resolution is not null && !_repairThread.HasValue),
+            UiState.Visible(canAssign), Command(ct => StartTaskAsync(page, message, ct), () => canAssign && !_repairThread.HasValue),
+            message.OpenTasks > 0 ? $"{message.OpenTasks} 项待办" : "");
     }
 
     private void SetReply(Guid? thread)
@@ -325,12 +331,15 @@ internal sealed partial class SharedReviewWorkspace : Bindable, IDisposable
         Notify(nameof(RepairVisibility));
         Notify(nameof(MentionActionVisibility));
         Notify(nameof(MentionPickerVisibility));
+        Notify(nameof(TaskEditorVisibility));
+        Notify(nameof(TaskEditorEnabled));
+        Notify(nameof(AssignTaskLabel));
     }
 
     private void Requery()
     {
         foreach (var command in new[] { PreviousTarget, NextTarget, Jump, LocateCell, Refresh, PreviousMessages, NextMessages, Post,
-                     CancelReply, ToggleDetached, StartRepair, RepairAnchor, CancelRepair, ToggleMentions })
+                     CancelReply, ToggleDetached, StartRepair, RepairAnchor, CancelRepair, ToggleMentions, AssignTask, CancelTask })
             command.Requery();
         OnMentionsChanged();
         PlacePdfMark.Requery();
@@ -340,6 +349,7 @@ internal sealed partial class SharedReviewWorkspace : Bindable, IDisposable
             row.Reply.Requery();
             row.Locate.Requery();
             row.Resolve.Requery();
+            row.StartTask.Requery();
         }
     }
 
@@ -348,6 +358,7 @@ internal sealed partial class SharedReviewWorkspace : Bindable, IDisposable
         if (_disposed || _busy) return;
         _busy = true;
         Status = "";
+        Notify(nameof(TaskEditorEnabled));
         Requery();
         try { await action(_lifetime.Token); }
         catch (OperationCanceledException) when (_disposed) { }
@@ -359,6 +370,7 @@ internal sealed partial class SharedReviewWorkspace : Bindable, IDisposable
                 _pending = null;
                 _reply = null;
                 ResetRepair();
+                ResetTaskDraft();
                 ShowPage(new(_page.Revision, 0, 0, null, 0, 0, []));
             }
             Status = error.Diagnostic.Message;
@@ -394,5 +406,6 @@ internal sealed partial class SharedReviewWorkspace : Bindable, IDisposable
 
     internal sealed record ReviewRow(string Author, string Kind, string Time, string Body, string State, WorksCommand Reply,
         WorksCommand Locate, Visibility ReplyVisibility, Visibility LocateVisibility,
-        string ResolutionLabel, Visibility ResolutionVisibility, WorksCommand Resolve);
+        string ResolutionLabel, Visibility ResolutionVisibility, WorksCommand Resolve,
+        Visibility AssignVisibility, WorksCommand StartTask, string TaskCount);
 }

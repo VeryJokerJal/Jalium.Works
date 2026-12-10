@@ -15,6 +15,10 @@ public sealed record RemoteReviewMessage(Guid ThreadId, Guid Id, string Author, 
 {
     public RemotePdfReviewMarkup? PdfMarkup { get; init; }
     public bool CanReply { get; init; } = true;
+
+    /// <summary>The number of open tasks on this thread that are visible to the reviewer.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public int OpenTasks { get; init; }
 }
 
 public enum RemotePdfReviewKind { Note, Highlight, Underline, Ink, Stamp }
@@ -55,6 +59,10 @@ public sealed record RemoteReviewPage(long Revision, int Position, int TargetCou
     /// <summary>Whether the current reviewer can select recipients from the document's granted accounts.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public bool CanMention { get; init; }
+
+    /// <summary>Whether the current registered reviewer may assign tasks on visible threads.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool CanAssignTasks { get; init; }
 }
 
 /// <summary>Appends a comment or reply to a target obtained from the current review revision.</summary>
@@ -72,7 +80,12 @@ public sealed record RemoteReviewPost(long BaseRevision, Guid IdempotencyKey, Gu
 }
 
 public sealed record RemoteReviewRecipient(Guid SubjectId, string Name);
-public sealed record RemoteReviewRecipients(ImmutableArray<RemoteReviewRecipient> Recipients);
+public sealed record RemoteReviewRecipients(ImmutableArray<RemoteReviewRecipient> Recipients)
+{
+    /// <summary>The registered reviewer, available for self-assignment.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public RemoteReviewRecipient? Self { get; init; }
+}
 
 /// <summary>Sets the status of a Word, Excel or PowerPoint thread at its current visible target.</summary>
 public sealed record RemoteReviewResolution(long BaseRevision, Guid IdempotencyKey, Guid TargetId, Guid ThreadId,

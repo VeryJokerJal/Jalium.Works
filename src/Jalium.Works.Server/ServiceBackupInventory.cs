@@ -57,7 +57,8 @@ internal sealed class ServiceBackupInventory(string root)
         var record = await ReadRecordAsync(path, ServiceJson.Default.ArchiveDocument, token);
         if (record.Tenant != tenant || record.Id != document || record.Owner == Guid.Empty ||
             record.Versions.IsDefaultOrEmpty || record.Versions.Length > 128 || record.Shares is null ||
-            !DocumentArchive.ValidLinkStore(record.Owner, record.Links, record.LinkDelegations) || !DocumentArchive.ValidInboxEvents(record) ||
+            !DocumentArchive.ValidLinkStore(record.Owner, record.Links, record.LinkDelegations) ||
+            !DocumentArchive.ValidReviewTasks(record) || !DocumentArchive.ValidInboxEvents(record) ||
             record.Shares.Any(pair => pair.Value is null || pair.Key == Guid.Empty || pair.Key == record.Owner ||
                 pair.Key != pair.Value.SubjectId || pair.Value.Role is not (RemoteDocumentRole.Reader or RemoteDocumentRole.Editor)))
             throw InvalidData();

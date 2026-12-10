@@ -1,0 +1,97 @@
+<ResourceDictionary xmlns="http://schemas.jalium.ui/2024"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                    xmlns:works="clr-namespace:Jalium.Works.Desktop"
+                    xmlns:sdk="clr-namespace:Jalium.Works.Sdk.UI;assembly=Jalium.Works.Sdk"
+                    xmlns:automation="clr-namespace:Jalium.UI.Automation;assembly=Jalium.UI.Managed">
+  <DataTemplate x:Key="ReviewTasks.Row">
+    <Grid Margin="9,7" automation:AutomationProperties.Name="{Binding AccessibleName}">
+      <Grid.ColumnDefinitions>
+        <ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" />
+      </Grid.ColumnDefinitions>
+      <StackPanel Margin="0,0,9,0">
+        <TextBlock Style="{StaticResource Works.BodyText}" FontWeight="SemiBold" Text="{Binding Title}" TextTrimming="CharacterEllipsis" />
+        <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Document}" TextTrimming="CharacterEllipsis" Margin="0,3,0,0" />
+      </StackPanel>
+      <TextBlock Grid.Column="1" Style="{StaticResource Works.SecondaryText}" Text="{Binding Workflow}" VerticalAlignment="Center" />
+    </Grid>
+  </DataTemplate>
+
+  <Style TargetType="{x:Type works:ReviewTasksPane}">
+    <Setter Property="Template">
+      <ControlTemplate TargetType="{x:Type works:ReviewTasksPane}">
+        <Grid MinHeight="344">
+          <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" /><RowDefinition Height="*" /><RowDefinition Height="Auto" />
+          </Grid.RowDefinitions>
+          <DockPanel LastChildFill="True" Margin="0,0,0,10">
+            <sdk:WorkButton DockPanel.Dock="Right" Style="{StaticResource Works.IconButton}" Icon="&#xE72C;" Width="34" Height="32"
+                            Command="{Binding Refresh}" AccessibleName="刷新审阅任务" ToolTip="刷新审阅任务" />
+            <StackPanel Orientation="Horizontal" IsEnabled="{Binding Ready}">
+              <ComboBox ItemsSource="{Binding Scopes}" SelectedIndex="{Binding ScopeIndex, Mode=TwoWay}" Height="32" Width="118"
+                        automation:AutomationProperties.Name="审阅任务归属" Margin="0,0,6,0" />
+              <ComboBox ItemsSource="{Binding States}" SelectedIndex="{Binding StateIndex, Mode=TwoWay}" Height="32" Width="104"
+                        automation:AutomationProperties.Name="审阅任务状态" />
+            </StackPanel>
+          </DockPanel>
+          <Grid Grid.Row="1">
+            <Grid.ColumnDefinitions>
+              <ColumnDefinition Width="*" /><ColumnDefinition Width="12" /><ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+            <Grid>
+              <Grid.RowDefinitions>
+                <RowDefinition Height="*" /><RowDefinition Height="Auto" />
+              </Grid.RowDefinitions>
+              <Border Background="{DynamicResource Works.Surface}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="1" CornerRadius="8">
+                <Grid>
+                  <ListBox ItemsSource="{Binding Rows}" SelectedItem="{Binding Selected, Mode=TwoWay}" MaxHeight="322"
+                           ItemTemplate="{StaticResource ReviewTasks.Row}" Background="Transparent" BorderThickness="0"
+                           automation:AutomationProperties.Name="审阅任务列表">
+                    <ListBox.ItemContainerStyle>
+                      <Style TargetType="ListBoxItem">
+                        <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                        <Setter Property="Padding" Value="2" />
+                      </Style>
+                    </ListBox.ItemContainerStyle>
+                  </ListBox>
+                  <TextBlock Style="{StaticResource Works.SecondaryText}" Text="暂无审阅任务" Visibility="{Binding EmptyVisibility}"
+                             HorizontalAlignment="Center" VerticalAlignment="Center" IsHitTestVisible="False" Margin="8" />
+                </Grid>
+              </Border>
+              <DockPanel Grid.Row="1" LastChildFill="True" Margin="0,7,0,0">
+                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                  <sdk:WorkButton Content="上一页" Height="28" Command="{Binding Previous}" />
+                  <sdk:WorkButton Content="下一页" Height="28" Command="{Binding Next}" />
+                </StackPanel>
+                <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding TaskRange}" VerticalAlignment="Center" />
+              </DockPanel>
+            </Grid>
+            <Border Grid.Column="2" Background="{DynamicResource Works.Paper}" BorderBrush="{DynamicResource Works.Line}"
+                    BorderThickness="1" CornerRadius="9" Padding="13" Visibility="{Binding SelectionVisibility}">
+              <DockPanel LastChildFill="True">
+                <sdk:WorkButton DockPanel.Dock="Bottom" Style="{StaticResource Works.Outline}" Content="{Binding StateActionLabel}"
+                                AccessibleName="{Binding StateActionLabel}" Height="32" HorizontalAlignment="Left"
+                                Margin="0,8,0,0" Command="{Binding ChangeState}" />
+                <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" MaxHeight="276">
+                  <StackPanel>
+                    <TextBlock Style="{StaticResource Works.SectionTitle}" FontSize="17" Text="{Binding Selected.Title}" TextWrapping="Wrap" />
+                    <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Selected.Assignment}" TextWrapping="Wrap" Margin="0,5,0,0" />
+                    <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Selected.DueDate}" TextWrapping="Wrap" Margin="0,3,0,0" />
+                    <Border BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,1,0,0" Margin="0,11,0,0" Padding="0,10,0,0">
+                      <StackPanel>
+                        <TextBlock Style="{StaticResource Works.GroupLabel}" Text="原批注" />
+                        <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Selected.SourceLocation}" TextWrapping="Wrap" Margin="0,4,0,0" />
+                        <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Selected.SourceAuthor}" TextWrapping="Wrap" Margin="0,4,0,0" />
+                        <TextBlock Style="{StaticResource Works.BodyText}" Text="{Binding Selected.SourceExcerpt}" TextWrapping="Wrap" Margin="0,5,0,0" />
+                      </StackPanel>
+                    </Border>
+                  </StackPanel>
+                </ScrollViewer>
+              </DockPanel>
+            </Border>
+          </Grid>
+          <TextBlock Grid.Row="2" Style="{StaticResource Works.SecondaryText}" Text="{Binding Status}" TextWrapping="Wrap" Margin="0,6,0,0" />
+        </Grid>
+      </ControlTemplate>
+    </Setter>
+  </Style>
+</ResourceDictionary>

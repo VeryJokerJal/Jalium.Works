@@ -186,6 +186,24 @@ internal static class RemoteExample
             if (acknowledged.Items.Count(item => item.DocumentId == document.Id && item.IsRead) != 2)
                 throw new InvalidDataException("The remote SDK could not mark the notifications as read.");
             Console.WriteLine("WORKS_INBOX_SDK_OK");
+
+            var thread = await session.ReadReviewAsync(token: token);
+            if (!thread.CanAssignTasks || thread.Messages.Length != 1)
+                throw new InvalidDataException("The remote SDK could not locate the review task source.");
+            var request = new RemoteReviewTaskAssignment(thread.Revision, Guid.NewGuid(),
+                new(thread.Position, thread.Target!.Id, thread.Messages[0].ThreadId), recipient, "Confirm inventory",
+                DateOnly.FromDateTime(DateTime.UtcNow.AddDays(7)));
+            var task = await session.AssignReviewTaskAsync(request, token);
+            var retried = await session.AssignReviewTaskAsync(request, token);
+            var tasks = new WorksReviewTaskClient(http);
+            var assigned = await tasks.GetAsync(RemoteReviewTaskScope.AssignedToMe, completed: false, reveal: task.Id, cancellationToken: token);
+            if (task.Id != retried.Id || assigned.Tasks.Single(item => item.Id == task.Id).Source.Revision != receipt.Revision ||
+                (await inbox.GetAsync(token)).Items.Count(item => item.ReviewTaskId == task.Id && item.Revision == receipt.Revision) != 1)
+                throw new InvalidDataException("The remote SDK did not receive one assignment tied to the comment revision.");
+            var completed = await tasks.SetStateAsync(document.Id, task.Id, new(task.Version, true), token);
+            if (!completed.IsCompleted || completed.Version != task.Version + 1 || completed.Source != task.Source)
+                throw new InvalidDataException("The remote SDK could not complete the task while preserving its review context.");
+            Console.WriteLine("WORKS_REVIEW_TASKS_SDK_OK");
         }
         finally { await owner.RevokeLinkAsync(document.Id, link.Link.Id, token); }
     }
