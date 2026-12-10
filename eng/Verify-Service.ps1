@@ -297,14 +297,11 @@ try {
                 throw 'The packaged SDK sample exceeded the service test budget.'
             }
             if ($client.ExitCode -ne 0) { throw "The packaged SDK sample exited with code $($client.ExitCode)." }
-            if ('WORKS_INBOX_SDK_OK' -notin (Get-Content -LiteralPath $sampleArguments.RedirectStandardOutput)) {
-                throw 'The SDK sample did not verify reviewer notifications.'
+            $sampleOutput = Get-Content -LiteralPath $sampleArguments.RedirectStandardOutput
+            foreach ($marker in 'WORKS_INBOX_SDK_OK','WORKS_REVIEW_TASKS_SDK_OK','WORKS_APPROVALS_SDK_OK') {
+                if ($marker -cnotin $sampleOutput) { throw "The remote SDK sample did not report $marker." }
+                Write-Output $marker
             }
-            Write-Output 'WORKS_INBOX_SDK_OK'
-            if ('WORKS_REVIEW_TASKS_SDK_OK' -notin (Get-Content -LiteralPath $sampleArguments.RedirectStandardOutput)) {
-                throw 'The remote SDK did not exercise review tasks.'
-            }
-            Write-Output 'WORKS_REVIEW_TASKS_SDK_OK'
         } finally {
             if ($credentials) { $credentials.RemoveAsync([Threading.CancellationToken]::None).GetAwaiter().GetResult() }
         }

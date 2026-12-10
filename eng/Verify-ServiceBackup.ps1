@@ -188,6 +188,15 @@ try {
     Request "$origin/v1/review-tasks/$($taskDocument.id)/$($task.id)/state" Post $reader @{
         baseVersion = $task.version; completed = $true
     } | Out-Null
+    $approvalsUrl = "$taskUrl/approvals"
+    $approval = Post-Json $approvalsUrl @{
+        baseRevision = $review.revision; idempotencyKey = [guid]::NewGuid(); title = 'Approve restored revision'
+        approvers = @($reader.Key.subjectId)
+    }
+    $decision = (Request "$approvalsUrl/$($approval.id)/decision" Post $reader @{
+        baseVersion = $approval.version; idempotencyKey = [guid]::NewGuid(); action = 1; note = 'Checked frozen content.'
+    }).Content | ConvertFrom-Json
+    if ($decision.status -ne 1 -or !$decision.isCurrent) { throw 'The frozen revision did not receive approval.' }
     $event = (Get-Json "$url/audit").events | Where-Object { $_.operation -eq 'EditDocument' -and $_.httpStatus -eq 200 }
     if (@($event).Count -ne 1) { throw 'The original audit event was unavailable.' }
 
@@ -261,6 +270,7 @@ try {
     Request $url Get $foreign $null 404 | Out-Null
     $restoredInbox = Get-Json "$origin/v1/inbox" $reader
     if ($restoredInbox.preferences.reviewMentions -ne $false -or $restoredInbox.preferences.reviewTasks -ne $true -or
+        $restoredInbox.preferences.approvals -ne $true -or
         @($restoredInbox.items | Where-Object { $_.id -eq $invite.id -and $_.isRead }).Count -ne 1) {
         throw 'Restored inbox preferences or read notification changed.'
     }
@@ -270,6 +280,14 @@ try {
         $recoveredTask.source.revision -ne $review.revision -or $recoveredTask.source.excerpt -ne $body -or
         @($restoredInbox.items | Where-Object { $_.reviewTaskId -eq $task.id }).Count -ne 1) {
         throw 'Restored review task status, original context or assignment notification changed.'
+    }
+    $restoredApproval = (Get-Json $approvalsUrl $reader).approvals | Where-Object { $_.id -eq $approval.id }
+    if (@($restoredApproval).Count -ne 1 -or $restoredApproval.status -ne 1 -or !$restoredApproval.isCurrent -or
+        $restoredApproval.sha256 -ne $approval.sha256 -or $restoredApproval.revision -ne $review.revision -or
+        $restoredApproval.stages[0].note -ne 'Checked frozen content.' -or
+        @($restoredInbox.items | Where-Object { $_.approvalId -eq $approval.id -and $_.kind -eq 'ApprovalRequested' }).Count -ne 1 -or
+        @((Get-Json "$origin/v1/inbox").items | Where-Object { $_.approvalId -eq $approval.id -and $_.kind -eq 'ApprovalDecided' }).Count -ne 1) {
+        throw 'Restored approval, decision history or approval notices changed.'
     }
     $history = Get-Json "$url/versions" $reader
     if ($history.versions.Count -ne 2 -or $history.versions[1].sha256 -ne $edited.sha256 -or
@@ -312,6 +330,6 @@ try {
         principalConfigOptIn = $true; revisions = 2; aclRestored = $true; assetIdentical = $true
         jobAndArtifactRestored = $true; auditIntegrityRestored = $true; digest = $bundleHash
     } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $run 'result.json') -Encoding utf8
-    Write-Output 'Verified cold service backup and fresh-root restore with live HTTP, ACL, artifact, inbox, review task and audit proofs.'
+    Write-Output 'Verified cold service backup and fresh-root restore with live HTTP, ACL, artifact, inbox, review task, approval and audit proofs.'
 }
 finally { Stop-Isolated $child }

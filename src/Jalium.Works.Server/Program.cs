@@ -152,6 +152,7 @@ PresenceRoutes.Map(app, Principal);
 FileSpaceRoutes.Map(app, Principal);
 InboxRoutes.Map(app, Principal);
 ReviewTaskRoutes.Map(app, Principal);
+ApprovalRoutes.Map(app, Principal);
 ServicePortabilityRoutes.Map(app, Principal);
 ServiceAuditRoutes.Map(app, Principal);
 

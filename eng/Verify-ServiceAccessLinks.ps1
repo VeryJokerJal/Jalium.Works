@@ -24,10 +24,12 @@ function New-Principal([guid] $TenantId) {
 
 $owner = New-Principal $tenant
 $member = New-Principal $tenant
+$approver = New-Principal $tenant
 $foreign = New-Principal ([guid]::NewGuid())
 $owner.Config.displayName = 'Inbox owner'
 $member.Config.displayName = 'Inbox member'
-@($owner.Config, $member.Config, $foreign.Config) | ConvertTo-Json | Set-Content -LiteralPath $keyFile -Encoding utf8
+$approver.Config.displayName = 'Second approver'
+@($owner.Config, $member.Config, $approver.Config, $foreign.Config) | ConvertTo-Json | Set-Content -LiteralPath $keyFile -Encoding utf8
 $legacyFolder = [guid]::NewGuid()
 $tenantDirectory = Join-Path $data ("documents/" + $tenant.ToString('N'))
 [void](New-Item -Path $tenantDirectory -ItemType Directory)
@@ -81,6 +83,8 @@ function Verify([string] $Name, [string] $Mode = '') {
     $child = Launch $probe "$origin ""$proof"" $Mode $native" @{
         WORKS_LINK_OWNER_TOKEN = $owner.Token; WORKS_LINK_MEMBER_TOKEN = $member.Token
         WORKS_LINK_FOREIGN_TOKEN = $foreign.Token; WORKS_LINK_MEMBER_ID = [string]$member.Config.subjectId
+        WORKS_LINK_APPROVER_TOKEN = $approver.Token; WORKS_LINK_APPROVER_ID = [string]$approver.Config.subjectId
+        WORKS_LINK_OWNER_ID = [string]$owner.Config.subjectId
         WORKS_LINK_LEGACY_FOLDER = $legacyFolder.ToString()
     } $Name
     try {
@@ -107,13 +111,18 @@ try {
     [void]$oldManifest.Remove('links')
     [void]$oldManifest.Remove('inboxEvents')
     [void]$oldManifest.Remove('reviewTasks')
+    [void]$oldManifest.Remove('approvals')
     $oldManifest | ConvertTo-Json -Depth 64 | Set-Content -LiteralPath $manifestPath -Encoding utf8
     $service = Start-Service 'restart'
     $restored = Invoke-RestMethod ($origin + "v1/documents/$($newDocument.id)") -Headers $ownerHeaders
     if ($restored.currentVersion.sha256 -ne $newDocument.currentVersion.sha256) { throw 'A pre-link manifest lost its archived version.' }
     $legacyTasks = Invoke-RestMethod ($origin + 'v1/review-tasks') -Headers $ownerHeaders
     if ($legacyTasks.total -ne 0) { throw 'A legacy manifest unexpectedly contained review tasks.' }
-    Write-Output 'Verified an archive manifest predating links, inbox events and review tasks.'
+    $legacyApprovals = Invoke-RestMethod ($origin + "v1/documents/$($newDocument.id)/approvals") -Headers $ownerHeaders
+    if ($legacyApprovals.approvals.Count -ne 0 -or $legacyApprovals.current.sha256 -ne $newDocument.currentVersion.sha256) {
+        throw 'A legacy manifest did not offer its current revision on an empty approval board.'
+    }
+    Write-Output 'Verified an archive manifest predating links, inbox events, review tasks and approvals.'
     Verify 'persisted' '--restart'
     Verify 'folder' '--folders'
     Stop-OwnedProcess $service
@@ -121,9 +130,11 @@ try {
     Verify 'folder-persisted' '--folder-restart'
     Verify 'review' '--review'
     Verify 'review-inbox' '--inbox'
+    Verify 'approval' '--approval'
     Stop-OwnedProcess $service
     $service = Start-Service 'draft-service'
     Verify 'persisted-inbox' '--inbox-restart'
+    Verify 'persisted-approval' '--approval-restart'
     Verify 'draft' '--draft'
     Stop-OwnedProcess $service
     $service = Start-Service 'delegation-service'
@@ -174,7 +185,7 @@ $folderSecret = ([uri](Get-Content -LiteralPath (Join-Path $proof 'restart-folde
 $delegation = Get-Content -LiteralPath (Join-Path $proof 'restart-delegation.txt')
 $delegatedFileSecret = ([uri]$delegation[2]).Fragment.Substring(1)
 $delegatedFolderSecret = ([uri]$delegation[5]).Fragment.Substring('#folder.'.Length)
-$needles = @($delegatedFileSecret, $delegatedFolderSecret, '本地委派验收-Password', $owner.Token, $member.Token, $foreign.Token, $shareSecret, $folderSecret, '本地共享验收-Password', '本地目录验收-Password',
+$needles = @($delegatedFileSecret, $delegatedFolderSecret, '本地委派验收-Password', $owner.Token, $member.Token, $approver.Token, $foreign.Token, $shareSecret, $folderSecret, '本地共享验收-Password', '本地目录验收-Password',
     'A scoped comment on the launch date.')
 $records = @(Get-ChildItem -LiteralPath $data -Recurse -File -Include '*.json','*.jsonl')
 $records += @(Get-ChildItem -LiteralPath $proof -File | Where-Object Extension -In '.out','.err')

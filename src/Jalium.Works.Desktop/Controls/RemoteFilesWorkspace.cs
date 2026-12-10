@@ -123,6 +123,8 @@ internal sealed partial class RemoteFilesWorkspace : Control, IDisposable
             OpenLocal = Command(token => FetchCopyAsync(openInEditor: true, token), () => ActiveFile);
             Download = Command(token => FetchCopyAsync(openInEditor: false, token), () => ActiveFile);
             History = new(() => _ = RunAsync(ShowHistoryAsync, useTimeout: false), () => ActiveFile && _documents is not null && _operation is null);
+            Approvals = new(() => _ = RunAsync(token => OpenApprovalsAsync(_selected!.DocumentId, token), useTimeout: false),
+                () => ActiveFile && _documents is not null && _operation is null);
             Inbox = new(() => _ = RunAsync(OpenInboxAsync, useTimeout: false), () => _http is not null && _operation is null);
             ReviewTasks = new(() => _ = RunAsync(token => OpenReviewTasksAsync(token), useTimeout: false),
                 () => _http is not null && _operation is null);
@@ -167,6 +169,7 @@ internal sealed partial class RemoteFilesWorkspace : Control, IDisposable
         public WorksCommand OpenLocal { get; }
         public WorksCommand Download { get; }
         public WorksCommand History { get; }
+        public WorksCommand Approvals { get; }
         public WorksCommand Inbox { get; }
         public WorksCommand ReviewTasks { get; }
         public WorksCommand Favorite { get; }
@@ -581,6 +584,7 @@ internal sealed partial class RemoteFilesWorkspace : Control, IDisposable
                 ToggleOffline, SaveOffline, SyncOffline }) action.Requery();
             Inbox.Requery();
             ReviewTasks.Requery();
+            Approvals.Requery();
             foreach (var item in Lists) item.Open.Requery();
             foreach (var item in Rows) item.Open.Requery();
             foreach (var item in Destinations) item.Open.Requery();

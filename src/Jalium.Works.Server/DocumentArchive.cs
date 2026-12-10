@@ -304,7 +304,8 @@ internal sealed partial class DocumentArchive
         if (record is null || record.Id != id || record.Tenant != tenant || record.Owner == Guid.Empty ||
             record.Versions.IsDefaultOrEmpty || record.Versions.Length > MaximumVersions ||
             record.Versions.Where((entry, position) => entry.Public.Revision != position || !IsDigest(entry.Public.Sha256)).Any() ||
-            !ValidLinkStore(record.Owner, record.Links, record.LinkDelegations) || !ValidReviewTasks(record) || !ValidInboxEvents(record))
+            !ValidLinkStore(record.Owner, record.Links, record.LinkDelegations) || !ValidReviewTasks(record) ||
+            !ValidApprovals(record) || !ValidInboxEvents(record))
             throw new InvalidDataException("版本索引无效。");
         return record;
     }
@@ -411,6 +412,7 @@ internal sealed partial class DocumentArchive
         private readonly ImmutableDictionary<Guid, RemoteLinkDelegation> _linkDelegations = ImmutableDictionary<Guid, RemoteLinkDelegation>.Empty;
         private readonly ImmutableArray<ArchiveInboxEvent> _inboxEvents = [];
         private readonly ImmutableArray<ArchiveReviewTask> _reviewTasks = [];
+        private readonly ImmutableArray<ArchiveApproval> _approvals = [];
 
         public ImmutableDictionary<Guid, ArchiveLink> Links
         {
@@ -434,6 +436,12 @@ internal sealed partial class DocumentArchive
         {
             get => _reviewTasks;
             init => _reviewTasks = value.IsDefault ? [] : value;
+        }
+
+        public ImmutableArray<ArchiveApproval> Approvals
+        {
+            get => _approvals;
+            init => _approvals = value.IsDefault ? [] : value;
         }
 
         [JsonIgnore]

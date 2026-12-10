@@ -111,7 +111,7 @@ internal static class RemoteExample
         await VerifySharedReviewAsync(client, shared, endpoint, token);
         if (Guid.TryParse(Environment.GetEnvironmentVariable("JALIUM_WORKS_SAMPLE_INBOX_RECIPIENT"), out var recipient) &&
             Environment.GetEnvironmentVariable("JALIUM_WORKS_SAMPLE_INBOX_TOKEN") is { Length: > 0 } receiverToken)
-            await VerifyInboxAsync(client, shared, endpoint, recipient, receiverToken, token);
+            await VerifyInboxAsync(client, shared, new WorksApprovalClient(http, credentials), endpoint, recipient, receiverToken, token);
         return 0;
     }
 
@@ -154,8 +154,8 @@ internal static class RemoteExample
         Console.WriteLine("SHARED_REVIEW_WORKFLOW_OK");
     }
 
-    private static async Task VerifyInboxAsync(WorksDocumentClient owner, WorksSharedDocumentClient shared, Uri endpoint,
-        Guid recipient, string receiverToken, CancellationToken token)
+    private static async Task VerifyInboxAsync(WorksDocumentClient owner, WorksSharedDocumentClient shared,
+        WorksApprovalClient submitter, Uri endpoint, Guid recipient, string receiverToken, CancellationToken token)
     {
         using var http = new HttpClient { BaseAddress = endpoint };
         http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", receiverToken);
@@ -204,8 +204,44 @@ internal static class RemoteExample
             if (!completed.IsCompleted || completed.Version != task.Version + 1 || completed.Source != task.Source)
                 throw new InvalidDataException("The remote SDK could not complete the task while preserving its review context.");
             Console.WriteLine("WORKS_REVIEW_TASKS_SDK_OK");
+            await VerifyApprovalsAsync(owner, submitter, new WorksApprovalClient(http), inbox, document.Id, receipt, recipient, token);
         }
         finally { await owner.RevokeLinkAsync(document.Id, link.Link.Id, token); }
+    }
+
+    private static async Task VerifyApprovalsAsync(WorksDocumentClient documents, WorksApprovalClient submitter,
+        WorksApprovalClient reviewer, WorksInboxClient inbox, Guid documentId, RemoteDocumentVersion source, Guid recipient,
+        CancellationToken token)
+    {
+        var board = await submitter.GetAsync(documentId, token);
+        if (!board.CanSubmit || board.Current.Revision != source.Revision ||
+            board.EligibleReviewers.All(person => person.SubjectId != recipient))
+            throw new InvalidDataException("The remote SDK did not find the eligible reviewer or current revision.");
+        var submission = new RemoteApprovalSubmission(source.Revision, Guid.NewGuid(), [recipient], "Approve the inventory total");
+        var pending = await submitter.SubmitAsync(documentId, submission, token);
+        var repeated = await submitter.SubmitAsync(documentId, submission, token);
+        var first = (await reviewer.GetAsync(documentId, token)).Approvals.Single(item => item.Id == pending.Id);
+        if (pending.Id != repeated.Id || !first.CanDecide || first.Status != RemoteApprovalStatus.Pending ||
+            (await inbox.GetAsync(token)).Items.Count(item => item.ApprovalId == pending.Id && item.Revision == source.Revision &&
+                item.Kind == RemoteInboxEventKind.ApprovalRequested) != 1)
+            throw new InvalidDataException("The remote SDK did not receive one request tied to its approval and revision.");
+
+        var decision = new RemoteApprovalDecision(first.Version, Guid.NewGuid(), RemoteApprovalAction.Approve, "Inventory checked.");
+        var approved = await reviewer.DecideAsync(documentId, first.Id, decision, token);
+        var replay = await reviewer.DecideAsync(documentId, first.Id, decision, token);
+        if (approved is not { Status: RemoteApprovalStatus.Approved, IsCurrent: true,
+                Stages: [{ Decision: RemoteApprovalAction.Approve, Note: "Inventory checked." }] } ||
+            approved.Revision != source.Revision || approved.Sha256 != source.Sha256 || replay.Version != approved.Version)
+            throw new InvalidDataException("The SDK did not retain the exact approved content and decision after replay.");
+
+        var edited = await documents.ApplyCommandsAsync(documentId,
+            new(source.Revision, Guid.NewGuid(), [new SetPageSetup(new PageSetup(500, 700))]), token);
+        board = await submitter.GetAsync(documentId, token);
+        var historical = board.Approvals.Single(item => item.Id == first.Id);
+        if (board.Current.Revision != edited.Revision || historical.IsCurrent || historical.Sha256 != source.Sha256 ||
+            historical.Status != RemoteApprovalStatus.Approved || historical.Revision != source.Revision)
+            throw new InvalidDataException("The SDK displayed the approval as current after changing document content.");
+        Console.WriteLine("WORKS_APPROVALS_SDK_OK");
     }
 
     private static async Task VerifyServiceAuditAsync(WorksDocumentClient client, RemoteDocument document,

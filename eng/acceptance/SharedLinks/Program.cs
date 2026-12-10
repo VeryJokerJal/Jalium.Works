@@ -128,6 +128,17 @@ if (args.Contains("--inbox-restart"))
     await ReviewTasksProof.VerifyRestartAsync(memberHttp, folder);
     return;
 }
+if (args.Contains("--approval"))
+{
+    using var approverHttp = Client("APPROVER");
+    await ApprovalProof.VerifyAsync(ownerHttp, memberHttp, approverHttp, foreignHttp, anonymousHttp, folder);
+    return;
+}
+if (args.Contains("--approval-restart"))
+{
+    await ApprovalProof.VerifyRestartAsync(ownerHttp, memberHttp, folder);
+    return;
+}
 if (args.Contains("--folders"))
 {
     await FolderLinkProof.VerifyAsync(origin, ownerHttp, memberHttp, foreignHttp, anonymousHttp, folder);

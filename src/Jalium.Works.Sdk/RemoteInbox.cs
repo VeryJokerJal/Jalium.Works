@@ -6,7 +6,7 @@ using System.Text.Json.Serialization.Metadata;
 namespace Jalium.Works.Sdk;
 
 [JsonConverter(typeof(JsonStringEnumConverter<RemoteInboxEventKind>))]
-public enum RemoteInboxEventKind { DocumentShared = 1, ReviewMention, ReviewTaskAssigned }
+public enum RemoteInboxEventKind { DocumentShared = 1, ReviewMention, ReviewTaskAssigned, ApprovalRequested, ApprovalDecided }
 
 /// <summary>An event references an accessible document revision. It carries no share secret or comment text.</summary>
 public sealed record RemoteInboxItem(Guid Id, RemoteInboxEventKind Kind, Guid DocumentId, string DocumentName,
@@ -14,17 +14,26 @@ public sealed record RemoteInboxItem(Guid Id, RemoteInboxEventKind Kind, Guid Do
 {
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public Guid? ReviewTaskId => Kind == RemoteInboxEventKind.ReviewTaskAssigned ? Id : null;
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Guid? ApprovalId { get; init; }
 }
 
 [method: JsonConstructor]
 public sealed record RemoteInboxPreferences(bool DocumentShares = true, bool ReviewMentions = true,
-    DateTimeOffset? QuietUntil = null, bool ReviewTasks = true)
+    DateTimeOffset? QuietUntil = null, bool ReviewTasks = true, bool Approvals = true)
 {
     public RemoteInboxPreferences(bool documentShares, bool reviewMentions, DateTimeOffset? quietUntil)
         : this(documentShares, reviewMentions, quietUntil, ReviewTasks: true) { }
 
+    public RemoteInboxPreferences(bool documentShares, bool reviewMentions, DateTimeOffset? quietUntil, bool reviewTasks)
+        : this(documentShares, reviewMentions, quietUntil, reviewTasks, Approvals: true) { }
+
     public void Deconstruct(out bool documentShares, out bool reviewMentions, out DateTimeOffset? quietUntil) =>
         (documentShares, reviewMentions, quietUntil) = (DocumentShares, ReviewMentions, QuietUntil);
+
+    public void Deconstruct(out bool documentShares, out bool reviewMentions, out DateTimeOffset? quietUntil, out bool reviewTasks) =>
+        (documentShares, reviewMentions, quietUntil, reviewTasks) = (DocumentShares, ReviewMentions, QuietUntil, ReviewTasks);
 }
 
 /// <summary>The currently delivered notifications and the account's delivery preferences.</summary>

@@ -58,7 +58,8 @@ internal sealed class ServiceBackupInventory(string root)
         if (record.Tenant != tenant || record.Id != document || record.Owner == Guid.Empty ||
             record.Versions.IsDefaultOrEmpty || record.Versions.Length > 128 || record.Shares is null ||
             !DocumentArchive.ValidLinkStore(record.Owner, record.Links, record.LinkDelegations) ||
-            !DocumentArchive.ValidReviewTasks(record) || !DocumentArchive.ValidInboxEvents(record) ||
+            !DocumentArchive.ValidReviewTasks(record) || !DocumentArchive.ValidApprovals(record) ||
+            !DocumentArchive.ValidInboxEvents(record) ||
             record.Shares.Any(pair => pair.Value is null || pair.Key == Guid.Empty || pair.Key == record.Owner ||
                 pair.Key != pair.Value.SubjectId || pair.Value.Role is not (RemoteDocumentRole.Reader or RemoteDocumentRole.Editor)))
             throw InvalidData();

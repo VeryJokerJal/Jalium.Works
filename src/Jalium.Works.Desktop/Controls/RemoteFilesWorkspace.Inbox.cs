@@ -32,7 +32,12 @@ internal sealed partial class RemoteFilesWorkspace
             {
                 if (args.PropertyName != nameof(NotificationInboxView.CanOpen)) return;
                 dialog.IsPrimaryButtonEnabled = inbox.CanOpen;
-                dialog.PrimaryButtonText = inbox.Selected?.Item.ReviewTaskId is null ? "打开相关修订" : "查看审阅任务";
+                dialog.PrimaryButtonText = inbox.Selected?.Item switch
+                {
+                    { ApprovalId: not null } => "查看审批",
+                    { ReviewTaskId: not null } => "查看审阅任务",
+                    _ => "打开相关修订"
+                };
             }
             inbox.PropertyChanged += EnableOpen;
             dialog.Opened += (_, _) => inbox.Refresh.Execute(null);
@@ -42,7 +47,11 @@ internal sealed partial class RemoteFilesWorkspace
             finally { inbox.PropertyChanged -= EnableOpen; }
 
             if (result != ContentDialogResult.Primary || inbox.Selected is not { Item: var item }) return;
-            if (item.ReviewTaskId is { } taskId)
+            if (item.ApprovalId is { } approvalId)
+            {
+                if (!await OpenApprovalsAsync(item.DocumentId, token, approvalId)) return;
+            }
+            else if (item.ReviewTaskId is { } taskId)
             {
                 if (!await OpenReviewTasksAsync(token, taskId)) return;
             }
@@ -67,7 +76,7 @@ internal sealed class NotificationInboxView : Bindable, IAsyncDisposable
     private InboxRow? _selected;
     private long _preferencesVersion;
     private RemoteInboxPreferences _loadedPreferences = new();
-    private bool _documentShares = true, _reviewMentions = true, _reviewTasks = true, _quiet, _busy;
+    private bool _documentShares = true, _reviewMentions = true, _reviewTasks = true, _approvals = true, _quiet, _busy;
     private string _status = "";
 
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(NotificationInboxView))]
@@ -102,6 +111,7 @@ internal sealed class NotificationInboxView : Bindable, IAsyncDisposable
     public bool DocumentShares { get => _documentShares; set { if (Set(ref _documentShares, value)) Save.Requery(); } }
     public bool ReviewMentions { get => _reviewMentions; set { if (Set(ref _reviewMentions, value)) Save.Requery(); } }
     public bool ReviewTasks { get => _reviewTasks; set { if (Set(ref _reviewTasks, value)) Save.Requery(); } }
+    public bool Approvals { get => _approvals; set { if (Set(ref _approvals, value)) Save.Requery(); } }
     public bool Quiet { get => _quiet; set { if (Set(ref _quiet, value)) Save.Requery(); } }
 
     public WorksCommand Refresh { get; }
@@ -111,7 +121,7 @@ internal sealed class NotificationInboxView : Bindable, IAsyncDisposable
 
     private bool HasPreferenceChange => DocumentShares != _loadedPreferences.DocumentShares ||
         ReviewMentions != _loadedPreferences.ReviewMentions || ReviewTasks != _loadedPreferences.ReviewTasks ||
-        Quiet != _loadedPreferences.QuietUntil.HasValue;
+        Approvals != _loadedPreferences.Approvals || Quiet != _loadedPreferences.QuietUntil.HasValue;
 
     private WorksCommand Command(Func<CancellationToken, Task> action, Func<bool>? enabled = null) =>
         new(() => _operation = RunAsync(action), () => !_busy && !_lifetime.IsCancellationRequested && (enabled?.Invoke() ?? true));
@@ -126,7 +136,7 @@ internal sealed class NotificationInboxView : Bindable, IAsyncDisposable
     {
         var now = DateTimeOffset.UtcNow;
         DateTimeOffset? until = Quiet ? _loadedPreferences.QuietUntil > now ? _loadedPreferences.QuietUntil : now.AddHours(1) : null;
-        var preferences = new RemoteInboxPreferences(DocumentShares, ReviewMentions, until) { ReviewTasks = ReviewTasks };
+        var preferences = new RemoteInboxPreferences(DocumentShares, ReviewMentions, until, ReviewTasks, Approvals);
         Show(await _client.SetPreferencesAsync(new(_preferencesVersion, preferences), token), loadPreferences: true);
         Status = "通知偏好已保存。";
     }
@@ -142,6 +152,7 @@ internal sealed class NotificationInboxView : Bindable, IAsyncDisposable
             DocumentShares = page.Preferences.DocumentShares;
             ReviewMentions = page.Preferences.ReviewMentions;
             ReviewTasks = page.Preferences.ReviewTasks;
+            Approvals = page.Preferences.Approvals;
             Quiet = page.Preferences.QuietUntil.HasValue;
         }
         Rows = [.. page.Items.Select(item => new InboxRow(item))];
@@ -189,6 +200,8 @@ internal sealed class NotificationInboxView : Bindable, IAsyncDisposable
         {
             RemoteInboxEventKind.ReviewMention => "在批注中提及你",
             RemoteInboxEventKind.ReviewTaskAssigned => "向你分派了审阅任务",
+            RemoteInboxEventKind.ApprovalRequested => "请你审批此修订",
+            RemoteInboxEventKind.ApprovalDecided => "审批结果已更新",
             _ => "与你分享了文档"
         };
         public string AccessibleName => $"{Title}，{EventLabel}，{Detail}，{(Item.IsRead ? "已读" : "未读")}";

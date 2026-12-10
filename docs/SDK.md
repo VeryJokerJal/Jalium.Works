@@ -1562,9 +1562,33 @@ if (todo.Tasks.FirstOrDefault() is { } assigned)
 
 使用原请求和幂等键重试分派。创建者、负责人和文档所有者可查看并更新任务，服务每次都会复核当前访问权。`Source` 保留原修订、位置、作者和批注摘录。用其 `Revision` 下载历史文件。状态更新使用独立的任务版本，版本过期时刷新列表后继续。收件箱分派事件的 `ReviewTaskId` 可传给 `GetAsync(reveal: id)` 定位任务所在页。 [审阅任务服务接口](Service.md#审阅任务)
 
+### 版本审批
+
+`WorksApprovalClient` 读取文档的当前修订、已有审批和可选审批人。编辑者或文件所有者可以按顺序指定一至八位已有文档访问权的账户。前一位通过后，下一位才能处理。退回会结束本次审批，提交者或文件所有者可撤回待审请求。
+
+```csharp
+var approvals = new WorksApprovalClient(authenticatedHttp);
+var board = await approvals.GetAsync(documentId, token);
+if (board.CanSubmit && board.EligibleReviewers.FirstOrDefault() is { } reviewer)
+{
+    var request = new RemoteApprovalSubmission(board.Current.Revision, Guid.NewGuid(), [reviewer.SubjectId], "核准交付版本");
+    var submitted = await approvals.SubmitAsync(documentId, request, token);
+}
+
+var reviewerClient = new WorksApprovalClient(reviewerHttp);
+var review = await reviewerClient.GetAsync(documentId, token);
+if (review.Approvals.FirstOrDefault(approval => approval.CanDecide) is { } pending)
+{
+    var decision = new RemoteApprovalDecision(pending.Version, Guid.NewGuid(), RemoteApprovalAction.Approve);
+    await reviewerClient.DecideAsync(documentId, pending.Id, decision, token);
+}
+```
+
+`Revision` 和 `Sha256` 标识送审的只读内容。显示当前版的审批结果时，同时检查 `IsCurrent` 与 `Status`。正文更新后，未完成的旧请求变为 `Superseded`，历史决定依然可查阅。重试提交或决定时使用原请求体与幂等键。审批通知中的 `ApprovalId` 对应同一文档的审批记录。 [版本审批服务接口](Service.md#版本审批)
+
 ### 通知收件箱
 
-登录服务后，`WorksInboxClient.GetAsync` 读取最近 120 条已到达并且仍可访问的文件直接分享、批注提及和审阅任务分派通知。每条通知含文档 ID、修订号、发送者显示名及阅读状态。可将修订号传给 `WorksDocumentClient.DownloadAsync` 打开相关版本。单条或多条已读请求传入 `Ids`，使用 `All: true` 可处理当前收件箱中的全部通知。
+登录服务后，`WorksInboxClient.GetAsync` 读取最近 120 条已到达并且仍可访问的文件直接分享、批注提及、审阅任务分派和版本审批通知。每条通知含文档 ID、修订号、发送者显示名及阅读状态。可将修订号传给 `WorksDocumentClient.DownloadAsync` 打开相关版本。单条或多条已读请求传入 `Ids`，使用 `All: true` 可处理当前收件箱中的全部通知。
 
 共享 Word、Excel、PowerPoint 或 PDF 批注时，`CanMention` 表示当前审阅者同时拥有账户访问权。用 `ListReviewRecipientsAsync` 读取当前文档中已有账户访问权的协作者。传入最多八个不同的 `SubjectId`，通知与批注一起提交。同一请求用原幂等键重试时会返回原修订。
 
@@ -1589,7 +1613,7 @@ var preferences = received.Preferences with { QuietUntil = DateTimeOffset.UtcNow
 await inbox.SetPreferencesAsync(new(received.PreferencesVersion, preferences), token);
 ```
 
-偏好按账户保存，`DocumentShares`、`ReviewMentions` 和 `ReviewTasks` 可分别退订新通知。免打扰期间收到的新通知会在到期或恢复接收后出现。撤销文件访问权会移除对应通知，打开相关修订时服务会再次核对权限。 [服务接口](Service.md#通知收件箱)
+偏好按账户保存，`DocumentShares`、`ReviewMentions`、`ReviewTasks` 和 `Approvals` 可分别退订新通知。免打扰期间收到的新通知会在到期或恢复接收后出现。撤销文件访问权会移除对应通知，打开相关修订时服务会再次核对权限。 [服务接口](Service.md#通知收件箱)
 
 ### 协作会话
 

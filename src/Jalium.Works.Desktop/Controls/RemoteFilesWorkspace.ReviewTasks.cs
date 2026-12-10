@@ -46,7 +46,8 @@ internal sealed partial class RemoteFilesWorkspace
             return tasks.Revealed;
         }
 
-        private async Task OpenReviewRevisionAsync(WorksDocumentClient documents, Guid document, string name, long revision, CancellationToken token)
+        private async Task OpenReviewRevisionAsync(WorksDocumentClient documents, Guid document, string name, long revision,
+            CancellationToken token, string? expectedSha256 = null)
         {
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
             timeout.CancelAfter(OperationTimeout);
@@ -54,6 +55,8 @@ internal sealed partial class RemoteFilesWorkspace
             if (versions.Versions.FirstOrDefault(version => version.Revision == revision) is not { } selected ||
                 selected.Bytes is < 1 or > 96L * 1024 * 1024 || selected.Sha256 is not { Length: 64 })
                 throw new InvalidDataException("找不到关联的有效文档修订。");
+            if (expectedSha256 is not null && !string.Equals(selected.Sha256, expectedSha256, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidDataException("修订的内容摘要与签核记录不一致。");
 
             using var content = new MemoryStream((int)selected.Bytes);
             await DownloadVerifiedAsync(documents, document, selected, content, timeout.Token);

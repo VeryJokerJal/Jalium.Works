@@ -17,6 +17,7 @@
         <ResourceDictionary Source="Themes/RemoteFiles.jalxaml" />
         <ResourceDictionary Source="Themes/NotificationInbox.jalxaml" />
         <ResourceDictionary Source="Themes/ReviewTasks.jalxaml" />
+        <ResourceDictionary Source="Themes/Approvals.jalxaml" />
         <ResourceDictionary Source="Themes/DocumentHistory.jalxaml" />
         <ResourceDictionary Source="Themes/Editors.jalxaml" />
       </ResourceDictionary.MergedDictionaries>
