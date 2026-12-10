@@ -4,7 +4,7 @@ namespace Jalium.Works.Engine;
 
 internal static partial class OpenXmlFormat
 {
-    private static (WorkbookCalculationMode Mode, long Revision) ReadWorkbookCalculationProperties(XElement book)
+    private static (WorkbookCalculationMode Mode, long Revision, bool PrecisionAsDisplayed) ReadWorkbookCalculationProperties(XElement book)
     {
         var properties = Child(book, "calcPr");
         var mode = Attr(properties, "calcMode") switch
@@ -15,7 +15,7 @@ internal static partial class OpenXmlFormat
         };
         bool pending = mode != WorkbookCalculationMode.Automatic && Attr(properties, "calcCompleted") is "0" or "false" ||
             mode == WorkbookCalculationMode.Manual && Attr(properties, "fullCalcOnLoad") is "1" or "true";
-        return (mode, pending ? 1 : 0);
+        return (mode, pending ? 1 : 0, Attr(properties, "fullPrecision") is "0" or "false");
     }
 
     private static XElement WriteWorkbookCalculationProperties(WorkbookDocument book, WorkbookCalculation calculation)
@@ -23,6 +23,7 @@ internal static partial class OpenXmlFormat
         var properties = new XElement(S + "calcPr", new XAttribute("calcId", 0));
         properties.SetAttributeValue("refMode", OpenXmlReferenceStyle(book.ReferenceStyle));
         properties.SetAttributeValue("calcMode", OpenXmlCalculationMode(book.CalculationMode));
+        properties.SetAttributeValue("fullPrecision", book.PrecisionAsDisplayed ? "0" : null);
         if (book.CalculationMode == WorkbookCalculationMode.Manual)
         {
             properties.SetAttributeValue("calcOnSave", 0);

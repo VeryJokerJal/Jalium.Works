@@ -339,6 +339,7 @@ public sealed record WorkbookDocument(Guid Id, ImmutableArray<Worksheet> Sheets)
     public override DocumentKind Kind => DocumentKind.Workbook;
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public WorkbookCalculationMode CalculationMode { get; init; }
+    public bool PrecisionAsDisplayed { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public long CalculationRevision { get; init; }
     [JsonInclude, JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]

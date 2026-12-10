@@ -279,6 +279,7 @@ public sealed partial class WorkbookCalculation(WorkbookDocument document)
                 }
             }
             catch (FormulaSyntaxException) { result = FormulaValue.Error("#PARSE!"); }
+            result = AtDisplayPrecision(sheet, address, result);
             audit?.RecordError(sheet.Id, address, result);
             if (result.Kind == FormulaValueKind.Error && result.Text is "#LIMIT!" or "#CYCLE!") trace.Reusable = false;
             if (trace.Reusable && !_planningSpills) trace.Reusable = CacheFormula(key, result, trace);
@@ -293,6 +294,10 @@ public sealed partial class WorkbookCalculation(WorkbookDocument document)
             _evaluating.Remove(key);
         }
     }
+
+    private FormulaValue AtDisplayPrecision(Worksheet sheet, CellAddress address, FormulaValue value) =>
+        document.PrecisionAsDisplayed
+            ? WorksheetNumberFormatting.ApplyDisplayedPrecision(value, sheet.Cells.GetValueOrDefault(address)?.Style) : value;
 
     private WorkbookDefinedName? FindDefinedName(Worksheet lookup, string name, bool qualified, bool workbookNamesOnly)
     {

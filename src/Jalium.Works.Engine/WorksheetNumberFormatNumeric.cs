@@ -207,13 +207,7 @@ public static partial class WorksheetNumberFormatting
         var tokens = section.Tokens;
         var parts = FractionParts.Find(tokens)!.Value;
         bool mixed = tokens.Take(parts.Numerator).Any(token => token.Kind == TokenKind.Digits);
-        double whole = Math.Floor(magnitude);
-        double fraction = magnitude - whole;
-        long denominator = parts.FixedDenominator;
-        long numer;
-        if (denominator == 0)
-            (numer, denominator) = ApproximateFraction(fraction, (long)Math.Pow(10, tokens[parts.Denominator].Text.Length) - 1);
-        else numer = (long)Math.Round(fraction * denominator, MidpointRounding.AwayFromZero);
+        var (whole, numer, denominator) = FractionValue(tokens, parts, magnitude);
         if (mixed && numer == denominator)
         {
             whole++;
@@ -243,6 +237,17 @@ public static partial class WorksheetNumberFormatting
             else AppendLiteral(output, token, culture);
         }
         return output.Finish(section.Color);
+    }
+
+    private static (double Whole, long Numerator, long Denominator) FractionValue(Token[] tokens, FractionParts parts, double magnitude)
+    {
+        double whole = Math.Floor(magnitude);
+        double fraction = magnitude - whole;
+        long denominator = parts.FixedDenominator;
+        if (denominator != 0)
+            return (whole, (long)Math.Round(fraction * denominator, MidpointRounding.AwayFromZero), denominator);
+        var approximation = ApproximateFraction(fraction, (long)Math.Pow(10, tokens[parts.Denominator].Text.Length) - 1);
+        return (whole, approximation.Numerator, approximation.Denominator);
     }
 
     private static (long Numerator, long Denominator) ApproximateFraction(double value, long limit)

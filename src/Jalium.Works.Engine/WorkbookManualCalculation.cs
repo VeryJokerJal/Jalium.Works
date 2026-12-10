@@ -42,7 +42,7 @@ public sealed partial class WorkbookCalculation
             imported is null || document.CalculationRevision != 0;
         var origin = current is not null ? WorkbookFormulaResultOrigin.Calculated :
             imported is not null ? WorkbookFormulaResultOrigin.Imported : WorkbookFormulaResultOrigin.None;
-        return new(current ?? imported ?? FormulaValue.Blank, null)
+        return new(AtDisplayPrecision(sheet, address, current ?? imported ?? FormulaValue.Blank), null)
         {
             NeedsRecalculation = needsCalculation || cell.FormulaResultUnverified,
             ResultOrigin = origin

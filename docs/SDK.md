@@ -316,6 +316,12 @@ var results = await session.CalculateAsync(worksheetId, range, cancellationToken
 
 JWORK 保存每个结果的公式、来源和计算修订。XLSX 保存计算模式、公式缓存与工作簿级待重算标志。手动模式中，另存生成的 XLSX 由用户显式重算。除模拟运算表外自动模式会重算普通公式，运算表保持上次结果，直到执行显式重算。
 
+#### 以显示精度计算
+
+在桌面「公式计算」窗格确认启用。已有的可编辑数值和后续输入按各自的数字格式舍入。公式结果按所在单元格的格式舍入后供其他公式使用，溢出区域按每个结果格的格式处理。支持小数、百分比、科学计数、分数和缩放格式。常规、日期和时间格式保留原数值。
+
+`ExcelSdk.GetPrecisionAsDisplayed` 可按修订读取设置。`SetPrecisionAsDisplayed` 接受预期修订号，在一次编辑中更新工作簿设置和受影响的值。撤销会恢复启用前的数据。关闭后沿用已舍入的常量，公式在下次计算时恢复完整精度。手动计算模式保留缓存和待重算状态。XLSX 使用 `calcPr` 的 `fullPrecision` 属性保存设置，JWORK 保存同一设置。 [无窗口精度示例](../samples/Jalium.Works.Sdk.Headless/ExcelDisplayedPrecisionExample.cs) · [Excel 舍入精度](https://support.microsoft.com/en-gb/excel/set-rounding-precision)
+
 ### Excel 模拟运算表
 
 `ExcelSdk.SetDataTable` 接收带顶行和最左列的矩形区域。行输入格使用顶行的试算值，列输入格使用最左列的试算值。单变量表可用一排或一列公式比较同一输入的不同结果。双变量表把一条公式放在左上角，并为每一对输入生成结果。

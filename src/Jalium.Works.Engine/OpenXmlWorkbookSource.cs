@@ -76,7 +76,7 @@ internal static partial class OpenXmlFormat
                 Attr(name, "localSheetId") is not { } scope ||
                 uint.TryParse(scope, NumberStyles.None, CultureInfo.InvariantCulture, out uint index) && index < definitions.Length);
             return new(sheets, _formulaCount, manual,
-                _nativeFormulaGroups || Attr(calc, "iterate") is "1" or "true" || Attr(calc, "fullPrecision") is "0" or "false",
+                _nativeFormulaGroups || Attr(calc, "iterate") is "1" or "true",
                 canChangeFormulas, package.IdentityPart is null || package.IdentityIsReadable,
                 _stylesPart, _canChangeStyles, _unmodeledStyles,
                 _structureReferenceBlock ?? WorkbookStructureReferenceBlock(workbook, workbookPart),

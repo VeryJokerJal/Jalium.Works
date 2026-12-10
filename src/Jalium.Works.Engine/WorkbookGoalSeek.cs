@@ -155,7 +155,10 @@ public static class WorkbookGoalSeek
         {
             if (_trials.TryGetValue(value, out var known)) return known;
             if (!Available || !double.IsFinite(value) || value < _minimum || value > _maximum) return null;
-            var next = input with { Cells = input.Cells.SetItem(request.Input.Address, CreateInput(value, stored?.Style)) };
+            var cell = CreateInput(value, stored?.Style);
+            if (workbook.PrecisionAsDisplayed)
+                cell = WorkbookDisplayPrecision.RoundConstant(input, request.Input.Address, cell)!;
+            var next = input with { Cells = input.Cells.SetItem(request.Input.Address, cell) };
             var scenario = workbook with { Sheets = workbook.Sheets.SetItem(_inputIndex, next) };
             return Record(value, Observe(scenario));
         }

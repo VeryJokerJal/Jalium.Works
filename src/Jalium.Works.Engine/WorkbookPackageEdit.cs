@@ -75,7 +75,7 @@ internal sealed record WorkbookPackageEdit(
         if (previous.Sheets.Length != current.Sheets.Length ||
             current with { Sheets = previous.Sheets, DefinedNames = previous.DefinedNames, DelimitedImports = previous.DelimitedImports,
                 DataModel = previous.DataModel, CalculationMode = previous.CalculationMode, CalculationRevision = previous.CalculationRevision,
-                ReferenceStyle = previous.ReferenceStyle } != previous ||
+                ReferenceStyle = previous.ReferenceStyle, PrecisionAsDisplayed = previous.PrecisionAsDisplayed } != previous ||
             !WorkbookTablePackageEdit.TryCreate(previous, current, source, out var tables, out blocked))
             return null;
         var expectedNames = tables?.References.RewriteNames(previous.DefinedNames) ?? previous.DefinedNames;
@@ -94,11 +94,13 @@ internal sealed record WorkbookPackageEdit(
         var recorded = tables is null ? WorkbookCellEdits.Between(previous, current)?.ToLookup(item => item.SheetId) : null;
         var callableNames = WorkbookCalculation.PotentialCallableNames(current.DefinedNames.Select(item => (item.Name, item.Formula)));
         int formulaCount = source.FormulaCount;
+        bool precisionChanged = current.PrecisionAsDisplayed != previous.PrecisionAsDisplayed;
         bool settingsChanged = current.CalculationMode != previous.CalculationMode || current.CalculationRevision != previous.CalculationRevision ||
-            current.ReferenceStyle != previous.ReferenceStyle;
+            current.ReferenceStyle != previous.ReferenceStyle || precisionChanged;
         bool manual = current.CalculationMode == WorkbookCalculationMode.Manual;
         bool manualCalculationStatusChanged = false;
-        bool needsRecalculation = tables?.NeedsCalculation == true || current.CalculationMode != previous.CalculationMode && !manual;
+        bool needsRecalculation = tables?.NeedsCalculation == true || current.CalculationMode != previous.CalculationMode && !manual ||
+            precisionChanged;
         bool stylesChanged = false;
         bool formulasChanged = tables is not null && !tables.References.IsEmpty;
         bool rebuildFormulas = false;
@@ -242,7 +244,8 @@ internal sealed record WorkbookPackageEdit(
                     return null;
                 }
                 stylesChanged |= style;
-                needsRecalculation |= valueChanged;
+                needsRecalculation |= valueChanged || style && current.PrecisionAsDisplayed &&
+                    WorksheetNumberFormatting.GetCode(oldCell?.Style) != WorksheetNumberFormatting.GetCode(newCell?.Style);
                 if (content || style || cache)
                     patches.Add(new(address, content, style, content && newCell?.RichText is not null, cache));
                 if (!content) continue;

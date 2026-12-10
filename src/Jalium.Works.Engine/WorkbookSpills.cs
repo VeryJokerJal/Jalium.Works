@@ -208,9 +208,10 @@ public sealed partial class WorkbookCalculation
         }
     }
 
-    private static SpillOutcome ApplySpill(SpillPlan plan, Worksheet sheet, CellAddress anchor, ArrayResult array)
+    private SpillOutcome ApplySpill(SpillPlan plan, Worksheet sheet, CellAddress anchor, ArrayResult array)
     {
-        if (array.Values is not { } values || !array.IsArray) return new(array);
+        if (array.Values is not { } values || !array.IsArray)
+            return new(array with { Scalar = AtDisplayPrecision(sheet, anchor, array.Scalar) });
 
         int bottom = anchor.Row + array.Rows - 1, right = anchor.Column + array.Columns - 1;
         if (bottom >= CellAddress.RowCount || right >= CellAddress.ColumnCount)
@@ -240,12 +241,19 @@ public sealed partial class WorkbookCalculation
         if (plan.Projections.Count + values.Length - 1 > DocumentValidation.MaximumCells)
             return new(ArrayResult.Failure("#LIMIT!"));
         int index = 0;
+        FormulaValue[]? rounded = null;
         foreach (var address in SpillAddresses(range))
         {
-            if (address != anchor) plan.Projections[(sheet.Id, address)] = new((sheet.Id, anchor), values[index]);
+            var value = AtDisplayPrecision(sheet, address, values[index]);
+            if (value != values[index])
+            {
+                rounded ??= (FormulaValue[])values.Clone();
+                rounded[index] = value;
+            }
+            if (address != anchor) plan.Projections[(sheet.Id, address)] = new((sheet.Id, anchor), value);
             index++;
         }
-        return new(array, new(anchor, range, array.Rows, array.Columns));
+        return new(rounded is null ? array : array with { Values = rounded }, new(anchor, range, array.Rows, array.Columns));
     }
 
     private static IEnumerable<CellAddress> SpillAddresses(CellRange range)

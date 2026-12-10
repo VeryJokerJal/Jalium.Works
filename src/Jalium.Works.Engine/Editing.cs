@@ -126,6 +126,7 @@ public sealed class EditConflictException(string message) : InvalidOperationExce
 [JsonDerivedType(typeof(DeleteWorksheetValidation), "deleteWorksheetValidation")]
 [JsonDerivedType(typeof(SetWorkbookDateSystem), "setWorkbookDateSystem")]
 [JsonDerivedType(typeof(SetWorkbookReferenceStyle), "setWorkbookReferenceStyle")]
+[JsonDerivedType(typeof(SetWorkbookDisplayPrecision), "setWorkbookDisplayPrecision")]
 [JsonDerivedType(typeof(SetWorkbookProtection), "setWorkbookProtection")]
 [JsonDerivedType(typeof(SetWorksheetProtection), "setWorksheetProtection")]
 [JsonDerivedType(typeof(SetWorksheetEditableRanges), "setWorksheetEditableRanges")]
@@ -221,6 +222,8 @@ public abstract record DocumentEdit
         if (document is not WorkbookDocument before || result is not WorkbookDocument after) return result;
         WorkbookWorksheetChanges.CarryForward(before, after);
         if (this is ApplyWorkbookCalculation) return after;
+        if (this is not (EditBatch or SetCells or SetWorkbookCells))
+            after = WorkbookDisplayPrecision.RoundChangedConstants(before, after);
         if (this is DeleteWorksheet or RenameWorksheet or SetWorkbookName or DeleteWorkbookName or InsertWorksheetAxis or
             DeleteWorksheetAxis or MoveWorksheetAxis or SetWorkbookTable or ConvertWorkbookTableToRange)
             after = WorkbookCharts.PreserveLostSources(before, after);
@@ -360,12 +363,21 @@ public sealed record SetCells(Guid SheetId, ImmutableDictionary<CellAddress, Cel
             int index = DocumentValidation.IndexOf(workbook.Sheets, sheet => sheet.Id == edit.SheetId);
             var sheet = workbook.Sheets[index];
             var cells = sheet.Cells.ToBuilder();
-            var changes = sheet.Protection is null ? null : ImmutableDictionary.CreateBuilder<CellAddress, Cell?>();
+            var changes = sheet.Protection is not null || workbook.PrecisionAsDisplayed
+                ? ImmutableDictionary.CreateBuilder<CellAddress, Cell?>() : null;
             foreach (var (address, cell) in edit.Values)
             {
                 DocumentValidation.Cell(address, cell);
-                var prepared = WorksheetNamedStyles.PrepareCell(workbook, sheet.Cells.GetValueOrDefault(address), cell);
+                var original = sheet.Cells.GetValueOrDefault(address);
+                var prepared = WorksheetNamedStyles.PrepareCell(workbook, original, cell);
                 var replacement = WorksheetProtectionPolicy.CheckCellChange(sheet, address, prepared);
+                if (workbook.PrecisionAsDisplayed)
+                {
+                    replacement = WorkbookDisplayPrecision.RoundConstant(sheet, address, replacement);
+                    if (workbook.CalculationMode == WorkbookCalculationMode.Manual &&
+                        replacement is { IsFormula: true } formula && original?.Style != formula.Style)
+                        replacement = WorkbookDisplayPrecision.RoundSavedCell(sheet, address, formula);
+                }
                 if (changes is not null) changes[address] = replacement;
                 if (replacement is null) cells.Remove(address);
                 else cells[address] = replacement;
@@ -521,6 +533,8 @@ public sealed partial class DocumentSession
         OfficePackageEncryption? protection = null)
     {
         DocumentValidation.Validate(document);
+        if (source is null && document is WorkbookDocument { PrecisionAsDisplayed: true } precisionWorkbook)
+            document = WorkbookDisplayPrecision.RoundChangedConstants(precisionWorkbook with { PrecisionAsDisplayed = false }, precisionWorkbook);
         if (document is PresentationDocument { Design: { } design } presentation)
         {
             var slides = new SlideDesignProjection(design).Resolve(presentation.Slides, presentation.Width);

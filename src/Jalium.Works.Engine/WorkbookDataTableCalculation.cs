@@ -24,13 +24,13 @@ public sealed partial class WorkbookCalculation
         if (UseSavedDataTableResults(sheet.Id))
         {
             if (table.CalculatedResults is { } result)
-                return new(result.Values[index], null)
+                return new(AtDisplayPrecision(sheet, address, result.Values[index]), null)
                 {
                     ResultOrigin = WorkbookFormulaResultOrigin.Calculated,
                     NeedsRecalculation = result.Revision != document.CalculationRevision || table.ResultsUnverified
                 };
             var imported = OriginalValue(table, index);
-            return new(imported ?? FormulaValue.Blank, null)
+            return new(AtDisplayPrecision(sheet, address, imported ?? FormulaValue.Blank), null)
             {
                 ResultOrigin = imported.HasValue ? WorkbookFormulaResultOrigin.Imported : WorkbookFormulaResultOrigin.None,
                 NeedsRecalculation = !imported.HasValue || table.ResultsUnverified || document.CalculationRevision != 0
@@ -109,8 +109,8 @@ public sealed partial class WorkbookCalculation
             if (error is null)
             {
                 var cells = sheet.Cells;
-                if (table.RowInput is { } rowInput) cells = Substitute(cells, rowInput, across[c]);
-                if (table.ColumnInput is { } columnInput) cells = Substitute(cells, columnInput, down[r]);
+                if (table.RowInput is { } rowInput) cells = Substitute(sheet, cells, rowInput, across[c]);
+                if (table.ColumnInput is { } columnInput) cells = Substitute(sheet, cells, columnInput, down[r]);
                 var simulated = document with { Sheets = document.Sheets.SetItem(sheetIndex, sheet with { Cells = cells }) };
                 scenario = new WorkbookCalculation(simulated, _timeProvider, _calculationCancellation, _evaluationTime)
                 {
@@ -137,8 +137,10 @@ public sealed partial class WorkbookCalculation
                 bool unverified = inspection.NeedsRecalculation || IsUnverified(inspection.Value) ||
                     scenario._externalLinksSeen != 0 && scenario.ExternalEvidence(scenario._externalLinksSeen)
                         .Any(link => link.State != WorkbookExternalLinkState.Verified);
+                var output = new CellAddress(area.Top + row, area.Left + column);
+                var presented = AtDisplayPrecision(sheet, output, inspection.Value);
                 values[index] = unverified
-                    ? UnverifiedTableValue(table, index, inspection.Value) : VerifiedTableValue(inspection.Value);
+                    ? UnverifiedTableValue(table, index, presented) : VerifiedTableValue(presented);
             }
         }
         return [.. values];
@@ -155,9 +157,13 @@ public sealed partial class WorkbookCalculation
         }
     }
 
-    private static ImmutableDictionary<CellAddress, Cell> Substitute(ImmutableDictionary<CellAddress, Cell> cells,
-        CellAddress input, FormulaValue value) => value.ToCell(cells.GetValueOrDefault(input)?.Style) is { } substituted
-            ? cells.SetItem(input, substituted) : cells.Remove(input);
+    private ImmutableDictionary<CellAddress, Cell> Substitute(Worksheet sheet, ImmutableDictionary<CellAddress, Cell> cells,
+        CellAddress input, FormulaValue value)
+    {
+        var substituted = value.ToCell(cells.GetValueOrDefault(input)?.Style);
+        if (document.PrecisionAsDisplayed) substituted = WorkbookDisplayPrecision.RoundConstant(sheet, input, substituted);
+        return substituted is null ? cells.Remove(input) : cells.SetItem(input, substituted);
+    }
 
     private static bool IsUnverified(FormulaValue value) =>
         value is { Kind: FormulaValueKind.Error, Text: "#NAME?" or "#PARSE!" or "#LIMIT!" or "#CYCLE!" };

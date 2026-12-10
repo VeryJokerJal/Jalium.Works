@@ -78,6 +78,7 @@ public sealed partial class WorkbookCalculation
         int row = address.Row - array.Range.Top, column = address.Column - array.Range.Left;
         var value = arrayResult.Values is null && arrayResult.First.Kind == FormulaValueKind.Error ? arrayResult.First
             : row < arrayResult.Rows && column < arrayResult.Columns ? arrayResult.At(row, column) : FormulaValue.Error("#N/A");
+        value = AtDisplayPrecision(sheet, address, value);
         _auditRecorder?.RecordError(sheet.Id, address, value);
         return value;
     }

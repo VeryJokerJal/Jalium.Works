@@ -19,6 +19,7 @@ internal static class WorkbookCalculationEdits
     private static bool InputsChanged(WorkbookDocument before, WorkbookDocument after)
     {
         if (before.DateSystem != after.DateSystem || before.LegacyImplicitIntersection != after.LegacyImplicitIntersection ||
+            before.PrecisionAsDisplayed != after.PrecisionAsDisplayed ||
             before.DefinedNames != after.DefinedNames || before.ExternalLinks != after.ExternalLinks ||
             before.Sheets.Length != after.Sheets.Length)
             return true;
@@ -43,7 +44,10 @@ internal static class WorkbookCalculationEdits
             {
                 var oldCell = old.Cells.GetValueOrDefault(address);
                 var currentCell = current.Cells.GetValueOrDefault(address);
-                if (Cell.ContentChanged(oldCell, currentCell) || visualFilters && oldCell?.Style != currentCell?.Style) return true;
+                if (Cell.ContentChanged(oldCell, currentCell) || visualFilters && oldCell?.Style != currentCell?.Style ||
+                    after.PrecisionAsDisplayed && oldCell?.Style != currentCell?.Style &&
+                    WorksheetNumberFormatting.GetCode(oldCell?.Style) != WorksheetNumberFormatting.GetCode(currentCell?.Style))
+                    return true;
             }
         }
         return false;

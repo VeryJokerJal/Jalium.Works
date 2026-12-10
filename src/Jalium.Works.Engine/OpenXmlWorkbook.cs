@@ -24,7 +24,7 @@ internal static partial class OpenXmlFormat
             notices.Add(Loss("XLS-METADATA", part, "外部数据、保护或其他高级工作簿属性仅随原文件保留。"));
         var dateSystem = Attr(Child(main, "workbookPr"), "date1904") is "1" or "true"
             ? WorkbookDateSystem.Excel1904 : WorkbookDateSystem.Excel1900;
-        var (calculationMode, calculationRevision) = ReadWorkbookCalculationProperties(main);
+        var (calculationMode, calculationRevision, precisionAsDisplayed) = ReadWorkbookCalculationProperties(main);
         var stylePart = package.Related(part, "styles");
         var styleDocument = stylePart is null ? null : package.TryXml(stylePart);
         inspector?.ReadStyles(stylePart, styleDocument);
@@ -349,6 +349,7 @@ internal static partial class OpenXmlFormat
         {
             VbaProject = project,
             CalculationMode = calculationMode,
+            PrecisionAsDisplayed = precisionAsDisplayed,
             ReferenceStyle = Attr(Child(main, "calcPr"), "refMode") == "R1C1" ? WorkbookReferenceStyle.R1C1 : WorkbookReferenceStyle.A1,
             CalculationRevision = calculationRevision,
             GridFont = gridFont,

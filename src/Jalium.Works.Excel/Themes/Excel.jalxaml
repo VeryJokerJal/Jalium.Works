@@ -3893,6 +3893,22 @@
                     <sdk:WorkButton Height="34" Content="手动" IsCurrent="{Binding Calculation.IsManual}"
                                     Command="{Binding Calculation.UseManual}" AccessibleName="手动计算" />
                     <Border Height="1" Background="{DynamicResource Works.Line}" Margin="0,16,0,16" />
+                    <TextBlock Style="{StaticResource Works.GroupLabel}" Text="工作簿计算精度" Margin="0,0,0,7" />
+                    <sdk:WorkButton Height="34" Content="{Binding Calculation.PrecisionActionText}" IsCurrent="{Binding Calculation.PrecisionAsDisplayed}"
+                                    Command="{Binding Calculation.ToggleDisplayPrecision}" AccessibleName="切换以显示精度计算" />
+                    <Border Visibility="{Binding Calculation.PrecisionReviewVisibility}" Background="{DynamicResource Works.Paper}"
+                            BorderBrush="{DynamicResource Works.Line}" BorderThickness="1" CornerRadius="8" Padding="11" Margin="0,8,0,0">
+                      <StackPanel>
+                        <TextBlock Style="{StaticResource Works.BodyText}" TextWrapping="Wrap"
+                                   Text="启用后，已有数值会按数字格式舍入。此操作可在 Works 中撤销。" />
+                        <StackPanel Orientation="Horizontal" Margin="0,9,0,0">
+                          <sdk:WorkButton Style="{StaticResource Works.Primary}" Height="32" Padding="10,0" Margin="0,0,6,0"
+                                          Content="启用并舍入" Command="{Binding Calculation.ConfirmDisplayPrecision}" />
+                          <sdk:WorkButton Height="32" Padding="9,0" Content="取消" Command="{Binding Calculation.DismissDisplayPrecision}" />
+                        </StackPanel>
+                      </StackPanel>
+                    </Border>
+                    <Border Height="1" Background="{DynamicResource Works.Line}" Margin="0,16,0,16" />
                     <sdk:WorkButton Style="{StaticResource Works.Primary}" Content="重算工作簿" Height="36" Margin="0,0,0,6"
                                     Command="{Binding Calculation.RecalculateWorkbook}" AccessibleName="重算工作簿" />
                     <sdk:WorkButton Height="34" Content="重算当前表" Command="{Binding Calculation.RecalculateSheet}"

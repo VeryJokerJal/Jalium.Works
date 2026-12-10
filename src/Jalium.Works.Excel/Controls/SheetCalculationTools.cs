@@ -19,7 +19,9 @@ public partial class ExcelEditor
         private readonly ExcelEditor _owner;
         private readonly LatestUiRequest _requests = new();
         private LatestUiRequest.Request? _active;
+        private DocumentSnapshot? _precisionReview;
         private bool _open;
+        private bool _changingPrecision;
         private string _status = "";
         private double _percent;
 
@@ -33,7 +35,10 @@ public partial class ExcelEditor
                 CanRun);
             RecalculateWorkbook = new(() => _ = RunAsync(), CanRun);
             RecalculateSheet = new(() => _ = RunAsync(sheet: _owner.ActiveSheet?.Id), () => CanRun() && _owner.ActiveSheet is not null);
-            Cancel = new(() => _active?.Cancel(), () => _active is not null);
+            Cancel = new(() => _active?.Cancel(), () => _active is not null && !_changingPrecision);
+            ToggleDisplayPrecision = new(ReviewDisplayPrecision, CanRun);
+            ConfirmDisplayPrecision = new(ApplyDisplayPrecision, () => CanRun() && _precisionReview is not null);
+            DismissDisplayPrecision = new(() => { _precisionReview = null; Refresh(); }, () => _precisionReview is not null);
         }
 
         private WorkbookCalculationMode Mode => _owner._workbook?.CalculationMode ?? WorkbookCalculationMode.Automatic;
@@ -44,9 +49,15 @@ public partial class ExcelEditor
         public WorksCommand RecalculateWorkbook { get; }
         public WorksCommand RecalculateSheet { get; }
         public WorksCommand Cancel { get; }
+        public WorksCommand ToggleDisplayPrecision { get; }
+        public WorksCommand ConfirmDisplayPrecision { get; }
+        public WorksCommand DismissDisplayPrecision { get; }
         public bool IsOpen { get => _open; private set { if (Set(ref _open, value)) Notify(nameof(Visibility)); } }
         public Visibility Visibility => UiState.Visible(IsOpen);
-        public Visibility RunningVisibility => UiState.Visible(_active is not null);
+        public Visibility RunningVisibility => UiState.Visible(_active is not null && !_changingPrecision);
+        public Visibility PrecisionReviewVisibility => UiState.Visible(_precisionReview is not null);
+        public bool PrecisionAsDisplayed => _owner._workbook?.PrecisionAsDisplayed == true;
+        public string PrecisionActionText => PrecisionAsDisplayed ? "以显示精度计算 · 已启用" : "启用以显示精度计算";
         public double Percent { get => _percent; private set => Set(ref _percent, value); }
         public string Status { get => _status; private set => Set(ref _status, value); }
         public bool IsAutomatic => Mode == WorkbookCalculationMode.Automatic;
@@ -56,10 +67,14 @@ public partial class ExcelEditor
 
         internal void Refresh()
         {
+            if (_precisionReview is { } review && _owner.Session?.Snapshot != review) _precisionReview = null;
             Notify(nameof(IsAutomatic));
             Notify(nameof(IsManual));
             Notify(nameof(IsAutomaticExceptTables));
             Notify(nameof(ModeText));
+            Notify(nameof(PrecisionAsDisplayed));
+            Notify(nameof(PrecisionActionText));
+            Notify(nameof(PrecisionReviewVisibility));
             Toggle.Requery();
             UseAutomatic.Requery();
             UseManual.Requery();
@@ -67,6 +82,9 @@ public partial class ExcelEditor
             RecalculateWorkbook.Requery();
             RecalculateSheet.Requery();
             Cancel.Requery();
+            ToggleDisplayPrecision.Requery();
+            ConfirmDisplayPrecision.Requery();
+            DismissDisplayPrecision.Requery();
         }
 
         private bool CanRun() => _active is null && _owner.CanEdit && _owner.Session is { IsReadOnly: false };
@@ -75,6 +93,8 @@ public partial class ExcelEditor
         {
             _requests.Cancel();
             _active = null;
+            _changingPrecision = false;
+            _precisionReview = null;
             IsOpen = false;
             Status = "";
             Notify(nameof(RunningVisibility));
@@ -101,16 +121,37 @@ public partial class ExcelEditor
             return RunAsync(workbooks: workbooks);
         }
 
+        private void ReviewDisplayPrecision()
+        {
+            if (!CanRun() || !_owner.TryCommitPendingInput() || _owner.Session?.Snapshot is not { } snapshot) return;
+            if (PrecisionAsDisplayed)
+                _ = RunAsync(precision: (snapshot, false));
+            else
+            {
+                _precisionReview = snapshot;
+                Refresh();
+            }
+        }
+
+        private void ApplyDisplayPrecision()
+        {
+            if (!CanRun() || _precisionReview is not { } snapshot) return;
+            _precisionReview = null;
+            Refresh();
+            _ = RunAsync(precision: (snapshot, true));
+        }
+
         private async Task RunAsync(WorkbookCalculationMode? mode = null, Guid? sheet = null,
-            IReadOnlyList<DocumentSession>? workbooks = null)
+            IReadOnlyList<DocumentSession>? workbooks = null, (DocumentSnapshot Snapshot, bool Enabled)? precision = null)
         {
             if (_owner.Session is not { } session || _active is not null || mode == Mode || workbooks is null && !CanRun()) return;
             if (!_owner.TryCommitPendingInput()) return;
             using var request = _requests.Begin();
             if (request is null) return;
             _active = request;
+            _changingPrecision = precision is not null;
             Percent = 0;
-            Status = mode is null ? "正在重算…" : "正在更新计算模式…";
+            Status = precision is not null ? "正在更新计算精度…" : mode is null ? "正在重算…" : "正在更新计算模式…";
             Notify(nameof(RunningVisibility));
             Refresh();
             int workbookIndex = 0;
@@ -128,7 +169,10 @@ public partial class ExcelEditor
             string message;
             try
             {
-                if (mode is { } policy)
+                if (precision is { } update)
+                    await Task.Run(() => session.Execute(EditCommand.Create(update.Snapshot,
+                        new SetWorkbookDisplayPrecision(update.Enabled), origin: "Excel")), request.Token).ConfigureAwait(false);
+                else if (mode is { } policy)
                     await session.SetWorkbookCalculationModeAsync(policy, request.Token, progress).ConfigureAwait(false);
                 else if (workbooks is not null)
                     foreach (var workbook in workbooks)
@@ -138,15 +182,16 @@ public partial class ExcelEditor
                     }
                 else
                     await session.RecalculateWorkbookAsync(sheet, request.Token, progress).ConfigureAwait(false);
-                message = mode is not null ? "计算模式已更新" : workbooks is { Count: > 1 }
+                message = precision is not null ? "计算精度已更新" : mode is not null ? "计算模式已更新" : workbooks is { Count: > 1 }
                     ? $"已重算 {workbooks.Count:N0} 个工作簿" : "重算完成";
             }
             catch (OperationCanceledException) when (request.Token.IsCancellationRequested) { message = "已取消重算"; }
-            catch (EditConflictException) { message = "工作簿已修改，请重新计算。"; }
+            catch (EditConflictException) { message = precision is not null ? "工作簿已修改，请重新确认计算精度。" : "工作簿已修改，请重新计算。"; }
             catch (Exception error) when (error is not OutOfMemoryException) { message = error.Message; }
             await UiState.PublishAsync(_owner.Dispatcher, request, () =>
             {
                 _active = null;
+                _changingPrecision = false;
                 Status = message;
                 Notify(nameof(RunningVisibility));
                 Refresh();

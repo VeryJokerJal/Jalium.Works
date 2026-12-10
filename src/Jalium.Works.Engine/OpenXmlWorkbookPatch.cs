@@ -119,6 +119,11 @@ internal static partial class OpenXmlFormat
             GetOrCreateCalculationProperties(workbook).SetAttributeValue("refMode", OpenXmlReferenceStyle(document.ReferenceStyle));
             parts[workbookPart] = workbook;
         }
+        if (document.PrecisionAsDisplayed != original.PrecisionAsDisplayed)
+        {
+            GetOrCreateCalculationProperties(workbook).SetAttributeValue("fullPrecision", document.PrecisionAsDisplayed ? "0" : null);
+            parts[workbookPart] = workbook;
+        }
         bool modeChanged = document.CalculationMode != original.CalculationMode;
         if (modeChanged || document.CalculationMode != WorkbookCalculationMode.Automatic &&
             (document.CalculationRevision != original.CalculationRevision ||

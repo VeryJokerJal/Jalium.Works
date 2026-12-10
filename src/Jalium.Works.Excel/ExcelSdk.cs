@@ -32,6 +32,19 @@ public static partial class ExcelSdk
 
     public static WorkbookDocument GetDocument(WorksSession session, long? revision = null) => ProductSession.Read<WorkbookDocument>(session, revision);
 
+    /// <summary>Reads the calculation precision mode stored at the requested workbook revision.</summary>
+    public static bool GetPrecisionAsDisplayed(WorksSession session, long? revision = null) =>
+        GetDocument(session, revision).PrecisionAsDisplayed;
+
+    /// <summary>Changes the precision mode in one undoable edit. Enabling rounds existing editable numeric constants.</summary>
+    public static EditResult SetPrecisionAsDisplayed(WorksSession session, bool enabled, long? expectedRevision = null)
+    {
+        ArgumentNullException.ThrowIfNull(session);
+        var snapshot = session.GetSnapshot(expectedRevision);
+        return session.ApplyCommands(new(session.DocumentId, snapshot.Revision, Guid.NewGuid(), "excel.precision",
+            [new SetWorkbookDisplayPrecision(enabled)]));
+    }
+
     /// <summary>Sets a workbook's calculation policy, capturing results when entering manual mode.</summary>
     public static Task<EditResult> SetCalculationModeAsync(WorksSession session, WorkbookCalculationMode mode,
         CancellationToken cancellationToken = default, IProgress<WorkbookRecalculationProgress>? progress = null,

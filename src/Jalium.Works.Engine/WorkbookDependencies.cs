@@ -130,6 +130,7 @@ public sealed partial class WorkbookCalculation
 
     private bool SameFormulaStructure(WorkbookDocument workbook)
         => workbook.Id == SourceWorkbook.Id && workbook.DateSystem == DateSystem &&
+           workbook.PrecisionAsDisplayed == SourceWorkbook.PrecisionAsDisplayed &&
            workbook.DefinedNames.SequenceEqual(SourceWorkbook.DefinedNames) && workbook.Sheets.Length == _sheets.Count &&
            workbook.ExternalLinks == SourceWorkbook.ExternalLinks &&
            workbook.Sheets.Select(sheet => sheet.Id).SequenceEqual(SourceWorkbook.Sheets.Select(sheet => sheet.Id)) &&
