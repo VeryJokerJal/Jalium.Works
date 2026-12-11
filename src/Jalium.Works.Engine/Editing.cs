@@ -532,6 +532,7 @@ public sealed partial class DocumentSession
     private ImmutableDictionary<Guid, WorksheetSplitView> _splitViewOverrides = ImmutableDictionary<Guid, WorksheetSplitView>.Empty;
 
     internal SemaphoreSlim SaveGate { get; } = new(1, 1);
+    internal Guid SaveSessionId { get; } = Guid.NewGuid();
     public bool IsReadOnly { get; }
     public bool IsRecovered { get; }
     public ImmutableArray<CompatibilityNotice> Notices { get; }

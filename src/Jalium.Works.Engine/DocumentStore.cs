@@ -21,6 +21,11 @@ public sealed record SaveOptions(bool AllowLoss = false, bool Overwrite = false)
 {
     /// <summary>Optional recovery file for the snapshot prepared before the destination is replaced.</summary>
     public string? RecoveryPath { get; init; }
+
+    /// <summary>An approved plan for the same captured revision and destination.</summary>
+    public SavePreflight? Preflight { get; init; }
+
+    internal string? PlaintextRecoveryPath { get; init; }
 }
 
 public sealed class CompatibilityException(SavePreview preview) : InvalidOperationException("保存前需确认以下格式差异。")
@@ -76,7 +81,7 @@ public static partial class DocumentStore
     };
 
     public static DocumentFormat FormatForPath(string path) => FindFormatForPath(path)
-        ?? throw new NotSupportedException("文件扩展名不在当前保存格式范围内。");
+        ?? throw new NotSupportedException(UnsupportedSaveExtension);
 
     internal static DocumentFormat? FindFormatForPath(string path) => Path.GetExtension(path).ToLowerInvariant() switch
     {
@@ -162,16 +167,16 @@ public static partial class DocumentStore
         var target = Path.GetFullPath(path);
         bool samePath = PathsEqual(target, capture.Path);
         if (NeedsNewNativeDestination(capture.Source, capture.Snapshot.Document, samePath)) return ProtectedLegacySave();
-        var preview = Preview(capture.Snapshot.Document, capture.Source, session.Notices,
-            TargetFormat(target, capture.Path, capture.Source), capture.View, out _);
-        return ProtectBinaryWorkbookSource(PreviewPasswordProtection(preview, capture.Protection), capture.Source, samePath);
+        var format = FindTargetFormat(target, capture.Path, capture.Source) ?? throw new NotSupportedException(UnsupportedSaveExtension);
+        return PreviewCapturedSave(capture.Snapshot.Document, capture.Source, session.Notices, format, capture.View,
+            capture.Protection, samePath, out _);
     }
 
     public static SavePreview PreviewSave(DocumentSession session, DocumentFormat format)
     {
         var capture = session.Capture();
-        return PreviewPasswordProtection(Preview(capture.Snapshot.Document, capture.Source, session.Notices, format, capture.View, out _),
-            capture.Protection);
+        return PreviewCapturedSave(capture.Snapshot.Document, capture.Source, session.Notices, format, capture.View,
+            capture.Protection, false, out _);
     }
 
     public static async Task<string> SaveAsync(DocumentSession session, string path, SaveOptions? options = null,
@@ -199,20 +204,23 @@ public static partial class DocumentStore
         try
         {
             var capture = session.Capture();
-            var samePath = PathsEqual(target, capture.Path);
-            if (NeedsNewNativeDestination(capture.Source, capture.Snapshot.Document, samePath))
-                throw LegacyOriginal();
-            if (samePath && session.IsReadOnly)
-                throw new IOException("原文件处于只读模式，请使用另存副本。");
-            var format = TargetFormat(target, capture.Path, capture.Source);
-            CheckPasswordProtectionFormat(format, password);
+            bool passwordRequested = password is not null;
+            CheckPreflightBinding(options.Preflight, session, capture.Snapshot, target, passwordRequested);
+            var assessment = AssessSave(session, capture, target, null, passwordRequested);
+            var (preview, plan) = RequireSavePlan(assessment, options.Preflight, options.AllowLoss);
+            bool samePath = assessment.Decision.IsOriginal;
+            var format = preview.Format;
             var document = capture.Snapshot.Document;
-            var preview = Preview(document, capture.Source, session.Notices, format, capture.View, out var plan);
-            preview = ProtectBinaryWorkbookSource(PreviewPasswordProtection(preview, capture.Protection), capture.Source, samePath);
-            if (preview.RequiresNewDestination || preview.RequiresConfirmation && !options.AllowLoss)
-                throw new CompatibilityException(preview);
-            if (samePath && preview.RequiresConfirmation && capture.Source is { FromExternal: true })
-                throw new IOException("当前格式有保真差异。请将编辑结果另存到新文件，源文件会保留。");
+
+            string? plaintextRecovery = null;
+            if (options.PlaintextRecoveryPath is { } recoveryToRemove)
+            {
+                if (!passwordRequested)
+                    throw new ArgumentException("只有设置打开密码时才能清理明文恢复副本。", nameof(options));
+                plaintextRecovery = Path.GetFullPath(recoveryToRemove);
+                if (PathsEqual(plaintextRecovery, target) || PathsEqual(plaintextRecovery, capture.Path))
+                    throw new ArgumentException("恢复副本需要独立的文件位置。", nameof(options));
+            }
 
             var protection = await PrepareProtectionAsync(capture.Protection, format, password, cancellationToken).ConfigureAwait(false);
             var (bytes, savedWordLayout) = await EncodeAsync(document, capture.Path, capture.Source, format, capture.View, plan,
@@ -232,6 +240,8 @@ public static partial class DocumentStore
 
             await WithDestinationAsync(target, async () =>
             {
+                if (Directory.Exists(target))
+                    throw new IOException("保存位置是文件夹，请选择文件名。");
                 bool replace = File.Exists(target);
                 if (!samePath && replace && !options.Overwrite)
                     throw new IOException("目标文件已存在。");
@@ -243,7 +253,19 @@ public static partial class DocumentStore
                     if (verify is not null) await verify(cancellationToken).ConfigureAwait(false);
                 }
                 else
+                {
+                    if (plaintextRecovery is { } recovery)
+                    {
+                        var verifyDestination = verify;
+                        verify = async token =>
+                        {
+                            if (verifyDestination is not null) await verifyDestination(token).ConfigureAwait(false);
+                            token.ThrowIfCancellationRequested();
+                            File.Delete(recovery);
+                        };
+                    }
                     await AtomicFile.WriteVerifiedAsync(target, bytes, replace, verify, cancellationToken, digest).ConfigureAwait(false);
+                }
             }, cancellationToken).ConfigureAwait(false);
 
             var layout = plan.KeepsSource
@@ -282,28 +304,28 @@ public static partial class DocumentStore
         return WriteCopyAsync(session, output, format, allowLoss, expectedRevision, true, null, token);
     }
 
-    private static async Task<WriteReceipt> WriteCopyAsync(DocumentSession session, Stream output, DocumentFormat format,
-        bool allowLoss, long? expectedRevision, bool compact, string? password, CancellationToken cancellationToken)
+    private static async Task<WriteReceipt> WriteCopyAsync(DocumentSession session, Stream output, DocumentFormat? format,
+        bool allowLoss, long? expectedRevision, bool compact, string? password, CancellationToken cancellationToken,
+        SavePreflight? approval = null)
     {
         ArgumentNullException.ThrowIfNull(output);
         if (!output.CanWrite)
             throw new ArgumentException("输出流需要可写。", nameof(output));
-        CheckPasswordProtectionFormat(format, password);
         var capture = session.Capture();
+        bool passwordRequested = password is not null;
+        CheckPreflightBinding(approval, session, capture.Snapshot, null, passwordRequested);
         if (expectedRevision is { } revision && revision != capture.Snapshot.Revision)
             throw new EditConflictException("文档已变化，请重新确认压缩副本。");
         var document = compact ? SlidePictureAssets.CompactCopy(capture.Snapshot.Document as PresentationDocument ??
             throw new InvalidOperationException("当前文档不是演示文稿。")) : capture.Snapshot.Document;
-        var preview = Preview(document, capture.Source, session.Notices, format, capture.View, out var plan);
-        preview = PreviewPasswordProtection(preview, capture.Protection);
-        if (preview.RequiresNewDestination || preview.RequiresConfirmation && !allowLoss)
-            throw new CompatibilityException(preview);
+        var (preview, plan) = RequireSavePlan(AssessSave(session, capture, null, format, passwordRequested, document),
+            approval, allowLoss);
         cancellationToken.ThrowIfCancellationRequested();
-        var protection = await PrepareProtectionAsync(capture.Protection, format, password, cancellationToken).ConfigureAwait(false);
-        var (bytes, _) = await EncodeAsync(document, capture.Path, capture.Source, format, capture.View, plan, capture.Protection,
-            protection, cancellationToken).ConfigureAwait(false);
+        var protection = await PrepareProtectionAsync(capture.Protection, preview.Format, password, cancellationToken).ConfigureAwait(false);
+        var (bytes, _) = await EncodeAsync(document, capture.Path, capture.Source, preview.Format, capture.View, plan,
+            capture.Protection, protection, cancellationToken).ConfigureAwait(false);
         await output.WriteAsync(bytes, cancellationToken).ConfigureAwait(false);
-        return new WriteReceipt(capture.Snapshot.Revision, format, Digest(bytes), bytes.Length, false, preview);
+        return new WriteReceipt(capture.Snapshot.Revision, preview.Format, Digest(bytes), bytes.Length, false, preview);
     }
 
     public static async Task WriteRecoveryAsync(string path, DocumentSession session, string title,
@@ -372,8 +394,8 @@ public static partial class DocumentStore
         return new DocumentSession(recovered.Document, revision: recovered.Revision, recovered: true, displayName: recovered.Title);
     }
 
-    private static DocumentFormat TargetFormat(string path, string? originalPath, SourceFile? source)
-        => source is not null && PathsEqual(path, originalPath) ? source.Format : FormatForPath(path);
+    private static DocumentFormat? FindTargetFormat(string path, string? originalPath, SourceFile? source)
+        => source is not null && PathsEqual(path, originalPath) ? source.Format : FindFormatForPath(path);
 
     private static SavePreview ProtectBinaryWorkbookSource(SavePreview preview, SourceFile? source, bool samePath) =>
         preview.Format.IsBinaryWorkbook() && samePath && source is { FromExternal: true } && preview.RequiresConfirmation

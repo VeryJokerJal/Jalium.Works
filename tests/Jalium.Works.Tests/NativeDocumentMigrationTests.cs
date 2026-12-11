@@ -36,10 +36,14 @@ public sealed class NativeDocumentMigrationTests : IDisposable
         Assert.Contains(legacy.Compatibility, item => item.Code == "JWORK_LEGACY_SCHEMA" && item.Impact == CompatibilityImpact.Information);
         Assert.Equal(6d, Value(legacy));
         Assert.False(legacy.PreviewSave(path).RequiresNewDestination);
+        var originalPlan = legacy.PreflightSave(path);
+        Assert.Equal(SavePreflightState.PreservesSource, originalPlan.State);
+        Assert.True(originalPlan.IsOriginal);
+        Assert.True(originalPlan.IsExactCopy);
         using var copy = new MemoryStream();
-        await legacy.SaveCopyAsync(copy, Format.Works);
+        await legacy.SaveCopyWithPreflightAsync(copy, legacy.PreflightSave(Format.Works));
         Assert.Equal(original, copy.ToArray());
-        await legacy.SaveAsync(path);
+        await legacy.SaveAsync(path, new() { Preflight = originalPlan });
         Assert.Equal(original, await File.ReadAllBytesAsync(path));
 
         var preview = await WorksSdk.PreviewNativeMigrationAsync(path);
@@ -98,7 +102,13 @@ public sealed class NativeDocumentMigrationTests : IDisposable
         var preview = legacy.PreviewSave(path);
         Assert.True(preview.RequiresNewDestination);
         Assert.Contains(preview.Notices, item => item.Code == "JWORK_UPGRADE_COPY_REQUIRED");
-        var blocked = await Assert.ThrowsAsync<WorksSdkException>(() => legacy.SaveAsync(path, new(AllowLoss: true, Overwrite: true)));
+        var preflight = legacy.PreflightSave(path);
+        Assert.Equal(SavePreflightState.RequiresNewDestination, preflight.State);
+        Assert.True(preflight.IsOriginal);
+        Assert.False(preflight.IsExactCopy);
+        Assert.Contains(preflight.Notices, item => item.Code == "JWORK_UPGRADE_COPY_REQUIRED");
+        var blocked = await Assert.ThrowsAsync<WorksSdkException>(() => legacy.SaveAsync(path,
+            new(AllowLoss: true, Overwrite: true) { Preflight = preflight }));
         Assert.Equal("JWORK_LEGACY_ORIGINAL_PROTECTED", blocked.Diagnostic.Code);
         await using var other = WorksSdk.Create(DocumentKind.Workbook);
         var unrelated = await Assert.ThrowsAsync<WorksSdkException>(() => other.SaveAsync(path, new(Overwrite: true)));

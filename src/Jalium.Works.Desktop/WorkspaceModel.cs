@@ -755,27 +755,27 @@ internal sealed partial class WorkspaceModel : Bindable, IDisposable
 
     private async Task<bool> SaveDocumentAsync(DocumentTab tab, bool saveAs, string? password)
     {
+        if (!tab.Document.TryCommitInput()) return false;
         tab.Document.CaptureWorkbookBounds();
         string? current = tab.Session.Path;
-        var currentPreview = current is null ? null : DocumentStore.PreviewSave(tab.Session, current);
-        bool upgradesWorks = password is null && currentPreview is { Format: DocumentFormat.Works, RequiresNewDestination: true };
-        if (tab.Session.IsReadOnly)
-            saveAs = true;
-        var path = current;
+        var preflight = current is null ? null : DocumentStore.PreflightSave(tab.Session, current, password is not null);
         bool overwrite = false;
-        if (currentPreview is { RequiresConfirmation: true } or { RequiresNewDestination: true } ||
-            password is not null && currentPreview is { Format: var currentFormat } && !DocumentStore.SupportsPasswordProtection(currentFormat))
-            saveAs = true;
-
+        bool appendedExtension = false;
         var doc = tab.Session.Snapshot.Document;
-        if (saveAs || path is null)
+        if (saveAs || preflight is not { State: SavePreflightState.Ready or SavePreflightState.PreservesSource })
         {
             const string worksFilter = "Works 文件 (*.jwork)|*.jwork";
+            bool upgradesWorks = password is null && preflight is
+                { Format: DocumentFormat.Works, State: SavePreflightState.RequiresNewDestination };
+            bool offerXlsb = preflight is { Format: DocumentFormat.Xlsb } &&
+                (preflight.State is SavePreflightState.Ready or SavePreflightState.PreservesSource or SavePreflightState.RequiresConfirmation ||
+                    preflight.State == SavePreflightState.ReadOnly &&
+                    DocumentStore.PreflightSave(tab.Session, DocumentFormat.Xlsb, password is not null).State is
+                        SavePreflightState.Ready or SavePreflightState.PreservesSource or SavePreflightState.RequiresConfirmation);
             (DocumentFormat Format, string Label)[]? destinations = upgradesWorks ? null : doc.Kind switch
             {
                 DocumentKind.Text => WordDestinations,
-                DocumentKind.Workbook when currentPreview is { Format: DocumentFormat.Xlsb, RequiresNewDestination: false } =>
-                    [(DocumentFormat.Xlsb, "Excel 二进制工作簿"), .. WorkbookDestinations],
+                DocumentKind.Workbook when offerXlsb => [(DocumentFormat.Xlsb, "Excel 二进制工作簿"), .. WorkbookDestinations],
                 DocumentKind.Workbook => WorkbookDestinations,
                 DocumentKind.Presentation => PresentationDestinations,
                 _ => null
@@ -784,7 +784,7 @@ internal sealed partial class WorkspaceModel : Bindable, IDisposable
             {
                 TextDocument text => PreferredWordSaveFormat(tab.Session.SourceFormat, text),
                 PresentationDocument deck => PreferredPresentationSaveFormat(tab.Session.SourceFormat, deck),
-                WorkbookDocument when currentPreview is { Format: DocumentFormat.Xlsb, RequiresNewDestination: false } => DocumentFormat.Xlsb,
+                WorkbookDocument when offerXlsb => DocumentFormat.Xlsb,
                 WorkbookDocument workbook => PreferredWorkbookSaveFormat(tab.Session.SourceFormat, workbook),
                 _ => DocumentStore.DefaultFormat(doc.Kind)
             };
@@ -811,9 +811,9 @@ internal sealed partial class WorkspaceModel : Bindable, IDisposable
             string filter = worksFilter;
             if (destinations is not null)
             {
-                int selected = OfficeFilterIndex(destinations, preferred);
-                filter = chooseFormat ? SaveFilter(destinations[selected - 1]) : string.Join('|', destinations.Select(SaveFilter));
-                if (!chooseFormat) filterIndex = selected;
+                int selectedFilter = OfficeFilterIndex(destinations, preferred);
+                filter = chooseFormat ? SaveFilter(destinations[selectedFilter - 1]) : string.Join('|', destinations.Select(SaveFilter));
+                if (!chooseFormat) filterIndex = selectedFilter;
             }
             else if (!upgradesWorks)
             {
@@ -831,49 +831,57 @@ internal sealed partial class WorkspaceModel : Bindable, IDisposable
             if (chooseFormat) picker.FileName = tab.Title + DocumentStore.Extension(preferred);
             if (picker.ShowDialog(_window) != true)
                 return false;
-            path = picker.FileName;
-            overwrite = true;
-            if (chooseFormat && string.IsNullOrEmpty(Path.GetExtension(path)))
-            {
-                path += DocumentStore.Extension(preferred);
-                overwrite = false;
-                if (File.Exists(path) && (current is null || !SamePath(current, path)))
-                {
-                    var result = await Prompt("替换文件", $"「{Path.GetFileName(path)}」已存在。", "替换", null, "取消",
-                        defaultButton: ContentDialogButton.Close);
-                    if (result != ContentDialogResult.Primary) return false;
-                    overwrite = true;
-                }
-            }
+            string selectedPath = picker.FileName;
+            appendedExtension = chooseFormat && string.IsNullOrEmpty(Path.GetExtension(selectedPath));
+            if (appendedExtension) selectedPath += DocumentStore.Extension(preferred);
+            overwrite = !appendedExtension;
+            if (!tab.Document.TryCommitInput()) return false;
+            tab.Document.CaptureWorkbookBounds();
+            preflight = DocumentStore.PreflightSave(tab.Session, selectedPath, password is not null);
         }
-        path = Path.GetFullPath(path);
+
+        if (preflight.State is SavePreflightState.ReadOnly or SavePreflightState.Unsupported or SavePreflightState.RequiresNewDestination)
+        {
+            Inform(preflight.Message ?? preflight.Notices.FirstOrDefault()?.Message ?? "请选择其他保存位置或格式。");
+            return false;
+        }
+
+        string path = preflight.Destination ?? throw new InvalidOperationException("保存位置不可用。");
         if (_group.Tabs.Any(other => other.Session != tab.Session && other.Session.Path is { } otherPath && SamePath(otherPath, path)))
             throw new IOException("目标文件已经在另一个标签中打开。");
         if (!_group.PendingPaths.Add(path))
             throw new IOException("目标文件正在打开或保存。");
         try
         {
-            var preview = DocumentStore.PreviewSave(tab.Session, path);
-            if (password is not null && !DocumentStore.SupportsPasswordProtection(preview.Format))
-                throw new NotSupportedException("请选择支持打开密码的 Office Open XML 格式。");
-            if (preview.RequiresNewDestination)
-                throw new IOException(preview.Notices[0].Message);
-            if (preview.RequiresConfirmation)
+            // The file picker has not confirmed replacing a path changed by appending an extension.
+            bool confirmReplacement = appendedExtension && !preflight.IsOriginal && File.Exists(path);
+            bool confirmLoss = preflight.State == SavePreflightState.RequiresConfirmation;
+            string fileName = Path.GetFileName(path);
+            if (confirmLoss)
             {
-                var answer = await Prompt("保存兼容副本", "请检查保存后会改变的内容。", "保存副本", null, "取消",
-                    string.Join(Environment.NewLine, preview.Notices.Select(item => "• " + item.Message).Distinct()));
-                if (answer != ContentDialogResult.Primary)
-                    return false;
+                string title = preflight.IsOriginal ? "保存格式差异" : "保存兼容副本";
+                string message = confirmReplacement
+                    ? $"「{fileName}」已存在。请检查替换文件时会改变的内容。"
+                    : $"请检查保存「{fileName}」时会改变的内容。";
+                string action = confirmReplacement ? "替换并保存" : preflight.IsOriginal ? "保存" : "保存副本";
+                var answer = await Prompt(title, message, action, null, "取消",
+                    string.Join(Environment.NewLine, preflight.Notices.Select(item => "• " + item.Message).Distinct()),
+                    defaultButton: confirmReplacement ? ContentDialogButton.Close : null);
+                if (answer != ContentDialogResult.Primary) return false;
             }
+            else if (confirmReplacement)
+            {
+                var answer = await Prompt("替换文件", $"「{fileName}」已存在。", "替换", null, "取消",
+                    defaultButton: ContentDialogButton.Close);
+                if (answer != ContentDialogResult.Primary) return false;
+            }
+
             if (!tab.Document.TryCommitInput()) return false;
             tab.Document.CaptureWorkbookBounds();
-            var options = new SaveOptions(preview.RequiresConfirmation, overwrite);
+            var options = new SaveOptions(confirmLoss, overwrite || confirmReplacement) { Preflight = preflight };
             bool recoveryUnavailable = false;
             if (password is not null)
-            {
-                await ClearRecoveryBeforeEncryptingAsync(tab.Document);
-                await DocumentStore.SaveProtectedFileAsync(tab.Session, path, password, options, _lifetime.Token);
-            }
+                await SaveProtectedDocumentAsync(tab.Document, path, password, options);
             else
             {
                 if (Preferences.RecoveryEnabled && tab.Session.IsDirty && !tab.Session.IsPasswordProtected)
@@ -907,6 +915,11 @@ internal sealed partial class WorkspaceModel : Bindable, IDisposable
             Inform(workspaceRecordUnavailable ? "文档已保存。工作区记录暂未更新。" :
                 recoveryUnavailable ? "文档已保存。保存前的恢复副本暂不可用。" : "");
             return true;
+        }
+        catch (EditConflictException error)
+        {
+            Inform(error.Message);
+            return false;
         }
         finally { _group.PendingPaths.Remove(path); }
     }

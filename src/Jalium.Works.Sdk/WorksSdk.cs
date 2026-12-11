@@ -70,6 +70,8 @@ public static partial class WorksSdk
             "使用通过完整性验证的文件副本。", false, error),
         CompatibilityException compatible => new WorksSdkException(Diagnostic("EXPORT_LOSS_BLOCKED", location,
             "输出需要确认兼容性损失。", "检查差异报告，再选择保留原件或允许转换。"), compatible, compatible.Preview.Notices),
+        EditConflictException when location == "save" => Error("REVISION_CONFLICT", location, error.Message,
+            "重新检查当前文档和保存目标，再确认保存。", true, error),
         EditConflictException => Error("REVISION_CONFLICT", location, "文档版本或编辑目标已变化。", "重新读取快照，再提交修改。", true, error),
         WorksheetValidationException validation => Error("CELL_VALIDATION_FAILED", validation.Address.ToString(), validation.Message,
             "按工作表的数据验证条件调整输入。", error: error),

@@ -468,10 +468,18 @@ public sealed class OfficeRoundTripTests : IDisposable
         session.Execute(new ReplaceParagraphs([TextParagraph.Create("编辑文本")]));
         Assert.True(DocumentStore.PreviewSave(session, cloned).RequiresConfirmation);
         await Assert.ThrowsAsync<CompatibilityException>(() => DocumentStore.SaveAsync(session, cloned));
-        await Assert.ThrowsAsync<IOException>(() => DocumentStore.SaveAsync(session, cloned, new SaveOptions(true)));
+        var originalPlan = DocumentStore.PreflightSave(session, cloned);
+        Assert.Equal(SavePreflightState.RequiresNewDestination, originalPlan.State);
+        Assert.True(originalPlan.IsOriginal);
+        Assert.Contains(originalPlan.Notices, notice => notice.Impact == CompatibilityImpact.PotentialLoss);
+        await Assert.ThrowsAsync<IOException>(() => DocumentStore.SaveAsync(session, cloned, new SaveOptions(true) { Preflight = originalPlan }));
         Assert.Equal(original, await File.ReadAllBytesAsync(cloned));
+
         var copy = Path.Combine(_folder, "converted.docx");
-        await DocumentStore.SaveAsync(session, copy, new SaveOptions(true));
+        var copyPlan = DocumentStore.PreflightSave(session, copy);
+        Assert.Equal(SavePreflightState.RequiresConfirmation, copyPlan.State);
+        Assert.False(copyPlan.IsOriginal);
+        await DocumentStore.SaveAsync(session, copy, new SaveOptions(true) { Preflight = copyPlan });
         var reopened = Assert.IsType<TextDocument>((await DocumentStore.OpenAsync(copy)).Snapshot.Document);
         Assert.Equal("编辑文本", reopened.Paragraphs[0].Text);
     }

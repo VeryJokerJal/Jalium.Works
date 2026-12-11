@@ -1380,6 +1380,32 @@ PPTX 使用原生组合、成员坐标及图片关系。JWORK 保存带有主题
 - `ExportAsync` 绑定请求的修订；需要内容降级时抛出带报告的 `EXPORT_LOSS_BLOCKED`。确认兼容差异后宿主可传入 `allowLoss: true`。
 - `WorksSdkException.Diagnostic` 包含代码、位置、级别、可重试性、追踪标识和补救建议。长任务支持 `CancellationToken`。关闭会话时取消活跃任务，等待操作退出，并停止变更订阅。
 
+## 保存预检
+
+`WorksSession.PreflightSave` 可按文件路径或输出流格式检查当前文档。结果包含文档 ID、修订号、目标格式、保存状态和带位置的兼容性告知。路径预检还返回规范化的目标路径，并标明是否写回原件。
+
+| 状态 | 保存行为 |
+| --- | --- |
+| `Ready` | 可用目标格式保存 |
+| `PreservesSource` | 沿用原包。若 `IsExactCopy` 为真，可复用原始字节 |
+| `RequiresConfirmation` | 确认报告列出的损失后保存 |
+| `RequiresNewDestination` | 更换路径或格式后重新预检 |
+| `ReadOnly` | 原件处于只读模式，可另选目标预检副本 |
+| `Unsupported` | 当前文档、目标格式或加密方式的组合不可用 |
+
+宿主可用 `Code`、`Message` 和 `Notices` 展示原因。将用户确认的结果传给 `SaveOptions.Preflight`，结果用于生成它的文档会话。保存开始时会核对会话、文档修订、源文件摘要、目标、加密方式和兼容性决策。变化时返回 `REVISION_CONFLICT`，并保留目标和已有恢复记录。文件权限、覆盖确认及原件校验仍在写入时复核。
+
+```csharp
+var plan = session.PreflightSave(destination);
+// 选择可保存的目标，并让用户确认 RequiresConfirmation 状态中的差异。
+await session.SaveAsync(destination, new SaveOptions(AllowLoss: userAcceptedLoss)
+{
+    Preflight = plan
+}, cancellationToken);
+```
+
+流副本将格式预检结果传给 `SaveCopyWithPreflightAsync`。新设或更改打开密码时，在预检传入 `protectWithPassword: true`，随后使用 `SaveProtectedAsync` 或 `SaveProtectedCopyWithPreflightAsync` 传入实际密码。预检结果仅记录是否请求设置密码。固定页面 PDF 和 PNG 的渲染能力由各自的输出接口报告。
+
 ## 可恢复保存
 
 `WorksSession.SaveAsync` 在目标目录写入暂存文件，重新读取并验证长度及 SHA-256，随后通过单次文件替换提交。`SaveOptions.RecoveryPath` 可指定宿主管理的恢复文件。该位置与源文件及目标文件独立，所在目录由宿主创建。恢复记录包含与保存回执同一修订的工作内容和目标摘要。

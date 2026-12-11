@@ -309,12 +309,39 @@ public sealed class WorksSession : IAsyncDisposable
         }
     }
 
+    /// <summary>Assesses a file save for the current revision and destination before writing.</summary>
+    public SavePreflight PreflightSave(string path, bool protectWithPassword = false)
+    {
+        lock (_gate)
+        {
+            EnsureOpen();
+            try { return DocumentStore.PreflightSave(Engine, path, protectWithPassword); }
+            catch (Exception error) when (error is not OutOfMemoryException) { throw WorksSdk.Fault(error, "save"); }
+        }
+    }
+
+    /// <summary>Assesses a copy to a stream for the current revision and output format.</summary>
+    public SavePreflight PreflightSave(DocumentFormat format, bool protectWithPassword = false)
+    {
+        lock (_gate)
+        {
+            EnsureOpen();
+            try { return DocumentStore.PreflightSave(Engine, format, protectWithPassword); }
+            catch (Exception error) when (error is not OutOfMemoryException) { throw WorksSdk.Fault(error, "save"); }
+        }
+    }
+
     public Task<WriteReceipt> SaveAsync(string path, SaveOptions? options = null, CancellationToken cancellationToken = default)
         => Start(token => DocumentStore.SaveFileAsync(Engine, path, options, token), cancellationToken, "save");
 
     public Task<WriteReceipt> SaveCopyAsync(Stream output, DocumentFormat format, bool allowLoss = false,
         CancellationToken cancellationToken = default)
         => Start(token => DocumentStore.WriteCopyAsync(Engine, output, format, allowLoss, token), cancellationToken, "save");
+
+    /// <summary>Writes a copy to a stream after rechecking the preflight revision and format decisions.</summary>
+    public Task<WriteReceipt> SaveCopyWithPreflightAsync(Stream output, SavePreflight preflight, bool allowLoss = false,
+        CancellationToken cancellationToken = default)
+        => Start(token => DocumentStore.WriteCopyWithPreflightAsync(Engine, output, preflight, allowLoss, token), cancellationToken, "save");
 
     /// <summary>Saves the Office file with an opening password and commits the protection to this session.</summary>
     public Task<WriteReceipt> SaveProtectedAsync(string path, string password, SaveOptions? options = null,
@@ -325,6 +352,12 @@ public sealed class WorksSession : IAsyncDisposable
     public Task<WriteReceipt> SaveProtectedCopyAsync(Stream output, DocumentFormat format, string password, bool allowLoss = false,
         CancellationToken cancellationToken = default)
         => Start(token => DocumentStore.WriteProtectedCopyAsync(Engine, output, format, password, allowLoss, token), cancellationToken, "save");
+
+    /// <summary>Writes a password-protected copy after rechecking the preflight.</summary>
+    public Task<WriteReceipt> SaveProtectedCopyWithPreflightAsync(Stream output, SavePreflight preflight, string password,
+        bool allowLoss = false, CancellationToken cancellationToken = default)
+        => Start(token => DocumentStore.WriteProtectedCopyWithPreflightAsync(Engine, output, preflight, password, allowLoss, token),
+            cancellationToken, "save");
 
     internal Task<WriteReceipt> SaveCompactPresentationCopyAsync(Stream output, DocumentFormat format, long? revision,
         bool allowLoss, CancellationToken cancellationToken) =>

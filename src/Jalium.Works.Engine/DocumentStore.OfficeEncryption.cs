@@ -12,9 +12,9 @@ public static partial class DocumentStore
         protection is null || SupportsPasswordProtection(preview.Format)
             ? preview : preview with { Notices = preview.Notices.Add(PasswordProtectionLoss) };
 
-    private static void CheckPasswordProtectionFormat(DocumentFormat format, string? password)
+    private static void CheckPasswordProtectionFormat(DocumentFormat format, bool passwordRequested)
     {
-        if (password is not null && !SupportsPasswordProtection(format))
+        if (passwordRequested && !SupportsPasswordProtection(format))
             throw new NotSupportedException("请选择支持打开密码的 Office Open XML 格式。");
     }
 

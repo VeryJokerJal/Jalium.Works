@@ -289,6 +289,7 @@ await WorksheetOutlineExample.VerifyAsync(token);
 await FormulaAuditExample.VerifyAsync(token);
 await FinancialFormulaExample.VerifyAsync(token);
 await NativeDocumentMigrationExample.VerifyAsync(token);
+await SavePreflightExample.VerifyAsync(token);
 return 0;
 
 static async Task VerifyWordOutlineAsync(CancellationToken token)

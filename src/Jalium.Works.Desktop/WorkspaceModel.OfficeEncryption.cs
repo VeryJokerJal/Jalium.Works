@@ -48,15 +48,22 @@ internal sealed partial class WorkspaceModel
         finally { content.Clear(); }
     }
 
-    private async Task ClearRecoveryBeforeEncryptingAsync(WorkspaceDocument document)
+    private async Task SaveProtectedDocumentAsync(WorkspaceDocument document, string path, string password, SaveOptions options)
     {
         await _group.RecoveryGate.WaitAsync(_lifetime.Token);
         try
         {
-            File.Delete(document.RecoveryPath);
-            document.RecoveryRevision = -1;
-            document.RecoveryWorkbookView = null;
+            await DocumentStore.SaveProtectedFileAsync(document.Session, path, password,
+                options with { PlaintextRecoveryPath = document.RecoveryPath }, _lifetime.Token);
         }
-        finally { _group.RecoveryGate.Release(); }
+        finally
+        {
+            if (!File.Exists(document.RecoveryPath))
+            {
+                document.RecoveryRevision = -1;
+                document.RecoveryWorkbookView = null;
+            }
+            _group.RecoveryGate.Release();
+        }
     }
 }
