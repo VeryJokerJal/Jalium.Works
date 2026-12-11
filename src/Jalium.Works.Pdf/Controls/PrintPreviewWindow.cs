@@ -1,6 +1,7 @@
 using System.Diagnostics.CodeAnalysis;
 using Jalium.UI;
 using Jalium.UI.Controls;
+using Jalium.UI.Input;
 using Jalium.UI.Threading;
 using Jalium.UI.Media.Imaging;
 using Jalium.Works.Engine;
@@ -28,7 +29,14 @@ internal sealed class PrintPreviewWindow : Window
             Session = DocumentSession.FromDocument(source.Document)
         };
         return new(owner, title, reader, () => reader.CurrentPageNumber, (_, _, token) => reader.PrintAsync(title, token),
-            notify, (window, page, token) => savePng(window, page, reader.PageRasterAuthorization, token));
+            notify, async (window, page, token) =>
+            {
+                var access = reader.PageRasterAuthorization;
+                using var output = CancellationTokenSource.CreateLinkedTokenSource(token);
+                reader.PageRasterAuthorizationRevoked += output.Cancel;
+                try { await savePng(window, page, access, output.Token); }
+                finally { reader.PageRasterAuthorizationRevoked -= output.Cancel; }
+            });
     }
 
     internal static PrintPreviewWindow ForPresentation(Window owner, string title, PresentationPrintJob job, Action<string> notify,
@@ -77,6 +85,16 @@ internal sealed class PrintPreviewWindow : Window
             savePng is null ? null : (page, token) => savePng(this, page, token),
             savePdf is null ? null : (_, token) => savePdf(this, token));
         Content = new PrintPreviewControl { Content = pageView, LayoutSettings = layoutSettings, DataContext = _actions };
+        if (savePng is not null)
+        {
+            PreviewKeyDown += (_, e) =>
+            {
+                if (e.Handled || e.Key != Key.E || e.KeyboardModifiers != (ModifierKeys.Control | ModifierKeys.Shift) ||
+                    !_actions.SavePngCommand.CanExecute(null)) return;
+                _actions.SavePngCommand.Execute(null);
+                e.Handled = true;
+            };
+        }
         Closed += (_, _) =>
         {
             _actions.Dispose();

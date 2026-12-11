@@ -28,8 +28,9 @@ internal sealed partial class WorkspaceModel
             (owner, page, token) =>
             {
                 var preparedJob = job;
-                return ExportPreviewPngAsync(sourcePath, owner,
-                    cancellation => preparedJob.PreflightPagePngAsync(new(page), cancellation),
+                var paper = preparedJob.Sides[page - 1].Paper;
+                return ExportPreviewPngAsync(sourcePath, owner, preparedJob.Revision, new(page), paper.Width, paper.Height,
+                    preparedJob.PreflightPagePngAsync,
                     (output, plan, cancellation) => preparedJob.ExportPagePngWithPreflightAsync(output, plan, overwrite: true, cancellation), token);
             },
             (owner, token) => SavePrintPdfAsync(sourcePath, owner, cancellation => job.RenderPdfAsync(title, cancellation), token),

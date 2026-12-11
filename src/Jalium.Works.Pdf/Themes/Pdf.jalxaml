@@ -1122,7 +1122,8 @@
                                 Visibility="{Binding LayoutActionVisibility}" IsCurrent="{Binding LayoutSettingsOpen}" Height="33" Margin="0,0,6,0" />
                 <sdk:WorkButton Style="{StaticResource Works.Outline}" Content="另存 PDF" Command="{Binding SavePdfCommand}"
                                 Visibility="{Binding SavePdfVisibility}" Height="33" Margin="0,0,6,0" />
-                <sdk:WorkButton Style="{StaticResource Works.Outline}" Content="导出本页 PNG" Command="{Binding SavePngCommand}"
+                <sdk:WorkButton Style="{StaticResource Works.Outline}" Content="导出 PNG…" Command="{Binding SavePngCommand}"
+                                ToolTip="导出当前页或裁剪区域（Ctrl+Shift+E）"
                                 Visibility="{Binding SavePngVisibility}" Height="33" Margin="0,0,6,0" />
                 <sdk:WorkButton Style="{StaticResource Works.Primary}" Content="{Binding PrintLabel}" Command="{Binding PrintCommand}" Height="33" />
               </StackPanel>

@@ -608,4 +608,117 @@
       </ControlTemplate>
     </Setter>
   </Style>
+
+  <Style TargetType="{x:Type works:PngExportSetup}">
+    <Setter Property="Template">
+      <ControlTemplate TargetType="{x:Type works:PngExportSetup}">
+        <ScrollViewer MaxHeight="408" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+          <Grid x:Name="PART_PngFields" MinWidth="430" MaxWidth="552">
+            <Grid.ColumnDefinitions>
+              <ColumnDefinition Width="168" />
+              <ColumnDefinition Width="18" />
+              <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+            <Border Grid.Column="0" Background="{DynamicResource Works.Paper}" BorderBrush="{DynamicResource Works.Line}"
+                    BorderThickness="1" CornerRadius="9" Padding="12">
+              <Grid>
+                <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="*" /></Grid.RowDefinitions>
+                <StackPanel>
+                  <TextBlock Style="{StaticResource Works.BodyText}" Text="{Binding PageLabel}" FontSize="15" FontWeight="SemiBold" />
+                  <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding PaperLabel}" TextWrapping="Wrap" Margin="0,4,0,0"
+                             automation:AutomationProperties.Name="{Binding PaperLabel}" />
+                </StackPanel>
+                <Grid Grid.Row="1" MinHeight="164" Margin="0,8,0,0" IsHitTestVisible="False">
+                  <Canvas Width="{Binding DiagramWidth}" Height="{Binding DiagramHeight}" ClipToBounds="True"
+                          HorizontalAlignment="Center" VerticalAlignment="Center"
+                          Background="{DynamicResource Works.DocumentPaper}">
+                    <Border Width="{Binding DiagramWidth}" Height="{Binding DiagramHeight}"
+                            BorderThickness="1" BorderBrush="{DynamicResource Works.Secondary}" />
+                    <Border Canvas.Left="{Binding SelectionLeft}" Canvas.Top="{Binding SelectionTop}"
+                            Width="{Binding SelectionWidth}" Height="{Binding SelectionHeight}" Visibility="{Binding SelectionVisibility}"
+                            BorderThickness="1.5" BorderBrush="{DynamicResource Works.Accent}" Background="{DynamicResource Works.Selection}" />
+                  </Canvas>
+                </Grid>
+              </Grid>
+            </Border>
+            <StackPanel Grid.Column="2">
+              <Grid>
+                <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="12" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                <StackPanel>
+                  <TextBlock Style="{StaticResource Works.GroupLabel}" Text="分辨率" Margin="0,0,0,5" />
+                  <Grid>
+                    <TextBox x:Name="PART_PngResolution" Style="{StaticResource Works.Field}" Height="35" Padding="9,4,35,4" MaxLength="24"
+                             Text="{Binding Resolution, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                             automation:AutomationProperties.Name="分辨率" automation:AutomationProperties.HelpText="36 至 600 DPI" />
+                    <TextBlock Style="{StaticResource Works.SecondaryText}" Text="DPI" HorizontalAlignment="Right"
+                               VerticalAlignment="Center" Margin="0,0,9,0" IsHitTestVisible="False" />
+                  </Grid>
+                </StackPanel>
+                <StackPanel Grid.Column="2">
+                  <TextBlock Style="{StaticResource Works.GroupLabel}" Text="背景" Margin="0,0,0,5" />
+                  <ComboBox ItemsSource="{Binding BackgroundChoices}" SelectedIndex="{Binding BackgroundIndex, Mode=TwoWay}"
+                            MinHeight="35" automation:AutomationProperties.Name="PNG 背景" />
+                </StackPanel>
+              </Grid>
+              <TextBlock Style="{StaticResource Works.GroupLabel}" Text="导出范围" Margin="0,13,0,5" />
+              <Grid>
+                <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="8" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                <RadioButton Content="整页" Style="{StaticResource Works.AppearanceChoice}" MinWidth="0" Margin="0"
+                             IsChecked="{Binding FullPageSelected, Mode=TwoWay}" />
+                <RadioButton Grid.Column="2" Content="裁剪区域" Style="{StaticResource Works.AppearanceChoice}" MinWidth="0" Margin="0"
+                             IsChecked="{Binding CropSelected, Mode=TwoWay}" />
+              </Grid>
+              <StackPanel Visibility="{Binding CropVisibility}" Margin="0,11,0,0">
+                <TextBlock Style="{StaticResource Works.SecondaryText}" Text="距纸边的裁剪边距（pt）" TextWrapping="Wrap" Margin="0,0,0,6" />
+                <Grid>
+                  <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="12" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                  <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /></Grid.RowDefinitions>
+                  <StackPanel>
+                    <TextBlock Style="{StaticResource Works.GroupLabel}" Text="左侧" Margin="0,0,0,3" />
+                    <TextBox Style="{StaticResource Works.Field}" Height="32" MaxLength="24"
+                             Text="{Binding Left, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                             automation:AutomationProperties.Name="左侧裁剪边距（pt）" />
+                  </StackPanel>
+                  <StackPanel Grid.Column="2">
+                    <TextBlock Style="{StaticResource Works.GroupLabel}" Text="上方" Margin="0,0,0,3" />
+                    <TextBox Style="{StaticResource Works.Field}" Height="32" MaxLength="24"
+                             Text="{Binding Top, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                             automation:AutomationProperties.Name="上方裁剪边距（pt）" />
+                  </StackPanel>
+                  <StackPanel Grid.Row="1" Margin="0,7,0,0">
+                    <TextBlock Style="{StaticResource Works.GroupLabel}" Text="右侧" Margin="0,0,0,3" />
+                    <TextBox Style="{StaticResource Works.Field}" Height="32" MaxLength="24"
+                             Text="{Binding Right, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                             automation:AutomationProperties.Name="右侧裁剪边距（pt）" />
+                  </StackPanel>
+                  <StackPanel Grid.Row="1" Grid.Column="2" Margin="0,7,0,0">
+                    <TextBlock Style="{StaticResource Works.GroupLabel}" Text="下方" Margin="0,0,0,3" />
+                    <TextBox Style="{StaticResource Works.Field}" Height="32" MaxLength="24"
+                             Text="{Binding Bottom, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                             automation:AutomationProperties.Name="下方裁剪边距（pt）" />
+                  </StackPanel>
+                </Grid>
+                <widgets:WorkButton Style="{StaticResource Works.Outline}" Content="重置裁剪" Height="30"
+                                    HorizontalAlignment="Right" Command="{Binding ResetCrop}" Margin="0,7,0,0" />
+              </StackPanel>
+              <Border Background="{DynamicResource Works.Rail}" Padding="11,8" CornerRadius="7" Margin="0,13,0,0">
+                <TextBlock Text="{Binding Status}" TextWrapping="Wrap" automation:AutomationProperties.LiveSetting="Polite">
+                  <TextBlock.Style>
+                    <Style TargetType="TextBlock" BasedOn="{StaticResource Works.BodyText}">
+                      <Setter Property="FontWeight" Value="SemiBold" />
+                      <Style.Triggers>
+                        <DataTrigger Binding="{Binding HasError}" Value="True">
+                          <Setter Property="Foreground" Value="{DynamicResource Works.Red}" />
+                        </DataTrigger>
+                      </Style.Triggers>
+                    </Style>
+                  </TextBlock.Style>
+                </TextBlock>
+              </Border>
+            </StackPanel>
+          </Grid>
+        </ScrollViewer>
+      </ControlTemplate>
+    </Setter>
+  </Style>
 </ResourceDictionary>

@@ -12,6 +12,7 @@ public partial class PdfReader
 
     internal long? PreviewSourceRevision { get; init; }
     internal PdfReadAccess? PageRasterAuthorization => _access;
+    internal event Action? PageRasterAuthorizationRevoked;
 
     private bool IsProtected => _tools.PasswordRequired || _access?.Info.IsEncrypted == true;
     private bool MayExtract => _access?.Info.MayExtract == true;
@@ -35,8 +36,12 @@ public partial class PdfReader
 
     private void ResetAccess()
     {
-        _access?.Dispose();
-        _access = null;
+        if (_access is { } access)
+        {
+            _access = null;
+            access.Dispose();
+            PageRasterAuthorizationRevoked?.Invoke();
+        }
         if (_passwordBox is { } box) box.Password = "";
         _tools.ShowSecurity(false, false, "", "");
     }

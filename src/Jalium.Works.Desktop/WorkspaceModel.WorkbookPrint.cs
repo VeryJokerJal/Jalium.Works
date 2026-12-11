@@ -31,9 +31,9 @@ internal sealed partial class WorkspaceModel
             (owner, page, token) =>
             {
                 var prepared = RequireJob();
-                var options = new PngPageOptions(page, setup.Dpi);
-                return ExportPreviewPngAsync(sourcePath, owner,
-                    cancellation => prepared.PreflightPagePngAsync(options, cancellation),
+                var paper = prepared.Pages[page - 1];
+                return ExportPreviewPngAsync(sourcePath, owner, prepared.Revision, new(page, setup.Dpi), paper.Width, paper.Height,
+                    prepared.PreflightPagePngAsync,
                     (output, plan, cancellation) => prepared.ExportPagePngWithPreflightAsync(output, plan, overwrite: true, cancellation), token);
             },
             (owner, token) =>

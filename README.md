@@ -101,7 +101,7 @@ Word 正文和分页、Excel 工作表、PowerPoint 幻灯片以及 PDF 阅读�
 
 Word、Excel 和 PowerPoint 通过固定页面布局导出可搜索 PDF 和 PNG。原生 `JWORK` 包保存文档模型及兼容信息。原始文件未编辑时，Works 可以复制原文件字节。识别到格式差异时，Works 提供兼容性诊断，并引导用户将可能丢失格式的编辑结果另存为副本。 [格式能力与兼容性](docs/DeliveryProfile.md)
 
-PDF 打印预览可将当前页面导出为 PNG，并在保存前显示像素尺寸。PDF SDK 使用旋转后可见页的坐标，可设置 DPI、区域和透明背景。Windows 使用系统 PDF 渲染器，Linux 使用 Poppler GLib 和 Cairo。加密文件需要所选修订的提取授权。 [原始 PDF 页面 PNG](docs/SDK.md#原始-pdf-页面-png)
+在 Word、Excel、PowerPoint 或 PDF 的打印预览中选择「导出 PNG」或按 Ctrl+Shift+E。可选整页或用四边距指定裁剪区域，设置 36 至 600 DPI 及页面原色、白色或透明背景。面板按纸面比例显示选区，并在选择保存位置前核验像素尺寸和 sRGB 输出。裁剪基于冻结的纸面，PDF 使用旋转后可见页，受保护文件须有当前修订的提取授权。Windows 使用系统 PDF 渲染器，Linux 使用 Poppler GLib 和 Cairo。 [原始 PDF 页面 PNG](docs/SDK.md#原始-pdf-页面-png)
 
 在 Windows 打印预览中，可以通过系统打印对话框打印全部、当前页或指定的多个页段。程序会为默认打印机预选驱动支持的纸型和方向，并使用驱动确认的份数、双面与分页设置。纸型匹配时按页面原尺寸输出，纸型不同时按比例适合可打印区域。
 

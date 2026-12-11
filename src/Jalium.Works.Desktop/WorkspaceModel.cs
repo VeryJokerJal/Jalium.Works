@@ -1072,48 +1072,13 @@ internal sealed partial class WorkspaceModel : Bindable, IDisposable
             if (snapshot.Document is PdfDocument)
             {
                 var sourcePreview = PrintPreviewWindow.ForSourcePdf(_window, tab.Title, snapshot, Inform,
-                    (owner, page, access, token) => ExportPreviewPngAsync(sourcePath, owner,
-                        cancellation => PdfSdk.PreflightSourcePagePngAsync(snapshot, new(page), access, cancellation),
-                        (output, plan, cancellation) => PdfSdk.ExportSourcePagePngWithPreflightAsync(snapshot, output,
-                            plan, overwrite: true, access, cancellation), token));
+                    (owner, page, access, token) => ExportSourcePreviewPngAsync(sourcePath, snapshot, owner, page, access, token));
                 sourcePreview.Show();
                 return;
             }
             throw new NotSupportedException("当前文档类型不支持打印预览。");
         }
         finally { tab.Busy = false; }
-    }
-
-    private async Task ExportPreviewPngAsync(string? sourcePath, Window owner,
-        Func<CancellationToken, Task<PngPagePreflight>> preflight,
-        Func<string, PngPagePreflight, CancellationToken, Task<PngPageReceipt>> write, CancellationToken previewToken)
-    {
-        using var operation = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token, previewToken);
-        var token = operation.Token;
-        try
-        {
-            var plan = await preflight(token);
-            token.ThrowIfCancellationRequested();
-            var image = plan.Image;
-            var picker = new SaveFileDialog
-            {
-                Title = $"导出第 {image.PageNumber} 页 · {image.PixelWidth:N0} × {image.PixelHeight:N0} 像素",
-                DefaultExt = ".png", Filter = "PNG 图像 (*.png)|*.png", InitialDirectory = DialogDirectory(sourcePath)
-            };
-            if (picker.ShowDialog(owner) != true)
-                return;
-            token.ThrowIfCancellationRequested();
-            var output = Path.GetFullPath(picker.FileName);
-            if (!string.Equals(Path.GetExtension(output), ".png", StringComparison.OrdinalIgnoreCase) ||
-                _group.Tabs.Any(other => other.Session.Path is { } path && SamePath(path, output)))
-                throw new IOException("请选择单独的 .png 输出路径。");
-            var result = await write(output, plan, token);
-            token.ThrowIfCancellationRequested();
-            Inform($"已导出「{Path.GetFileName(output)}」，{result.PixelWidth} × {result.PixelHeight} 像素。");
-        }
-        catch (OperationCanceledException) when (token.IsCancellationRequested)
-        {
-        }
     }
 
     private static WorksheetPrintSource? PrintSource(DocumentSnapshot snapshot, string? path, string title)

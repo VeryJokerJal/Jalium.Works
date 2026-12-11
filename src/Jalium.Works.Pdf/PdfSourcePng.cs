@@ -48,6 +48,15 @@ public static partial class PdfSdk
         }, cancellationToken, "render-png");
     }
 
+    internal static async Task<(double Width, double Height)> GetSourcePngPageSizeAsync(DocumentSnapshot snapshot,
+        int pageNumber, PdfReadAccess? authorization, CancellationToken token)
+    {
+        PngPageWriter.ValidateOptions(new(pageNumber));
+        using var page = await OpenSourcePngPageAsync(snapshot, pageNumber, authorization, token).ConfigureAwait(false);
+        token.ThrowIfCancellationRequested();
+        return (page.Width, page.Height);
+    }
+
     internal static async Task<PngPagePreflight> PreflightSourcePagePngAsync(DocumentSnapshot snapshot,
         PngPageOptions options, PdfReadAccess? authorization, CancellationToken token)
     {

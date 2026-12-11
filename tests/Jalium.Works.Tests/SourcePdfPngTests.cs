@@ -25,6 +25,28 @@ public sealed class SourcePdfPngTests
     }
 
     [Fact]
+    public async Task ExportPageSizeMatchesTheRotatedCropAndAllowsSizingAnOversizedPaper()
+    {
+        if (!NativeBackendAvailable()) return;
+        await using var session = PdfSdk.FromDocument(SourcePdfPngExample.CreateDocument(oversizedFirstPage: true));
+        var snapshot = session.GetSnapshot();
+
+        var request = SourcePdfPngExample.RegionOptions();
+        var rotated = await PdfSdk.GetSourcePngPageSizeAsync(snapshot, request.PageNumber, null, CancellationToken.None);
+        var rotatedPlan = await PdfSdk.PreflightPagePngAsync(session, request);
+        Assert.Equal((548d, 232d), rotated);
+        Assert.Equal(rotated, (rotatedPlan.PageWidth, rotatedPlan.PageHeight));
+
+        var large = await PdfSdk.GetSourcePngPageSizeAsync(snapshot, 1, null, CancellationToken.None);
+        Assert.Equal((14_000d, 14_000d), large);
+        var region = new LogicalBounds(large.Width - 12, large.Height - 6, 12, 6);
+        var crop = await PdfSdk.PreflightPagePngAsync(session, new(1, 600, region));
+        Assert.Equal(large, (crop.PageWidth, crop.PageHeight));
+        Assert.Equal(region, crop.Image.Region);
+        Assert.Equal((100, 50), (crop.Image.PixelWidth, crop.Image.PixelHeight));
+    }
+
+    [Fact]
     public async Task PreflightRejectsMissingPageInvalidClipAndOversizedImage()
     {
         if (!NativeBackendAvailable()) return;

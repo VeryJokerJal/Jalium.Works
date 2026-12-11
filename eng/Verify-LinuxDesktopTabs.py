@@ -1,5 +1,6 @@
 """Drive the native print preview and tab rail with X11 input in the AOT verification session."""
 
+import ctypes
 import json
 import os
 from pathlib import Path
@@ -107,6 +108,52 @@ def move_pointer(window, x, y):
     xdotool("mousemove", "--window", window, x, y)
 
 
+def cancel_png_settings(preview):
+    # The dialog dims the existing client instead of creating a new X11 window.
+    # Read one pixel in the left toolbar padding, clear of both text and the centered card.
+    x11 = ctypes.CDLL("libX11.so.6")
+    x11.XOpenDisplay.argtypes = (ctypes.c_char_p,)
+    x11.XOpenDisplay.restype = ctypes.c_void_p
+    x11.XCloseDisplay.argtypes = (ctypes.c_void_p,)
+    x11.XGetImage.argtypes = (
+        ctypes.c_void_p, ctypes.c_ulong, ctypes.c_int, ctypes.c_int,
+        ctypes.c_uint, ctypes.c_uint, ctypes.c_ulong, ctypes.c_int,
+    )
+    x11.XGetImage.restype = ctypes.c_void_p
+    x11.XGetPixel.argtypes = (ctypes.c_void_p, ctypes.c_int, ctypes.c_int)
+    x11.XGetPixel.restype = ctypes.c_ulong
+    x11.XDestroyImage.argtypes = (ctypes.c_void_p,)
+    display = x11.XOpenDisplay(None)
+    if not display:
+        raise RuntimeError("Cannot open the isolated X11 display")
+
+    def toolbar_pixel():
+        all_planes, z_pixmap = -1, 2
+        image = x11.XGetImage(display, preview, 8, 24, 1, 1, all_planes, z_pixmap)
+        if not image:
+            raise RuntimeError("Cannot read the workbook preview toolbar")
+        try:
+            return x11.XGetPixel(image, 0, 0)
+        finally:
+            x11.XDestroyImage(image)
+
+    try:
+        uncovered = wait_for("The workbook preview toolbar did not render", toolbar_pixel)
+
+        def open_settings():
+            if toolbar_pixel() < uncovered:
+                return True
+            # The command can be disabled until pagination finishes.
+            xdotool("key", "--clearmodifiers", "ctrl+shift+e")
+            return False
+
+        wait_for("The PNG export command did not show its settings dialog", open_settings)
+        xdotool("key", "--clearmodifiers", "Escape")
+        wait_for("Escape did not dismiss the PNG settings", lambda: toolbar_pixel() == uncovered)
+    finally:
+        x11.XCloseDisplay(display)
+
+
 def drag_tab(source, target, x, y, cancel=False):
     xdotool("windowactivate", "--sync", source)
     move_pointer(source, TAB_LABEL_X, TAB_LABEL_Y)
@@ -182,6 +229,10 @@ title = " | ".join(xprop("-id", preview, "_NET_WM_NAME", "WM_NAME", optional=Tru
 xdotool("windowactivate", "--sync", preview)
 if xdotool("getactivewindow") != [str(preview)] or preview not in new_owned_windows(owner, baseline):
     raise RuntimeError(f"The workbook print preview lost activation or ownership: {preview}")
+cancel_png_settings(preview)
+if xdotool("getactivewindow") != [str(preview)] or preview not in new_owned_windows(owner, baseline):
+    raise RuntimeError("Canceling PNG settings did not return focus to the workbook print preview")
+print("EXCEL_PNG_SETTINGS_OK: opened and canceled PNG settings in the workbook print preview.", flush=True)
 xdotool("key", "--clearmodifiers", "alt+F4")
 wait_for("The workbook print preview did not close", lambda: preview not in managed_windows())
 if owner not in managed_windows():

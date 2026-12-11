@@ -61,15 +61,18 @@ public partial class WorksWindow : Window
         Workspace.IsEnabled = enabled;
     }
 
-    internal Task<ContentDialogResult> ShowContentDialogAsync(ContentDialog dialog)
+    internal Task<ContentDialogResult> ShowContentDialogAsync(ContentDialog dialog) =>
+        ShowContentDialogAsync(this, dialog);
+
+    internal static Task<ContentDialogResult> ShowContentDialogAsync(Window owner, ContentDialog dialog)
     {
-        if (!IsActive) Activate();
-        if (Application.Current is not { } application || ReferenceEquals(application.MainWindow, this))
+        if (!owner.IsActive) owner.Activate();
+        if (Application.Current is not { } application || ReferenceEquals(application.MainWindow, owner))
             return dialog.ShowAsync();
 
         // Jalium's popup host falls back to MainWindow on platforms without a native active-window handle.
         var previous = application.MainWindow;
-        application.MainWindow = this;
+        application.MainWindow = owner;
         try { return dialog.ShowAsync(); }
         finally { application.MainWindow = previous; }
     }

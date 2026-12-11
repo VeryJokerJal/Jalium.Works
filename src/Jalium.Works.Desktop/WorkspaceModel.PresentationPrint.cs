@@ -57,8 +57,8 @@ internal sealed partial class WorkspaceModel
         var preview = PrintPreviewWindow.ForPresentation(_window, title, job, Inform,
             (owner, page, token) => PrintPreparedPagesAsync(owner, title, job.PageCount, page,
                 _ => PrintPageSize(job.Paper.Width, job.Paper.Height), job.RenderPrintPageAsync, token),
-            (owner, page, token) => ExportPreviewPngAsync(sourcePath, owner,
-                cancellation => job.PreflightPagePngAsync(new(page, dpi), cancellation),
+            (owner, page, token) => ExportPreviewPngAsync(sourcePath, owner, job.Revision, new(page, dpi),
+                job.Paper.Width, job.Paper.Height, job.PreflightPagePngAsync,
                 (output, plan, cancellation) => job.ExportPagePngWithPreflightAsync(output, plan, overwrite: true, cancellation), token),
             (owner, token) => SavePrintPdfAsync(sourcePath, owner, cancellation => job.RenderPdfAsync(title, cancellation), token), details);
         preview.Show();
