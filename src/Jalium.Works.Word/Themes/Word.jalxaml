@@ -3317,7 +3317,7 @@
     <Setter Property="Template">
       <ControlTemplate TargetType="{x:Type works:WordParagraphRulerTabThumb}">
         <Border x:Name="ThumbBorder" Background="Transparent" BorderBrush="Transparent" BorderThickness="1" CornerRadius="4">
-          <Grid x:Name="Glyph">
+          <Grid x:Name="Glyph" IsHitTestVisible="False">
             <Path x:Name="LeftStop" Data="M 2,1 L 2,9 L 9,9" Width="11" Height="11" Stretch="Uniform"
                   Stroke="{TemplateBinding Foreground}" StrokeThickness="1.5" HorizontalAlignment="Center" VerticalAlignment="Center" />
             <Path x:Name="CenterStop" Data="M 1,9 L 10,9 M 5.5,9 L 5.5,1" Width="11" Height="11" Stretch="Uniform"

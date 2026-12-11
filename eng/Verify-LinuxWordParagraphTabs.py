@@ -88,9 +88,27 @@ def signal_phase(application, value):
     application.stdin.flush()
 
 
-def drag_stop(window, x, y, distance):
-    xdotool("mousemove", "--window", window, x, y, "mousedown", 1)
+def drag_stop(application, output, window, x, y, distance):
+    for _ in range(3):
+        xdotool("mousemove", "--window", window, x, y)
+        time.sleep(.15)
+        signal_phase(application, "aim")
+        hit, dx, dy = read_phase(output, "WORD_TABS_HIT")
+        if hit == "yes":
+            break
+        adjustment = (int(dx), int(dy))
+        if adjustment == (0, 0):
+            raise RuntimeError("The target coordinates reached the Word window but did not hit the tab-stop handle")
+        x += adjustment[0]
+        y += adjustment[1]
+    else:
+        raise RuntimeError("The physical mouse did not reach the tab-stop handle after correcting its coordinates")
+
+    xdotool("mousedown", 1)
     try:
+        time.sleep(.15)
+        signal_phase(application, "pressed")
+        read_phase(output, "WORD_TABS_PRESSED")
         for fraction in (.33, .66, 1):
             xdotool("mousemove", "--window", window, x + round(distance * fraction), y)
             time.sleep(.09)
@@ -132,7 +150,7 @@ def verify(desktop, temporary_root):
             signal_phase(application, "window-ready")
 
             x, y, distance = map(int, read_phase(output, "WORD_TABS_DRAG"))
-            drag_stop(window, x, y, distance)
+            drag_stop(application, output, window, x, y, distance)
             signal_phase(application, "dragged")
             x, y, store_x, store_y, position = read_phase(output, "WORD_TABS_INPUT")
             enter_position(window, int(x), int(y), int(store_x), int(store_y), position)

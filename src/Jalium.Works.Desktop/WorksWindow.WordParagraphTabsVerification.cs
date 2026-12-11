@@ -5,6 +5,7 @@ using System.Xml.Linq;
 using Jalium.UI;
 using Jalium.UI.Controls;
 using Jalium.UI.Documents;
+using Jalium.UI.Input;
 using Jalium.UI.Media;
 using Jalium.UI.Threading;
 using Jalium.Works.Engine;
@@ -55,8 +56,7 @@ public partial class WorksWindow
                 throw new InvalidOperationException("The ruler did not show the right-aligned tab glyph in its theme.");
             if (ruler.Template?.FindName("PART_TabTrack", ruler) is not Canvas { ActualWidth: >= 140 } track)
                 throw new InvalidOperationException("The ruler did not lay out a usable tab track.");
-            Console.WriteLine(FormattableString.Invariant($"WORD_TABS_DRAG {WordTabPoint(originalMarker)} {Math.Round(track.ActualWidth * .12):F0}"));
-            await AwaitWordTabGestureAsync("dragged");
+            await VerifyWordTabDragAsync(originalMarker, track.ActualWidth * .12);
             var moved = FindWordTabMarker(ruler)?.Stop;
             if (tab.Session.Snapshot.Revision != initial.Revision || moved is not
                 { Position: >= 60 and <= 180, Alignment: TextTabAlignment.Right, Leader: TextTabLeader.Dot })
@@ -128,12 +128,104 @@ public partial class WorksWindow
         body.Selection.Select(paragraph.ContentStart, paragraph.ContentStart);
     }
 
+    private async Task VerifyWordTabDragAsync(WordParagraphRulerTabThumb marker, double distance)
+    {
+        Point target = WordTabDipPoint(marker);
+        bool downOnMarker = false;
+        bool observing = true;
+        int starts = 0, deltas = 0, completions = 0;
+        MouseEventHandler move = (_, e) => TraceMouse("move", e);
+        MouseButtonEventHandler down = (_, e) =>
+        {
+            downOnMarker = e.ChangedButton == MouseButton.Left && WordTabHit(marker, e.OriginalSource);
+            TraceMouse("down", e);
+        };
+        MouseButtonEventHandler up = (_, e) => TraceMouse("up", e);
+        marker.DragStarted += (_, e) =>
+        {
+            if (!observing) return;
+            starts++;
+            Console.WriteLine(FormattableString.Invariant($"Word tab drag started: {e.HorizontalOffset:F2}, {e.VerticalOffset:F2}."));
+        };
+        marker.DragDelta += (_, e) =>
+        {
+            if (!observing) return;
+            deltas++;
+            Console.WriteLine(FormattableString.Invariant($"Word tab drag delta: {e.HorizontalChange:F2}, {e.VerticalChange:F2}."));
+        };
+        marker.DragCompleted += (_, e) =>
+        {
+            if (!observing) return;
+            completions++;
+            Console.WriteLine(FormattableString.Invariant($"Word tab drag completed: {e.HorizontalChange:F2}, {e.VerticalChange:F2}, canceled={e.Canceled}."));
+        };
+        marker.LostMouseCapture += (_, e) => TraceMouse("lost capture", e);
+        AddHandler(PreviewMouseMoveEvent, move, handledEventsToo: true);
+        AddHandler(PreviewMouseDownEvent, down, handledEventsToo: true);
+        AddHandler(PreviewMouseUpEvent, up, handledEventsToo: true);
+        try
+        {
+            Console.WriteLine(FormattableString.Invariant($"Word tab target DIP {target.X:F2}, {target.Y:F2}; DPI scale {DpiScale:F4}; hit {WordTabSource(InputHitTest(target))}."));
+            Console.WriteLine(FormattableString.Invariant($"WORD_TABS_DRAG {WordTabPoint(marker)} {Math.Round(distance * DpiScale):F0}"));
+            bool hit = false;
+            for (int attempt = 0; attempt < 3 && !hit; attempt++)
+            {
+                await AwaitWordTabGestureAsync("aim");
+                Point pointer = Mouse.GetPosition(this);
+                hit = WordTabHit(marker, Mouse.DirectlyOver);
+                Console.WriteLine(FormattableString.Invariant($"Word tab pointer DIP {pointer.X:F2}, {pointer.Y:F2}; over {WordTabSource(Mouse.DirectlyOver)}; hit {WordTabSource(InputHitTest(pointer))}."));
+                Console.WriteLine(FormattableString.Invariant($"WORD_TABS_HIT {(hit ? "yes" : "no")} {Math.Round((target.X - pointer.X) * DpiScale):F0} {Math.Round((target.Y - pointer.Y) * DpiScale):F0}"));
+            }
+            if (!hit) throw new InvalidOperationException("The physical mouse did not reach the tab-stop handle.");
+
+            await AwaitWordTabGestureAsync("pressed");
+            Console.WriteLine($"Word tab press: on marker={downOnMarker}, starts={starts}, dragging={marker.IsDragging}, captured={WordTabSource(Mouse.Captured)}.");
+            if (!downOnMarker || starts != 1 || !marker.IsDragging)
+                throw new InvalidOperationException("The physical mouse press did not start the intended tab-stop drag.");
+            Console.WriteLine("WORD_TABS_PRESSED");
+            await AwaitWordTabGestureAsync("dragged");
+            Console.WriteLine($"Word tab release: deltas={deltas}, completions={completions}, dragging={marker.IsDragging}, captured={WordTabSource(Mouse.Captured)}.");
+        }
+        finally
+        {
+            observing = false;
+            RemoveHandler(PreviewMouseMoveEvent, move);
+            RemoveHandler(PreviewMouseDownEvent, down);
+            RemoveHandler(PreviewMouseUpEvent, up);
+        }
+
+        void TraceMouse(string action, MouseEventArgs e)
+        {
+            if (!observing) return;
+            Console.WriteLine(FormattableString.Invariant($"Word tab mouse {action}: {e.Position.X:F2}, {e.Position.Y:F2}; source {WordTabSource(e.OriginalSource)}; captured {WordTabSource(Mouse.Captured)}."));
+        }
+    }
+
+    private static bool WordTabHit(FrameworkElement target, object? source)
+    {
+        for (var visual = source as DependencyObject; visual is not null; visual = VisualTreeHelper.GetParent(visual))
+            if (ReferenceEquals(visual, target)) return true;
+        return false;
+    }
+
+    private static string WordTabSource(object? item) => item switch
+    {
+        FrameworkElement { Name.Length: > 0 } part => $"{part.GetType().Name}/{part.Name}",
+        null => "none",
+        _ => item.GetType().Name
+    };
+
     private string WordTabPoint(FrameworkElement part)
+    {
+        var point = WordTabDipPoint(part);
+        return FormattableString.Invariant($"{Math.Round(point.X * DpiScale):F0} {Math.Round(point.Y * DpiScale):F0}");
+    }
+
+    private Point WordTabDipPoint(FrameworkElement part)
     {
         if (!part.IsVisible || !part.IsEnabled || part.ActualWidth <= 0 || part.ActualHeight <= 0)
             throw new InvalidOperationException($"Cannot target {part.GetType().Name} for a physical gesture.");
-        var point = part.TranslatePoint(new(part.ActualWidth / 2, part.ActualHeight / 2), this);
-        return FormattableString.Invariant($"{Math.Round(point.X):F0} {Math.Round(point.Y):F0}");
+        return part.TranslatePoint(new(part.ActualWidth / 2, part.ActualHeight / 2), this);
     }
 
     private static WordParagraphRulerTabThumb? FindWordTabMarker(DependencyObject visual)
