@@ -36,6 +36,10 @@ public partial class WorksWindow
                 original.Paragraphs[1].Layout is not null || original.Paragraphs[2].Text != "Unchanged paragraph")
                 throw new InvalidOperationException("Expected a fresh copy of the Word tab fixture.");
 
+            var fontSurface = WordTypographyPart<Border>(editor, "PART_DocumentFontSurface");
+            if (fontSurface.Visibility != Visibility.Collapsed)
+                throw new InvalidOperationException("The closed document font dialog covers the editor.");
+
             Console.WriteLine("WORD_TABS_OPEN");
             await AwaitWordTabGestureAsync("window-ready");
             SelectParagraph(editor, 0);
@@ -109,6 +113,15 @@ public partial class WorksWindow
                 Math.Abs(first.Width - second.Width) > .05 || first.Y >= second.Y)
                 throw new InvalidOperationException($"The reopened tab values do not have the same updated horizontal layout: {start}, {first}, {second}.");
 
+            ExecuteWordTypographyCommand(editor, "PART_FontOpen");
+            await Jalium.UI.Threading.Dispatcher.Yield(DispatcherPriority.ContextIdle);
+            if (fontSurface.Visibility != Visibility.Visible)
+                throw new InvalidOperationException("The document font dialog did not open.");
+            ExecuteWordTypographyCommand(editor, "PART_FontDismiss");
+            await Jalium.UI.Threading.Dispatcher.Yield(DispatcherPriority.ContextIdle);
+            if (fontSurface.Visibility != Visibility.Collapsed)
+                throw new InvalidOperationException("The document font dialog did not release the editor.");
+
             Console.WriteLine("WORD_TABS_NATIVE_VERIFIED");
             exitCode = 0;
         }
@@ -165,7 +178,7 @@ public partial class WorksWindow
         AddHandler(PreviewMouseUpEvent, up, handledEventsToo: true);
         try
         {
-            Console.WriteLine(FormattableString.Invariant($"Word tab target DIP {target.X:F2}, {target.Y:F2}; DPI scale {DpiScale:F4}; hit {WordTabSource(InputHitTest(target))}."));
+            Console.WriteLine(FormattableString.Invariant($"Word tab target DIP {target.X:F2}, {target.Y:F2}; DPI scale {DpiScale:F4}; hit {WordTabSource(HitTest(target)?.VisualHit)}."));
             Console.WriteLine(FormattableString.Invariant($"WORD_TABS_DRAG {WordTabPoint(marker)} {Math.Round(distance * DpiScale):F0}"));
             bool hit = false;
             for (int attempt = 0; attempt < 3 && !hit; attempt++)
@@ -173,7 +186,7 @@ public partial class WorksWindow
                 await AwaitWordTabGestureAsync("aim");
                 Point pointer = Mouse.GetPosition(this);
                 hit = WordTabHit(marker, Mouse.DirectlyOver);
-                Console.WriteLine(FormattableString.Invariant($"Word tab pointer DIP {pointer.X:F2}, {pointer.Y:F2}; over {WordTabSource(Mouse.DirectlyOver)}; hit {WordTabSource(InputHitTest(pointer))}."));
+                Console.WriteLine(FormattableString.Invariant($"Word tab pointer DIP {pointer.X:F2}, {pointer.Y:F2}; over {WordTabSource(Mouse.DirectlyOver)}; hit {WordTabSource(HitTest(pointer)?.VisualHit)}."));
                 Console.WriteLine(FormattableString.Invariant($"WORD_TABS_HIT {(hit ? "yes" : "no")} {Math.Round((target.X - pointer.X) * DpiScale):F0} {Math.Round((target.Y - pointer.Y) * DpiScale):F0}"));
             }
             if (!hit) throw new InvalidOperationException("The physical mouse did not reach the tab-stop handle.");

@@ -60,6 +60,7 @@ public partial class WordEditor : DocumentPane
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(MailingField))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(SearchTools))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(SearchRow))]
+    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(DocumentFontTools))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(StatisticsTools))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(StatisticsMetric))]
     public WordEditor() : base(DocumentKind.Text)

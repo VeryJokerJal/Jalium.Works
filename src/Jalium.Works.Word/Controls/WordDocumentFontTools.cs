@@ -7,6 +7,17 @@ namespace Jalium.Works.Word;
 
 public partial class WordEditor
 {
+    /// <summary>Identifies the visibility of the document font dialog in the editor template.</summary>
+    public static readonly DependencyProperty DocumentFontVisibilityProperty = DependencyProperty.Register(
+        nameof(DocumentFontVisibility), typeof(Visibility), typeof(WordEditor), new PropertyMetadata(Visibility.Collapsed));
+
+    /// <summary>Gets the visibility of the document font dialog.</summary>
+    public Visibility DocumentFontVisibility
+    {
+        get => (Visibility)GetValue(DocumentFontVisibilityProperty)!;
+        private set => SetValue(DocumentFontVisibilityProperty, value);
+    }
+
     private sealed class DocumentFontTools : Bindable, IDisposable
     {
         private readonly WordEditor _owner;
@@ -15,7 +26,7 @@ public partial class WordEditor
         private TextFontTable? _table;
         private TextDocumentFont[] _families = [];
         private string _diagnostics = "";
-        private bool _isOpen, _comparing, _reading;
+        private bool _comparing, _reading;
         private int _selection = -1;
         private string _family = "", _alternate = "", _status = "";
         private WordFontComparison? _result;
@@ -46,10 +57,16 @@ public partial class WordEditor
 
         public bool IsOpen
         {
-            get => _isOpen;
-            private set { if (Set(ref _isOpen, value)) Notify(nameof(Visibility)); }
+            get => _owner.DocumentFontVisibility == Jalium.UI.Visibility.Visible;
+            private set
+            {
+                if (IsOpen == value) return;
+                _owner.DocumentFontVisibility = UiState.Visible(value);
+                Notify(nameof(IsOpen));
+                Notify(nameof(Visibility));
+            }
         }
-        public Visibility Visibility => UiState.Visible(IsOpen);
+        public Visibility Visibility => _owner.DocumentFontVisibility;
         public Visibility NoFonts => UiState.Visible(_families.Length == 0);
         public Visibility HasFonts => UiState.Visible(_families.Length != 0);
         public bool CanModify => IsOpen && !_reading && _owner.Session is { IsReadOnly: false } session &&

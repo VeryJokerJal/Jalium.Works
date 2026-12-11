@@ -3163,7 +3163,8 @@
               </StackPanel>
             </ScrollViewer>
           </Border>
-          <Border Grid.RowSpan="4" Grid.ColumnSpan="3" Background="#73192E25" Visibility="{Binding Fonts.Visibility}">
+          <Border x:Name="PART_DocumentFontSurface" Grid.RowSpan="4" Grid.ColumnSpan="3" Background="#73192E25"
+                  Visibility="{TemplateBinding DocumentFontVisibility}">
             <Border MaxWidth="710" MaxHeight="650" Margin="24" VerticalAlignment="Center"
                     Background="{DynamicResource Works.Surface}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="1"
                     CornerRadius="15" KeyboardNavigation.TabNavigation="Cycle"
