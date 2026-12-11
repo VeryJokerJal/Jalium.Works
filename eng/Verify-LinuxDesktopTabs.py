@@ -267,31 +267,32 @@ def check_tab_capacity():
         source_tabs = [source_path.stem]
         target_width = 1060
 
-        (directory / "workspace.json").write_text('{"initialized":true}', encoding="utf-8")
-        instance = subprocess.Popen(
-            [executable, source_path, target_paths[0]],
-            env=os.environ | {"JALIUM_WORKS_DATA": str(directory)},
-        )
+        # Restore the starting files without activating and rendering each workbook in turn.
+        starting_paths = [source_path, *target_paths[:-1]]
+        preferences = {
+            "initialized": True,
+            "openPaths": [str(path) for path in starting_paths],
+            "activeDocument": {"path": str(target_paths[0])},
+        }
+        (directory / "workspace.json").write_text(json.dumps(preferences), encoding="utf-8")
+        instance = subprocess.Popen([executable], env=os.environ | {"JALIUM_WORKS_DATA": str(directory)})
         wait_options = {"pid": instance.pid, "directory": directory}
         try:
-            target = document_window(target_tabs[0], time_limit=25, **wait_options)
-            wait_for_tabs("The capacity probe did not open both starting files", [source_tabs + target_tabs[:1]], **wait_options)
+            target = document_window(target_tabs[0], time_limit=150, **wait_options)
+            wait_for_tabs("The capacity probe did not restore its starting files", [source_tabs + target_tabs[:-1]], **wait_options)
             xdotool("windowsize", "--sync", target, target_width, 710)
             xdotool("windowmove", target, 32, 35)
             drag_tab(target, target, 300, 280)
-            wait_for_tabs("The capacity probe could not detach its source tab", [target_tabs[:1], source_tabs], **wait_options)
+            wait_for_tabs("The capacity probe could not detach its source tab", [target_tabs[:-1], source_tabs], **wait_options)
             source = document_window(source_path.stem, **wait_options)
             xdotool("windowsize", "--sync", source, target_width, 710)
             xdotool("windowmove", source, 840, 240)
 
-            # The workspace opens at most 12 clipboard files per command.
-            for start in range(1, len(target_paths), 12):
-                end = min(start + 12, len(target_paths))
-                with file_clipboard(target_paths[start:end], wait_options):
-                    xdotool("windowactivate", "--sync", target)
-                    xdotool("key", "--clearmodifiers", "ctrl+v")
-                    wait_for_tabs("Pasting workbook files did not fill the receiving rail",
-                                  [target_tabs[:end], source_tabs], time_limit=100, **wait_options)
+            with file_clipboard(target_paths[-1:], wait_options):
+                xdotool("windowactivate", "--sync", target)
+                xdotool("key", "--clearmodifiers", "ctrl+v")
+                wait_for_tabs("Pasting the final workbook did not fill the receiving rail",
+                              [target_tabs, source_tabs], time_limit=35, **wait_options)
 
             # Capture a real unsaved edit in the window whose only tab will be moved.
             edit = "9462"
