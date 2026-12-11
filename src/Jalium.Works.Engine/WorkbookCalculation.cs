@@ -484,8 +484,13 @@ public sealed partial class WorkbookCalculation(WorkbookDocument document)
             return new NameResolution(null, FormulaValue.Error("#VALUE!"), Union: areas.ToImmutable());
         }
 
-        internal IEnumerable<FormulaValue> Range(CellRange range, string? sheetName)
+        internal IEnumerable<FormulaValue> Range(CellRange range, string? sheetName, bool retainBlanks = false)
         {
+            if (retainBlanks && range.Count > RangeBudget)
+            {
+                yield return FormulaValue.Error("#LIMIT!");
+                yield break;
+            }
             if (Sheet(sheetName) is not { } target)
             {
                 foreach (var value in book.ExternalRange(sheetName, range)) yield return value;
@@ -678,6 +683,7 @@ public sealed partial class WorkbookCalculation(WorkbookDocument document)
             if (IsArrayFunction) return DynamicFunction(context).First;
             if (IsFinancialFunction) return Financial(context);
             if (IsExtendedDateFunction) return ExtendedDates(context, arrays: false).First;
+            if (IsTextExtractionFunction) return ExtractText(context, arrays: false).First;
             if (IsStatisticsFunction) return Statistics(context);
             if (IsNormalDistributionFunction) return NormalDistribution(context);
             if (IsInformationFunction) return Information(context);
@@ -701,6 +707,7 @@ public sealed partial class WorkbookCalculation(WorkbookDocument document)
                 "SUMIF" or "SUMIFS" or "COUNTIF" or "COUNTIFS" or "AVERAGEIF" or "AVERAGEIFS" => ConditionalAggregate(context),
                 "AND" or "OR" => Logical(context),
                 "CONCAT" or "CONCATENATE" => Concatenate(context),
+                "TEXTJOIN" => JoinText(context),
                 "DATE" or "TIME" or "TODAY" or "NOW" or "YEAR" or "MONTH" or "DAY" or "HOUR" or "MINUTE" or "SECOND"
                     => DateCalculation(context),
                 "NOT" or "ABS" or "INT" or "SQRT" or "LEN" or "TRIM" or "LOWER" or "UPPER" or "VALUE"
@@ -769,7 +776,7 @@ public sealed partial class WorkbookCalculation(WorkbookDocument document)
                 _ => value.Kind == FormulaValueKind.Text
             });
 
-        private IEnumerable<(FormulaValue Value, bool IsReference)> Values(Evaluation context, int start = 0)
+        private IEnumerable<(FormulaValue Value, bool IsReference)> Values(Evaluation context, int start = 0, bool retainBlanks = false)
         {
             for (int index = start; index < Arguments.Count; index++)
             {
@@ -780,7 +787,7 @@ public sealed partial class WorkbookCalculation(WorkbookDocument document)
                     if (selected.Area is { } area)
                     {
                         context.TraceArea(argument, area);
-                        foreach (var value in context.Range(area.Range, area.Sheet))
+                        foreach (var value in context.Range(area.Range, area.Sheet, retainBlanks))
                             yield return (value, true);
                     }
                     else if (selected.Result?.Values is { } values)
@@ -803,7 +810,7 @@ public sealed partial class WorkbookCalculation(WorkbookDocument document)
                 {
                     var area = range.AreaAt(context.Address);
                     context.TraceArea(argument, area);
-                    foreach (var value in context.Range(area.Range, area.Sheet))
+                    foreach (var value in context.Range(area.Range, area.Sheet, retainBlanks))
                         yield return (value, true);
                 }
                 else if (argument is StructuredTableReference table)
@@ -812,7 +819,7 @@ public sealed partial class WorkbookCalculation(WorkbookDocument document)
                     if (reference.Area is { } area)
                     {
                         context.TraceArea(argument, area);
-                        foreach (var value in context.Range(area.Range, area.Sheet))
+                        foreach (var value in context.Range(area.Range, area.Sheet, retainBlanks))
                             yield return (value, true);
                     }
                     else yield return (reference.Error, true);
@@ -825,7 +832,7 @@ public sealed partial class WorkbookCalculation(WorkbookDocument document)
                         foreach (var area in reference.Areas())
                         {
                             context.TraceArea(argument, area);
-                            foreach (var value in context.Range(area.Range, area.Sheet))
+                            foreach (var value in context.Range(area.Range, area.Sheet, retainBlanks))
                                 yield return (value, true);
                         }
                     }

@@ -115,6 +115,7 @@ public static partial class WorkbookReferences
     {
         "XLOOKUP", "XMATCH", "FILTER", "SORT", "SORTBY", "UNIQUE", "SEQUENCE", "RANDARRAY",
         "TAKE", "DROP", "HSTACK", "VSTACK", "TOROW", "TOCOL", "LET", "LAMBDA", "MAP", "REDUCE", "SCAN", "ISOMITTED",
+        "TEXTBEFORE", "TEXTAFTER", "TEXTSPLIT", "TEXTJOIN",
         "COVARIANCE.P", "COVARIANCE.S", "FORECAST.LINEAR", "VAR.P", "VAR.S", "STDEV.P", "STDEV.S",
         "NORM.DIST", "NORM.S.DIST", "NORM.INV", "NORM.S.INV", "DAYS"
     };

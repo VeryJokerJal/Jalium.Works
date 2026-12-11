@@ -5,10 +5,10 @@ public sealed partial class WorkbookCalculation
     private sealed partial record Function
     {
         private bool IsArrayFunction => Name is "SEQUENCE" or "FILTER" or "SORT" or "SORTBY" or "UNIQUE" or "RANDARRAY" or
-            "TAKE" or "DROP" or "HSTACK" or "VSTACK" or "TOROW" or "TOCOL" or "MAP" or "SCAN" or "TRANSPOSE" or "MMULT";
+            "TAKE" or "DROP" or "HSTACK" or "VSTACK" or "TOROW" or "TOCOL" or "MAP" or "SCAN" or "TRANSPOSE" or "MMULT" or "TEXTSPLIT";
 
         internal override bool MayReturnArray => IsArrayFunction || IsNamedCall || HasCalendarArrayArguments || IndexMayReturnArray ||
-            LookupMayReturnArray ||
+            LookupMayReturnArray || HasTextExtractionArrayArguments ||
             Name is "LET" or "REDUCE" ||
             IsInformationFunction && Arguments.Count == 1 && (Arguments[0].MayReturnArray || Arguments[0] is RangeExpression or StructuredTableReference) ||
             Name is "IF" or "IFERROR" && Arguments.Any(argument => argument.MayReturnArray);
@@ -22,6 +22,7 @@ public sealed partial class WorkbookCalculation
             if (IsNamedCall) return InvokeNamed(context);
             if (IsArrayFunction) return DynamicFunction(context);
             if (IsExtendedDateFunction) return ExtendedDates(context, arrays: true);
+            if (IsTextExtractionFunction) return ExtractText(context, arrays: true);
             if (IsLookupFunction) return EvaluateLookup(context, arrays: true).Materialize(context);
             if (Name == "INDEX") return EvaluateIndex(context, allowSpill: true).Materialize(context);
             if (!MayReturnArray && !context.FixedArray) return base.EvaluateArray(context);
@@ -76,6 +77,7 @@ public sealed partial class WorkbookCalculation
             "SCAN" => FoldArray(context, scan: true),
             "TRANSPOSE" => TransposeArray(context),
             "MMULT" => MultiplyMatrix(context),
+            "TEXTSPLIT" => SplitText(context),
             _ => ArrayResult.Failure("#NAME?")
         };
 

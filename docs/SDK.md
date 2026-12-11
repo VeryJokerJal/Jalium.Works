@@ -932,6 +932,14 @@ var (start, end) = SlideConnectorGeometry.GetEndpoints(connector);
 
 `ExcelSdk.GetSpill(session, sheetId, address, revision)` 返回锚点、范围、行列数、阻塞类型及地址。向溢出目标格写入时整批返回 `SPILL_DESTINATION_READ_ONLY`。支持同工作簿的 `A1#` 和 `@` 引用，单个数组上限 100,000 个结果。函数包括 `FILTER`、`SORT`、`SORTBY`、`UNIQUE`、`SEQUENCE`、`RANDARRAY`、`TAKE`、`DROP`、`HSTACK`、`VSTACK`、`TOROW` 和 `TOCOL`。[溢出示例](../samples/Jalium.Works.Sdk.Headless/WorksheetSpillExample.cs)
 
+#### Excel 文本公式
+
+可在公式栏输入文本公式，也可通过 SetCells 提交。TEXTBEFORE 和 TEXTAFTER 支持按指定出现次数从头或从尾查找、区分大小写、将文本边界作为分隔符、指定未匹配时的返回值。TEXTJOIN 按行遍历范围或数组，可保留或跳过空值，结果上限为 32,767 个字符。 [TEXTBEFORE](https://support.microsoft.com/en-us/excel/functions/textbefore-function) · [TEXTAFTER](https://support.microsoft.com/en-us/excel/functions/textafter-function) · [TEXTJOIN](https://support.microsoft.com/en-gb/office/textjoin-function-357b449a-ec91-49d0-80c3-0e8fc845691c)
+
+例如 A1 为「北,西;南,东」时，在 E1 输入 =TEXTSPLIT(A1,",",";")，结果覆盖 E1:F2。在 H1 使用 =TEXTJOIN("/",TRUE,E1#) 可得到「北/西/南/东」。TEXTSPLIT 支持多个分隔符、忽略空项、匹配大小写和对不齐行的填充值，默认填 #N/A。用 CalculateAsync 读取重算结果，或用 ExcelSdk.GetSpill 查询溢出范围和阻挡位置。 [Native AOT 示例](../samples/Jalium.Works.Sdk.Headless/ExcelTextFormulasExample.cs) · [TEXTSPLIT](https://support.microsoft.com/en-us/excel/functions/textsplit-function)
+
+新写入的 XLSX 使用四个函数的标准 _xlfn. 名称，并保存动态数组锚点与投影。保留原包的局部保存会在打开时重算已有动态数组。ODS 的高级文本数组继续使用现有兼容性提示。 [Microsoft XLSX 函数规范](https://learn.microsoft.com/en-us/openspecs/office_standards/ms-xlsx/5d1b6d44-6fc1-4ecd-8fef-0b27406cc2bf)
+
 `ExcelSdk.GetArrayFormulas` 读取工作表的固定范围 CSE 公式，`SetArrayFormula` 和 `DeleteArrayFormula` 可整组提交、重设范围和删除。普通单元格编辑会拒绝部分覆盖。`SetLegacyImplicitIntersection` 控制普通标量公式使用传统隐式交集。XLSX 和 JWORK 可在同一工作簿保留 CSE 声明与动态数组。[传统数组示例](../samples/Jalium.Works.Sdk.Headless/WorksheetLegacyArrayExample.cs)
 
 `LET` 和 `LAMBDA` 支持词法作用域、闭包和命名函数。可使用现有 `SetWorkbookName` 保存函数定义。支持 `MAP`、`REDUCE`、`SCAN` 和 `ISOMITTED`，命名函数可以返回溢出数组。调用深度达到 64 层后返回确定错误。`MAP` 要求数组同形，`MAP` 与 `SCAN` 的单项结果需要是标量。[LAMBDA 示例](../samples/Jalium.Works.Sdk.Headless/WorksheetLambdaExample.cs)

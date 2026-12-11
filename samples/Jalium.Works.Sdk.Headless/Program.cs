@@ -244,6 +244,7 @@ await WordMailingExample.RunAsync(null, token);
 await ExcelChartExample.VerifyAsync(token);
 await ExcelChartPrintExample.VerifyAsync(token);
 await ExcelScopedPrintExample.VerifyAsync(token);
+await ExcelTextFormulasExample.VerifyAsync(token);
 await ExcelSortPreflightExample.VerifyAsync(token);
 await WorksheetMergedRowHeightExample.VerifyAsync(token);
 await ExcelNotesExample.VerifyAsync(token);

@@ -151,7 +151,7 @@ internal static partial class OpenXmlFormat
     private static void PatchWorkbookSheets(PackageReader package, string workbookPart, XNamespace ns, WorkbookDocument document, WorkbookDocument original,
         WorkbookPackageEdit edit, WorkbookPackageLayout source, Dictionary<string, XElement> parts)
     {
-        var cache = edit.UpdateFormulaCaches ? CalculateChangedCaches(original, document, edit, package.Cancellation) : null;
+        var cache = edit.UpdateFormulaCaches ? CalculateChangedCaches(original, document, edit, source, package.Cancellation) : null;
         var geometryCalculation = cache?.Calculation;
         string? stylesPart = edit.StylesChanged ? package.Related(workbookPart, "styles") : null;
         var styles = edit.StylesChanged ? new WorkbookPackageStyleEditor(stylesPart is null ? null : package.Xml(stylesPart), ns, original) : null;
@@ -417,16 +417,20 @@ internal static partial class OpenXmlFormat
     private sealed record WorkbookChangedCaches(WorkbookCalculation Calculation, Dictionary<Guid, Dictionary<CellAddress, FormulaValue>> Cells);
 
     private static WorkbookChangedCaches CalculateChangedCaches(WorkbookDocument original, WorkbookDocument document,
-        WorkbookPackageEdit edit, CancellationToken token)
+        WorkbookPackageEdit edit, WorkbookPackageLayout source, CancellationToken token)
     {
         var baseline = new WorkbookCalculation(original);
         var previous = new Dictionary<(Guid, CellAddress), FormulaValue>();
         foreach (var sheet in original.Sheets)
-        foreach (var (address, cell) in sheet.Cells)
         {
-            if (!cell.IsFormula) continue;
-            token.ThrowIfCancellationRequested();
-            previous.Add((sheet.Id, address), baseline.Value(sheet.Id, address));
+            // Keep the source array anchor and its projected caches together. Excel recalculates their range on open.
+            var dynamicAnchors = source.Worksheets.GetValueOrDefault(sheet.Id)?.ModeledDynamicFormulas;
+            foreach (var (address, cell) in sheet.Cells)
+            {
+                if (!cell.IsFormula || dynamicAnchors?.Contains(address) == true) continue;
+                token.ThrowIfCancellationRequested();
+                previous.Add((sheet.Id, address), baseline.Value(sheet.Id, address));
+            }
         }
         var current = document.Sheets.Any(sheet => !sheet.DataTables.IsEmpty) ? new WorkbookCalculation(document, token) : baseline.WithDocument(document);
         var changes = new Dictionary<Guid, Dictionary<CellAddress, FormulaValue>>();

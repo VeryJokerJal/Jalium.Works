@@ -169,9 +169,9 @@ def drag_tab(source, target, x, y, cancel=False):
         xdotool("mouseup", 1)
 
 
-def enter_a1(window, value, commit):
+def enter_first_column(window, value, commit, row=1):
     xdotool("windowactivate", "--sync", window)
-    xdotool("key", "ctrl+Home", "F2")
+    xdotool("key", "ctrl+Home", *(["Down"] * (row - 1)), "F2")
     time.sleep(0.15)
     xdotool("key", "ctrl+a")
     xdotool("type", "--delay", 40, value)
@@ -179,16 +179,29 @@ def enter_a1(window, value, commit):
         xdotool("key", "Return")
 
 
-def saved_cells(path):
+def saved_sheet(path):
     try:
         with ZipFile(path) as archive:
-            sheet = ET.fromstring(archive.read("xl/worksheets/sheet1.xml"))
-        return tuple(
-            sheet.findtext(f'.//{{*}}c[@r="{address}"]/{{*}}v')
-            for address in ("A1", "B2")
-        )
+            return ET.fromstring(archive.read("xl/worksheets/sheet1.xml"))
     except (OSError, BadZipFile, KeyError, ET.ParseError):
-        return ()
+        return None
+
+
+def saved_values(sheet, addresses):
+    return tuple(sheet.findtext(f'.//{{*}}c[@r="{address}"]/{{*}}v') for address in addresses)
+
+
+def saved_cells(path):
+    sheet = saved_sheet(path)
+    return saved_values(sheet, ("A1", "B2")) if sheet is not None else ()
+
+
+def saved_text_split(path):
+    sheet = saved_sheet(path)
+    formula = sheet.find('.//{*}c[@r="A5"]/{*}f') if sheet is not None else None
+    if formula is None:
+        return None
+    return (formula.text, formula.get("t"), formula.get("ref")), saved_values(sheet, ("A5", "B5", "A6", "B6"))
 
 
 def recovered_input(recovery_id):
@@ -252,7 +265,7 @@ wait_for_tabs("Dragging the leading tab did not reorder the source rail", [[neig
 # Start with real unsaved input in the tab that will cross windows.
 move_pointer(primary, TAB_LABEL_X, TAB_LABEL_Y)
 xdotool("click", 1)
-enter_a1(primary, "7418", commit=True)
+enter_first_column(primary, "7418", commit=True)
 
 drag_tab(primary, primary, 300, 280, cancel=True)
 time.sleep(0.35)
@@ -276,7 +289,7 @@ xdotool("windowmove", secondary, 840, 240)
 xdotool("windowactivate", "--sync", primary)
 move_pointer(primary, TAB_LABEL_X, TAB_LABEL_Y)
 xdotool("click", 1)
-enter_a1(primary, "5317", commit=False)
+enter_first_column(primary, "5317", commit=False)
 drag_tab(secondary, primary, 560, TAB_LABEL_Y)
 reattached = wait_for_tabs("Dropping on the first rail did not move the tab back", [[budget, neighbor]])
 if (reattached[0]["tabs"][1]["key"].get("recoveryId") != recovery_id
@@ -297,3 +310,16 @@ xdotool("key", "ctrl+s")
 wait_for("The receiving workbook did not save the pending edit and its recalculated formula",
          lambda: saved_cells(budget_path) == ("5317", "5338"))
 print("Native Linux tab reorder, drag cancellation, detach, and reattach preserved both edits.", flush=True)
+
+# Enter the text and formula through the grid's ordinary cell edit path.
+enter_first_column(primary, "north,west;south,east", commit=True, row=3)
+enter_first_column(primary, '=TEXTSPLIT(A3,",",";")', commit=True, row=5)
+enter_first_column(primary, "left,right;near,far", commit=True, row=3)
+xdotool("key", "ctrl+s")
+expected = (('_xlfn.TEXTSPLIT(A3,",",";")', "array", "A5:B6"), ("left", "right", "near", "far"))
+try:
+    wait_for("TEXTSPLIT did not save its recalculated spill and dynamic formula",
+             lambda: saved_text_split(budget_path) == expected)
+except RuntimeError as error:
+    raise RuntimeError(f"{error}; saved TEXTSPLIT content: {saved_text_split(budget_path)!r}") from error
+print("EXCEL_TEXT_SPLIT_X11_OK: entered the formula and saved its recalculated two-dimensional spill.", flush=True)
