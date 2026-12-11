@@ -17,7 +17,7 @@ public partial class PdfReader
     private bool _textUnderPointer;
 
     private bool CanSelectPageText => MayExtract && _bitmap is not null && !IsPrintPreview
-        && !_tools.OrganizationVisible && !_tools.AnnotationsVisible && !_tools.RedactionVisible
+        && _tools.OrganizerVisibility != Visibility.Visible && !_tools.AnnotationsVisible && !_tools.RedactionVisible
         && ActiveAnnotationPlacement is null;
 
     private void AttachTextSelection()
@@ -193,7 +193,7 @@ public partial class PdfReader
             SetTextSelection(null);
             e.Handled = true;
         }
-        else if (e.Key == Key.C && (Keyboard.Modifiers &
+        else if (e.Key == Key.C && (e.KeyboardModifiers &
             (ModifierKeys.Control | ModifierKeys.Shift | ModifierKeys.Alt)) == ModifierKeys.Control &&
             CanSelectPageText && _textSelection is { PageNumber: var page, Text: { Length: > 0 } text } &&
             page == CurrentPageNumber)
