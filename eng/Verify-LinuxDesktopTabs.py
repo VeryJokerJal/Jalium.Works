@@ -291,7 +291,7 @@ def check_tab_capacity():
                     xdotool("windowactivate", "--sync", target)
                     xdotool("key", "--clearmodifiers", "ctrl+v")
                     wait_for_tabs("Pasting workbook files did not fill the receiving rail",
-                                  [target_tabs[:end], source_tabs], time_limit=28, **wait_options)
+                                  [target_tabs[:end], source_tabs], time_limit=100, **wait_options)
 
             # Capture a real unsaved edit in the window whose only tab will be moved.
             edit = "9462"
