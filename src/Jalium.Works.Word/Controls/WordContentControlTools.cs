@@ -1,10 +1,12 @@
 using System.Collections.Immutable;
 using System.Globalization;
+using System.Runtime.CompilerServices;
 using Jalium.UI;
 using Jalium.UI.Automation;
 using Jalium.UI.Documents;
 using Jalium.UI.Media;
 using Jalium.Works.Engine;
+using Jalium.Works.Sdk;
 
 namespace Jalium.Works.Word;
 
@@ -32,9 +34,12 @@ public partial class WordEditor
         return marker;
     }
 
-    private sealed class ContentControlTools : Bindable
+    private sealed class ContentControlTools : Bindable, IDisposable
     {
         private readonly WordEditor _owner;
+        private readonly LatestUiRequest _valueChecks = new();
+        private long _valueDraft;
+        private bool _checkingValue;
         private ControlLocation? _active;
         private Guid? _paragraph;
         private int _offset;
@@ -53,9 +58,9 @@ public partial class WordEditor
             New = new(() => SelectAtCaret(forceNew: true), () => _owner.CanEdit && !Tracking && !Protected);
             Previous = new(() => Navigate(-1));
             Next = new(() => Navigate(1));
-            Apply = new(Commit, () => (IsEditable || IsValueEditable) && _paragraph is not null);
+            Apply = new(Commit, () => IsOpen && !_checkingValue && (IsEditable || IsValueEditable) && _paragraph is not null);
             Remove = new(Delete, () => _active is { Control.AllowsRemoval: true } && _owner.CanEdit && !Tracking && !Protected);
-            ChoosePicture = new(() => _ = SelectPicture(), () => IsValueEditable && Kind == (int)TextControlKind.Picture);
+            ChoosePicture = new(() => _ = SelectPicture(), () => !_checkingValue && IsValueEditable && Kind == (int)TextControlKind.Picture);
         }
 
         public WorksCommand Toggle { get; }
@@ -90,10 +95,11 @@ public partial class WordEditor
         public string PictureLabel => _picture?.AlternateText is { Length: > 0 } name ? name : "尚未选择图片";
         public string Summary => _active is { } active ? active.Control.DisplayText() : Value.Length == 0 ? Placeholder : Value;
         public string Message => _message;
+        public string ApplyLabel => _checkingValue ? "正在检查…" : Protected ? "应用字段值" : "应用控件";
         public string Title { get => _title; set => Set(ref _title, value ?? ""); }
         public string Tag { get => _tag; set => Set(ref _tag, value ?? ""); }
         public string Placeholder { get => _placeholder; set => Set(ref _placeholder, value ?? ""); }
-        public string Value { get => _value; set => Set(ref _value, value ?? ""); }
+        public string Value { get => _value; set => SetValueDraft(ref _value, value ?? ""); }
         public string Choices
         {
             get => _choices;
@@ -104,14 +110,14 @@ public partial class WordEditor
             }
         }
         public IReadOnlyList<string> ChoiceNames => _resolvedChoices.Select(choice => choice.DisplayName).ToArray();
-        public int SelectedChoice { get => _selectedChoice; set => Set(ref _selectedChoice, value); }
+        public int SelectedChoice { get => _selectedChoice; set => SetValueDraft(ref _selectedChoice, value); }
         public string Store { get => _store; set => Set(ref _store, value ?? ""); }
         public string XPath { get => _xpath; set => Set(ref _xpath, value ?? ""); }
         public string Prefix { get => _prefix; set => Set(ref _prefix, value ?? ""); }
         public bool Required { get => _required; set => Set(ref _required, value); }
-        public bool Checked { get => _checked; set => Set(ref _checked, value); }
-        public bool Bold { get => _bold; set => Set(ref _bold, value); }
-        public bool Italic { get => _italic; set => Set(ref _italic, value); }
+        public bool Checked { get => _checked; set => SetValueDraft(ref _checked, value); }
+        public bool Bold { get => _bold; set => SetValueDraft(ref _bold, value); }
+        public bool Italic { get => _italic; set => SetValueDraft(ref _italic, value); }
         public int Lock { get => _lock; set => Set(ref _lock, value); }
         public int Kind
         {
@@ -140,8 +146,18 @@ public partial class WordEditor
             if (IsOpen && _active is { } old)
             {
                 var current = Locations(document).FirstOrDefault(item => item.Control.Id == old.Control.Id);
-                if (current.Control is null) Configure(null, old.Paragraph, old.Offset);
-                else if (current.Control != old.Control) Configure(current, current.Paragraph, current.Offset);
+                if (current.Control is null)
+                {
+                    bool checking = _checkingValue;
+                    Configure(null, old.Paragraph, old.Offset);
+                    if (checking) SetMessage("此内容控件已移除，字段值未提交。");
+                }
+                else if (current.Control != old.Control)
+                {
+                    bool checking = _checkingValue;
+                    Configure(current, current.Paragraph, current.Offset);
+                    if (checking) SetMessage("此内容控件已更新，请检查字段值后重新应用。");
+                }
                 else { _active = current; _paragraph = current.Paragraph; _offset = current.Offset; }
             }
             Requery();
@@ -150,11 +166,22 @@ public partial class WordEditor
         internal void Requery()
         {
             Notify(nameof(IsEditable)); Notify(nameof(IsReadOnly)); Notify(nameof(IsValueEditable)); Notify(nameof(IsValueReadOnly));
-            Notify(nameof(DefinitionVisibility)); Notify(nameof(RemovalVisibility));
+            Notify(nameof(DefinitionVisibility)); Notify(nameof(RemovalVisibility)); Notify(nameof(ApplyLabel));
             Toggle.Requery(); New.Requery(); Apply.Requery(); Remove.Requery(); ChoosePicture.Requery();
         }
 
-        internal void Close() { if (Set(ref _open, false, nameof(IsOpen))) Notify(nameof(Visibility)); }
+        internal void Close()
+        {
+            CancelValueCheck();
+            if (Set(ref _open, false, nameof(IsOpen))) Notify(nameof(Visibility));
+            Apply.Requery();
+        }
+
+        public void Dispose()
+        {
+            Close();
+            _valueChecks.Dispose();
+        }
 
         internal void Show(Guid id)
         {
@@ -194,6 +221,8 @@ public partial class WordEditor
 
         private void Configure(ControlLocation? active, Guid paragraph, int offset)
         {
+            CancelValueCheck();
+            _valueDraft++;
             _active = active;
             _paragraph = paragraph;
             _offset = offset;
@@ -208,7 +237,8 @@ public partial class WordEditor
             Store = control?.Binding?.StoreItemId.ToString("B") ?? "";
             XPath = control?.Binding?.XPath ?? "";
             Prefix = control?.Binding?.PrefixMappings ?? "";
-            Choices = control is null ? "" : string.Join('\n', control.Choices.Select(choice => $"{choice.DisplayName}={choice.Value}"));
+            Set(ref _choices, control is null ? "" : string.Join('\n', control.Choices.Select(choice => $"{choice.DisplayName}={choice.Value}")), nameof(Choices));
+            UpdateChoices();
             SelectedChoice = Array.FindIndex(_resolvedChoices, choice => choice.Value == control?.Text);
             Value = control?.Kind switch
             {
@@ -229,7 +259,8 @@ public partial class WordEditor
         private void UpdateChoices()
         {
             string? selected = SelectedChoice >= 0 && SelectedChoice < _resolvedChoices.Length ? _resolvedChoices[SelectedChoice].Value : null;
-            _resolvedChoices = Choices.ReplaceLineEndings("\n").Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            _resolvedChoices = Protected && _active is { } field ? field.Control.Choices.ToArray()
+                : Choices.ReplaceLineEndings("\n").Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
                 .Select(line =>
                 {
                     var pair = line.Split('=', 2, StringSplitOptions.TrimEntries);
@@ -241,10 +272,15 @@ public partial class WordEditor
 
         private void Commit()
         {
-            if (_paragraph is not { } paragraph || !(IsEditable || IsValueEditable)) return;
+            if (!IsOpen || _checkingValue || _paragraph is not { } paragraph || !(IsEditable || IsValueEditable)) return;
+            if (Protected)
+            {
+                CommitProtectedValue();
+                return;
+            }
+
             var old = _active?.Control;
-            var kind = old?.Kind ?? (TextControlKind)Kind;
-            var control = old ?? new TextContentControl(Guid.NewGuid(), kind);
+            var control = old ?? new TextContentControl(Guid.NewGuid(), (TextControlKind)Kind);
             TextControlBinding? binding = null;
             if (Store.Length != 0 || XPath.Length != 0 || Prefix.Length != 0)
             {
@@ -252,6 +288,7 @@ public partial class WordEditor
                 { SetMessage("请输入 XML 存储项的 GUID 和 XPath。"); return; }
                 binding = new(id, XPath, Prefix.Length == 0 ? null : Prefix);
             }
+
             control = control with
             {
                 Title = Title, Tag = Tag, Placeholder = Blank(Placeholder), PlaceholderPart = old?.Placeholder == Blank(Placeholder) ? old?.PlaceholderPart : null,
@@ -259,41 +296,175 @@ public partial class WordEditor
             };
             if (IsValueEditable)
             {
-                switch (kind)
-                {
-                    case TextControlKind.Date:
-                        if (Value.Length != 0 && !DateOnly.TryParseExact(Value, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out _))
-                        { SetMessage("请输入 YYYY-MM-DD 格式的日期。"); return; }
-                        control = control with { Date = Value.Length == 0 ? null : DateOnly.ParseExact(Value, "yyyy-MM-dd", CultureInfo.InvariantCulture) };
-                        break;
-                    case TextControlKind.CheckBox: control = control with { Checked = Checked }; break;
-                    case TextControlKind.Picture: control = control with { Picture = _picture }; break;
-                    case TextControlKind.DropDown:
-                    case TextControlKind.ComboBox:
-                        if (_resolvedChoices.Any(choice => choice.Value.Length == 0 || choice.DisplayName.Length == 0) ||
-                            _resolvedChoices.Select(choice => choice.Value).Distinct(StringComparer.Ordinal).Count() != _resolvedChoices.Length)
-                        { SetMessage("选项的显示名称和项值需要填写，且项值不能重复。"); return; }
-                        string? selected = SelectedChoice >= 0 && SelectedChoice < _resolvedChoices.Length ? _resolvedChoices[SelectedChoice].Value : null;
-                        control = control with { Choices = _resolvedChoices.ToImmutableArray(), Text = kind == TextControlKind.ComboBox ? Blank(Value) ?? selected : selected };
-                        break;
-                    case TextControlKind.RichText:
-                        if (old is null || old.DisplayText() != Value || old.RichRuns.FirstOrDefault()?.Format.Bold != Bold ||
-                            old.RichRuns.FirstOrDefault()?.Format.Italic != Italic)
-                            control = control with { Text = null, RichRuns = Value.Length == 0 ? [] : [new TextRun(Value, new TextFormat(Bold: Bold, Italic: Italic))] };
-                        break;
-                    default: control = control with { Text = Blank(Value), Multiline = old?.Multiline == true || Value.Contains('\n') }; break;
-                }
+                if (ReadValue(control, old, editChoices: true) is not { } edited) return;
+                control = edited;
             }
-            DocumentEdit edit = Protected && old is not null
-                ? new FillTextContentControl(paragraph, old.Id,
-                    new(control.Text, control.Date, control.Checked, control.RichRuns, control.Picture), _asset)
-                : new SetParagraphContentControl(paragraph, control, old is null ? _offset : null, _asset);
-            if (!_owner.Execute(edit)) return;
-            _owner.NavigateTo(paragraph, _offset, 1);
-            if (Document is { } updated && Locations(updated).FirstOrDefault(item => item.Control.Id == control.Id) is { Control: not null } location)
-                Configure(location, location.Paragraph, location.Offset);
+            if (_owner.Execute(new SetParagraphContentControl(paragraph, control, old is null ? _offset : null, _asset)))
+                FinishEdit(paragraph, _offset, control.Id);
+        }
 
-            static string? Blank(string value) => string.IsNullOrWhiteSpace(value) ? null : value;
+        private void CommitProtectedValue()
+        {
+            if (_owner.Session is not { IsReadOnly: false } session || _active is not { } active || !IsValueEditable) return;
+            long draft = _valueDraft;
+            if (!_owner.TryCommitPendingInput())
+            {
+                if (IsCurrentDraft(session, active.Control.Id, draft)) SetMessage("请先完成当前输入，再应用此字段值。");
+                return;
+            }
+            if (!IsCurrentDraft(session, active.Control.Id, draft) || !Protected || !IsValueEditable)
+            {
+                if (IsOpen && ReferenceEquals(_owner.Session, session) && _active?.Control.Id == active.Control.Id)
+                    SetMessage("此内容控件已更新，请检查字段值后重新应用。");
+                return;
+            }
+
+            var snapshot = session.Snapshot;
+            if (snapshot.Document is not TextDocument document) return;
+            var field = Locations(document).FirstOrDefault(item => item.Control.Id == active.Control.Id);
+            if (field.Control != active.Control)
+            {
+                SetMessage("此内容控件已更新，请检查字段值后重新应用。");
+                return;
+            }
+            if (ReadValue(field.Control, field.Control, editChoices: false) is not { } edited) return;
+            TextContentControlValue value = edited.Kind switch
+            {
+                TextControlKind.Date => new(Date: edited.Date),
+                TextControlKind.CheckBox => new(Checked: edited.Checked),
+                TextControlKind.Picture => new(Picture: edited.Picture),
+                TextControlKind.RichText => new(Text: edited.Text, RichRuns: edited.RichRuns),
+                _ => new(Text: edited.Text)
+            };
+            var edit = new FillTextContentControl(field.Paragraph, edited.Id, value, edited.Kind == TextControlKind.Picture ? _asset : null);
+            _ = CheckAndCommitValueAsync(session, snapshot, field, draft, edit);
+        }
+
+        private async Task CheckAndCommitValueAsync(DocumentSession session, DocumentSnapshot snapshot, ControlLocation field,
+            long draft, FillTextContentControl edit)
+        {
+            using var request = _valueChecks.Begin();
+            if (request is null) return;
+            SetCheckingValue(true);
+            SetMessage("正在检查字段值…");
+
+            WordEditPreflight? preflight = null;
+            string? failure = null;
+            try { preflight = await WordSdk.PreflightEditAsync(session, snapshot, edit, request.Token).ConfigureAwait(false); }
+            catch (OperationCanceledException) when (request.Token.IsCancellationRequested) { return; }
+            catch (Exception error) when (error is not OutOfMemoryException) { failure = error.Message; }
+
+            await UiState.PublishAsync(_owner.Dispatcher, request, () =>
+            {
+                SetCheckingValue(false);
+                if (!IsCurrentDraft(session, field.Control.Id, draft)) return;
+                if (session.Snapshot.Revision != snapshot.Revision || !Protected || !IsValueEditable)
+                {
+                    SetMessage("文档已更新，字段值未提交。请检查后重试。");
+                    return;
+                }
+                if (_owner.HasPendingInput)
+                {
+                    SetMessage("请先完成当前输入，再应用此字段值。");
+                    return;
+                }
+                if (preflight is not { IsReady: true } approved)
+                {
+                    var message = failure ?? preflight?.Diagnostic?.Message ?? "当前字段值无法提交。";
+                    if (preflight?.ConflictTargetId is { } conflict && snapshot.Document is TextDocument document &&
+                        TextContentControls.Controls(document.Paragraphs, document.Tables)
+                            .FirstOrDefault(control => control.Id == conflict) is { Title.Length: > 0 } linked)
+                        message = $"该值会修改受保护的关联字段「{linked.Title}」。";
+                    SetMessage(message);
+                    return;
+                }
+
+                try
+                {
+                    var result = WordSdk.ApplyEditWithPreflight(session, approved);
+                    if (!IsOpen || !ReferenceEquals(_owner.Session, session)) return;
+                    if (result.Changed)
+                    {
+                        FinishEdit(field.Paragraph, field.Offset, field.Control.Id);
+                        if (Message.Length == 0) SetMessage("已应用字段值。");
+                    }
+                    else SetMessage("字段值保持不变。");
+                }
+                catch (EditConflictException) { SetMessage("文档已更新，字段值未提交。请检查后重试。"); }
+                catch (Exception error) when (error is not OutOfMemoryException) { SetMessage(error.Message); }
+            }).ConfigureAwait(false);
+        }
+
+        private TextContentControl? ReadValue(TextContentControl control, TextContentControl? old, bool editChoices)
+        {
+            switch (control.Kind)
+            {
+                case TextControlKind.Date:
+                    if (Value.Length == 0) return control with { Date = null };
+                    if (DateOnly.TryParseExact(Value, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var date))
+                        return control with { Date = date };
+                    SetMessage("请输入 YYYY-MM-DD 格式的日期。");
+                    return null;
+                case TextControlKind.CheckBox:
+                    return control with { Checked = Checked };
+                case TextControlKind.Picture:
+                    return control with { Picture = _picture };
+                case TextControlKind.DropDown:
+                case TextControlKind.ComboBox:
+                    var choices = editChoices ? _resolvedChoices.ToImmutableArray() : control.Choices;
+                    if (editChoices && (choices.Any(choice => choice.Value.Length == 0 || choice.DisplayName.Length == 0) ||
+                        choices.Select(choice => choice.Value).Distinct(StringComparer.Ordinal).Count() != choices.Length))
+                    {
+                        SetMessage("选项的显示名称和项值需要填写，且项值不能重复。");
+                        return null;
+                    }
+                    string? selected = SelectedChoice >= 0 && SelectedChoice < _resolvedChoices.Length ? _resolvedChoices[SelectedChoice].Value : null;
+                    return control with { Choices = choices, Text = control.Kind == TextControlKind.ComboBox ? Blank(Value) ?? selected : selected };
+                case TextControlKind.RichText:
+                    if (old is not null && old.DisplayText() == Value && old.RichRuns.FirstOrDefault()?.Format.Bold == Bold &&
+                        old.RichRuns.FirstOrDefault()?.Format.Italic == Italic) return control;
+                    return control with { Text = null, RichRuns = Value.Length == 0 ? [] : [new TextRun(Value, new TextFormat(Bold: Bold, Italic: Italic))] };
+                default:
+                    return control with { Text = Blank(Value), Multiline = old?.Multiline == true || Value.Contains('\n') };
+            }
+        }
+
+        private void FinishEdit(Guid paragraph, int offset, Guid control)
+        {
+            _owner.NavigateTo(paragraph, offset, 1);
+            if (Document is { } updated && Locations(updated).FirstOrDefault(item => item.Control.Id == control) is { Control: not null } location)
+                Configure(location, location.Paragraph, location.Offset);
+        }
+
+        private static string? Blank(string value) => string.IsNullOrWhiteSpace(value) ? null : value;
+
+        private bool IsCurrentDraft(DocumentSession session, Guid field, long draft) =>
+            IsOpen && ReferenceEquals(_owner.Session, session) && _active?.Control.Id == field && _valueDraft == draft;
+
+        private void SetValueDraft<T>(ref T field, T value, [CallerMemberName] string? property = null)
+        {
+            if (Set(ref field, value, property)) ValueDraftChanged();
+        }
+
+        private void ValueDraftChanged()
+        {
+            _valueDraft++;
+            if (!_checkingValue) return;
+            CancelValueCheck();
+            SetMessage("字段值已更改，请重新应用。");
+        }
+
+        private void CancelValueCheck()
+        {
+            _valueChecks.Cancel();
+            SetCheckingValue(false);
+        }
+
+        private void SetCheckingValue(bool checking)
+        {
+            if (!Set(ref _checkingValue, checking, nameof(ApplyLabel))) return;
+            Apply.Requery();
+            ChoosePicture.Requery();
         }
 
         private void Delete()
@@ -304,22 +475,28 @@ public partial class WordEditor
 
         private async Task SelectPicture()
         {
-            if (Window.GetWindow(_owner) is not { } window) return;
+            if (Window.GetWindow(_owner) is not { } window || _owner.Session is not { } session) return;
+            long draft = _valueDraft;
             var dialog = new Microsoft.Win32.OpenFileDialog { Title = "选择内容控件图片", Filter = "PNG 或 JPEG 图片|*.png;*.jpeg;*.jpg" };
             if (dialog.ShowDialog(window) != true) return;
-            Guid? paragraph = _paragraph;
             try
             {
                 var asset = await RasterAsset.OpenAsync(dialog.FileName);
-                if (paragraph != _paragraph || !IsValueEditable) return;
+                if (!CanUsePicture()) return;
                 double width = Math.Min(160, asset.PixelWidth * .75);
                 double height = width * asset.PixelHeight / asset.PixelWidth;
                 if (height > 160) { width *= 160 / height; height = 160; }
                 _asset = asset;
                 _picture = new(_picture?.Id ?? Guid.NewGuid(), asset.Id, width, height, AlternateText: System.IO.Path.GetFileNameWithoutExtension(dialog.FileName));
+                ValueDraftChanged();
                 Notify(nameof(PictureLabel));
             }
-            catch (Exception error) when (error is not OutOfMemoryException) { SetMessage(error.Message); }
+            catch (Exception error) when (error is not OutOfMemoryException)
+            {
+                if (CanUsePicture()) SetMessage(error.Message);
+            }
+
+            bool CanUsePicture() => IsOpen && ReferenceEquals(_owner.Session, session) && _valueDraft == draft && IsValueEditable;
         }
 
         private void Navigate(int delta)

@@ -190,16 +190,24 @@ internal static class TextContentControls
 
     internal static void CheckLocks(TextDocument previous, ImmutableArray<TextParagraph> paragraphs, ImmutableArray<TextTable> tables)
     {
+        if (FindLockConflict(previous, paragraphs, tables) is { } conflict)
+            throw new InvalidOperationException(conflict.Message);
+    }
+
+    internal static (Guid ControlId, string Message)? FindLockConflict(TextDocument previous,
+        ImmutableArray<TextParagraph> paragraphs, ImmutableArray<TextTable> tables)
+    {
         var original = Controls(previous.Paragraphs, previous.Tables).Where(control => control.Lock != TextControlLock.None).ToArray();
-        if (original.Length == 0) return;
+        if (original.Length == 0) return null;
         var replacement = Controls(paragraphs, tables).ToDictionary(control => control.Id);
         foreach (var control in original)
         {
             if (!replacement.TryGetValue(control.Id, out var after) && !control.AllowsRemoval)
-                throw new InvalidOperationException("请先解锁控件，再移除它。");
+                return (control.Id, "请先解锁控件，再移除它。");
             if (after is not null && !control.AllowsValueEdit && ValueChanged(control, after))
-                throw new InvalidOperationException("请先解锁内容，再修改字段值。");
+                return (control.Id, "请先解锁内容，再修改字段值。");
         }
+        return null;
     }
 
     internal static IEnumerable<TextContentControl> Controls(ImmutableArray<TextParagraph> paragraphs, ImmutableArray<TextTable> tables) =>

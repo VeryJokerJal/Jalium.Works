@@ -218,6 +218,7 @@ public partial class WordEditor : DocumentPane
         CloseStyleInspector();
         CancelFieldCommand();
         CloseOutline();
+        _tools.ContentControls.Close();
         _tools.Protection.Close();
         _tools.MailMerge.ChangeSession();
         _tools.Mailing.ChangeSession();
@@ -1018,6 +1019,7 @@ public partial class WordEditor : DocumentPane
         _referenceLocation.Dispose();
         DisposeOutline();
         _tools.Equations.Dispose();
+        _tools.ContentControls.Dispose();
         _tools.Protection.Dispose();
         _tools.MailMerge.Dispose();
         _tools.Mailing.Dispose();

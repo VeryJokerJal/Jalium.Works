@@ -686,18 +686,8 @@ public sealed partial class DocumentSession
             if (command.BaseRevision != _snapshot.Revision)
                 throw new EditConflictException("文档版本已变化，请基于当前版本重试。");
 
-            TextProofing.ValidateRevision(_snapshot, command.Edit);
             var before = _snapshot.Document;
-            var after = command.Edit.ApplyChecked(before);
-            if (command.Edit is not RefreshTextTableFormulas && before is TextDocument oldText && after is TextDocument newText &&
-                (oldText.Tables != newText.Tables || oldText.Paragraphs != newText.Paragraphs || oldText.Proofing != newText.Proofing ||
-                    oldText.EditingProtection != newText.EditingProtection || oldText.Revisions != newText.Revisions))
-                after = TextTableFormulaCalculation.Refresh(newText);
-            if (before is TextDocument priorText && after is TextDocument nextText &&
-                (priorText.Paragraphs != nextText.Paragraphs || priorText.Tables != nextText.Tables ||
-                    priorText.Lists != nextText.Lists || priorText.ListStyles != nextText.ListStyles || priorText.NumberingStyles != nextText.NumberingStyles ||
-                    priorText.Styles != nextText.Styles || priorText.Revisions != nextText.Revisions || priorText.EditingProtection != nextText.EditingProtection))
-                after = TextHeadingReferences.Refresh(nextText);
+            var after = PrepareEdit(_snapshot, command.Edit);
             bool changed = !ReferenceEquals(before, after);
             var targets = changed ? command.Edit.Targets : [];
             if (changed)
@@ -730,6 +720,25 @@ public sealed partial class DocumentSession
         if (result.Changed)
             Changed?.Invoke(this, updated);
         return result;
+    }
+
+    internal static OfficeDocument PrepareEdit(DocumentSnapshot snapshot, DocumentEdit edit, CancellationToken token = default)
+    {
+        token.ThrowIfCancellationRequested();
+        TextProofing.ValidateRevision(snapshot, edit);
+        var before = snapshot.Document;
+        var after = edit.ApplyChecked(before);
+        if (edit is not RefreshTextTableFormulas && before is TextDocument oldText && after is TextDocument newText &&
+            (oldText.Tables != newText.Tables || oldText.Paragraphs != newText.Paragraphs || oldText.Proofing != newText.Proofing ||
+                oldText.EditingProtection != newText.EditingProtection || oldText.Revisions != newText.Revisions))
+            after = TextTableFormulaCalculation.Refresh(newText, token);
+        if (before is TextDocument priorText && after is TextDocument nextText &&
+            (priorText.Paragraphs != nextText.Paragraphs || priorText.Tables != nextText.Tables ||
+                priorText.Lists != nextText.Lists || priorText.ListStyles != nextText.ListStyles || priorText.NumberingStyles != nextText.NumberingStyles ||
+                priorText.Styles != nextText.Styles || priorText.Revisions != nextText.Revisions || priorText.EditingProtection != nextText.EditingProtection))
+            after = TextHeadingReferences.Refresh(nextText, token);
+        token.ThrowIfCancellationRequested();
+        return after;
     }
 
     public EditResult Execute(DocumentEdit edit, string origin = "SDK", string? undoGroup = null)

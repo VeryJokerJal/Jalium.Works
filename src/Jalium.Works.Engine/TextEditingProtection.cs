@@ -128,15 +128,23 @@ public sealed record FillTextContentControl(Guid ParagraphId, Guid ControlId, Te
             control.Kind is TextControlKind.RichText or TextControlKind.Picture)
             throw new UnauthorizedAccessException("此字段可能更改文档格式，因此不能在格式受限时填写。");
         var result = (TextDocument)new SetParagraphContentControl(ParagraphId, updated, Asset: Asset).Apply(text);
-        TextContentControls.CheckLocks(text, result.Paragraphs, result.Tables);
+        if (TextContentControls.FindLockConflict(text, result.Paragraphs, result.Tables) is { } conflict)
+            throw new TextBoundFieldConflictException(conflict.ControlId, $"该值会修改关联的锁定字段。{conflict.Message}");
         if (text.EditingProtection?.IsActive == true)
         {
             var current = TextContentControls.Controls(result.Paragraphs, result.Tables).ToDictionary(item => item.Id);
-            if (TextContentControls.Controls([], text.Tables).Any(item => TextContentControls.ValueChanged(item, current[item.Id])))
-                throw new UnauthorizedAccessException("该值会修改受保护的表格字段。");
+            var affected = TextContentControls.Controls([], text.Tables)
+                .FirstOrDefault(item => TextContentControls.ValueChanged(item, current[item.Id]));
+            if (affected is not null)
+                throw new TextBoundFieldConflictException(affected.Id, "该值会修改受保护的表格字段。");
         }
         return result;
     }
+}
+
+internal sealed class TextBoundFieldConflictException(Guid controlId, string message) : UnauthorizedAccessException(message)
+{
+    internal Guid ControlId { get; } = controlId;
 }
 
 internal static class TextEditingProtectionPolicy

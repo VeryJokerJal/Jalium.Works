@@ -541,6 +541,17 @@ DOCX 和 JWORK 只记录盐、哈希和算法参数。支持验证 SHA-1、SHA-2
 
 `GetEditableRanges` 与 `SetEditableRanges` 管理例外范围，`GetEditingTargets` 返回可定位的区域和表单字段。填表模式使用 `FillContentControl` 提交字段值。所有修改通过命令层的保护检查。导入的命名主体随原件保留，宿主身份授权待实施。
 
+`PreflightFillContentControlAsync` 检查指定修订下的候选值，包括通过自定义 XML 绑定关联的字段。关联字段锁定时返回 `WORD_LINKED_FIELD_LOCKED` 和 `ConflictTargetId`。`PreflightReplaceEditableTextAsync` 检查指定段落的 UTF-16 替换范围，并遵循修订追踪、区域授权及格式限制。预检返回 `Ready`、`ReadOnly`、`Blocked` 或 `NoChanges`，保持当前修订和撤销历史。`ApplyEditWithPreflight` 在同一会话和修订上复核并提交所检查的值。使用同一幂等键重试可读取同一次提交结果。
+
+```csharp
+var preflight = await WordSdk.PreflightFillContentControlAsync(session, paragraphId, controlId,
+    new(Text: "Alex Rivera"), cancellationToken: cancellationToken);
+if (preflight.IsReady)
+    WordSdk.ApplyEditWithPreflight(session, preflight, idempotencyKey);
+else
+    Console.WriteLine(preflight.Diagnostic?.Message);
+```
+
 [编号、分节、表格、筛选与页面设置的独立及远程示例](../samples/Jalium.Works.Sdk.Headless/StructuredEditingExample.cs)
 
 ### Word 页面选区

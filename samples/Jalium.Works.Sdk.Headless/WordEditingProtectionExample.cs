@@ -16,7 +16,13 @@ internal static class WordEditingProtectionExample
         var range = new TextEditableRange(Guid.NewGuid(), new(line.Id, start), new(line.Id, line.Text.Length));
         WordSdk.SetEditableRanges(dispatch, [range]);
         WordSdk.SetEditingProtection(dispatch, new(TextEditingMode.ReadOnly));
-        WordSdk.ReplaceEditableText(dispatch, line.Id, start, "Morning".Length, [new TextRun("Afternoon")], "Dispatch");
+        var rangeEdit = await WordSdk.PreflightReplaceEditableTextAsync(dispatch, line.Id, start, "Morning".Length,
+            [new TextRun("Afternoon")], "Dispatch", cancellationToken: token);
+        var blockedRange = await WordSdk.PreflightReplaceEditableTextAsync(dispatch, title.Id, 0, 0,
+            [new TextRun("Change")], "Dispatch", cancellationToken: token);
+        if (!rangeEdit.IsReady || blockedRange.Diagnostic?.Code != "PERMISSION_DENIED" ||
+            !WordSdk.ApplyEditWithPreflight(dispatch, rangeEdit).Changed)
+            throw new InvalidDataException("The Word range preflight did not preserve the editing restrictions.");
         await SaveAndCheck(dispatch, "dispatch-window", reopened =>
         {
             var document = WordSdk.GetDocument(reopened);
@@ -24,7 +30,7 @@ internal static class WordEditingProtectionExample
                 WordSdk.GetEditingTargets(reopened).Single() is not { CanEdit: true } target || target.Id != range.Id ||
                 target.End.Offset - target.Start.Offset != "Afternoon".Length || document.Paragraphs[1].Text != "Delivery window: Afternoon")
                 throw new InvalidDataException("The protected delivery window did not survive reopening.");
-            ExpectDenied(() => WordSdk.ReviseText(reopened, title.Id, 0, 0, [new TextRun("Change")], "Dispatch"));
+            ExpectRejected(() => WordSdk.ReviseText(reopened, title.Id, 0, 0, [new TextRun("Change")], "Dispatch"));
         });
 
         var heading = TextParagraph.Create("Dispatch acknowledgement", ParagraphRole.Heading);
@@ -36,19 +42,50 @@ internal static class WordEditingProtectionExample
         WordSdk.SetContentControl(form, name.Id, recipient, name.Text.Length);
         WordSdk.SetContentControl(form, approval.Id, confirmed, approval.Text.Length);
         WordSdk.SetEditingProtection(form, new(TextEditingMode.FillForms));
-        WordSdk.FillContentControl(form, name.Id, recipient.Id, new(Text: "Alex Rivera"));
+
+        var initial = form.GetSnapshot();
+        var approved = await WordSdk.PreflightFillContentControlAsync(form, name.Id, recipient.Id, new(Text: "Alex Rivera"),
+            revision: initial.Revision, cancellationToken: token);
+        var stale = await WordSdk.PreflightFillContentControlAsync(form, name.Id, recipient.Id, new(Text: "Outdated recipient"),
+            revision: initial.Revision, cancellationToken: token);
+        var invalid = await WordSdk.PreflightFillContentControlAsync(form, approval.Id, confirmed.Id, new(Text: "yes"),
+            revision: initial.Revision, cancellationToken: token);
+        if (!approved.IsReady || approved.Revision != initial.Revision || !stale.IsReady ||
+            invalid.IsReady || invalid.Diagnostic is not { } invalidDiagnostic || !ReferenceEquals(initial, form.GetSnapshot()))
+            throw new InvalidDataException("The Word editing preflight changed the form or approved the wrong field value.");
+
+        ExpectRejected(() => WordSdk.ApplyEditWithPreflight(form, invalid), invalidDiagnostic.Code);
+        Guid requestId = Guid.NewGuid();
+        var applied = WordSdk.ApplyEditWithPreflight(form, approved, requestId);
+        var filled = form.GetSnapshot();
+        if (WordSdk.ApplyEditWithPreflight(form, approved, requestId) != applied ||
+            !ReferenceEquals(filled, form.GetSnapshot()))
+            throw new InvalidDataException("Replaying an approved field edit created a second change.");
+        var field = WordSdk.GetDocument(form).Paragraphs[1].Runs.Select(run => run.ContentControl)
+            .Single(control => control?.Id == recipient.Id);
+        if (!applied.Changed || applied.Revision != initial.Revision + 1 ||
+            field is not { Text: "Alex Rivera", Tag: "recipient", Required: true })
+            throw new InvalidDataException("The approved edit did not apply the previewed form value.");
+        ExpectRejected(() => WordSdk.ApplyEditWithPreflight(form, stale), "REVISION_CONFLICT");
+        if (!ReferenceEquals(filled, form.GetSnapshot()))
+            throw new InvalidDataException("The stale preflight changed the approved form value.");
+
         WordSdk.FillContentControl(form, approval.Id, confirmed.Id, new(Checked: true));
         await SaveAndCheck(form, "dispatch-form", reopened =>
         {
             var fields = WordSdk.GetEditingTargets(reopened);
+            var savedRecipient = WordSdk.GetDocument(reopened).Paragraphs[1].Runs.Select(run => run.ContentControl)
+                .Single(control => control?.Id == recipient.Id);
             if (fields.Length != 2 || fields.Any(field => !field.IsFormField || !field.CanEdit) ||
-                !WordSdk.GetUnfilledRequiredControls(reopened).IsEmpty)
+                !WordSdk.GetUnfilledRequiredControls(reopened).IsEmpty ||
+                savedRecipient is not { Text: "Alex Rivera", Tag: "recipient", Required: true })
                 throw new InvalidDataException("The protected form fields did not survive reopening.");
-            ExpectDenied(() => WordSdk.SetContentControl(reopened, name.Id, recipient with { Title = "Unapproved change" }));
+            ExpectRejected(() => WordSdk.SetContentControl(reopened, name.Id, recipient with { Title = "Unapproved change" }));
             WordSdk.FillContentControl(reopened, name.Id, recipient.Id, new(Text: "Jordan Ellis"));
         });
 
         await VerifyPasswordRoundTripAsync(token);
+        Console.WriteLine("WORKS_WORD_EDIT_PREFLIGHT_OK");
         Console.WriteLine("WORD_EDITING_PROTECTION_OK");
         return 0;
 
@@ -64,11 +101,11 @@ internal static class WordEditingProtectionExample
             }
         }
 
-        static void ExpectDenied(Action edit)
+        static void ExpectRejected(Action edit, string code = "PERMISSION_DENIED")
         {
             try { edit(); }
-            catch (WorksSdkException error) when (error.Diagnostic.Code == "PERMISSION_DENIED") { return; }
-            throw new InvalidDataException("An edit outside the allowed scope was accepted.");
+            catch (WorksSdkException error) when (error.Diagnostic.Code == code) { return; }
+            throw new InvalidDataException($"An edit that should be rejected with {code} was accepted.");
         }
     }
 

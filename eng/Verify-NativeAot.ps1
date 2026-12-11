@@ -220,6 +220,13 @@ python3 "$4" "$application" "$3" "$budget" "$neighbor"
         $sampleEvidence -notcontains 'WORKS_EXCEL_PRINT_SCOPE_OK' -or
         $sampleEvidence -notcontains 'WORKS_EXCEL_SORT_PREFLIGHT_OK') { throw 'The headless SDK verification failed.' }
 
+    $wordEditingEvidence = & $sample '--word-editing-protection-sample' (Join-Path $work 'word-editing-protection')
+    $wordEditingExitCode = $LASTEXITCODE
+    $wordEditingEvidence | Out-Host
+    if ($wordEditingExitCode -ne 0 -or $wordEditingEvidence -notcontains 'WORKS_WORD_EDIT_PREFLIGHT_OK') {
+        throw 'The native Word edit preflight verification failed.'
+    }
+
     if ($IsWindows) {
         $embeddedProject = Join-Path $consumer 'samples/Jalium.Works.Sdk.Embedded'
         Set-LocalPackageHashes (Join-Path $embeddedProject 'packages.aot.lock.json') $hashes $version

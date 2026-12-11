@@ -66,8 +66,14 @@ public static partial class WordSdk
     /// <summary>Replaces a precise text range under the document's current editing and change tracking rules.</summary>
     public static EditResult ReplaceEditableText(WorksSession session, Guid paragraphId, int start, int length,
         ImmutableArray<TextRun> replacement, string author, long? expectedRevision = null) =>
-        ApplyProtectionEdit(session, new ReviseText(paragraphId, start, length, replacement, author.Trim(),
-            DateTimeOffset.UtcNow, Guid.NewGuid()) { RespectTracking = true }, expectedRevision);
+        ApplyProtectionEdit(session, CreateEditableTextReplacement(paragraphId, start, length, replacement, author), expectedRevision);
+
+    private static ReviseText CreateEditableTextReplacement(Guid paragraphId, int start, int length,
+        ImmutableArray<TextRun> replacement, string author) =>
+        new(paragraphId, start, length, replacement, author.Trim(), DateTimeOffset.UtcNow, Guid.NewGuid())
+        {
+            RespectTracking = true
+        };
 
     /// <summary>Returns editing targets in body order for the selected protection mode.</summary>
     public static ImmutableArray<WordEditingTarget> GetEditingTargets(WorksSession session, long? revision = null) =>

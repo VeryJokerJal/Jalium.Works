@@ -2029,7 +2029,7 @@
                       <TextBlock Text="{Binding ContentControls.Summary}" TextWrapping="Wrap" MaxHeight="90" Style="{StaticResource Works.BodyText}" />
                     </Border>
                     <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding ContentControls.Message}" TextWrapping="Wrap"
-                               Margin="0,0,0,9" Visibility="{Binding ContentControls.MessageVisibility}" />
+                               Margin="0,0,0,9" Visibility="{Binding ContentControls.MessageVisibility}" automation:AutomationProperties.LiveSetting="Polite" />
                     <StackPanel Visibility="{Binding ContentControls.EditVisibility}">
                       <ComboBox Style="{StaticResource Works.PictureSelect}" Height="34" Margin="0,0,0,10" Visibility="{Binding ContentControls.TypeVisibility}"
                                 IsEnabled="{Binding ContentControls.IsEditable}" SelectedIndex="{Binding ContentControls.Kind, Mode=TwoWay}"
@@ -2108,7 +2108,7 @@
                                    automation:AutomationProperties.Name="内容控件命名空间映射" />
                         </StackPanel>
                       </Border>
-                      <sdk:WorkButton Style="{StaticResource Works.Primary}" Content="应用控件" Height="33" Padding="10,0" HorizontalAlignment="Right"
+                      <sdk:WorkButton Style="{StaticResource Works.Primary}" Content="{Binding ContentControls.ApplyLabel}" Height="33" Padding="10,0" HorizontalAlignment="Right"
                                       Command="{Binding ContentControls.Apply}" Margin="0,0,0,9" />
                     </StackPanel>
                     <Border BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,1,0,0" Padding="0,7,0,0">
