@@ -212,7 +212,7 @@ internal sealed class SlidePageTransform(double scale, double offsetX, double of
         }).ToImmutableArray()
     }).ToImmutableArray());
 
-    private SlideTable Resize(SlideTable table) => table with
+    internal SlideTable Resize(SlideTable table) => table with
     {
         ColumnWidths = table.ColumnWidths.Select(width => width * Scale).ToImmutableArray(),
         Rows = table.Rows.Select(row => row with { Height = row.Height * Scale, Cells = row.Cells.Select(Resize).ToImmutableArray() }).ToImmutableArray()

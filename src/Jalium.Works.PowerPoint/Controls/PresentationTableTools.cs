@@ -40,11 +40,8 @@ public partial class PowerPointEditor
             WorksClipboardHost.CopyTable(copied);
             string status = $"已复制幻灯片表格 · {copied.Rows.Length:N0} 行 × {copied.ColumnWidths.Length:N0} 列";
             SetStatus(status);
-            if (!copied.Notices.IsDefaultOrEmpty)
-            {
-                string additional = copied.Notices.Length > 1 ? $" 另有 {copied.Notices.Length - 1} 项转换说明。" : "";
-                Report?.Invoke($"{status}。{copied.Notices[0].Message}{additional}");
-            }
+            if (copied.Notices.FirstOrDefault(notice => notice.Code == "SLIDE-TABLE-CAPACITY") is { } fallback)
+                Report?.Invoke($"{status}。{fallback.Message}");
         }
         catch (Exception error) when (error is not OutOfMemoryException)
         {

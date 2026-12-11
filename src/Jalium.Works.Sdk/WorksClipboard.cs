@@ -22,11 +22,17 @@ public sealed record WorksTableClipboardCell(string Text, int ColumnSpan, CellSt
 
 public sealed record WorksTableClipboardRow(ImmutableArray<WorksTableClipboardCell> Cells, bool Header);
 
+/// <summary>Editable slide formatting and the displayed dimensions of the source table, in points.</summary>
+public sealed record WorksSlideTableSource(SlideTable Table, double Width, double Height, string AlternateText = "", double Rotation = 0);
+
 /// <summary>A self-contained table transfer, with widths in points and no references to the source session.</summary>
 public sealed record WorksTableClipboard(ImmutableArray<double> ColumnWidths, ImmutableArray<WorksTableClipboardRow> Rows,
     ImmutableDictionary<Guid, RasterAsset> Assets, ImmutableArray<WorksPasteNotice> Notices)
 {
     public ImmutableArray<CellRange> VerticalMerges { get; init; } = [];
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public WorksSlideTableSource? Presentation { get; init; }
 }
 
 /// <summary>Editable chart data copied at a fixed revision. Dimensions are in points.</summary>
@@ -41,15 +47,25 @@ public static partial class WorksClipboard
     internal const int MaximumTableCharacters = 2_000_000;
     private const int MaximumTableBytes = 24 * 1024 * 1024;
     private const int MaximumChartBytes = 2 * 1024 * 1024;
-    private const int MaximumPictureCount = 64;
+    internal const int MaximumPictureCount = 64;
+    internal const int MaximumTableAssetBytes = 8 * 1024 * 1024;
 
     public static byte[] EncodeTable(WorksTableClipboard table)
     {
         Validate(table);
         byte[] bytes = JsonSerializer.SerializeToUtf8Bytes(table, WorksClipboardJson.Default.WorksTableClipboard);
+        if (bytes.Length > MaximumTableBytes && table.Presentation is not null)
+            return EncodeTable(PortableTable(table));
         if (bytes.Length > MaximumTableBytes) throw InvalidTable();
         return bytes;
     }
+
+    internal static WorksTableClipboard PortableTable(WorksTableClipboard table) => table with
+    {
+        Presentation = null,
+        Assets = ImmutableDictionary<Guid, RasterAsset>.Empty,
+        Notices = table.Notices.Add(new("SLIDE-TABLE-CAPACITY", "原稿样式或图片项目符号超出剪贴板容量，将使用通用表格格式。"))
+    };
 
     public static WorksTableClipboard DecodeTable(ReadOnlySpan<byte> bytes)
     {
@@ -214,13 +230,15 @@ public static partial class WorksClipboard
         foreach (var (id, asset) in table.Assets)
         {
             if (asset is null || id != asset.Id || asset.Bytes.IsDefaultOrEmpty ||
-                (assetBytes += asset.Bytes.Length) > 8 * 1024 * 1024) throw InvalidTable();
+                (assetBytes += asset.Bytes.Length) > MaximumTableAssetBytes) throw InvalidTable();
             var parsed = RasterAsset.Read(asset.Bytes.AsSpan());
             if (parsed.Id != id || parsed.Format != asset.Format ||
                 parsed.PixelWidth != asset.PixelWidth || parsed.PixelHeight != asset.PixelHeight) throw InvalidTable();
         }
 
         var merges = new TableMergeMap(table.VerticalMerges, table.Rows.Length, table.ColumnWidths.Length);
+        var presentation = table.Presentation;
+        var nativeMerges = presentation is null ? null : ValidateSlideSource(table, presentation);
         int pictures = 0, mergeCells = 0, rowIndex = 0;
         long placedBytes = 0;
         long characters = 0;
@@ -235,18 +253,28 @@ public static partial class WorksClipboard
                     (characters += cell.Text.Length) > MaximumTableCharacters ||
                     !ValidStyle(cell.Style) || cell.Pictures.IsDefault ||
                     (pictures += cell.Pictures.Length) > MaximumPictureCount) throw InvalidTable();
-                if (merges.At(rowIndex, column) is { } merge)
+                var vertical = merges.At(rowIndex, column);
+                if (vertical is { } merge)
                 {
                     if (cell.ColumnSpan != merge.Right - merge.Left + 1 ||
                         rowIndex != merge.Top && (cell.Text.Length != 0 || !cell.Pictures.IsEmpty || cell.RichText is not null))
                         throw InvalidTable();
                     mergeCells++;
                 }
+                if (presentation is not null)
+                {
+                    // Both representations must describe exactly the same visible grid and literal text.
+                    var native = nativeMerges![rowIndex, column] ?? new SlideTableRange(rowIndex, column, rowIndex, column);
+                    if (native.Left != column || native.Right != column + cell.ColumnSpan - 1 ||
+                        native.Top != (vertical?.Top ?? rowIndex) || native.Bottom != (vertical?.Bottom ?? rowIndex) ||
+                        presentation.Table.Rows[rowIndex].Cells[column].Text != cell.Text || !cell.Pictures.IsEmpty)
+                        throw InvalidTable();
+                }
                 cell.RichText?.Validate(cell.Text);
                 column += cell.ColumnSpan;
                 foreach (var picture in cell.Pictures)
                     if (picture is null || picture.Id == Guid.Empty || !table.Assets.TryGetValue(picture.AssetId, out var asset) ||
-                        (placedBytes += asset.Bytes.Length) > 8 * 1024 * 1024 ||
+                        (placedBytes += asset.Bytes.Length) > MaximumTableAssetBytes ||
                         picture.Width is <= 0 or > 14_400 || picture.Height is <= 0 or > 14_400 ||
                         !double.IsFinite(picture.Width) || !double.IsFinite(picture.Height) ||
                         picture.Rotation is < -360 or > 360 || !double.IsFinite(picture.Rotation) ||
@@ -257,6 +285,22 @@ public static partial class WorksClipboard
             rowIndex++;
         }
         if (mergeCells != merges.Count) throw InvalidTable();
+    }
+
+    private static SlideTableRange?[,] ValidateSlideSource(WorksTableClipboard table, WorksSlideTableSource source)
+    {
+        if (source.Table is not { } native || source.Width is not (> 0 and <= 14_400) ||
+            source.Height is not (> 0 and <= 14_400) || !double.IsFinite(source.Rotation) ||
+            !ValidText(source.AlternateText, 4096))
+            throw InvalidTable();
+        native.Validate();
+        if (native.RowCount != table.Rows.Length || native.ColumnCount != table.ColumnWidths.Length ||
+            !native.ColumnWidths.Select(width => Math.Max(1, width)).SequenceEqual(table.ColumnWidths))
+            throw InvalidTable();
+        foreach (var cell in native.Rows.SelectMany(row => row.Cells))
+            if (cell.Font is { } font && !ValidText(font, 180)) throw InvalidTable();
+        SlidePictureAssets.ValidateBullets(SlidePictureAssets.Bullets(native), table.Assets);
+        return native.MergeMap();
     }
 
     internal static void Validate(WorksChartClipboard chart)

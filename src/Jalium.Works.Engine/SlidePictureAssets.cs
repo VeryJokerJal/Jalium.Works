@@ -26,12 +26,17 @@ internal static class SlidePictureAssets
     internal static IEnumerable<SlidePictureBullet> EffectiveBullets(SlideObject item) =>
         TextBodies(item).SelectMany(text => text.Paragraphs).Select(paragraph => paragraph.PictureBullet).OfType<SlidePictureBullet>();
 
+    internal static IEnumerable<SlidePictureBullet> Bullets(SlideTable table) =>
+        TableTextBodies(table).SelectMany(text => Bullets(text));
+
+    private static IEnumerable<SlideRichText> TableTextBodies(SlideTable table) =>
+        table.Rows.SelectMany(row => row.Cells).Select(cell => cell.RichText).OfType<SlideRichText>();
+
     private static IEnumerable<SlideRichText> TextBodies(SlideObject item)
     {
         if (item.RichText is { } text) yield return text;
         if (item.Table is { } table)
-            foreach (var cell in table.Rows.SelectMany(row => row.Cells))
-                if (cell.RichText is { } rich) yield return rich;
+            foreach (var rich in TableTextBodies(table)) yield return rich;
     }
 
     internal static IEnumerable<SlidePictureBullet> Bullets(PresentationDesign design)

@@ -36,13 +36,21 @@ public sealed class SlideTablePastePreview
             throw new ArgumentOutOfRangeException(nameof(position));
 
         var deck = (PresentationDocument)Snapshot.Document;
+        if (Source.Presentation is { } original)
+        {
+            var item = PlacePresentationTable(deck, original, formatting, position);
+            var bullets = SlidePictureAssets.Bullets(item).Select(bullet => bullet.AssetId).Distinct();
+            return new(deck.Slides.Replace(_slide, _slide with { Objects = _slide.Objects.Add(item) }),
+                bullets.Select(id => Source.Assets[id]).ToImmutableArray());
+        }
+
         double imageHeight = _pictures.IsEmpty ? 0 : deck.Height * .27;
         double gap = _pictures.IsEmpty ? 0 : Math.Min(12, deck.Height * .04);
         double width = Math.Min(Source.ColumnWidths.Sum(), deck.Width * .86);
         var table = BuildTable(width, formatting == WorksPasteFormatting.KeepSource);
         double maximumHeight = deck.Height * .84 - imageHeight - gap;
         if (table.Height > maximumHeight)
-            table = ScaleTable(table, maximumHeight / table.Height);
+            table = new SlidePageTransform(maximumHeight / table.Height, 0, 0).Resize(table);
 
         double totalHeight = table.Height + gap + imageHeight;
         double imageWidth = _pictures.IsEmpty ? 0 : deck.Width * .76;
@@ -175,31 +183,51 @@ public sealed class SlideTablePastePreview
             _ => .55
         });
 
-    private static SlideTable ScaleTable(SlideTable table, double factor)
+    private SlideObject PlacePresentationTable(PresentationDocument deck, WorksSlideTableSource source,
+        WorksPasteFormatting formatting, (double X, double Y)? position)
     {
-        return table with
+        var table = formatting == WorksPasteFormatting.KeepSource ? source.Table : MatchDestination(source.Table);
+        var (width, height) = RotatedSize(source);
+        double scale = Math.Min(1, Math.Min(deck.Width / width, deck.Height / height));
+        if (scale < 1)
+            table = new SlidePageTransform(scale, 0, 0).Resize(table);
+        double halfWidth = Math.Min(deck.Width, width * scale) / 2;
+        double halfHeight = Math.Min(deck.Height, height * scale) / 2;
+        double centerX = Math.Clamp(position?.X ?? deck.Width / 2, halfWidth, deck.Width - halfWidth);
+        double centerY = Math.Clamp(position?.Y ?? deck.Height / 2, halfHeight, deck.Height - halfHeight);
+        var bounds = new LogicalBounds(centerX - source.Width * scale / 2, centerY - source.Height * scale / 2,
+            source.Width * scale, source.Height * scale);
+        return new SlideObject(ObjectId, SlideObjectKind.Table, bounds, Rotation: source.Rotation,
+            AlternateText: source.AlternateText) { Table = table };
+    }
+
+    internal static (double Width, double Height) RotatedSize(WorksSlideTableSource source)
+    {
+        double angle = source.Rotation % 360 * Math.PI / 180;
+        double cos = Math.Abs(Math.Cos(angle)), sin = Math.Abs(Math.Sin(angle));
+        return (source.Width * cos + source.Height * sin, source.Width * sin + source.Height * cos);
+    }
+
+    private static SlideTable MatchDestination(SlideTable source)
+    {
+        var defaults = SlideTable.Create(source.RowCount, source.ColumnCount, source.Width, source.Height);
+        return source with
         {
-            ColumnWidths = table.ColumnWidths.Select(width => width * factor).ToImmutableArray(),
-            Rows = table.Rows.Select(row => new SlideTableRow(row.Height * factor, row.Cells.Select(ScaleCell).ToImmutableArray())).ToImmutableArray()
+            Rows = source.Rows.Select((row, index) => row with
+            {
+                Cells = row.Cells.Select((cell, column) => MatchCell(cell, defaults.Rows[index].Cells[column])).ToImmutableArray()
+            }).ToImmutableArray()
         };
 
-        SlideTableCell ScaleCell(SlideTableCell cell)
+        static SlideTableCell MatchCell(SlideTableCell source, SlideTableCell target)
         {
-            var margins = cell.Margins ?? new();
-            var scaled = cell with
+            target = target with { Text = source.Text, Direction = source.Direction };
+            if (source.RichText is not { } rich || rich.Paragraphs.All(paragraph => paragraph.Bullet == SlideBulletKind.None))
+                return target;
+            return target.WithRichText(new(rich.Paragraphs.Select(paragraph => paragraph with
             {
-                PointSize = Math.Max(1, cell.PointSize * factor),
-                Margins = new(margins.Left * factor, margins.Top * factor, margins.Right * factor, margins.Bottom * factor)
-            };
-            if (cell.RichText is not { } rich) return scaled;
-            return scaled with
-            {
-                RichText = new(rich.Paragraphs.Select(paragraph => paragraph with
-                {
-                    Runs = paragraph.Runs.Select(run => run.Style is { PointSize: { } size } style
-                        ? run with { Style = style with { PointSize = Math.Max(1, size * factor) } } : run).ToImmutableArray()
-                }).ToImmutableArray())
-            };
+                Runs = [new SlideTextRun(paragraph.PlainText)], Alignment = null, Placeholder = null, BulletAppearance = null
+            }).ToImmutableArray()));
         }
     }
 
@@ -259,8 +287,20 @@ public static partial class PowerPointSdk
         if (SlideObjectTree.All(slide.Objects).Count() + pictures.Length + 1 > SlideObjectTree.MaximumObjects ||
             tableCells + (long)source.Rows.Length * source.ColumnWidths.Length > SlideTable.MaximumDocumentCells)
             throw new InvalidDataException("粘贴后的表格或对象数量超出演示文稿预算。");
-        DocumentValidation.AssetBudget(deck.Assets.SetItems(pictures.Select(picture => KeyValuePair.Create(picture.AssetId, source.Assets[picture.AssetId]))));
+        if (source.Presentation is { } original)
+        {
+            var bullets = SlidePictureAssets.Bullets(original.Table).Select(bullet => bullet.AssetId).Distinct();
+            DocumentValidation.AssetBudget(deck.Assets.SetItems(bullets.Select(id => KeyValuePair.Create(id, source.Assets[id]))));
+            var review = source.Notices.Where(notice => notice.Code is not ("PRESENTATION-TABLE-LAYOUT" or
+                "PRESENTATION-TABLE-WIDTH" or "PRESENTATION-TABLE-TYPOGRAPHY" or "PRESENTATION-TABLE-BORDER")).ToImmutableArray();
+            var (width, height) = SlideTablePastePreview.RotatedSize(original);
+            var placement = width > deck.Width || height > deck.Height
+                ? new WorksPasteNotice("SLIDE-TABLE-FIT", "表格超出目标幻灯片，将按比例缩小表格、文字和边框。")
+                : new WorksPasteNotice("SLIDE-TABLE-SIZE", "表格将保留原始尺寸、行高和列宽。");
+            return new(snapshot, slide, source, pictures, review.Add(placement));
+        }
 
+        DocumentValidation.AssetBudget(deck.Assets.SetItems(pictures.Select(picture => KeyValuePair.Create(picture.AssetId, source.Assets[picture.AssetId]))));
         var notices = source.Notices.ToBuilder();
         notices.Add(new("SLIDE-TABLE-POSITION", "表格会保留列宽比例，并根据幻灯片空间计算行高和整体尺寸。"));
         if (cells.Any(HasStyleChanges))

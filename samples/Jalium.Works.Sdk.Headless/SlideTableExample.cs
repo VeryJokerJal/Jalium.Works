@@ -108,9 +108,10 @@ internal static class SlideTableExample
         await VerifySlidePasteAsync(transfer, token);
     }
 
-
     private static async Task VerifySlidePasteAsync(WorksTableClipboard transfer, CancellationToken token)
     {
+        if (transfer.Presentation is not { Width: 480, Height: 216, AlternateText: "Delivery timeline" })
+            throw new InvalidDataException("The clipboard lost the original slide table frame.");
         var slide = DocumentFactory.CreateSlide();
         await using var destination = PowerPointSdk.FromDocument(new(Guid.NewGuid(), [slide]));
         var initial = destination.GetSnapshot();
@@ -125,14 +126,18 @@ internal static class SlideTableExample
         await destination.SaveCopyAsync(file, DocumentFormat.Pptx, cancellationToken: token);
         file.Position = 0;
         await using var reopened = await PowerPointSdk.OpenAsync(file, new WorksOpenOptions("pasted-milestones.pptx"), token);
-        var pasted = PowerPointSdk.GetDocument(reopened).Slides[0].Objects.Single().Table;
+        var shape = PowerPointSdk.GetDocument(reopened).Slides[0].Objects.Single();
+        var pasted = shape.Table;
         if (pasted is not { RowCount: 4, ColumnCount: 3 } ||
+            shape.Bounds.Width != 480 || shape.Bounds.Height != 216 || shape.AlternateText != "Delivery timeline" ||
+            !pasted.Rows.Select(row => row.Height).SequenceEqual([60d, 60d, 60d, 36d]) ||
+            pasted.Rows[0].Cells[0].Borders?.Left?.Width != .75 ||
             !pasted.Merges.SequenceEqual([new SlideTableRange(0, 0, 1, 1)]) ||
             pasted.Rows[0].Cells[0] is not { Text: Heading, Alignment: ParagraphAlignment.Center } ||
             pasted.Rows[2].Cells[0].Text != "0012" || pasted.Rows[2].Cells[1].Text != "=1+2" ||
             pasted.Rows[2].Cells[2] is not { Text: "Pilot ready", RichText: { } rich } ||
             rich.Paragraphs[0].Runs.Length != 2 || rich.Paragraphs[0].Runs[1].Style?.Italic != true)
-            throw new InvalidDataException("The saved presentation lost native table content, merges or run formatting.");
+            throw new InvalidDataException("The saved presentation lost table geometry, borders, content, merges or run formatting.");
         Console.WriteLine("WORKS_SLIDE_NATIVE_TABLE_PASTE_OK");
     }
 

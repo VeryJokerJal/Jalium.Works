@@ -2330,6 +2330,12 @@ WordSdk.RemoveTableFormula(word, tableId, target);
 
 `PowerPointSdk.CopyTable(deck, slideId, objectId, revision)` 复制指定修订的整张幻灯片表格，可复制组内选中的表格。`WorksClipboard.EncodeTable` 和 `DecodeTable` 在进程或会话间传输文字、合并、单元格样式与混排字符样式。Excel 的 `KeepSource` 保留支持的底色、对齐、字体、字号、旋转、边框和字符样式，`MatchDestination` 沿用目标单元格样式。粘贴预览会报告行高、原稿排版及边框线宽等转换，确认后按同一目标修订一次提交，可一步撤销。
 
+向演示文稿粘贴时，先调用 `PowerPointSdk.PreviewPasteTable(deck, slideId, table, revision)` 查看提示。确认后调用 `PowerPointSdk.PasteTable(deck, preview, WorksPasteFormatting.KeepSource, acceptChanges: true, position: (400, 260))`。可选的 `position` 指定表格中心相对页面左上角的坐标，单位为磅。省略时居中放置，超过页边界时会调整位置。
+
+演示文稿复制的表格在通用网格之外，用可选的 `WorksTableClipboard.Presentation` 保存原始表格、外框尺寸、旋转角度和替代文字。`KeepSource` 保留行高、列宽、内边距、边框线宽、混排段落和图片项目符号。旋转后超出目标页时，表格、字体和边框一起等比缩小。`MatchDestination` 保留合并和行列结构，采用默认表格样式。表格和随附图片一次提交，可一步撤销。
+
+来自 Word、Excel 或旧版本的通用表格按列宽比例排版，并重新计算行高。单元格图片作为独立对象放在表格下方。原稿图片资源超过 64 个或合计超过 8 MiB，或带原稿格式的编码超过 24 MiB 时，剪贴板会改用通用表格，并在粘贴预览中提示 `SLIDE-TABLE-CAPACITY`。通用数据仍须满足容量限制。 [演示表格往返测试](../tests/Jalium.Works.Tests/PresentationTableClipboardTests.cs)
+
 `ExcelSdk.CopyChart(excel, sheetId, chartId)` 按指定修订计算图表。用 `PowerPointSdk.PreviewPasteChart(deck, slideId, clipboard)` 查看当前幻灯片上的插入位置、类别、系列和转换提示，再调用 `PowerPointSdk.PasteChart`。保留源格式时可携带显式系列颜色。匹配目标格式时应用演示图表默认配色。两种方式都保留可编辑数据，保存 PPTX 时同步写入内嵌工作簿与缓存。跨系列类别差异、工作簿链接和高级图表格式会在预览中列出。散点图仍待支持。
 
 存在转换提示或内容覆盖时，调用方在用户确认后传入 `acceptChanges: true`。预览绑定目标修订，其他编辑使预览失效时可重新生成。提交后的表格、合并、图片与行高可一次撤销。

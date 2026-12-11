@@ -101,7 +101,7 @@ def copy_presentation_table(sender):
             values = tuple(tuple(cell["Text"] for cell in row["Cells"]) for row in table["Rows"])
             if len(table["ColumnWidths"]) != 2 or values != EXPECTED_ROWS:
                 raise RuntimeError(f"X11 delivered the Works table format with unexpected rows: {values!r}")
-            return
+            return table
         time.sleep(0.15)
     targets = selection("TARGETS").decode("utf-8", errors="replace").strip()
     raise RuntimeError(f"PowerPoint did not publish an editable X11 table selection; targets: {targets!r}")
@@ -149,7 +149,9 @@ def read_presentation_tables(path):
             for row in table.findall("{*}tr")
         )
         left_border = table.find("./{*}tr/{*}tc/{*}tcPr/{*}lnL")
-        tables.append((values, left_border.get("w") if left_border is not None else None))
+        widths = tuple(column.get("w") for column in table.findall("./{*}tblGrid/{*}gridCol"))
+        heights = tuple(row.get("h") for row in table.findall("{*}tr"))
+        tables.append((values, left_border.get("w") if left_border is not None else None, widths, heights))
     return tables
 
 
@@ -185,8 +187,8 @@ def approve_table_paste(receiver, application, processes):
         uncovered = wait_for(f"The native {application} window did not render", backdrop, processes)
         xdotool("key", "--clearmodifiers", "ctrl+v")
         wait_for(f"{application} did not show its table paste review", lambda: backdrop() < uncovered, processes)
-        # The dialog starts at Cancel, then tabs to Match Destination and Keep Source.
-        xdotool("key", "--clearmodifiers", "Tab", "Tab", "space")
+        # From Cancel, tab through Match Destination to Keep Source.
+        xdotool("key", "--clearmodifiers", "--delay", "100", "Tab", "Tab", "space")
         wait_for(f"{application} did not close its table paste review", lambda: backdrop() == uncovered, processes)
     finally:
         x11.XCloseDisplay(display)
@@ -201,8 +203,8 @@ def verify(desktop, presentation_fixture, workbook_fixture, temporary_root):
     with TemporaryDirectory(prefix="presentation-table-clipboard-", dir=temporary_root) as directory:
         work = Path(directory)
         deck = work / "presentation-clipboard-source.pptx"
-        target = work / "presentation-clipboard-target.pptx"
-        book = work / "presentation-clipboard-target.xlsx"
+        target = work / "slide-paste-destination.pptx"
+        book = work / "sheet-paste-destination.xlsx"
         shutil.copyfile(presentation_fixture, deck)
         shutil.copyfile(presentation_fixture, target)
         shutil.copyfile(workbook_fixture, book)
@@ -212,8 +214,14 @@ def verify(desktop, presentation_fixture, workbook_fixture, temporary_root):
             sender = start_document(
                 desktop, work / "sender", deck, env, processes, {"powerPoint": {"zoom": 1, "slideNumber": 3}}
             )
-            copy_presentation_table(sender)
-            print("X11 returned the native clipboard format and four editable PowerPoint table rows.", flush=True)
+            copied = copy_presentation_table(sender)
+            left_border = copied["Rows"][0]["Cells"][0]["Style"]["Borders"]["Left"]
+            if left_border["Line"] != 0:
+                raise RuntimeError(f"Unexpected native projection of the source left border: {left_border!r}")
+            original = copied["Presentation"]["Table"]
+            if original["ColumnWidths"] != [568, 260] or [row["Height"] for row in original["Rows"]] != [68] * 4:
+                raise RuntimeError("The clipboard lost the original PowerPoint table dimensions")
+            print("X11 returned both the portable grid and the original PowerPoint table dimensions.", flush=True)
             workbook = start_document(desktop, work / "workbook", book, env, processes)
             xdotool("mousemove", "--window", workbook, WINDOW_WIDTH // 2, WINDOW_HEIGHT // 2, "click", 1)
             xdotool("key", "--clearmodifiers", "ctrl+Home")
@@ -225,21 +233,34 @@ def verify(desktop, presentation_fixture, workbook_fixture, temporary_root):
             presentation = start_document(
                 desktop, work / "presentation", target, env, processes, {"powerPoint": {"zoom": 1, "slideNumber": 3}}
             )
+            if presentation in (sender, workbook):
+                raise RuntimeError("PowerPoint paste requires a separate destination window")
             stage_x = (178 + WINDOW_WIDTH - 236) // 2
             xdotool("mousemove", "--window", presentation, stage_x, round(WINDOW_HEIGHT * .60), "click", 1)
             xdotool("key", "--clearmodifiers", "Escape")
+            before = read_presentation_tables(target)
+            expected = (EXPECTED_ROWS, "9525", ("7213600", "3302000"), ("863600",) * 4)
+            if before != [expected]:
+                raise RuntimeError(f"Unexpected source table geometry or border in the fixture: {before!r}")
+            saved_at = target.stat().st_mtime_ns
             approve_table_paste(presentation, "PowerPoint", processes)
+            xdotool("mousemove", "--window", presentation, stage_x, round(WINDOW_HEIGHT * .36), "click", 1)
             xdotool("key", "--clearmodifiers", "ctrl+s")
-            # The native projection maps the fixture's .75pt border to .55pt (6985 EMU).
-            # The generic HTML import would use the default .75pt border.
-            wait_for(
-                "PowerPoint did not save the native table and its clipboard border",
-                lambda: (EXPECTED_ROWS, "6985") in read_presentation_tables(target),
-                processes,
-            )
+
+            def result():
+                return read_presentation_tables(target) == [expected, expected]
+
+            try:
+                wait_for("PowerPoint did not preserve the copied table's cells, border and grid dimensions", result, processes)
+            except RuntimeError as error:
+                title = " ".join(xdotool("getactivewindow", "getwindowname", optional=True))
+                raise RuntimeError(
+                    f"{error}; target updated={target.stat().st_mtime_ns != saved_at}; "
+                    f"active window={title!r}; original tables={before!r}; saved tables={read_presentation_tables(target)!r}"
+                ) from error
             if deck.read_bytes() != presentation_fixture.read_bytes():
                 raise RuntimeError("Copying the PowerPoint table modified the source deck")
-            print("SLIDE_NATIVE_TABLE_PASTE_X11_OK: pasted and saved an editable drawing table in PowerPoint.", flush=True)
+            print("SLIDE_NATIVE_TABLE_PASTE_X11_OK: saved the editable table with exact border and grid dimensions.", flush=True)
         finally:
             for process in reversed(processes):
                 if process.poll() is None:

@@ -13,16 +13,19 @@ public static partial class PowerPointSdk
     internal static WorksTableClipboard CopyTable(PresentationDocument document, Guid slideId, Guid objectId)
     {
         var (_, slide) = SlideObjectTree.RequireSlide(document, slideId);
-        var table = SlideObjectTree.Find(slide.Objects, objectId)?.Source.Table
+        var item = SlideObjectTree.Find(slide.Objects, objectId)?.Projected;
+        var table = item?.Table
             ?? throw new ArgumentException("找不到要复制的幻灯片表格。", nameof(objectId));
         if ((long)table.RowCount * table.ColumnCount > WorksClipboard.MaximumTableCells)
             throw new InvalidDataException("一次最多可复制 20,000 个表格单元格。");
 
         var (theme, colorMap) = ClipboardTableTheme(document.Design, slide.Design);
+        bool paragraphLayout = false, typography = false, borderWidth = false;
+        if (theme is not null)
+            table = ResolveTableTheme(table, theme, colorMap);
         var merges = table.MergeMap();
         var rows = ImmutableArray.CreateBuilder<WorksTableClipboardRow>(table.RowCount);
         var widths = table.ColumnWidths.Select(width => Math.Max(width, 1)).ToImmutableArray();
-        bool paragraphLayout = false, typography = false, borderWidth = false;
         int characters = 0;
         for (int row = 0; row < table.RowCount; row++)
         {
@@ -58,12 +61,17 @@ public static partial class PowerPointSdk
         if (borderWidth)
             notices.Add(new("PRESENTATION-TABLE-BORDER", "边框线宽已映射到最接近的工作表线宽。"));
 
-        var result = new WorksTableClipboard(widths, rows.MoveToImmutable(), ImmutableDictionary<Guid, RasterAsset>.Empty,
-            notices.ToImmutable())
+        var assets = SlidePictureAssets.Bullets(table).Select(bullet => bullet.AssetId).Distinct()
+            .ToImmutableDictionary(id => id, id => document.Assets[id]);
+        var result = new WorksTableClipboard(widths, rows.MoveToImmutable(), assets, notices.ToImmutable())
         {
+            Presentation = new(table, item.Bounds.Width, item.Bounds.Height, item.AlternateText, item.Rotation % 360),
             VerticalMerges = [.. table.Merges.Where(merge => merge.Bottom > merge.Top)
                 .Select(merge => new CellRange(new(merge.Top, merge.Left), new(merge.Bottom, merge.Right)))]
         };
+        if (assets.Count > WorksClipboard.MaximumPictureCount ||
+            assets.Values.Sum(asset => (long)asset.Bytes.Length) > WorksClipboard.MaximumTableAssetBytes)
+            result = WorksClipboard.PortableTable(result);
         WorksClipboard.Validate(result);
         return result;
 
@@ -141,16 +149,7 @@ public static partial class PowerPointSdk
             string? color = run?.Color;
             string? latin = run?.LatinFont;
             string? eastAsian = run?.EastAsianFont;
-            if (run?.Theme is { } source)
-            {
-                if (theme is not null)
-                {
-                    color = SlideDesignProjection.ResolveColor(source.Color, theme, colorMap) ?? color;
-                    latin = SlideDesignProjection.ResolveFont(source.LatinFont, theme) ?? latin;
-                    eastAsian = SlideDesignProjection.ResolveFont(source.EastAsianFont, theme) ?? eastAsian;
-                }
-                else typography = true;
-            }
+            typography |= run?.Theme is not null;
             if (!WorksClipboard.ValidColor(color))
             {
                 typography = true;
@@ -182,6 +181,48 @@ public static partial class PowerPointSdk
             };
             borderWidth |= Math.Abs(edge.Width - width) > .001;
             return new(line, new(WorksheetColorSource.Rgb, edge.Color));
+        }
+    }
+
+    private static SlideTable ResolveTableTheme(SlideTable table, SlideThemeDesign theme, ImmutableDictionary<string, string>? map)
+    {
+        // Bind theme references to this deck before moving the table to a different master.
+        return table with
+        {
+            Rows = table.Rows.Select(row => row with
+            {
+                Cells = row.Cells.Select(cell => cell.RichText is { } rich
+                    ? cell with { RichText = new(rich.Paragraphs.Select(ResolveParagraph).ToImmutableArray()) }
+                    : cell).ToImmutableArray()
+            }).ToImmutableArray()
+        };
+
+        SlideRichParagraph ResolveParagraph(SlideRichParagraph paragraph)
+        {
+            var appearance = paragraph.BulletAppearance;
+            if (appearance?.Color?.Paint is { FromTheme: true } paint &&
+                SlideDesignProjection.ResolveColor(paint, theme, map) is { } color)
+                appearance = appearance with { Color = new(new SlidePaint(color)) };
+            if (appearance?.Font?.Family is { } name)
+                appearance = appearance with { Font = new(SlideDesignProjection.ResolveFont(name, theme) ?? name) };
+            return paragraph with
+            {
+                BulletAppearance = appearance,
+                Runs = paragraph.Runs.Select(run =>
+                {
+                    if (run.Style is not { Theme: { } source } style) return run;
+                    return run with
+                    {
+                        Style = style with
+                        {
+                            Color = SlideDesignProjection.ResolveColor(source.Color, theme, map) ?? style.Color,
+                            LatinFont = SlideDesignProjection.ResolveFont(source.LatinFont, theme) ?? style.LatinFont,
+                            EastAsianFont = SlideDesignProjection.ResolveFont(source.EastAsianFont, theme) ?? style.EastAsianFont,
+                            Theme = null
+                        }
+                    };
+                }).ToImmutableArray()
+            };
         }
     }
 

@@ -2,6 +2,7 @@ using System.Collections.Immutable;
 using DocumentFormat.OpenXml.Validation;
 using Jalium.Works.Engine;
 using Jalium.Works.Excel;
+using Jalium.Works.Output;
 using Jalium.Works.PowerPoint;
 using Jalium.Works.Sdk;
 using EngineFormat = Jalium.Works.Engine.DocumentFormat;
@@ -133,6 +134,7 @@ public sealed class PresentationTableClipboardTests
         var initial = destination.GetSnapshot();
         var preview = PowerPointSdk.PreviewPasteTable(destination, slide.Id, transfer, initial.Revision);
         Assert.Same(initial, destination.GetSnapshot());
+        Assert.DoesNotContain(preview.Notices, notice => notice.Code == "PRESENTATION-TABLE-LAYOUT");
         Assert.Throws<InvalidOperationException>(() => PowerPointSdk.PasteTable(destination, preview, WorksPasteFormatting.KeepSource));
         Assert.Same(initial, destination.GetSnapshot());
 
@@ -142,6 +144,8 @@ public sealed class PresentationTableClipboardTests
         Assert.Equal(preview.ObjectId, item.Id);
         var table = Assert.IsType<SlideTable>(item.Table);
         Assert.Equal(sourceShape.Table!.Merges.ToArray(), table.Merges.ToArray());
+        Assert.Equal(sourceShape.Table.Height, table.Height);
+        Assert.Equal(sourceShape.Table.Rows[2].Cells[1].Margins, table.Rows[2].Cells[1].Margins);
         Assert.Equal("001", table.Rows[1].Cells[2].Text);
         Assert.Equal("=2+3", table.Rows[2].Cells[0].Text);
         Assert.Equal("#D8E9DA", table.Rows[0].Cells[0].Fill);
@@ -168,6 +172,112 @@ public sealed class PresentationTableClipboardTests
         Assert.Equal("Mixed", matched.Rows[0].Cells[2].Text);
         Assert.Null(matched.Rows[0].Cells[2].RichText);
         Assert.NotEqual(table.Rows[0].Cells[0].Fill, matched.Rows[0].Cells[0].Fill);
+    }
+
+    [Fact]
+    public async Task PresentationTableRetainsExactEdgesParagraphsAndEmbeddedMarkersAfterPptxSave()
+    {
+        var image = RasterAsset.Read(PngPageWriter.EncodeRgba(1, 1, [35, 93, 70, 255]));
+        var contents = new SlideRichText([
+            new([new("排期", new(Underline: true, LatinFont: "Arial", EastAsianFont: "SimSun"))],
+                LeftIndent: 20, FirstLineIndent: -16, Bullet: SlideBulletKind.Picture)
+            {
+                PictureBullet = SlidePictureBullet.FromAsset(image)
+            },
+            new([new("Review", new(Italic: true))], ParagraphAlignment.Right, SpaceBefore: 5, LineSpacingRatio: 1.25)
+        ]);
+        var cell = new SlideTableCell(Borders: SlideTableBorders.Uniform("#115599", 1.37),
+            Margins: new(5, 6, 7, 8)).WithRichText(contents);
+        var table = SlideTable.Create(2, 2, 320, 140).WithCell(0, 0, cell).WithRowHeight(0, 91);
+        var shape = new SlideObject(Guid.NewGuid(), SlideObjectKind.Table, new(19, 29, table.Width, table.Height),
+            AlternateText: "审核安排", Rotation: 15) { Table = table };
+        var slide = DocumentFactory.CreateSlide() with { Objects = [shape] };
+        await using var source = PowerPointSdk.FromDocument(new(Guid.NewGuid(), [slide])
+        {
+            Assets = ImmutableDictionary<Guid, RasterAsset>.Empty.Add(image.Id, image)
+        });
+        var transfer = WorksClipboard.DecodeTable(WorksClipboard.EncodeTable(PowerPointSdk.CopyTable(source, slide.Id, shape.Id)));
+        Assert.Throws<InvalidDataException>(() => WorksClipboard.EncodeTable(transfer with { Assets = transfer.Assets.Clear() }));
+        var target = DocumentFactory.CreateSlide();
+        await using var destination = PowerPointSdk.FromDocument(new(Guid.NewGuid(), [target]));
+        var preview = PowerPointSdk.PreviewPasteTable(destination, target.Id, transfer);
+        Assert.DoesNotContain(preview.Notices, notice => notice.Code == "PRESENTATION-TABLE-BORDER");
+        PowerPointSdk.PasteTable(destination, preview, WorksPasteFormatting.KeepSource, acceptChanges: true, position: (400, 260));
+        using var copy = new MemoryStream();
+        await destination.SaveCopyAsync(copy, EngineFormat.Pptx);
+        copy.Position = 0;
+        await using var reopened = await PowerPointSdk.OpenAsync(copy, new WorksOpenOptions("copied-table.pptx"));
+        var deck = PowerPointSdk.GetDocument(reopened);
+        var pasted = Assert.Single(deck.Slides[0].Objects);
+        Assert.Equal("审核安排", pasted.AlternateText);
+        Assert.Equal(15, pasted.Rotation);
+        Assert.Equal(400, pasted.Bounds.X + pasted.Bounds.Width / 2, 4);
+        Assert.Equal(260, pasted.Bounds.Y + pasted.Bounds.Height / 2, 4);
+        var firstRow = Assert.IsType<SlideTable>(pasted.Table).Rows[0];
+        Assert.Equal(91, firstRow.Height);
+        Assert.Equal(cell.Margins, firstRow.Cells[0].Margins);
+        Assert.Equal(cell.Borders, firstRow.Cells[0].Borders);
+        var paragraphs = Assert.IsType<SlideRichText>(firstRow.Cells[0].RichText).Paragraphs;
+        Assert.Equal(2, paragraphs.Length);
+        Assert.Equal(image.Id, paragraphs[0].PictureBullet?.AssetId);
+        Assert.Contains(image.Id, deck.Assets.Keys);
+        Assert.Equal("SimSun", paragraphs[0].Runs[0].Style?.EastAsianFont);
+        Assert.True(paragraphs[0].Runs[0].Style?.Underline);
+        Assert.Equal(ParagraphAlignment.Right, paragraphs[1].Alignment);
+        Assert.Equal(5, paragraphs[1].SpaceBefore);
+        Assert.Equal(1.25, paragraphs[1].LineSpacingRatio);
+        Assert.True(destination.Undo());
+        Assert.Empty(PowerPointSdk.GetDocument(destination).Assets);
+    }
+
+    [Fact]
+    public async Task OversizedRotatedTableFitsTheTargetAndScalesItsContentOnce()
+    {
+        var (document, slide, shape) = Example();
+        var rotated = shape with { Rotation = 90 };
+        await using var source = PowerPointSdk.FromDocument(document with { Slides = [slide with { Objects = [rotated] }] });
+        var transfer = PowerPointSdk.CopyTable(source, slide.Id, shape.Id);
+        var target = DocumentFactory.CreateSlide();
+        await using var destination = PowerPointSdk.FromDocument(new(Guid.NewGuid(), [target], 180, 135));
+        var preview = PowerPointSdk.PreviewPasteTable(destination, target.Id, transfer);
+        Assert.Contains(preview.Notices, notice => notice.Code == "SLIDE-TABLE-FIT");
+        PowerPointSdk.PasteTable(destination, preview, WorksPasteFormatting.KeepSource, acceptChanges: true, position: (500, -10));
+        var placed = Assert.Single(PowerPointSdk.GetDocument(destination).Slides[0].Objects);
+        Assert.Equal(90, placed.Rotation);
+        Assert.Equal(147, placed.Bounds.X + placed.Bounds.Width / 2, 6);
+        Assert.Equal(67.5, placed.Bounds.Y + placed.Bounds.Height / 2, 6);
+        var pasted = Assert.IsType<SlideTable>(placed.Table);
+        Assert.Equal(135, pasted.Width, 6);
+        Assert.Equal(66, pasted.Height, 6);
+        var cell = pasted.Rows[2].Cells[1];
+        Assert.Equal(shape.Table!.Rows[2].Cells[1].PointSize / 2, cell.PointSize, 6);
+        Assert.Equal(2.5, cell.Margins!.Left, 6);
+        Assert.Equal(.375, pasted.Rows[1].Cells[2].Borders!.Left!.Width, 6);
+    }
+
+    [Fact]
+    public async Task SlideSourceMustAgreeWithThePortableGridAndOlderTransfersStillPaste()
+    {
+        var (document, slide, shape) = Example();
+        await using var session = PowerPointSdk.FromDocument(document);
+        var copy = PowerPointSdk.CopyTable(session, slide.Id, shape.Id);
+        var frame = Assert.IsType<WorksSlideTableSource>(copy.Presentation);
+        Assert.Throws<InvalidDataException>(() => WorksClipboard.EncodeTable(copy with
+        {
+            Presentation = frame with { Table = frame.Table.WithCell(1, 2, new("different")) }
+        }));
+        Assert.Throws<InvalidDataException>(() => WorksClipboard.EncodeTable(copy with
+        {
+            Presentation = frame with { Table = frame.Table.Split(0, 0) }
+        }));
+        var legacy = WorksClipboard.DecodeTable(WorksClipboard.EncodeTable(copy with { Presentation = null }));
+        var preview = PowerPointSdk.PreviewPasteTable(session, slide.Id, legacy);
+        Assert.Contains(preview.Notices, notice => notice.Code == "SLIDE-TABLE-POSITION");
+        PowerPointSdk.PasteTable(session, preview, WorksPasteFormatting.KeepSource, acceptChanges: true);
+        var pasted = Assert.IsType<SlideTable>(PowerPointSdk.GetDocument(session).Slides[0].Objects[^1].Table);
+        Assert.Equal(frame.Table.Merges.ToArray(), pasted.Merges.ToArray());
+        Assert.Equal("001", pasted.Rows[1].Cells[2].Text);
+        Assert.Equal(2, pasted.Rows[0].Cells[2].RichText?.Paragraphs[0].Runs.Length);
     }
 
     [Fact]
