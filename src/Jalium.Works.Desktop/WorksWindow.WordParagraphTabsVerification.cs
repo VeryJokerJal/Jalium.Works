@@ -50,7 +50,7 @@ public partial class WorksWindow
                 throw new InvalidOperationException("The ruler did not realize the initial tab stop.");
             if (originalMarker.Stop != WordTabStartingStop)
                 throw new InvalidOperationException($"The initial ruler mark did not preserve its position and style: {originalMarker.Stop}.");
-            if (originalMarker.Template?.FindName("RightStop", originalMarker) is not Jalium.UI.Controls.Shapes.Path
+            if (originalMarker.Template?.FindName("RightStop", originalMarker) is not Jalium.UI.Shapes.Path
                 { Visibility: Visibility.Visible, Stroke: not null })
                 throw new InvalidOperationException("The ruler did not show the right-aligned tab glyph in its theme.");
             if (ruler.Template?.FindName("PART_TabTrack", ruler) is not Canvas { ActualWidth: >= 140 } track)
