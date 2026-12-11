@@ -36,7 +36,8 @@ public partial class WorksWindow
                 original.Paragraphs[1].Layout is not null || original.Paragraphs[2].Text != "Unchanged paragraph")
                 throw new InvalidOperationException("Expected a fresh copy of the Word tab fixture.");
 
-            var fontSurface = WordTypographyPart<Border>(editor, "PART_DocumentFontSurface");
+            if (editor.Template?.FindName("PART_DocumentFontSurface", editor) is not Border fontSurface)
+                throw new InvalidOperationException("The active Word template is missing its document font surface.");
             if (fontSurface.Visibility != Visibility.Collapsed)
                 throw new InvalidOperationException("The closed document font dialog covers the editor.");
 
@@ -113,8 +114,12 @@ public partial class WorksWindow
                 Math.Abs(first.Width - second.Width) > .05 || first.Y >= second.Y)
                 throw new InvalidOperationException($"The reopened tab values do not have the same updated horizontal layout: {start}, {first}, {second}.");
 
+            ExecuteWordTypographyCommand(editor, "PART_LayoutRibbonTab");
+            await Jalium.UI.Threading.Dispatcher.Yield(DispatcherPriority.ContextIdle);
+            UpdateLayout();
             ExecuteWordTypographyCommand(editor, "PART_FontOpen");
             await Jalium.UI.Threading.Dispatcher.Yield(DispatcherPriority.ContextIdle);
+            UpdateLayout();
             if (fontSurface.Visibility != Visibility.Visible)
                 throw new InvalidOperationException("The document font dialog did not open.");
             ExecuteWordTypographyCommand(editor, "PART_FontDismiss");
@@ -122,6 +127,7 @@ public partial class WorksWindow
             if (fontSurface.Visibility != Visibility.Collapsed)
                 throw new InvalidOperationException("The document font dialog did not release the editor.");
 
+            Console.WriteLine("WORD_FONT_SURFACE_NATIVE_OK");
             Console.WriteLine("WORD_TABS_NATIVE_VERIFIED");
             exitCode = 0;
         }

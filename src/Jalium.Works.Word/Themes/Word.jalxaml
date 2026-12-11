@@ -1283,7 +1283,7 @@
                                 IsCurrent="{Binding HomeCurrent}" Width="60" Height="32" Margin="0,0,4,0" Padding="0" />
                 <sdk:WorkButton Content="插入" Command="{Binding ToolbarTabCommand}" CommandParameter="Insert"
                                 IsCurrent="{Binding InsertCurrent}" Width="60" Height="32" Margin="0,0,4,0" Padding="0" />
-                <sdk:WorkButton Content="页面" Command="{Binding ToolbarTabCommand}" CommandParameter="Layout"
+                <sdk:WorkButton x:Name="PART_LayoutRibbonTab" Content="页面" Command="{Binding ToolbarTabCommand}" CommandParameter="Layout"
                                 IsCurrent="{Binding LayoutCurrent}" Width="60" Height="32" Margin="0,0,4,0" Padding="0" />
                 <sdk:WorkButton Content="审阅" Command="{Binding ToolbarTabCommand}" CommandParameter="Review"
                                 IsCurrent="{Binding ReviewCurrent}" Width="60" Height="32" Margin="0,0,4,0" Padding="0" />
