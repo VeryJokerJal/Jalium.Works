@@ -122,6 +122,55 @@ public sealed class PresentationTableClipboardTests
     }
 
     [Fact]
+    public async Task NativeSlidePastePreservesBothMergeAxesAndUsesTheReviewedFormatting()
+    {
+        var (document, sourceSlide, sourceShape) = Example();
+        await using var source = PowerPointSdk.FromDocument(document);
+        var copied = PowerPointSdk.CopyTable(source, sourceSlide.Id, sourceShape.Id);
+        var transfer = WorksClipboard.DecodeTable(WorksClipboard.EncodeTable(copied));
+        var slide = DocumentFactory.CreateSlide();
+        await using var destination = PowerPointSdk.FromDocument(new(Guid.NewGuid(), [slide]));
+        var initial = destination.GetSnapshot();
+        var preview = PowerPointSdk.PreviewPasteTable(destination, slide.Id, transfer, initial.Revision);
+        Assert.Same(initial, destination.GetSnapshot());
+        Assert.Throws<InvalidOperationException>(() => PowerPointSdk.PasteTable(destination, preview, WorksPasteFormatting.KeepSource));
+        Assert.Same(initial, destination.GetSnapshot());
+
+        var result = PowerPointSdk.PasteTable(destination, preview, WorksPasteFormatting.KeepSource, acceptChanges: true);
+        Assert.Equal(initial.Revision + 1, result.Revision);
+        var item = Assert.Single(PowerPointSdk.GetDocument(destination).Slides[0].Objects);
+        Assert.Equal(preview.ObjectId, item.Id);
+        var table = Assert.IsType<SlideTable>(item.Table);
+        Assert.Equal(sourceShape.Table!.Merges.ToArray(), table.Merges.ToArray());
+        Assert.Equal("001", table.Rows[1].Cells[2].Text);
+        Assert.Equal("=2+3", table.Rows[2].Cells[0].Text);
+        Assert.Equal("#D8E9DA", table.Rows[0].Cells[0].Fill);
+        Assert.Equal(ParagraphAlignment.Center, table.Rows[0].Cells[0].Alignment);
+        Assert.Equal(SlideCellDirection.VerticalReversed, table.Rows[2].Cells[1].Direction);
+        var text = Assert.IsType<SlideRichText>(table.Rows[0].Cells[2].RichText);
+        Assert.Collection(Assert.Single(text.Paragraphs).Runs,
+            first => Assert.True(first.Style?.Bold == true),
+            second =>
+            {
+                Assert.True(second.Style?.Italic == true);
+                Assert.Equal("#2266AA", second.Style?.Color);
+            });
+
+        Assert.True(destination.Undo());
+        Assert.Empty(PowerPointSdk.GetDocument(destination).Slides[0].Objects);
+        var stale = Assert.Throws<WorksSdkException>(() =>
+            PowerPointSdk.PasteTable(destination, preview, WorksPasteFormatting.MatchDestination, acceptChanges: true));
+        Assert.Equal("REVISION_CONFLICT", stale.Diagnostic.Code);
+        var fresh = PowerPointSdk.PreviewPasteTable(destination, slide.Id, transfer);
+        Assert.True(PowerPointSdk.PasteTable(destination, fresh, WorksPasteFormatting.MatchDestination, acceptChanges: true).Changed);
+        var matched = Assert.IsType<SlideTable>(Assert.Single(PowerPointSdk.GetDocument(destination).Slides[0].Objects).Table);
+        Assert.Equal(table.Merges.ToArray(), matched.Merges.ToArray());
+        Assert.Equal("Mixed", matched.Rows[0].Cells[2].Text);
+        Assert.Null(matched.Rows[0].Cells[2].RichText);
+        Assert.NotEqual(table.Rows[0].Cells[0].Fill, matched.Rows[0].Cells[0].Fill);
+    }
+
+    [Fact]
     public void ClipboardRejectsRichRunsThatDisagreeWithTheLiteral()
     {
         var cell = new WorksTableClipboardCell("Shown", 1, null, [])

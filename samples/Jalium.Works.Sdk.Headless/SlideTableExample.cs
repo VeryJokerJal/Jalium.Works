@@ -105,6 +105,35 @@ internal static class SlideTableExample
             mixed.RichText.Runs[1].Style?.Italic != true)
             throw new InvalidDataException("The workbook lost the slide table's mixed character formatting.");
         Console.WriteLine("WORKS_PRESENTATION_TABLE_CLIPBOARD_OK");
+        await VerifySlidePasteAsync(transfer, token);
+    }
+
+
+    private static async Task VerifySlidePasteAsync(WorksTableClipboard transfer, CancellationToken token)
+    {
+        var slide = DocumentFactory.CreateSlide();
+        await using var destination = PowerPointSdk.FromDocument(new(Guid.NewGuid(), [slide]));
+        var initial = destination.GetSnapshot();
+        var preview = PowerPointSdk.PreviewPasteTable(destination, slide.Id, transfer, initial.Revision);
+        if (!ReferenceEquals(initial, destination.GetSnapshot()) || !preview.RequiresConfirmation)
+            throw new InvalidDataException("The table review did not stay bound to the unchanged destination.");
+        var result = PowerPointSdk.PasteTable(destination, preview, WorksPasteFormatting.KeepSource, acceptChanges: true);
+        if (!result.Changed || result.Revision != initial.Revision + 1)
+            throw new InvalidDataException("Pasting a native table into the slide did not commit one revision.");
+
+        using var file = new MemoryStream();
+        await destination.SaveCopyAsync(file, DocumentFormat.Pptx, cancellationToken: token);
+        file.Position = 0;
+        await using var reopened = await PowerPointSdk.OpenAsync(file, new WorksOpenOptions("pasted-milestones.pptx"), token);
+        var pasted = PowerPointSdk.GetDocument(reopened).Slides[0].Objects.Single().Table;
+        if (pasted is not { RowCount: 4, ColumnCount: 3 } ||
+            !pasted.Merges.SequenceEqual([new SlideTableRange(0, 0, 1, 1)]) ||
+            pasted.Rows[0].Cells[0] is not { Text: Heading, Alignment: ParagraphAlignment.Center } ||
+            pasted.Rows[2].Cells[0].Text != "0012" || pasted.Rows[2].Cells[1].Text != "=1+2" ||
+            pasted.Rows[2].Cells[2] is not { Text: "Pilot ready", RichText: { } rich } ||
+            rich.Paragraphs[0].Runs.Length != 2 || rich.Paragraphs[0].Runs[1].Style?.Italic != true)
+            throw new InvalidDataException("The saved presentation lost native table content, merges or run formatting.");
+        Console.WriteLine("WORKS_SLIDE_NATIVE_TABLE_PASTE_OK");
     }
 
     private static void Verify(WorksSession session)

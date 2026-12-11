@@ -135,7 +135,25 @@ def read_workbook_rows(path):
     return tuple(tuple(read_cell(f"{column}{row}") for column in "AB") for row in range(1, 5))
 
 
-def paste_in_workbook(receiver, path, processes):
+def read_presentation_tables(path):
+    try:
+        with ZipFile(path) as archive:
+            slide = ET.fromstring(archive.read("ppt/slides/slide3.xml"))
+    except (OSError, BadZipFile, KeyError, ET.ParseError):
+        return ()
+
+    tables = []
+    for table in slide.findall(".//{*}tbl"):
+        values = tuple(
+            tuple("".join(run.text or "" for run in cell.findall(".//{*}t")) for cell in row.findall("{*}tc"))
+            for row in table.findall("{*}tr")
+        )
+        left_border = table.find("./{*}tr/{*}tc/{*}tcPr/{*}lnL")
+        tables.append((values, left_border.get("w") if left_border is not None else None))
+    return tables
+
+
+def approve_table_paste(receiver, application, processes):
     x11 = ctypes.CDLL("libX11.so.6")
     x11.XOpenDisplay.argtypes = (ctypes.c_char_p,)
     x11.XOpenDisplay.restype = ctypes.c_void_p
@@ -157,23 +175,19 @@ def paste_in_workbook(receiver, path, processes):
         all_planes, z_pixmap = -1, 2
         image = x11.XGetImage(display, int(receiver), 8, 82, 1, 1, all_planes, z_pixmap)
         if not image:
-            raise RuntimeError("Cannot read the workbook window backdrop")
+            raise RuntimeError(f"Cannot read the {application} window backdrop")
         try:
             return x11.XGetPixel(image, 0, 0)
         finally:
             x11.XDestroyImage(image)
 
     try:
-        xdotool("mousemove", "--window", receiver, WINDOW_WIDTH // 2, WINDOW_HEIGHT // 2, "click", 1)
-        xdotool("key", "--clearmodifiers", "ctrl+Home")
-        uncovered = wait_for("The native workbook window did not render", backdrop, processes)
+        uncovered = wait_for(f"The native {application} window did not render", backdrop, processes)
         xdotool("key", "--clearmodifiers", "ctrl+v")
-        wait_for("Excel did not show its review for the cross-process table paste", lambda: backdrop() < uncovered, processes)
+        wait_for(f"{application} did not show its table paste review", lambda: backdrop() < uncovered, processes)
         # The dialog starts at Cancel, then tabs to Match Destination and Keep Source.
         xdotool("key", "--clearmodifiers", "Tab", "Tab", "space")
-        wait_for("Excel did not close the approved table paste review", lambda: backdrop() == uncovered, processes)
-        xdotool("key", "--clearmodifiers", "ctrl+s")
-        wait_for("Excel did not save the copied table to A1:B4", lambda: read_workbook_rows(path) == EXPECTED_ROWS, processes)
+        wait_for(f"{application} did not close its table paste review", lambda: backdrop() == uncovered, processes)
     finally:
         x11.XCloseDisplay(display)
 
@@ -187,8 +201,10 @@ def verify(desktop, presentation_fixture, workbook_fixture, temporary_root):
     with TemporaryDirectory(prefix="presentation-table-clipboard-", dir=temporary_root) as directory:
         work = Path(directory)
         deck = work / "presentation-clipboard-source.pptx"
+        target = work / "presentation-clipboard-target.pptx"
         book = work / "presentation-clipboard-target.xlsx"
         shutil.copyfile(presentation_fixture, deck)
+        shutil.copyfile(presentation_fixture, target)
         shutil.copyfile(workbook_fixture, book)
         processes = []
         try:
@@ -198,11 +214,32 @@ def verify(desktop, presentation_fixture, workbook_fixture, temporary_root):
             )
             copy_presentation_table(sender)
             print("X11 returned the native clipboard format and four editable PowerPoint table rows.", flush=True)
-            receiver = start_document(desktop, work / "receiver", book, env, processes)
-            paste_in_workbook(receiver, book, processes)
+            workbook = start_document(desktop, work / "workbook", book, env, processes)
+            xdotool("mousemove", "--window", workbook, WINDOW_WIDTH // 2, WINDOW_HEIGHT // 2, "click", 1)
+            xdotool("key", "--clearmodifiers", "ctrl+Home")
+            approve_table_paste(workbook, "Excel", processes)
+            xdotool("key", "--clearmodifiers", "ctrl+s")
+            wait_for("Excel did not save the copied table to A1:B4", lambda: read_workbook_rows(book) == EXPECTED_ROWS, processes)
+            print("PRESENTATION_TABLE_CLIPBOARD_X11_OK: pasted and saved the editable table in Excel.", flush=True)
+
+            presentation = start_document(
+                desktop, work / "presentation", target, env, processes, {"powerPoint": {"zoom": 1, "slideNumber": 3}}
+            )
+            stage_x = (178 + WINDOW_WIDTH - 236) // 2
+            xdotool("mousemove", "--window", presentation, stage_x, round(WINDOW_HEIGHT * .60), "click", 1)
+            xdotool("key", "--clearmodifiers", "Escape")
+            approve_table_paste(presentation, "PowerPoint", processes)
+            xdotool("key", "--clearmodifiers", "ctrl+s")
+            # The native projection maps the fixture's .75pt border to .55pt (6985 EMU).
+            # The generic HTML import would use the default .75pt border.
+            wait_for(
+                "PowerPoint did not save the native table and its clipboard border",
+                lambda: (EXPECTED_ROWS, "6985") in read_presentation_tables(target),
+                processes,
+            )
             if deck.read_bytes() != presentation_fixture.read_bytes():
                 raise RuntimeError("Copying the PowerPoint table modified the source deck")
-            print("PRESENTATION_TABLE_CLIPBOARD_X11_OK: pasted and saved the editable table in a separate process.", flush=True)
+            print("SLIDE_NATIVE_TABLE_PASTE_X11_OK: pasted and saved an editable drawing table in PowerPoint.", flush=True)
         finally:
             for process in reversed(processes):
                 if process.poll() is None:

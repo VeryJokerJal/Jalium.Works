@@ -209,8 +209,13 @@ exec "$1"
             }
             $presentationFixture = Join-Path $root 'eng/compatibility/brand-review.pptx'
             $clipboardProbe = Join-Path $PSScriptRoot 'Verify-LinuxPresentationTableClipboard.py'
-            & timeout --kill-after=8s 105s xvfb-run --auto-servernum '--server-args=-screen 0 1920x1080x24 -dpi 96' python3 $clipboardProbe $desktop $presentationFixture $fixture $work
-            if ($LASTEXITCODE -ne 0) { throw 'The native Linux cross-process presentation table clipboard check failed.' }
+            $clipboardEvidence = & timeout --kill-after=8s 125s xvfb-run --auto-servernum '--server-args=-screen 0 1920x1080x24 -dpi 96' python3 $clipboardProbe $desktop $presentationFixture $fixture $work
+            $clipboardExitCode = $LASTEXITCODE
+            $clipboardEvidence | Out-Host
+            if ($clipboardExitCode -ne 0 -or !($clipboardEvidence -like 'PRESENTATION_TABLE_CLIPBOARD_X11_OK:*') -or
+                !($clipboardEvidence -like 'SLIDE_NATIVE_TABLE_PASTE_X11_OK:*')) {
+                throw 'The native Linux cross-process presentation table clipboard check failed.'
+            }
             if ($CheckWaylandTabs) {
                 $waylandProbe = Join-Path $PSScriptRoot 'Verify-LinuxWaylandTabs.py'
                 & timeout --kill-after=7s 150s python3 $waylandProbe $desktop $fixture --temporary-root $work
@@ -280,7 +285,8 @@ exec "$1"
         $sampleEvidence -notcontains 'WORKS_WORD_PARAGRAPH_TABS_OK' -or
         $sampleEvidence -notcontains 'WORKS_EXCEL_TEXT_FORMULAS_OK' -or
         $sampleEvidence -notcontains 'WORKS_PDF_TEXT_SELECTION_OK' -or
-        $sampleEvidence -notcontains 'WORKS_PRESENTATION_TABLE_CLIPBOARD_OK') { throw 'The headless SDK verification failed.' }
+        $sampleEvidence -notcontains 'WORKS_PRESENTATION_TABLE_CLIPBOARD_OK' -or
+        $sampleEvidence -notcontains 'WORKS_SLIDE_NATIVE_TABLE_PASTE_OK') { throw 'The headless SDK verification failed.' }
 
     $wordEditingEvidence = & $sample '--word-editing-protection-sample' (Join-Path $work 'word-editing-protection')
     $wordEditingExitCode = $LASTEXITCODE
