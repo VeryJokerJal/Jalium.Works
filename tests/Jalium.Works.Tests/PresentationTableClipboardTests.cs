@@ -234,7 +234,9 @@ public sealed class PresentationTableClipboardTests
     public async Task OversizedRotatedTableFitsTheTargetAndScalesItsContentOnce()
     {
         var (document, slide, shape) = Example();
-        var rotated = shape with { Rotation = 90 };
+        var table = Assert.IsType<SlideTable>(shape.Table);
+        var bordered = table.Rows[1].Cells[2] with { Borders = SlideTableBorders.Uniform("#23675B", .75) };
+        var rotated = shape with { Rotation = 90, Table = table.WithCell(1, 2, bordered) };
         await using var source = PowerPointSdk.FromDocument(document with { Slides = [slide with { Objects = [rotated] }] });
         var transfer = PowerPointSdk.CopyTable(source, slide.Id, shape.Id);
         var target = DocumentFactory.CreateSlide();
@@ -250,9 +252,12 @@ public sealed class PresentationTableClipboardTests
         Assert.Equal(135, pasted.Width, 6);
         Assert.Equal(66, pasted.Height, 6);
         var cell = pasted.Rows[2].Cells[1];
-        Assert.Equal(shape.Table!.Rows[2].Cells[1].PointSize / 2, cell.PointSize, 6);
+        Assert.Equal(table.Rows[2].Cells[1].PointSize / 2, cell.PointSize, 6);
         Assert.Equal(2.5, cell.Margins!.Left, 6);
-        Assert.Equal(.375, pasted.Rows[1].Cells[2].Borders!.Left!.Width, 6);
+        var edge = Assert.IsType<SlideTableBorder>(pasted.Rows[1].Cells[2].Borders?.Left);
+        Assert.Equal("#23675B", edge.Color);
+        Assert.Equal(.375, edge.Width, 6);
+        Assert.Null(pasted.Rows[2].Cells[0].Borders);
     }
 
     [Fact]

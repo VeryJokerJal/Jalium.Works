@@ -1,5 +1,7 @@
 using System.Collections.Immutable;
+using System.Globalization;
 using Jalium.Works.Engine;
+using Jalium.Works.Output;
 using Jalium.Works.Sdk;
 
 namespace Jalium.Works.Excel;
@@ -57,6 +59,92 @@ public sealed class WorksheetTablePastePreview
 
 public static partial class ExcelSdk
 {
+    /// <summary>Captures a rectangular selection as an editable table of displayed values for other applications.</summary>
+    public static WorksTableClipboard CopyTable(WorksSession session, Guid sheetId, CellRange selection,
+        bool visibleOnly = true, long? revision = null)
+    {
+        ArgumentNullException.ThrowIfNull(session);
+        var workbook = GetDocument(session, revision);
+        var sheet = SheetForOutline(workbook, sheetId);
+        var calculation = new WorkbookCalculation(workbook);
+        return CopyTable(CopyCells(sheet, selection, calculation, visibleOnly), sheet, calculation);
+    }
+
+    internal static WorksTableClipboard CopyTable(WorksheetCellClipboard source, Worksheet sheet, WorkbookCalculation calculation)
+    {
+        // Column indexes in the packet already reflect filtering. Use unhidden widths when explicitly copying hidden columns.
+        var layout = new WorksheetGridLayout(sheet, null, null, null, DocumentOutput.WorksheetDigitWidth(calculation));
+        var widths = source.Columns.Select(column => Math.Max(1,
+            (layout.ColumnPosition(column + 1) - layout.ColumnPosition(column)) * WorksheetGridLayout.PointsPerPixel)).ToImmutableArray();
+        var palette = source.SourceCellPalette ?? WorkbookCellPalette.Default;
+        bool formulas = false, adjusted = false;
+        var merged = source.Merges.Select(merge => new CellRange(
+            new(source.Rows.BinarySearch(merge.Range.Top), source.Columns.BinarySearch(merge.Range.Left)),
+            new(source.Rows.BinarySearch(merge.Range.Bottom), source.Columns.BinarySearch(merge.Range.Right)))).ToImmutableArray();
+        var vertical = merged.Where(range => range.Bottom != range.Top).ToImmutableArray();
+        var horizontal = merged.Where(range => range.Bottom == range.Top).ToDictionary(range => range.Start);
+        var mergeMap = new TableMergeMap(vertical, source.Rows.Length, source.Columns.Length);
+        var rows = ImmutableArray.CreateBuilder<WorksTableClipboardRow>(source.Rows.Length);
+        for (int row = 0; row < source.Rows.Length; row++)
+        {
+            var cells = ImmutableArray.CreateBuilder<WorksTableClipboardCell>();
+            for (int column = 0; column < source.Columns.Length;)
+            {
+                var merge = mergeMap.At(row, column);
+                if (merge is null && horizontal.TryGetValue(new(row, column), out var sameRow)) merge = sameRow;
+                int span = merge is { } area ? area.Right - area.Left + 1 : 1;
+                var item = source.At(row, column);
+                var style = item.Source?.Style;
+                bool continued = merge is { } covered && row != covered.Top;
+                string text = continued ? "" : item.Calculated.Display(style, CultureInfo.InvariantCulture, source.DateSystem);
+                formulas |= item.Source?.IsFormula == true;
+                var rich = !continued && item.Source?.RichText is { } runs && runs.PlainText == text
+                    ? CopyForeignCharacters(runs, source) : null;
+                cells.Add(new(text, span, continued || style is null ? null : PortableStyle(style), []) { RichText = rich });
+                column += span;
+            }
+            rows.Add(new(cells.ToImmutable(), Header: false));
+        }
+        var notices = ImmutableArray.CreateBuilder<WorksPasteNotice>();
+        if (formulas) notices.Add(new("SHEET-TABLE-VALUES", "公式将粘贴为当前显示的计算结果。"));
+        if (adjusted) notices.Add(new("SHEET-TABLE-ALIGNMENT", "跨列居中、填充或分散对齐将转换为通用表格对齐方式。"));
+        var table = new WorksTableClipboard(widths, rows.MoveToImmutable(), ImmutableDictionary<Guid, RasterAsset>.Empty,
+            notices.ToImmutable()) { VerticalMerges = vertical };
+        WorksClipboard.Validate(table);
+        return table;
+
+        CellStyle PortableStyle(CellStyle style)
+        {
+            var direct = CopyForeignFont(style, source);
+            var alignment = direct.HorizontalAlignment switch
+            {
+                CellHorizontalAlignment.CenterAcross => CellHorizontalAlignment.Center,
+                CellHorizontalAlignment.Distributed => CellHorizontalAlignment.Justify,
+                CellHorizontalAlignment.Fill => CellHorizontalAlignment.Left,
+                _ => direct.HorizontalAlignment
+            };
+            adjusted |= alignment != direct.HorizontalAlignment;
+            var fill = direct.PatternFill;
+            var borders = direct.Borders;
+            return direct with
+            {
+                NumberFormat = CellNumberFormat.General, NumberFormatCode = null, BuiltInNumberFormatId = null,
+                HorizontalAlignment = alignment, Color = WorksClipboard.ValidColor(direct.Color) ? direct.Color : null,
+                Fill = fill?.BaseColor(palette) ?? (WorksClipboard.ValidColor(direct.Fill) ? direct.Fill : null),
+                PatternFill = fill is null ? null : fill with { Foreground = Color(fill.Foreground), Background = Color(fill.Background) },
+                Borders = borders is null ? null : borders with
+                {
+                    Left = Edge(borders.Left), Right = Edge(borders.Right), Top = Edge(borders.Top),
+                    Bottom = Edge(borders.Bottom), Diagonal = Edge(borders.Diagonal)
+                }
+            };
+        }
+
+        WorksheetCellColor? Color(WorksheetCellColor? color) => color is null or { Source: WorksheetColorSource.Automatic }
+            ? color : new(WorksheetColorSource.Rgb, palette.Resolve(color));
+        WorksheetCellBorder? Edge(WorksheetCellBorder? edge) => edge is null ? null : edge with { Color = Color(edge.Color) };
+    }
+
     public static WorksheetTablePastePreview PreviewPasteTable(WorksSession session, Guid sheetId, CellAddress destination,
         WorksTableClipboard table, long? revision = null) => PreviewPasteTable(session.GetSnapshot(revision), sheetId, destination, table);
 

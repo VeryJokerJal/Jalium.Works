@@ -24,7 +24,7 @@ public partial class ExcelEditor
                 throw new InvalidOperationException("剪切需要连续的可见区域。请调整选区，或取消隐藏的行列。");
             var snapshot = session.Snapshot;
             var ticket = new CutTicket(Guid.NewGuid(), new(this), new(session), snapshot.Revision, sheet.Id, selection);
-            CopyToSystemClipboard(packet, ticket.Token);
+            CopyToSystemClipboard(packet, sheet, calculation, ticket.Token);
             var previous = Interlocked.Exchange(ref _clipboardCut, ticket);
             previous?.RefreshOwner();
             _tools.PasteSpecial.Close();

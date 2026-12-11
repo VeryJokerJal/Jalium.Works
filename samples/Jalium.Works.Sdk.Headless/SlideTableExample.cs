@@ -106,6 +106,20 @@ internal static class SlideTableExample
             throw new InvalidDataException("The workbook lost the slide table's mixed character formatting.");
         Console.WriteLine("WORKS_PRESENTATION_TABLE_CLIPBOARD_OK");
         await VerifySlidePasteAsync(transfer, token);
+
+        var selected = ExcelSdk.CopyTable(reopened, sheet.Id, preview.Range);
+        var grid = WorksClipboard.DecodeTable(WorksClipboard.EncodeTable(selected));
+        var target = DocumentFactory.CreateSlide();
+        await using var slides = PowerPointSdk.FromDocument(new(Guid.NewGuid(), [target]));
+        var review = PowerPointSdk.PreviewPasteTable(slides, target.Id, grid);
+        PowerPointSdk.PasteTable(slides, review, WorksPasteFormatting.KeepSource, acceptChanges: true);
+        var table = PowerPointSdk.GetDocument(slides).Slides[0].Objects.Single().Table;
+        if (table is not { RowCount: 4, ColumnCount: 3 } ||
+            !table.Merges.SequenceEqual([new SlideTableRange(0, 0, 1, 1)]) ||
+            table.Rows[2].Cells[0].Text != "0012" || table.Rows[2].Cells[1].Text != "=1+2" ||
+            table.Rows[2].Cells[2].RichText?.Paragraphs[0].Runs[1].Style?.Italic != true)
+            throw new InvalidDataException("Copying the spreadsheet back into a presentation lost the editable cells.");
+        Console.WriteLine("WORKS_SHEET_TO_SLIDE_TABLE_OK");
     }
 
     private static async Task VerifySlidePasteAsync(WorksTableClipboard transfer, CancellationToken token)

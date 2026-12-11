@@ -806,7 +806,7 @@ public partial class ExcelEditor : DocumentPane, ICellGridEditHost
         try
         {
             var source = ExcelSdk.CopyCells(sheet, grid.Selection, calculation);
-            CopyToSystemClipboard(source);
+            CopyToSystemClipboard(source, sheet, calculation);
             CancelCut(anyOwner: true);
             _tools.PasteSpecial.Close();
             return true;

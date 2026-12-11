@@ -2330,6 +2330,8 @@ WordSdk.RemoveTableFormula(word, tableId, target);
 
 `PowerPointSdk.CopyTable(deck, slideId, objectId, revision)` 复制指定修订的整张幻灯片表格，可复制组内选中的表格。`WorksClipboard.EncodeTable` 和 `DecodeTable` 在进程或会话间传输文字、合并、单元格样式与混排字符样式。Excel 的 `KeepSource` 保留支持的底色、对齐、字体、字号、旋转、边框和字符样式，`MatchDestination` 沿用目标单元格样式。粘贴预览会报告行高、原稿排版及边框线宽等转换，确认后按同一目标修订一次提交，可一步撤销。
 
+`ExcelSdk.CopyTable(workbook, sheetId, selection, visibleOnly: true, revision: revision)` 将单个矩形选区转换为跨应用表格。默认略过筛选掉的行和手动隐藏的行列。传入 `visibleOnly: false` 包含隐藏内容。表格使用实际列宽，保留完整合并区域和受支持的混排字符样式，主题色按原工作簿解析。公式按显示结果复制，并在预览中提示。需要保留公式和条件格式的工作表间复制可使用 `ExcelSdk.CopyCells`。
+
 向演示文稿粘贴时，先调用 `PowerPointSdk.PreviewPasteTable(deck, slideId, table, revision)` 查看提示。确认后调用 `PowerPointSdk.PasteTable(deck, preview, WorksPasteFormatting.KeepSource, acceptChanges: true, position: (400, 260))`。可选的 `position` 指定表格中心相对页面左上角的坐标，单位为磅。省略时居中放置，超过页边界时会调整位置。
 
 演示文稿复制的表格在通用网格之外，用可选的 `WorksTableClipboard.Presentation` 保存原始表格、外框尺寸、旋转角度和替代文字。`KeepSource` 保留行高、列宽、内边距、边框线宽、混排段落和图片项目符号。旋转后超出目标页时，表格、字体和边框一起等比缩小。`MatchDestination` 保留合并和行列结构，采用默认表格样式。表格和随附图片一次提交，可一步撤销。

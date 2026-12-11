@@ -31,6 +31,33 @@ function Invoke-CheckedDotNet([string[]] $Arguments) {
     if ($LASTEXITCODE -ne 0) { throw "dotnet $($Arguments[0]) failed with exit code $LASTEXITCODE." }
 }
 
+function Remove-VerificationOutput([string] $RelativePath = '') {
+    # Only the current invocation's scratch directory and its known output locations are disposable.
+    if ($RelativePath -and $RelativePath -cnotmatch '^(consumer|(build|publish)/[A-Za-z0-9][A-Za-z0-9._-]*)$') {
+        throw 'Unexpected Native AOT output path.'
+    }
+    if (!(Test-Path -LiteralPath $work)) { return }
+    $output = Get-Item -LiteralPath $work -Force
+    if (!$output.PSIsContainer -or $output.Name -cnotmatch '^jalium-works-aot-[0-9a-f]{32}$' -or
+        $output.FullName -ne [IO.Path]::GetFullPath($work) -or
+        $output.Parent.FullName -ne [IO.Path]::TrimEndingDirectorySeparator($tempRoot) -or
+        $output.Attributes.HasFlag([IO.FileAttributes]::ReparsePoint)) {
+        throw 'Unexpected Native AOT verification directory.'
+    }
+    if ($RelativePath) {
+        foreach ($part in $RelativePath.Split('/')) {
+            $child = Join-Path $output.FullName $part
+            if (!(Test-Path -LiteralPath $child)) { return }
+            $output = Get-Item -LiteralPath $child -Force
+            if (!$output.PSIsContainer -or $output.FullName -ne [IO.Path]::GetFullPath($child) -or
+                $output.Attributes.HasFlag([IO.FileAttributes]::ReparsePoint)) {
+                throw 'Unexpected Native AOT output directory.'
+            }
+        }
+    }
+    Remove-Item -LiteralPath $output.FullName -Recurse -Force
+}
+
 function Publish-NativeApplication([string] $Project, [string] $Name, [string[]] $Properties = @(), [switch] $UnlockedRestore) {
     $publish = Join-Path $work "publish/$Name"
     $intermediate = Join-Path $work "build/$Name"
@@ -39,6 +66,7 @@ function Publish-NativeApplication([string] $Project, [string] $Name, [string[]]
     Invoke-CheckedDotNet (@('publish', $Project, '-c', 'Release', '--disable-build-servers',
         '--artifacts-path', $intermediate, '-o', $publish, '-p:WorksNativeAot=true',
         $lockedMode, '-p:ContinuousIntegrationBuild=true') + $Properties)
+    Remove-VerificationOutput "build/$Name"
     $extension = if ($IsWindows) { '.exe' } else { '' }
     $executable = Join-Path $publish "$Name$extension"
     foreach ($managed in "$Name.dll", "$Name.runtimeconfig.json", 'coreclr.dll', 'libcoreclr.so') {
@@ -251,7 +279,17 @@ exec "$1"
     $consumer = Join-Path $work 'consumer'
     $feed = Join-Path $consumer 'artifacts/nuget'
     [void][IO.Directory]::CreateDirectory($feed)
-    Copy-Item -LiteralPath global.json, Directory.Build.props, samples -Destination $consumer -Recurse
+    Copy-Item -LiteralPath global.json, Directory.Build.props -Destination $consumer
+    $consumerSamples = Join-Path $consumer 'samples'
+    [void][IO.Directory]::CreateDirectory($consumerSamples)
+    Copy-Item -LiteralPath 'samples/NuGet.Config' -Destination $consumerSamples
+    foreach ($project in 'Jalium.Works.Sdk.Headless', 'Jalium.Works.Sdk.Embedded') {
+        if (!$IsWindows -and $project -eq 'Jalium.Works.Sdk.Embedded') { continue }
+        $destination = Join-Path $consumerSamples $project
+        [void][IO.Directory]::CreateDirectory($destination)
+        Get-ChildItem -LiteralPath "samples/$project" | Where-Object { $_.Name -notin 'bin', 'obj' } |
+            Copy-Item -Destination $destination -Recurse
+    }
     $version = [string]([xml](Get-Content -LiteralPath Directory.Build.props -Raw)).Project.PropertyGroup[0].Version
     $hashes = @{}
     foreach ($product in 'Engine', 'Output', 'Sdk', 'Word', 'Excel', 'PowerPoint', 'Pdf', 'Notes', 'Mail') {
@@ -261,6 +299,7 @@ exec "$1"
         $hash = (Get-FileHash -LiteralPath (Join-Path $feed "$id.$version.nupkg") -Algorithm SHA512).Hash
         $hashes[$id] = [Convert]::ToBase64String([Convert]::FromHexString($hash))
     }
+    Remove-VerificationOutput 'build/pack'
     & "$PSScriptRoot/Test-SdkPackageLayout.ps1" -ReleaseVersion $version -PackageDirectory $feed
 
     $sampleProject = Join-Path $consumer 'samples/Jalium.Works.Sdk.Headless'
@@ -286,6 +325,7 @@ exec "$1"
         $sampleEvidence -notcontains 'WORKS_EXCEL_TEXT_FORMULAS_OK' -or
         $sampleEvidence -notcontains 'WORKS_PDF_TEXT_SELECTION_OK' -or
         $sampleEvidence -notcontains 'WORKS_PRESENTATION_TABLE_CLIPBOARD_OK' -or
+        $sampleEvidence -notcontains 'WORKS_SHEET_TO_SLIDE_TABLE_OK' -or
         $sampleEvidence -notcontains 'WORKS_SLIDE_NATIVE_TABLE_PASTE_OK') { throw 'The headless SDK verification failed.' }
 
     $wordEditingEvidence = & $sample '--word-editing-protection-sample' (Join-Path $work 'word-editing-protection')
@@ -299,9 +339,12 @@ exec "$1"
         $embeddedProject = Join-Path $consumer 'samples/Jalium.Works.Sdk.Embedded'
         Set-LocalPackageHashes (Join-Path $embeddedProject 'packages.aot.lock.json') $hashes $version
         $null = Publish-NativeApplication $embeddedProject 'Jalium.Works.Sdk.Embedded'
+        Remove-VerificationOutput 'publish/Jalium.Works.Sdk.Embedded'
     }
+    Remove-VerificationOutput 'consumer'
 
     & "$PSScriptRoot/Verify-Service.ps1" -ServerPath $server -WorkerPath $worker -SdkSamplePath $sample -OutputDirectory $work
+    Remove-VerificationOutput 'publish/Jalium.Works.Sdk.Headless'
     & "$PSScriptRoot/Verify-ServiceQueue.ps1" -ServerPath $server -WorkerPath $worker -OutputDirectory $work
     & "$PSScriptRoot/Verify-JobResourceQuotas.ps1" -ServerPath $server -WorkerPath $worker -OutputDirectory $work
     $sharedLinks = Publish-NativeApplication 'eng/acceptance/SharedLinks' 'SharedLinks' @('-p:PublishAot=true') -UnlockedRestore
@@ -313,12 +356,5 @@ exec "$1"
         Set-Item -LiteralPath "Env:$name" -Value $previousNuGetEnvironment[$name]
     }
 
-    if (Test-Path -LiteralPath $work) {
-        $output = Get-Item -LiteralPath $work -Force
-        if ($output.FullName -ne [IO.Path]::GetFullPath($work) -or $output.Parent.FullName -ne $tempRoot -or
-            $output.Attributes.HasFlag([IO.FileAttributes]::ReparsePoint)) {
-            throw 'Unexpected Native AOT verification directory.'
-        }
-        Remove-Item -LiteralPath $output.FullName -Recurse -Force
-    }
+    Remove-VerificationOutput
 }

@@ -297,6 +297,8 @@ Word 正文表格和 PowerPoint 幻灯片表格都可复制到 Excel，保留可
 
 在另一份演示文稿中按 Ctrl+V，选择「保留源格式」，表格会保留原稿的行高、列宽、单元格内边距、边框粗细、分段和图片项目符号。表格超出页面时，预览会提示等比缩小。选择「匹配目标格式」可换用演示文稿的默认表格样式。粘贴后仍可拆分单元格、调整列宽或编辑文字，也可以一步撤销。
 
+从 Excel 复制选区到 PowerPoint 时，表格按可见列的实际宽度比例排版，保留完整合并区域和单元格内的混排样式。公式显示为复制时的计算结果。 [工作表与演示文稿往返示例](samples/Jalium.Works.Sdk.Headless/SlideTableExample.cs)
+
 Word、Excel 和 PowerPoint 可从剪贴板或拖放读取 HTML 和 RTF，将中文、常见字符样式、表格及内嵌 PNG、JPEG 转成可编辑内容。预览列出目标应用中的格式变化。也可以单独粘贴图片、拖入 PNG 或 JPEG，或将文档文件拖入工作区打开。 [富文本与图片](docs/SDK.md#富文本粘贴与拖放)
 
 Windows 和 Linux 无窗口 SDK 使用 Works 的排版、矢量和光栅绘制代码，将 Word、Excel 和 PowerPoint 导出为可搜索 PDF 和分块 PNG。渲染器读取受支持的静态 TrueType 与 OpenType CFF 字体。Linux 可从系统字体目录匹配字体，包含适用于中日韩文字的 Noto CJK。导出报告记录实际字体、样式及文件指纹。 [SDK 固定版式输出](docs/SDK.md)

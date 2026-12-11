@@ -1,5 +1,3 @@
-using System.Collections.Immutable;
-using System.Globalization;
 using Jalium.UI;
 using Jalium.UI.Controls;
 using Jalium.UI.Input;
@@ -28,61 +26,24 @@ public partial class ExcelEditor
             : throw new InvalidDataException("无法读取剪贴板中的工作表数据。");
     }
 
-    private static void CopyToSystemClipboard(WorksheetCellClipboard source, Guid? cutMarker = null)
+    private static void CopyToSystemClipboard(WorksheetCellClipboard source, Worksheet sheet, WorkbookCalculation calculation,
+        Guid? cutMarker = null)
     {
         var data = new DataObject();
         data.SetData(WorksheetCellClipboard.ClipboardFormat, source.Encode(), autoConvert: false);
         if (cutMarker is { } marker) data.SetData(CutMarkerFormat, WriteCutMarker(marker), autoConvert: false);
         data.SetData(DataFormats.UnicodeText, source.ToDelimitedText());
-        if (InterchangeTable(source) is { } table)
+        try
         {
+            var table = ExcelSdk.CopyTable(source, sheet, calculation);
             data.SetData(WorksClipboard.TableFormat, WorksClipboard.EncodeTable(table), autoConvert: false);
             data.SetData(DataFormats.Html, WorksClipboard.TableHtml(table));
         }
-        Clipboard.SetDataObject(data, copy: true);
-    }
-
-    private static WorksTableClipboard? InterchangeTable(WorksheetCellClipboard source)
-    {
-        var merged = source.Merges.Select(merge => new CellRange(
-            new(source.Rows.BinarySearch(merge.Range.Top), source.Columns.BinarySearch(merge.Range.Left)),
-            new(source.Rows.BinarySearch(merge.Range.Bottom), source.Columns.BinarySearch(merge.Range.Right)))).ToImmutableArray();
-        var vertical = merged.Where(range => range.Bottom != range.Top).ToImmutableArray();
-        var horizontal = merged.Where(range => range.Bottom == range.Top).ToDictionary(range => range.Start);
-        var mergeMap = new TableMergeMap(vertical, source.Rows.Length, source.Columns.Length);
-        var rows = ImmutableArray.CreateBuilder<WorksTableClipboardRow>(source.Rows.Length);
-        for (int row = 0; row < source.Rows.Length; row++)
+        catch (InvalidDataException)
         {
-            var cells = ImmutableArray.CreateBuilder<WorksTableClipboardCell>();
-            for (int column = 0; column < source.Columns.Length;)
-            {
-                var merge = mergeMap.At(row, column);
-                if (merge is null && horizontal.TryGetValue(new(row, column), out var sameRow)) merge = sameRow;
-                int span = merge is { } area ? area.Right - area.Left + 1 : 1;
-                var item = source.At(row, column);
-                var style = item.Source?.Style;
-                string text = merge is { } covered && row != covered.Top ? "" :
-                    item.Calculated.Display(style, CultureInfo.InvariantCulture, source.DateSystem);
-                if (style is not null)
-                    style = style with
-                    {
-                        NumberFormat = CellNumberFormat.General,
-                        NumberFormatCode = null, BuiltInNumberFormatId = null,
-                        HorizontalAlignment = style.HorizontalAlignment == CellHorizontalAlignment.CenterAcross ? CellHorizontalAlignment.Center : style.HorizontalAlignment,
-                        Color = WorksClipboard.ValidColor(style.Color) ? style.Color : null,
-                        Fill = WorksClipboard.ValidColor(style.Fill) ? style.Fill : null
-                    };
-                cells.Add(new(text, span, style, []));
-                column += span;
-            }
-            rows.Add(new(cells.ToImmutable(), Header: false));
+            // A selection outside the portable format's limits can still be pasted into another worksheet.
         }
-        var table = new WorksTableClipboard([.. Enumerable.Repeat(WorksheetGridLayout.ColumnWidth * WorksheetGridLayout.PointsPerPixel, source.Columns.Length)],
-            rows.MoveToImmutable(), ImmutableDictionary<Guid, RasterAsset>.Empty, [])
-        { VerticalMerges = vertical };
-        try { WorksClipboard.Validate(table); }
-        catch (InvalidDataException) { return null; }
-        return table;
+        Clipboard.SetDataObject(data, copy: true);
     }
 
     private void PasteWorksheetCells(CellGrid grid, Worksheet sheet, DocumentSnapshot snapshot,

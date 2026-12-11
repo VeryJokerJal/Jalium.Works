@@ -17,6 +17,64 @@ namespace Jalium.Works.Tests;
 public sealed class CrossApplicationClipboardTests
 {
     [Fact]
+    public async Task ExcelSelectionPastesDisplayedValuesAndColumnProportionsIntoEditablePptx()
+    {
+        var accent = new WorksheetCellColor(WorksheetColorSource.Theme, Index: 4);
+        var palette = WorkbookCellPalette.Default with
+        {
+            ThemeColors = WorkbookCellPalette.Default.ThemeColors.SetItem(4, "#23675B")
+        };
+        var rich = new Cell("").WithRichText(new([
+            new("Pilot", new(Bold: true)), new(" ready", new(Italic: true, Color: accent))
+        ]));
+        var heading = new Cell("001", CellValueKind.Text, new CellStyle
+        {
+            Borders = new(Left: new(WorksheetBorderLine.Medium, accent)),
+            PatternFill = new(WorksheetFillPattern.Solid, accent)
+        });
+        var sheet = new Worksheet(Guid.NewGuid(), "Schedule", ImmutableDictionary<CellAddress, Cell>.Empty
+            .Add(new(0, 0), heading).Add(new(0, 1), new("hidden")).Add(new(0, 2), new("=7*3")).Add(new(1, 2), rich))
+        {
+            ColumnWidths = ImmutableDictionary<int, double>.Empty.Add(0, 12).Add(2, 28),
+            ManuallyHiddenColumns = [1],
+            Merges = [new(Guid.NewGuid(), new(new(0, 0), new(1, 0)))]
+        };
+        await using var workbook = ExcelSdk.FromDocument(new WorkbookDocument(Guid.NewGuid(), [sheet]) { CellPalette = palette });
+        var before = workbook.GetSnapshot();
+        var selection = new CellRange(new(0, 0), new(1, 2));
+        var copied = ExcelSdk.CopyTable(workbook, sheet.Id, selection, revision: before.Revision);
+        var transfer = WorksClipboard.DecodeTable(WorksClipboard.EncodeTable(copied));
+        Assert.Same(before, workbook.GetSnapshot());
+        Assert.Equal(2, transfer.ColumnWidths.Length);
+        Assert.Equal(ExcelSdk.GetEffectiveColumnWidth(workbook, sheet.Id, 0) * .75, transfer.ColumnWidths[0]);
+        Assert.Equal(ExcelSdk.GetEffectiveColumnWidth(workbook, sheet.Id, 2) * .75, transfer.ColumnWidths[1]);
+        Assert.Contains(transfer.Notices, item => item.Code == "SHEET-TABLE-VALUES");
+        Assert.Equal("21", transfer.Rows[0].Cells[1].Text);
+        Assert.Equal("hidden", ExcelSdk.CopyTable(workbook, sheet.Id, selection, visibleOnly: false).Rows[0].Cells[1].Text);
+
+        var slide = DocumentFactory.CreateSlide();
+        await using var destination = PowerPointSdk.FromDocument(new(Guid.NewGuid(), [slide]));
+        var preview = PowerPointSdk.PreviewPasteTable(destination, slide.Id, transfer);
+        PowerPointSdk.PasteTable(destination, preview, WorksPasteFormatting.KeepSource, acceptChanges: true);
+        using var file = new MemoryStream();
+        await destination.SaveCopyAsync(file, Format.Pptx);
+        file.Position = 0;
+        await using var reopened = await PowerPointSdk.OpenAsync(file, new WorksOpenOptions("sheet.pptx"));
+        var shape = Assert.Single(PowerPointSdk.GetDocument(reopened).Slides[0].Objects);
+        var table = Assert.IsType<SlideTable>(shape.Table);
+        Assert.Equal(transfer.ColumnWidths[1] / transfer.ColumnWidths[0], table.ColumnWidths[1] / table.ColumnWidths[0], 5);
+        Assert.Equal(new SlideTableRange(0, 0, 1, 0), Assert.Single(table.Merges));
+        Assert.Equal("001", table.Rows[0].Cells[0].Text);
+        Assert.Equal("#23675B", table.Rows[0].Cells[0].Fill);
+        Assert.Equal("#23675B", table.Rows[0].Cells[0].Borders?.Left?.Color);
+        Assert.Equal("21", table.Rows[0].Cells[1].Text);
+        var runs = Assert.Single(Assert.IsType<SlideRichText>(table.Rows[1].Cells[1].RichText).Paragraphs).Runs;
+        Assert.True(runs[0].Style?.Bold);
+        Assert.True(runs[1].Style?.Italic);
+        Assert.Equal("#23675B", runs[1].Style?.Color);
+    }
+
+    [Fact]
     public async Task WordTablePastesFromDocxIntoEditableXlsx()
     {
         var asset = RasterAsset.Read(PngPageWriter.EncodeRgba(1, 1, [23, 92, 66, 255]));
