@@ -51,7 +51,8 @@ public static partial class ExcelSdk
         TimeProvider? timeProvider = null)
     {
         ArgumentNullException.ThrowIfNull(session);
-        return session.GetEditorSession().SetWorkbookCalculationModeAsync(mode, cancellationToken, progress, timeProvider);
+        return session.RunEditorOperationAsync((engine, token) => engine.SetWorkbookCalculationModeAsync(mode, token, progress, timeProvider),
+            cancellationToken);
     }
 
     /// <summary>Recalculates a workbook or the specified worksheet and commits the resulting revision.</summary>
@@ -60,7 +61,8 @@ public static partial class ExcelSdk
         TimeProvider? timeProvider = null)
     {
         ArgumentNullException.ThrowIfNull(session);
-        return session.GetEditorSession().RecalculateWorkbookAsync(worksheetId, cancellationToken, progress, timeProvider);
+        return session.RunEditorOperationAsync((engine, token) => engine.RecalculateWorkbookAsync(worksheetId, token, progress, timeProvider),
+            cancellationToken);
     }
 
     /// <summary>Reads the page boundaries of a worksheet revision in the same order used for print output.</summary>

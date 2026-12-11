@@ -61,6 +61,7 @@ public static partial class WorksSdk
 
     internal static WorksSdkException Fault(Exception error, string location) => error switch
     {
+        DocumentSessionClosedException => Error("SESSION_CLOSED", location, error.Message, "打开新的会话。", error: error),
         NativeSchemaException schema => NativeSchemaFault(schema, location),
         OfficePasswordRequiredException => Error("OFFICE_PASSWORD_REQUIRED", location, error.Message,
             "提供打开密码后重试。", true, error),

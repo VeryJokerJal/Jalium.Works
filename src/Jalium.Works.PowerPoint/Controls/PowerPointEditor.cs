@@ -184,9 +184,28 @@ public partial class PowerPointEditor : DocumentPane
         _tools.Layout.ClearLayerFocus();
         _selection = ImmutableHashSet<Guid>.Empty;
         _tableCellObject = null;
+        if (Session is null) ClearDocumentView();
         _tools.NotifyInspectorMode();
         _tools.Requery();
     }
+
+    private void ClearDocumentView()
+    {
+        _document = null;
+        _index = 0;
+        _picked = null;
+        _selection = ImmutableHashSet<Guid>.Empty;
+        _tableSelection = _tableFocus = _tableAnchor = null;
+        _tableCellObject = null;
+        _stage?.ClearScene();
+        _tools.Slides.Clear();
+        _tools.SlideLabel = "";
+        SetStatus("");
+        SetSelectionSummary("");
+        LoadInspector();
+        _images.Dispose();
+    }
+
     protected override void OnZoomChanged() { if (_stage is not null) _stage.Zoom = Zoom; }
     public override void Activate() => _stage?.Focus();
 
@@ -718,7 +737,9 @@ public partial class PowerPointEditor : DocumentPane
         _animationPane?.SetTemplateState(null);
         _accessibilityPane?.SetTemplateState(null);
         _equationPane?.SetTemplateState(null);
-        _images.Dispose();
+        _tools.Sections.Reset();
+        _tools.CustomShows.Close();
+        ClearDocumentView();
         base.Dispose();
     }
 

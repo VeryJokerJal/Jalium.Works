@@ -225,12 +225,40 @@ public partial class WordEditor : DocumentPane
         _tools.Figures.Reset();
         ResetChapters();
         ClosePageView(restoreFocus: false);
-        if (_editor is WordTextCanvas canvas)
-        {
-            canvas.SetInlineTableDocument(null);
-            if (Session is null) canvas.SetPictureAssets(null);
-        }
+        if (Session is null) ClearDocumentView();
+        else if (_editor is WordTextCanvas canvas) canvas.SetInlineTableDocument(null);
         _tools.Refresh();
+    }
+
+    private void ClearDocumentView()
+    {
+        _displayed = null;
+        _paragraphMap.Clear();
+        _typingGroup = Guid.Empty;
+        _tools.TablesVisible = false;
+        _tables?.ClearDocument();
+        _tools.Navigation.ClearDocument();
+        _tools.Sections.ClearDocument();
+        _tools.Pictures.ClearDocument();
+        SetStatus("");
+        SetSelectionSummary("");
+        if (_editor is not { } editor) return;
+
+        bool projecting = _projecting;
+        _projecting = true;
+        try
+        {
+            if (editor is WordTextCanvas canvas)
+            {
+                canvas.SetInlineTableDocument(null);
+                canvas.SetPictureAssets(null);
+                canvas.SetEquationPresence(false);
+                canvas.SetControlPresence(false);
+            }
+            editor.IsReadOnly = true;
+            editor.Document = new FlowDocument();
+        }
+        finally { _projecting = projecting; }
     }
 
     protected override void Refresh(DocumentSnapshot snapshot)
@@ -1036,9 +1064,9 @@ public partial class WordEditor : DocumentPane
             _pageView.Dispose();
             _pageView = null;
         }
-        if (_editor is WordTextCanvas canvas) canvas.SetPictureAssets(null);
         CloseInlineCellDraft();
         UnbindInlineCellEditor();
+        ClearDocumentView();
         base.Dispose();
     }
 

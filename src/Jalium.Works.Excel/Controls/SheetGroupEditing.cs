@@ -10,6 +10,8 @@ namespace Jalium.Works.Excel;
 public partial class ExcelEditor
 {
     private DocumentSession? _tabSession;
+    private EventHandler<WorksheetTabSelection>? _tabsChangedHandler;
+    private EventHandler<Guid>? _windowChangedHandler;
     private WorksheetTabSelection? _tabSelection;
     private Guid _groupAnchor;
     private bool _searchTabNavigation;
@@ -25,8 +27,11 @@ public partial class ExcelEditor
         _tabSession = Session;
         if (_tabSession is not null)
         {
-            _tabSession.WorksheetTabsChanged += OnWorksheetTabsChanged;
-            _tabSession.WorkbookWindowChanged += OnWorkbookWindowChanged;
+            var binding = CaptureSessionBinding();
+            _tabsChangedHandler = (sender, _) => OnWorksheetViewChanged(sender, binding, null);
+            _windowChangedHandler = (sender, windowId) => OnWorksheetViewChanged(sender, binding, windowId);
+            _tabSession.WorksheetTabsChanged += _tabsChangedHandler;
+            _tabSession.WorkbookWindowChanged += _windowChangedHandler;
         }
         _tabSelection = null;
         _selectedSheet = Guid.Empty;
@@ -38,32 +43,26 @@ public partial class ExcelEditor
     private void StopObservingWorksheetTabs()
     {
         if (_tabSession is null) return;
-        _tabSession.WorksheetTabsChanged -= OnWorksheetTabsChanged;
-        _tabSession.WorkbookWindowChanged -= OnWorkbookWindowChanged;
+        _tabSession.WorksheetTabsChanged -= _tabsChangedHandler;
+        _tabSession.WorkbookWindowChanged -= _windowChangedHandler;
+        _tabsChangedHandler = null;
+        _windowChangedHandler = null;
         _tabSession = null;
     }
 
-    private void OnWorksheetTabsChanged(object? sender, WorksheetTabSelection view)
+    private void OnWorksheetViewChanged(object? sender, object? binding, Guid? windowId)
     {
         if (!Dispatcher.CheckAccess())
         {
-            _ = Dispatcher.BeginInvoke(() => OnWorksheetTabsChanged(sender, view));
+            _ = Dispatcher.BeginInvoke(() => OnWorksheetViewChanged(sender, binding, windowId));
             return;
         }
-        if (!ReferenceEquals(sender, _tabSession) || ScopedWorkbookWindowId is not null) return;
-        RefreshWindowTabs(viewChanged: false);
-    }
-
-    private void OnWorkbookWindowChanged(object? sender, Guid windowId)
-    {
-        if (!Dispatcher.CheckAccess())
-        {
-            _ = Dispatcher.BeginInvoke(() => OnWorkbookWindowChanged(sender, windowId));
+        if (!IsCurrentSessionBinding(binding) || !ReferenceEquals(sender, _tabSession) || _workbook is not { } workbook)
             return;
-        }
-        if (!ReferenceEquals(sender, _tabSession) || _workbook is null ||
-            windowId != (ScopedWorkbookWindowId ?? _workbook.PrimaryWindowId)) return;
-        RefreshWindowTabs(viewChanged: true);
+        bool relevant = windowId is { } window
+            ? window == (ScopedWorkbookWindowId ?? workbook.PrimaryWindowId)
+            : ScopedWorkbookWindowId is null;
+        if (relevant) RefreshWindowTabs(viewChanged: windowId is not null);
     }
 
     private void RefreshWindowTabs(bool viewChanged)

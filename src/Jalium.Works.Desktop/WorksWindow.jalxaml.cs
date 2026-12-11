@@ -85,6 +85,10 @@ public partial class WorksWindow : Window
         if (Environment.GetEnvironmentVariable("JALIUM_WORKS_VERIFY_WORD_TYPOGRAPHY") == "1")
             await VerifyWordTypographyAsync();
 #endif
+#if WORKS_VERIFY_EDITOR_LIFETIME
+        if (Environment.GetEnvironmentVariable("JALIUM_WORKS_VERIFY_EDITOR_LIFETIME") == "1")
+            await VerifySdkEditorLifetimeAsync();
+#endif
     }
 
     private async void OnClosing(object? sender, CancelEventArgs e)

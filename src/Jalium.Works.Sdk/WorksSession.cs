@@ -1,4 +1,5 @@
 using System.Collections.Immutable;
+using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
@@ -27,6 +28,7 @@ public sealed class WorksSession : IAsyncDisposable
     private TaskCompletionSource _changed = NewSignal();
     private bool _closing;
     private bool _cancelIssued;
+    private AggregateException? _closeFailure;
     private int _operations;
     private string _origin = "Host";
     private ImmutableArray<Guid> _targets = [];
@@ -87,6 +89,22 @@ public sealed class WorksSession : IAsyncDisposable
         {
             EnsureOpen();
             return Engine;
+        }
+    }
+
+    internal bool TryGetEditorBinding([NotNullWhen(true)] out DocumentSession? engine, out CancellationToken lifetime)
+    {
+        lock (_gate)
+        {
+            if (!_closing && _session is { } active)
+            {
+                engine = active;
+                lifetime = _lifetime.Token;
+                return true;
+            }
+            engine = null;
+            lifetime = default;
+            return false;
         }
     }
 
@@ -184,20 +202,25 @@ public sealed class WorksSession : IAsyncDisposable
 
     private bool TraverseHistory(bool forward)
     {
-        using var lease = Enter(default);
-        if (Engine.IsReadOnly)
+        using var lease = Enter(default, out var engine);
+        if (engine.IsReadOnly)
             throw WorksSdk.Error("PERMISSION_DENIED", "commands", "会话为只读。", "使用允许编辑的文档。");
-        return forward ? Engine.Redo() : Engine.Undo();
+        try { return forward ? engine.Redo() : engine.Undo(); }
+        catch (DocumentSessionClosedException error) { throw WorksSdk.Fault(error, "commands"); }
     }
 
     internal static T WithEditSessions<T>(WorksSession source, WorksSession destination,
         Func<DocumentSession, DocumentSession, T> edit)
     {
-        using var sourceLease = source.Enter(default);
-        using var destinationLease = destination.Enter(default);
-        sourceLease.Token.ThrowIfCancellationRequested();
-        destinationLease.Token.ThrowIfCancellationRequested();
-        return edit(source.Engine, destination.Engine);
+        using var sourceLease = source.Enter(default, out var from);
+        using var destinationLease = destination.Enter(default, out var to);
+        try
+        {
+            from.EnsureActive();
+            to.EnsureActive();
+            return edit(from, to);
+        }
+        catch (DocumentSessionClosedException error) { throw WorksSdk.Fault(error, "commands"); }
     }
 
     public Task<CalculationResult> CalculateAsync(Guid sheetId, CellRange range, long? revision = null,
@@ -453,7 +476,7 @@ public sealed class WorksSession : IAsyncDisposable
     public async IAsyncEnumerable<WorksChange> SubscribeChanges(long afterRevision,
         [EnumeratorCancellation] CancellationToken cancellationToken = default)
     {
-        using var lease = Enter(cancellationToken, track: false);
+        using var lease = Enter(cancellationToken, out _, track: false);
         var token = lease.Token;
         while (true)
         {
@@ -462,6 +485,7 @@ public sealed class WorksSession : IAsyncDisposable
             lock (_gate)
             {
                 token.ThrowIfCancellationRequested();
+                if (_closing) throw new OperationCanceledException(token);
                 var latest = Engine.Snapshot.Revision;
                 var earliest = _snapshots.Keys.First();
                 if (afterRevision < earliest || afterRevision > latest)
@@ -481,18 +505,30 @@ public sealed class WorksSession : IAsyncDisposable
         }
     }
 
-    internal async Task<T> Start<T>(Func<CancellationToken, Task<T>> operation, CancellationToken token, string location)
+    internal Task<T> Start<T>(Func<CancellationToken, Task<T>> operation, CancellationToken token, string location) =>
+        WorksSdk.Guard(() => RunEditorOperationAsync((_, linkedToken) => operation(linkedToken), token), location);
+
+    internal async Task<T> RunEditorOperationAsync<T>(Func<DocumentSession, CancellationToken, Task<T>> operation, CancellationToken token)
     {
-        using var lease = Enter(token);
-        return await WorksSdk.Guard(() => operation(lease.Token), location).ConfigureAwait(false);
+        using var lease = Enter(token, out var engine);
+        try
+        {
+            lease.Token.ThrowIfCancellationRequested();
+            return await operation(engine, lease.Token).ConfigureAwait(false);
+        }
+        catch (DocumentSessionClosedException error)
+        {
+            throw new OperationCanceledException(error.Message, error, lease.Token);
+        }
     }
 
-    private Operation Enter(CancellationToken token, bool track = true)
+    private Operation Enter(CancellationToken token, out DocumentSession engine, bool track = true)
     {
         lock (_gate)
         {
             EnsureOpen();
             token.ThrowIfCancellationRequested();
+            engine = Engine;
             var linked = CancellationTokenSource.CreateLinkedTokenSource(token, _lifetime.Token);
             if (track) _operations++;
             return new Operation(this, linked, track);
@@ -532,6 +568,7 @@ public sealed class WorksSession : IAsyncDisposable
         {
             if (_closing)
                 return new ValueTask(_closed.Task);
+            Engine.EndSdkEditing();
             _closing = true;
             Engine.Changed -= Committed;
             _snapshots.Clear();
@@ -539,9 +576,12 @@ public sealed class WorksSession : IAsyncDisposable
             _commands.Clear();
             _commandOrder.Clear();
         }
-        _lifetime.Cancel();
+        AggregateException? cancellationFailure = null;
+        try { _lifetime.Cancel(); }
+        catch (AggregateException error) { cancellationFailure = error; }
         lock (_gate)
         {
+            _closeFailure = cancellationFailure;
             _cancelIssued = true;
             if (_operations == 0) FinishClose();
         }
@@ -550,25 +590,31 @@ public sealed class WorksSession : IAsyncDisposable
 
     private void FinishClose()
     {
-        Engine.EndWorkbookMoves();
         _session = null;
         _calculation = null;
         _lifetime.Dispose();
-        if (_presentationPages is { } pages) _ = ReleasePagesAsync(pages);
-        else _closed.TrySetResult();
+        if (_presentationPages is { } pages) _ = ReleasePagesAsync(pages, _closeFailure);
+        else CompleteClose(_closeFailure);
     }
 
-    private async Task ReleasePagesAsync(DocumentOutput.PresentationPageCache pages)
+    private async Task ReleasePagesAsync(DocumentOutput.PresentationPageCache pages, AggregateException? cancellationFailure)
     {
         try
         {
             await pages.DisposeAsync().ConfigureAwait(false);
-            _closed.TrySetResult();
         }
         catch (Exception error)
         {
-            _closed.TrySetException(error);
+            CompleteClose(cancellationFailure is null ? error : new AggregateException(cancellationFailure, error));
+            return;
         }
+        CompleteClose(cancellationFailure);
+    }
+
+    private void CompleteClose(Exception? failure)
+    {
+        if (failure is null) _closed.TrySetResult();
+        else _closed.TrySetException(failure);
     }
 
     private static TaskCompletionSource NewSignal() => new(TaskCreationOptions.RunContinuationsAsynchronously);

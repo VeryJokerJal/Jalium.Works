@@ -101,6 +101,37 @@ public sealed class WorkbookCalculationModeTests
         AssertResult(work, sheet.Id, "B1", 6, true);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ClosingFromCalculationProgressCancelsWithoutPublishing(bool changeMode)
+    {
+        var sheet = Sheet("Inputs", ("A1", "3"), ("B1", "=A1*2"));
+        await using var work = ExcelSdk.FromDocument(new(Guid.NewGuid(), [sheet]));
+        var engine = work.GetEditorSession();
+        var before = engine.Snapshot;
+        var timeout = TimeSpan.FromSeconds(10);
+        Task? close = null;
+        var progress = new InlineProgress(update =>
+        {
+            if (update.Completed != 0) return;
+            Assert.Equal(1, update.Total);
+            close = work.DisposeAsync().AsTask();
+            Assert.Equal(WorksSessionState.Closing, work.State);
+            Assert.False(close.IsCompleted);
+            Assert.Equal("SESSION_CLOSED", Assert.Throws<WorksSdkException>(() => work.GetSnapshot()).Diagnostic.Code);
+        });
+
+        var operation = changeMode
+            ? ExcelSdk.SetCalculationModeAsync(work, WorkbookCalculationMode.Manual, progress: progress)
+            : ExcelSdk.RecalculateAsync(work, sheet.Id, progress: progress);
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => operation.WaitAsync(timeout));
+        Assert.NotNull(close);
+        await close.WaitAsync(timeout);
+        Assert.Equal(WorksSessionState.Closed, work.State);
+        Assert.Same(before, engine.Snapshot);
+    }
+
     [Fact]
     public async Task IndependentWorksheetsUseTheSameDeterministicClockAndRandomSeed()
     {

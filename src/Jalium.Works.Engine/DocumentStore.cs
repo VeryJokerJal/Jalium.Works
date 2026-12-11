@@ -107,7 +107,9 @@ public static partial class DocumentStore
     {
         var fullPath = Path.GetFullPath(path);
         var bytes = await ReadFileAsync(fullPath, cancellationToken).ConfigureAwait(false);
-        return await Task.Run(() => OpenLoadedFile(fullPath, bytes, password, cancellationToken), cancellationToken).ConfigureAwait(false);
+        var session = await Task.Run(() => OpenLoadedFile(fullPath, bytes, password, cancellationToken), cancellationToken).ConfigureAwait(false);
+        cancellationToken.ThrowIfCancellationRequested();
+        return session;
     }
 
     private static DocumentSession OpenLoadedFile(string fullPath, byte[] bytes, string? password, CancellationToken token,
@@ -142,14 +144,18 @@ public static partial class DocumentStore
             throw new ArgumentOutOfRangeException(nameof(maximumBytes));
         using var temporary = new MemoryStream();
         byte[] block = new byte[65536];
-        for (int count; (count = await input.ReadAsync(block, cancellationToken).ConfigureAwait(false)) != 0;)
+        while (true)
         {
+            cancellationToken.ThrowIfCancellationRequested();
+            int count = await input.ReadAsync(block, cancellationToken).ConfigureAwait(false);
+            cancellationToken.ThrowIfCancellationRequested();
+            if (count == 0) break;
             if (temporary.Length + count > maximumBytes)
                 throw new InvalidDataException("输入文档超过读取预算。");
             temporary.Write(block, 0, count);
         }
         byte[] bytes = temporary.ToArray();
-        return await Task.Run(() =>
+        var session = await Task.Run(() =>
         {
             var (document, format, notices, foreign) = Read(bytes, fileNameHint, password, maximumBytes, cancellationToken,
                 out int? nativeVersion, out var workbookLayout, out var wordLayout, out var presentationLayout, out var xlsbLayout, out var protection);
@@ -159,6 +165,8 @@ public static partial class DocumentStore
                 notices: notices, readOnly: readOnly || document.Kind == DocumentKind.Pdf || xlsbLayout?.ReservedForWriting == true,
                 displayName: Path.GetFileNameWithoutExtension(fileNameHint), cancellationToken: cancellationToken, protection: protection);
         }, cancellationToken).ConfigureAwait(false);
+        cancellationToken.ThrowIfCancellationRequested();
+        return session;
     }
 
     public static SavePreview PreviewSave(DocumentSession session, string path)
@@ -203,6 +211,7 @@ public static partial class DocumentStore
         await session.SaveGate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
+            session.EnsureActive();
             var capture = session.Capture();
             bool passwordRequested = password is not null;
             CheckPreflightBinding(options.Preflight, session, capture.Snapshot, target, passwordRequested);

@@ -115,6 +115,17 @@ public sealed partial class WordTables : Control
         UpdateToolbar();
     }
 
+    internal void ClearDocument()
+    {
+        _editor = null;
+        _document = null;
+        _hierarchy = null;
+        _selected = Guid.Empty;
+        _model.Tabs.Clear();
+        RefreshGrid(reset: true);
+        UpdateToolbar();
+    }
+
     internal void Select(Guid id)
     {
         if (_selected == id || _document?.Tables.Any(table => table.Id == id) != true)

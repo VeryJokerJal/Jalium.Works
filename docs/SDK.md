@@ -1980,7 +1980,9 @@ Resources.MergedDictionaries.Add(WordSdk.CreateTheme());
                  x:Name="DocumentHost" />
 ```
 
-将 `WordSdk.OpenAsync` 返回的会话赋给 `DocumentHost.SdkSession`。可调用 `CommitPendingInput()` 在保存、导出或关闭前提交活动编辑框，再使用 SDK 保存和导出。宿主拥有会话生命周期，关闭时先清空 `SdkSession`，再异步释放会话。
+将 `WordSdk.OpenAsync` 返回的会话赋给 `DocumentHost.SdkSession`。保存、导出或关闭前，可用 `TryCommitPendingInput()` 提交活动编辑框，确认成功后再调用 SDK。
+
+会话由宿主异步释放。进入 `Closing` 时，会话拒绝新编辑，取消正在执行的任务并等待它们退出。已完成文件替换的保存仍可返回成功。绑定该会话的编辑器会在自己的 Dispatcher 上清除文档视图，宿主绑定表达式保留，可随后绑定新会话。释放窗格只结束该窗格的绑定。关闭后的 SDK 调用会返回 `SESSION_CLOSED`。
 
 控件通过 `DefaultStyleKey` 选取默认样式。Word、Excel 和 PowerPoint 的默认工具栏随可用宽度按功能组换行。宿主可覆写 `Works.Accent`、`Works.Selection` 等画刷，或为单个控件分配全新的 `ControlTemplate`。编辑器可直接绑定宿主的 `DataContext`。模板需要访问编辑器工具状态时，将内部容器命名为 `PART_EditorSurface`，控件会向该容器提供 `TemplateState`。保留模板中对应的 `PART_*` 部件即可接入相应交互。
 

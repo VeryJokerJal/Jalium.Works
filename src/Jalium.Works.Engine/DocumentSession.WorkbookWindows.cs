@@ -28,6 +28,7 @@ public sealed partial class DocumentSession
     {
         lock (_gate)
         {
+            EnsureActive();
             var book = WorksheetManagement.Workbook(_snapshot.Document);
             var changes = WindowChanges(book);
             if (changes.Additional.Length + (changes.IncludePrimary ? 1 : 0) >= WorkbookWindowViews.MaximumWindows)
@@ -44,6 +45,7 @@ public sealed partial class DocumentSession
     {
         lock (_gate)
         {
+            EnsureActive();
             var book = WorksheetManagement.Workbook(_snapshot.Document);
             var changes = WindowChanges(book);
             if (windowId is { } id)
@@ -75,6 +77,7 @@ public sealed partial class DocumentSession
         ArgumentNullException.ThrowIfNull(state);
         lock (_gate)
         {
+            EnsureActive();
             var book = WorksheetManagement.Workbook(_snapshot.Document);
             var sheet = book.Sheets[WorksheetManagement.Index(book, sheetId)];
             if (!state.IsValid || sheet.IsChartSheet && (state.FrozenPane.IsActive || state.SplitView is not null))
@@ -95,6 +98,7 @@ public sealed partial class DocumentSession
         Guid changedId;
         lock (_gate)
         {
+            EnsureActive();
             var book = WorksheetManagement.Workbook(_snapshot.Document);
             var sheet = book.Sheets[WorksheetManagement.Index(book, sheetId)];
             if (windowId is { } id)
@@ -125,6 +129,7 @@ public sealed partial class DocumentSession
         if (bounds is { Width: 0 } or { Height: 0 }) throw new ArgumentOutOfRangeException(nameof(bounds));
         lock (_gate)
         {
+            EnsureActive();
             var book = WorksheetManagement.Workbook(_snapshot.Document);
             if (windowId is { } id)
             {

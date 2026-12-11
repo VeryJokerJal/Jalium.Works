@@ -168,6 +168,32 @@ public partial class SlideStage : Control
         UpdateAutomation(previousSlide, previousSelection, previousSet);
     }
 
+    internal void ClearScene()
+    {
+        var previousSlide = _slide;
+        var previousSelection = _selected;
+        var previousSet = _selection;
+        StopMorphPreview();
+        StopAnimationPreview();
+        CancelAnimationPathInput();
+        CancelPictureCrop();
+        CancelConnectorInput();
+        if (IsDragging) CancelDrag();
+
+        _slide = null;
+        _images = null;
+        _visualAssets = null;
+        _selected = _focusedLayer = _activeGuideId = null;
+        _selection = ImmutableHashSet<Guid>.Empty;
+        _layoutSelection = null;
+        _cell = _cellFocus = null;
+        _pictureOpacityPreview = null;
+        _view = SlideViewSettings.Default;
+        _readOnly = true;
+        DrawScene();
+        UpdateAutomation(previousSlide, previousSelection, previousSet);
+    }
+
     private void DrawScene()
     {
         if (_artwork is null)

@@ -92,7 +92,7 @@ try {
 
     if ($Target -eq 'Desktop') {
         $desktopProperties = @()
-        if ($IsLinux) { $desktopProperties += '-p:WorksLinuxDesktop=true', '-p:WorksVerifyWordTypography=true' }
+        if ($IsLinux) { $desktopProperties += '-p:WorksLinuxDesktop=true', '-p:WorksVerifyWordTypography=true', '-p:WorksVerifyEditorLifetime=true' }
         $desktopProperties += '-p:WorksVerifySourcePdfPng=true'
         $desktop = Publish-NativeApplication 'src/Jalium.Works.Desktop' 'Jalium.Works' $desktopProperties
         $probeOutput = Join-Path $work 'source-pdf-png.stdout'
@@ -173,6 +173,25 @@ exec "$1" "$3"
             $wordEvidence | Out-Host
             if ($wordExitCode -ne 0 -or $wordEvidence -notcontains 'WORKS_WORD_TYPOGRAPHY_DESKTOP_OK') {
                 throw 'The native Linux Word typography template check failed.'
+            }
+            $lifetimeProfile = Join-Path $work 'editor-lifetime'
+            [void][IO.Directory]::CreateDirectory($lifetimeProfile)
+            '{"initialized":true,"recoveryEnabled":false}' | Set-Content -LiteralPath (Join-Path $lifetimeProfile 'workspace.json') -Encoding utf8
+            $pdfFixture = Join-Path $root 'eng/compatibility/fixtures/pdf-searchable.pdf'
+            Copy-Item -LiteralPath $pdfFixture -Destination (Join-Path $lifetimeProfile 'lifetime.pdf')
+            $lifetimeProbe = '
+set -eu
+ulimit -c 0
+unset WAYLAND_DISPLAY WAYLAND_SOCKET DBUS_SESSION_BUS_ADDRESS
+export NO_AT_BRIDGE=1 XDG_SESSION_TYPE=x11 JALIUM_WINDOW_SYSTEM=x11
+export JALIUM_WORKS_DATA="$2" JALIUM_WORKS_VERIFY_EDITOR_LIFETIME=1
+exec "$1"
+'
+            $lifetimeEvidence = & timeout --kill-after=8s 90s xvfb-run --auto-servernum '--server-args=-screen 0 1920x1080x24 -dpi 96' bash -c $lifetimeProbe editor-lifetime $desktop $lifetimeProfile
+            $lifetimeExitCode = $LASTEXITCODE
+            $lifetimeEvidence | Out-Host
+            if ($lifetimeExitCode -ne 0 -or $lifetimeEvidence -notcontains 'WORKS_SDK_EDITOR_LIFETIME_DESKTOP_OK') {
+                throw 'The native Linux SDK editor lifetime check failed.'
             }
             $presentationFixture = Join-Path $root 'eng/compatibility/brand-review.pptx'
             $clipboardProbe = Join-Path $PSScriptRoot 'Verify-LinuxPresentationTableClipboard.py'

@@ -17,6 +17,8 @@ public sealed record EditResult(long Revision, bool Changed, ImmutableArray<Guid
 
 public sealed class EditConflictException(string message) : InvalidOperationException(message);
 
+internal sealed class DocumentSessionClosedException() : InvalidOperationException("文档会话已关闭。");
+
 [JsonPolymorphic(TypeDiscriminatorPropertyName = "type")]
 [JsonDerivedType(typeof(EditBatch), "batch")]
 [JsonDerivedType(typeof(ReplaceParagraphs), "replaceParagraphs")]
@@ -539,6 +541,7 @@ public sealed partial class DocumentSession
     private string? _lastUndoGroup;
     private WorksheetTabSelection? _worksheetTabs;
     private ImmutableDictionary<Guid, WorksheetSplitView> _splitViewOverrides = ImmutableDictionary<Guid, WorksheetSplitView>.Empty;
+    private bool _editingEnded;
 
     internal SemaphoreSlim SaveGate { get; } = new(1, 1);
     internal Guid SaveSessionId { get; } = Guid.NewGuid();
@@ -594,8 +597,8 @@ public sealed partial class DocumentSession
     public string? Path { get { lock (_gate) return _path; } }
     public DocumentFormat? SourceFormat { get { lock (_gate) return _source?.Format; } }
     public string? DisplayName { get { lock (_gate) return _displayName; } }
-    public bool CanUndo { get { lock (_gate) return _undo.Count != 0 && !IsReadOnly; } }
-    public bool CanRedo { get { lock (_gate) return _redo.Count != 0 && !IsReadOnly; } }
+    public bool CanUndo { get { lock (_gate) return !_editingEnded && _undo.Count != 0 && !IsReadOnly; } }
+    public bool CanRedo { get { lock (_gate) return !_editingEnded && _redo.Count != 0 && !IsReadOnly; } }
 
     internal WorksheetTabSelection GetWorksheetTabs(Guid? windowId = null)
     {
@@ -618,6 +621,7 @@ public sealed partial class DocumentSession
     {
         lock (_gate)
         {
+            EnsureActive();
             var book = WorksheetManagement.Workbook(_snapshot.Document);
             var sheet = book.Sheets[WorksheetManagement.Index(book, sheetId)];
             if (windowId is { } id)
@@ -645,6 +649,7 @@ public sealed partial class DocumentSession
         WorksheetTabSelection view;
         lock (_gate)
         {
+            EnsureActive();
             var book = WorksheetManagement.Workbook(_snapshot.Document);
             var sheets = WorksheetTabs.SelectedSheets(book, selectedSheetIds);
             if (!sheets.Any(sheet => sheet.Id == activeSheetId))
@@ -768,6 +773,7 @@ public sealed partial class DocumentSession
     {
         ArgumentNullException.ThrowIfNull(password);
         cancellationToken.ThrowIfCancellationRequested();
+        EnsureActive();
         if (IsReadOnly) throw new UnauthorizedAccessException("文档以只读方式打开。");
         var snapshot = Snapshot;
         if (baseRevision is { } revision && revision != snapshot.Revision)
@@ -853,8 +859,24 @@ public sealed partial class DocumentSession
 
     private void EnsureWritable()
     {
+        EnsureActive();
         if (IsReadOnly)
             throw new InvalidOperationException("当前文档以只读方式打开。");
+    }
+
+    internal void EndSdkEditing()
+    {
+        lock (_gate)
+        {
+            Volatile.Write(ref _editingEnded, true);
+            _workbookMovesEnded = true;
+        }
+    }
+
+    internal void EnsureActive()
+    {
+        if (Volatile.Read(ref _editingEnded))
+            throw new DocumentSessionClosedException();
     }
 
     internal (DocumentSnapshot Snapshot, string? Path, SourceFile? Source, WorkbookSaveView View, OfficePackageEncryption? Protection) Capture()
@@ -882,6 +904,7 @@ public sealed partial class DocumentSession
         ArgumentNullException.ThrowIfNull(snapshot);
         lock (_gate)
         {
+            EnsureActive();
             if (snapshot.Document.Id != _snapshot.Document.Id || snapshot.Revision < 0 || snapshot.Revision > _snapshot.Revision)
                 throw new ArgumentException("已保存的快照不属于当前文档会话。", nameof(snapshot));
             _savedDocument = snapshot.Document;

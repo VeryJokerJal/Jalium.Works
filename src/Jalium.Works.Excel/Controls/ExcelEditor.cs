@@ -253,6 +253,19 @@ public partial class ExcelEditor : DocumentPane, ICellGridEditHost
         _tools.Validation.DismissReview(restoreFocus: false);
         _dimensionRequests.Cancel();
         _calculation = null;
+        if (Session is null)
+        {
+            _workbook = null;
+            _tools.PasteSpecial.Close();
+            BindGrid(resetView: true);
+            ClearDrawingViews();
+            _tools.RefreshSheets([], Guid.Empty);
+            _tools.Names.Refresh();
+            _tools.Conditions.Refresh();
+            _tools.Address = "";
+            SetStatus("");
+            SetSelectionSummary("");
+        }
         _tools.RefreshCommands();
     }
 
@@ -930,6 +943,10 @@ public partial class ExcelEditor : DocumentPane, ICellGridEditHost
         UnbindPaneParts();
         UnbindChartSheetParts();
         ClearDrawingViews();
+        _workbook = null;
+        _calculation = null;
+        _views.Clear();
+        _tools.Sheets.Clear();
         base.Dispose();
     }
 

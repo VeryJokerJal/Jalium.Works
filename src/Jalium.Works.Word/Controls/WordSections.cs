@@ -148,6 +148,19 @@ public partial class WordEditor
 
         internal void Close() => IsOpen = false;
 
+        internal void ClearDocument()
+        {
+            Close();
+            _document = null;
+            _anchor = null;
+            _layout = null;
+            _index = 0;
+            _formatDocument = null;
+            _formatParagraph = null;
+            _formatLevel = null;
+            RefreshEastAsianTypography(null);
+        }
+
         internal void Refresh(TextDocument document)
         {
             bool newDocument = _document?.Id != document.Id;

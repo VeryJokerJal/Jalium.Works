@@ -47,4 +47,7 @@
   <PropertyGroup Condition="'$(WorksLinuxDesktop)' == 'true' and '$(WorksVerifyWordTypography)' == 'true'">
     <DefineConstants>$(DefineConstants);WORKS_VERIFY_WORD_TYPOGRAPHY</DefineConstants>
   </PropertyGroup>
+  <PropertyGroup Condition="'$(WorksLinuxDesktop)' == 'true' and '$(WorksVerifyEditorLifetime)' == 'true'">
+    <DefineConstants>$(DefineConstants);WORKS_VERIFY_EDITOR_LIFETIME</DefineConstants>
+  </PropertyGroup>
 </Project>

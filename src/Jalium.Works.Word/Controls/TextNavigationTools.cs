@@ -286,6 +286,17 @@ public partial class WordEditor
             if (Set(ref _open, false, nameof(IsOpen))) Notify(nameof(Visibility));
         }
 
+        internal void ClearDocument()
+        {
+            Close();
+            Rows.Clear();
+            Selected = null;
+            _draft = null;
+            Target = "";
+            Status = "";
+            UpdateCommands();
+        }
+
         private void ToggleOpen()
         {
             if (IsOpen) { Close(); _owner.Activate(); return; }

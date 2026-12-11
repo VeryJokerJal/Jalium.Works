@@ -99,6 +99,74 @@ public sealed class SdkTests
     }
 
     [Fact]
+    public async Task ThrowingCancellationCallbackStillDrainsAndClosesTheSession()
+    {
+        var session = WorksSdk.Create(DocumentKind.Text);
+        using var stream = new CloseCallbackStream(() => session.GetSnapshot());
+        var timeout = TimeSpan.FromSeconds(10);
+        var output = session.SaveCopyAsync(stream, WorkFormat.Docx);
+        Task closing;
+        try
+        {
+            await stream.Entered.Task.WaitAsync(timeout);
+            closing = session.DisposeAsync().AsTask();
+            await stream.CancellationObserved.Task.WaitAsync(timeout);
+            Assert.Equal(WorksSessionState.Closing, session.State);
+            Assert.False(closing.IsCompleted);
+            Assert.Same(closing, session.DisposeAsync().AsTask());
+        }
+        finally { stream.Release.TrySetResult(); }
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => output.WaitAsync(timeout));
+        var failure = await Assert.ThrowsAsync<AggregateException>(() => closing.WaitAsync(timeout));
+        var reentrant = Assert.IsType<WorksSdkException>(Assert.Single(failure.Flatten().InnerExceptions));
+        Assert.Equal("SESSION_CLOSED", reentrant.Diagnostic.Code);
+        Assert.Equal(WorksSessionState.Closed, session.State);
+        Assert.Same(closing, session.DisposeAsync().AsTask());
+        Assert.True(stream.CanWrite);
+    }
+
+    [Fact]
+    public async Task CancelledOpenStopsAfterTheInFlightReadAndLeavesTheStreamOpen()
+    {
+        using var cancellation = new CancellationTokenSource();
+        using var stream = new LateReadStream();
+        var timeout = TimeSpan.FromSeconds(10);
+        var opening = WorksSdk.OpenAsync(stream, new WorksOpenOptions("late.txt"), cancellation.Token);
+        try
+        {
+            await stream.Entered.Task.WaitAsync(timeout);
+            cancellation.Cancel();
+        }
+        finally { stream.Release.TrySetResult(); }
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => opening.WaitAsync(timeout));
+        Assert.Equal(1, stream.ReadCount);
+        Assert.True(stream.CanRead);
+    }
+
+    [Fact]
+    public async Task ReadOnlySessionRejectsEditingButStillReadsAndCopiesItsSource()
+    {
+        byte[] original = "Review draft"u8.ToArray();
+        using var input = new MemoryStream(original);
+        await using var session = await WorksSdk.OpenAsync(input, new WorksOpenOptions("draft.txt", ReadOnly: true));
+        Assert.Equal(WorksSessionState.ReadOnly, session.State);
+        var before = session.GetSnapshot();
+        Assert.Equal("Review draft", Assert.Single(Assert.IsType<TextDocument>(before.Document).Paragraphs).Text);
+        Assert.Equal("PERMISSION_DENIED", Assert.Throws<WorksSdkException>(() =>
+            session.ApplyCommands(new(session.DocumentId, before.Revision, Guid.NewGuid(), "host",
+                [new ReplaceParagraphs([TextParagraph.Create("Replacement")])]))).Diagnostic.Code);
+        Assert.Equal("PERMISSION_DENIED", Assert.Throws<WorksSdkException>(() => session.Undo()).Diagnostic.Code);
+        Assert.Same(before, session.GetSnapshot());
+        using var copy = new MemoryStream();
+        await session.SaveCopyAsync(copy, WorkFormat.Text);
+        Assert.Equal(original, copy.ToArray());
+        await session.DisposeAsync();
+        Assert.Equal(WorksSessionState.Closed, session.State);
+    }
+
+    [Fact]
     public async Task OpenUsesStructuredDiagnosticsAndDoesNotConsumeBeyondBudget()
     {
         using var file = new MemoryStream([1, 62, 15]);
@@ -117,6 +185,42 @@ public sealed class SdkTests
         {
             Entered.TrySetResult();
             await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
+        }
+    }
+
+    private sealed class CloseCallbackStream(Action callback) : MemoryStream
+    {
+        public TaskCompletionSource Entered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource CancellationObserved { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource Release { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public override async ValueTask WriteAsync(ReadOnlyMemory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            using var registration = cancellationToken.Register(() =>
+            {
+                CancellationObserved.TrySetResult();
+                callback();
+            });
+            Entered.TrySetResult();
+            await Release.Task;
+            cancellationToken.ThrowIfCancellationRequested();
+        }
+    }
+
+    private sealed class LateReadStream() : MemoryStream("Late read"u8.ToArray())
+    {
+        public TaskCompletionSource Entered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource Release { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public int ReadCount { get; private set; }
+
+        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            if (++ReadCount == 1)
+            {
+                Entered.TrySetResult();
+                await Release.Task;
+            }
+            return await base.ReadAsync(buffer, CancellationToken.None);
         }
     }
 }

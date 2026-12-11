@@ -351,6 +351,14 @@ public partial class WordEditor
             SetOpen(true);
         }
 
+        internal void ClearDocument()
+        {
+            SetOpen(false);
+            _entries = [];
+            _index = 0;
+            Load();
+        }
+
         internal bool Close()
         {
             if (IsOpen && !Commit())

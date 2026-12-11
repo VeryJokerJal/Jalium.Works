@@ -25,6 +25,8 @@ public sealed partial class DocumentSession
         DocumentSnapshot? sourceChange = null, destinationChange = null;
         var result = InWorkbookPair(source, destination, () =>
         {
+            source.EnsureActive();
+            destination.EnsureActive();
             var request = new WorkbookMoveRequest(source._sessionOrder, destination._sessionOrder, move, sourceRevision, destinationRevision);
             if (source._workbookMoves?.GetValueOrDefault(move.MoveId) is { } prior && prior.Request == request)
                 return prior.Result;

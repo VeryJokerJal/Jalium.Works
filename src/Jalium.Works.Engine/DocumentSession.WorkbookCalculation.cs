@@ -24,6 +24,7 @@ public sealed partial class DocumentSession
         IProgress<WorkbookRecalculationProgress>? progress, TimeProvider timeProvider, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
+        EnsureActive();
         var snapshot = Snapshot;
         if (snapshot.Document is not WorkbookDocument workbook)
             throw new InvalidOperationException("当前文档不是工作簿。");
