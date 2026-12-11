@@ -234,6 +234,7 @@ await PdfFormExample.VerifyAsync(null, null, token);
 await WordCommentsExample.VerifyAsync(token);
 await WordRevisionsExample.VerifyAsync(token);
 await WordEditingProtectionExample.VerifyPasswordRoundTripAsync(token);
+await WordPageTypographyExample.VerifyEastAsianTypographyAsync(token);
 await WordWatermarkExample.VerifyAsync(token);
 await WordPageBandExample.VerifyAsync(token);
 await WordNotesExample.VerifyAsync(token);

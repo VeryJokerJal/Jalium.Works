@@ -6,6 +6,43 @@ using Jalium.Works.Word;
 
 internal static class WordPageTypographyExample
 {
+    internal static async Task VerifyEastAsianTypographyAsync(CancellationToken token)
+    {
+        var paragraph = new TextParagraph(Guid.NewGuid(), [new TextRun("甲A1乙", new TextFormat(PointSize: 20))])
+        {
+            Typography = new() { SnapToGrid = false }
+        };
+        var document = new TextDocument(Guid.NewGuid(), [paragraph], new PageSetup(260, 180, 24, 24, 24, 24));
+        await using var session = WordSdk.FromDocument(document);
+        double defaultPosition = await LatinPositionAsync(session, paragraph.Id);
+        var edit = WordSdk.SetEastAsianTypography(session, [paragraph.Id],
+            spaceLatin: TextTypographyChange.Disabled, spaceDigits: TextTypographyChange.Enabled,
+            punctuationCompression: TextPunctuationCompressionChange.None);
+        if (!edit.Changed || !session.Undo() || WordSdk.GetDocument(session).PunctuationCompression is not null || !session.Redo())
+            throw new InvalidDataException("The CJK typography edit did not undo and redo as one operation.");
+
+        foreach (var format in new[] { DocumentFormat.Docx, DocumentFormat.Works })
+        {
+            using var stream = new MemoryStream();
+            await session.SaveCopyAsync(stream, format, cancellationToken: token);
+            stream.Position = 0;
+            await using var loaded = await WordSdk.OpenAsync(stream, new WorksOpenOptions("typography" + DocumentStore.Extension(format)), token);
+            var actual = WordSdk.GetDocument(loaded);
+            var restored = actual.Paragraphs.Single();
+            if (actual.PunctuationCompression != TextPunctuationCompression.None ||
+                restored.Typography is not { UseKinsoku: null, SpaceLatin: false, SpaceDigits: true, SnapToGrid: false } ||
+                await LatinPositionAsync(loaded, restored.Id) >= defaultPosition - 1)
+                throw new InvalidDataException($"The {format} document lost the selected CJK typography or its page layout effect.");
+        }
+        Console.WriteLine("WORKS_WORD_EAST_ASIAN_TYPOGRAPHY_OK");
+
+        async Task<double> LatinPositionAsync(WorksSession word, Guid paragraphId)
+        {
+            var layout = await WordSdk.GetPageTextLayoutAsync(word, 1, cancellationToken: token);
+            return layout.GetSelectionBounds(new(paragraphId, 1), new(paragraphId, 2)).Single().X;
+        }
+    }
+
     internal static async Task<int> RunAsync(string directory, CancellationToken token)
     {
         directory = Path.GetFullPath(directory);

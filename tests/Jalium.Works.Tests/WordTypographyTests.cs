@@ -144,17 +144,23 @@ public sealed class WordTypographyTests
         float width = font.MeasureText("甲乙丙") + 2;
         TextTypography options = new(UseKinsoku: false, SpaceLatin: false, SpaceDigits: true);
         var document = new TextDocument(Guid.NewGuid(),
-            [new TextParagraph(Guid.NewGuid(), [new TextRun("甲乙丙）丁", regular)]) { Typography = options },
-                new TextParagraph(Guid.NewGuid(), [new TextRun("甲A\n乙2", regular)]) { Typography = options },
+            [new TextParagraph(Guid.NewGuid(), [new TextRun("甲乙丙）丁", regular)]),
+                new TextParagraph(Guid.NewGuid(), [new TextRun("甲A\n乙2", regular)]),
                 new TextParagraph(Guid.NewGuid(), [new TextRun("甲。）", regular)])],
             new PageSetup(width + Margin * 2, 245, Margin, Margin, Margin, Margin))
         {
-            PunctuationCompression = TextPunctuationCompression.None,
             HeaderFooter = new PageHeaderFooter(EvenHeader: new RunningPageText("Even"), DifferentEvenPages: true)
         };
-        var session = DocumentSession.FromDocument(document);
+        await using var session = WordSdk.FromDocument(document);
+        var baseline = await DocumentOutput.RenderPdfAsync(session.GetSnapshot(), "Document default CJK typography");
+        using var defaultPdf = OpenLogicalText(baseline);
+        Assert.Equal("甲乙", LineText(defaultPdf)[0]);
+
+        Assert.True(WordSdk.SetEastAsianTypography(session, [document.Paragraphs[0].Id, document.Paragraphs[1].Id],
+            useKinsoku: TextTypographyChange.Disabled, spaceLatin: TextTypographyChange.Disabled,
+            spaceDigits: TextTypographyChange.Enabled, punctuationCompression: TextPunctuationCompressionChange.None).Changed);
         using var stream = new MemoryStream();
-        await DocumentStore.WriteCopyAsync(session, stream, format);
+        await session.SaveCopyAsync(stream, format);
         if (format == EngineFormat.Docx)
         {
             using var native = WordprocessingDocument.Open(new MemoryStream(stream.ToArray()), false);
@@ -185,6 +191,70 @@ public sealed class WordTypographyTests
             double advance = letters[index + 1].StartBaseLine.X - letters[index].StartBaseLine.X;
             Assert.InRange(advance, width - .25, width + .25);
         }
+    }
+
+    [Fact]
+    public async Task EastAsianTypographyAppliesSelectedOverridesAndDocumentCompressionInOneUndo()
+    {
+        var first = TextParagraph.Create("甲A1") with
+        {
+            Typography = new(UseKinsoku: true, SpaceLatin: true) { SnapToGrid = false }
+        };
+        var second = TextParagraph.Create("乙B2") with
+        {
+            Typography = new(UseKinsoku: false, SpaceLatin: false, SpaceDigits: false) { SnapToGrid = true }
+        };
+        var other = TextParagraph.Create("丙C3") with { Typography = new(UseKinsoku: false, SpaceDigits: false) };
+        var document = new TextDocument(Guid.NewGuid(), [first, second, other], new())
+        {
+            PunctuationCompression = TextPunctuationCompression.PunctuationAndKana
+        };
+        await using var session = WordSdk.FromDocument(document);
+        var revision = session.GetSnapshot().Revision;
+        var edit = WordSdk.SetEastAsianTypography(session, [first.Id, second.Id],
+            useKinsoku: TextTypographyChange.Default, spaceDigits: TextTypographyChange.Enabled,
+            punctuationCompression: TextPunctuationCompressionChange.None, expectedRevision: revision);
+        Assert.True(edit.Changed);
+        Assert.Equal(revision + 1, edit.Revision);
+
+        var updated = WordSdk.GetDocument(session);
+        Assert.Equal(new TextTypography(SpaceLatin: true, SpaceDigits: true) { SnapToGrid = false }, updated.Paragraphs[0].Typography);
+        Assert.Equal(new TextTypography(SpaceLatin: false, SpaceDigits: true) { SnapToGrid = true }, updated.Paragraphs[1].Typography);
+        Assert.Equal(other, updated.Paragraphs[2]);
+        Assert.Equal(TextPunctuationCompression.None, updated.PunctuationCompression);
+
+        Assert.True(session.Undo());
+        Assert.Equal(document, WordSdk.GetDocument(session));
+        Assert.False(session.Undo());
+        Assert.True(session.Redo());
+        Assert.Equal(updated, WordSdk.GetDocument(session));
+
+        var conflict = Assert.Throws<WorksSdkException>(() => WordSdk.SetEastAsianTypography(session, [first.Id],
+            spaceLatin: TextTypographyChange.Disabled, expectedRevision: revision));
+        Assert.Equal("REVISION_CONFLICT", conflict.Diagnostic.Code);
+        Assert.Equal(updated, WordSdk.GetDocument(session));
+
+        Assert.True(WordSdk.SetEastAsianTypography(session, [],
+            punctuationCompression: TextPunctuationCompressionChange.Default).Changed);
+        Assert.Null(WordSdk.GetDocument(session).PunctuationCompression);
+        Assert.Equal(updated.Paragraphs, WordSdk.GetDocument(session).Paragraphs);
+    }
+
+    [Fact]
+    public async Task ProtectedWordDocumentRejectsEastAsianTypographyChangesWithoutMutating()
+    {
+        var paragraph = TextParagraph.Create("甲A1");
+        var document = new TextDocument(Guid.NewGuid(), [paragraph], new())
+        {
+            EditingProtection = new(TextEditingMode.ReadOnly)
+        };
+        await using var session = WordSdk.FromDocument(document);
+        var initial = session.GetSnapshot();
+        var denied = Assert.Throws<WorksSdkException>(() => WordSdk.SetEastAsianTypography(session, [paragraph.Id],
+            spaceLatin: TextTypographyChange.Disabled, punctuationCompression: TextPunctuationCompressionChange.None));
+        Assert.Equal("PERMISSION_DENIED", denied.Diagnostic.Code);
+        Assert.Same(initial, session.GetSnapshot());
+        Assert.False(session.Undo());
     }
 
     [Fact]

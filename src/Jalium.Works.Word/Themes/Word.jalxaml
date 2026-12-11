@@ -2574,11 +2574,13 @@
                       <ComboBoxItem Content="{Binding Sections.FormatListLevelLabel}" />
                     </ComboBox>
                   </DockPanel>
-                  <UniformGrid DockPanel.Dock="Top" Columns="2" Margin="0,0,0,12">
+                  <UniformGrid DockPanel.Dock="Top" Columns="3" Margin="0,0,0,12">
                     <sdk:WorkButton Content="缩进与间距" Height="34" Margin="0,0,3,0" IsCurrent="{Binding Sections.FormatGeometry}"
                                     Command="{Binding Sections.SelectParagraphLayoutTab}" CommandParameter="Geometry" />
-                    <sdk:WorkButton Content="制表位" Height="34" Margin="3,0,0,0" IsCurrent="{Binding Sections.FormatTabs}"
+                    <sdk:WorkButton Content="制表位" Height="34" Margin="3,0" IsCurrent="{Binding Sections.FormatTabs}"
                                     Command="{Binding Sections.SelectParagraphLayoutTab}" CommandParameter="Tabs" />
+                    <sdk:WorkButton Content="中文排版" Height="34" Margin="3,0,0,0" IsCurrent="{Binding Sections.FormatEastAsian}"
+                                    Command="{Binding Sections.SelectParagraphLayoutTab}" CommandParameter="EastAsian" />
                   </UniformGrid>
                   <StackPanel DockPanel.Dock="Bottom" Visibility="{Binding Sections.FormatTargetVisibility}" Margin="0,10,0,0">
                     <TextBlock Style="{StaticResource Works.SecondaryText}" Foreground="{DynamicResource Works.Warn}"
@@ -2589,7 +2591,7 @@
                         <sdk:WorkButton DockPanel.Dock="Right" Style="{StaticResource Works.Primary}" Height="34" MinWidth="70"
                                         Content="应用" Command="{Binding Sections.ApplyParagraphLayout}" AccessibleName="应用段落格式" />
                         <sdk:WorkButton HorizontalAlignment="Left" Height="34" Content="{Binding Sections.FormatResetLabel}"
-                                        Command="{Binding Sections.ResetParagraphLayout}" />
+                                        Command="{Binding Sections.ResetParagraphLayout}" Visibility="{Binding Sections.FormatResetVisibility}" />
                       </DockPanel>
                     </Border>
                   </StackPanel>
@@ -2598,8 +2600,8 @@
                                Visibility="{Binding Sections.FormatEmptyVisibility}" Margin="3,8" TextWrapping="Wrap" />
                     <ScrollViewer Visibility="{Binding Sections.FormatTargetVisibility}" VerticalScrollBarVisibility="Auto"
                                   HorizontalScrollBarVisibility="Disabled">
-                      <Grid IsEnabled="{Binding Sections.CanSetParagraphLayout}">
-                        <StackPanel Visibility="{Binding Sections.FormatGeometryVisibility}">
+                      <Grid>
+                        <StackPanel Visibility="{Binding Sections.FormatGeometryVisibility}" IsEnabled="{Binding Sections.CanSetParagraphLayout}">
                           <Border Background="{DynamicResource Works.Paper}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="1"
                                   CornerRadius="8" Padding="12,10" Margin="0,0,0,13">
                             <StackPanel>
@@ -2676,7 +2678,7 @@
                             </StackPanel>
                           </Border>
                         </StackPanel>
-                        <StackPanel Visibility="{Binding Sections.FormatTabsVisibility}">
+                        <StackPanel Visibility="{Binding Sections.FormatTabsVisibility}" IsEnabled="{Binding Sections.CanSetParagraphLayout}">
                           <TextBlock Style="{StaticResource Works.GroupLabel}" Text="{Binding Sections.FormatTabListLabel}" Margin="0,0,0,8" />
                           <ComboBox Height="35" ItemsSource="{Binding Sections.FormatTabRows}" SelectedIndex="{Binding Sections.FormatTabIndex, Mode=TwoWay}"
                                     Margin="0,0,0,12" automation:AutomationProperties.Name="已设置的制表位" />
@@ -2717,6 +2719,41 @@
                                     IsChecked="{Binding Sections.IgnoreHangingIndentForNumberingTab, Mode=TwoWay}"
                                     ToolTip="应用于整个文档。开启后，编号后的制表符使用显式编号制表位或文档默认间距。" />
                         </StackPanel>
+                          </Border>
+                        </StackPanel>
+                        <StackPanel Visibility="{Binding Sections.FormatEastAsianVisibility}" IsEnabled="{Binding Sections.CanSetEastAsianTypography}">
+                          <TextBlock Style="{StaticResource Works.GroupLabel}" Text="{Binding Sections.EastAsianTarget}" Margin="0,0,0,8" />
+                          <StackPanel IsEnabled="{Binding Sections.HasEastAsianParagraphs}">
+                            <TextBlock Style="{StaticResource Works.SecondaryText}" Text="中文行首行尾禁则" Margin="0,0,0,4" />
+                            <ComboBox Height="34" Margin="0,0,0,10" SelectedIndex="{Binding Sections.EastAsianKinsoku, Mode=TwoWay}"
+                                      automation:AutomationProperties.Name="中文行首行尾禁则"
+                                      ToolTip="避免逗号、句号等标点出现在行首，避免左括号等标点出现在行尾。">
+                              <ComboBoxItem Content="保持原设置" /><ComboBoxItem Content="文档默认" />
+                              <ComboBoxItem Content="启用" /><ComboBoxItem Content="关闭" />
+                            </ComboBox>
+                            <TextBlock Style="{StaticResource Works.SecondaryText}" Text="中西文间距" Margin="0,0,0,4" />
+                            <ComboBox Height="34" Margin="0,0,0,10" SelectedIndex="{Binding Sections.EastAsianLatin, Mode=TwoWay}"
+                                      automation:AutomationProperties.Name="中西文间距">
+                              <ComboBoxItem Content="保持原设置" /><ComboBoxItem Content="文档默认" />
+                              <ComboBoxItem Content="启用" /><ComboBoxItem Content="关闭" />
+                            </ComboBox>
+                            <TextBlock Style="{StaticResource Works.SecondaryText}" Text="中文与数字间距" Margin="0,0,0,4" />
+                            <ComboBox Height="34" Margin="0,0,0,10" SelectedIndex="{Binding Sections.EastAsianDigits, Mode=TwoWay}"
+                                      automation:AutomationProperties.Name="中文与数字间距">
+                              <ComboBoxItem Content="保持原设置" /><ComboBoxItem Content="文档默认" />
+                              <ComboBoxItem Content="启用" /><ComboBoxItem Content="关闭" />
+                            </ComboBox>
+                          </StackPanel>
+                          <Border BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,1,0,0" Margin="0,3,0,0" Padding="0,12,0,0">
+                            <StackPanel>
+                              <TextBlock Style="{StaticResource Works.GroupLabel}" Text="整篇文档" Margin="0,0,0,8" />
+                              <TextBlock Style="{StaticResource Works.SecondaryText}" Text="标点压缩" Margin="0,0,0,4" />
+                              <ComboBox Height="34" SelectedIndex="{Binding Sections.EastAsianCompression, Mode=TwoWay}"
+                                        automation:AutomationProperties.Name="标点压缩">
+                                <ComboBoxItem Content="文档默认" /><ComboBoxItem Content="不压缩" />
+                                <ComboBoxItem Content="仅压缩标点" /><ComboBoxItem Content="压缩标点和假名" />
+                              </ComboBox>
+                            </StackPanel>
                           </Border>
                         </StackPanel>
                       </Grid>

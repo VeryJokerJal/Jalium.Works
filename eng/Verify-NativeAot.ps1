@@ -154,6 +154,10 @@ python3 "$4" "$application" "$3" "$budget" "$neighbor"
             $tabProbe = Join-Path $PSScriptRoot 'Verify-LinuxDesktopTabs.py'
             & timeout --kill-after=5s 90s xvfb-run --auto-servernum '--server-args=-screen 0 1920x1080x24 -dpi 96' bash -c $probe desktop-smoke $desktop $fixture $profile $tabProbe
             if ($LASTEXITCODE -ne 0) { throw 'The native Linux desktop tab drag check failed.' }
+            $wordFixture = Join-Path $root 'eng/compatibility/fixtures/word-report.docx'
+            $typographyProbe = Join-Path $PSScriptRoot 'Verify-LinuxWordTypography.py'
+            & timeout --kill-after=8s 90s xvfb-run --auto-servernum '--server-args=-screen 0 1920x1080x24 -dpi 96' python3 $typographyProbe $desktop $wordFixture $work
+            if ($LASTEXITCODE -ne 0) { throw 'The native Linux Word typography check failed.' }
             $presentationFixture = Join-Path $root 'eng/compatibility/brand-review.pptx'
             $clipboardProbe = Join-Path $PSScriptRoot 'Verify-LinuxPresentationTableClipboard.py'
             & timeout --kill-after=8s 105s xvfb-run --auto-servernum '--server-args=-screen 0 1920x1080x24 -dpi 96' python3 $clipboardProbe $desktop $presentationFixture $fixture $work
@@ -223,6 +227,7 @@ python3 "$4" "$application" "$3" "$budget" "$neighbor"
     if ($sampleExitCode -ne 0 -or !(Test-Path -LiteralPath $pdf -PathType Leaf) -or
         $sampleEvidence -notcontains 'WORKS_EXCEL_PRINT_SCOPE_OK' -or
         $sampleEvidence -notcontains 'WORKS_EXCEL_SORT_PREFLIGHT_OK' -or
+        $sampleEvidence -notcontains 'WORKS_WORD_EAST_ASIAN_TYPOGRAPHY_OK' -or
         $sampleEvidence -notcontains 'WORKS_PRESENTATION_TABLE_CLIPBOARD_OK') { throw 'The headless SDK verification failed.' }
 
     $wordEditingEvidence = & $sample '--word-editing-protection-sample' (Join-Path $work 'word-editing-protection')

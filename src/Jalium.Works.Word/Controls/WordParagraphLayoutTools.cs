@@ -32,7 +32,10 @@ public partial class WordEditor
 
     private sealed partial class SectionTools
     {
-        private bool _formatTabs, _ignoreHangingIndentForNumberingTab;
+        private enum ParagraphFormatTab { Geometry, Tabs, EastAsian }
+
+        private ParagraphFormatTab _formatTab;
+        private bool _ignoreHangingIndentForNumberingTab;
         private TextParagraph? _formatParagraph;
         private TextDocument? _formatDocument;
         private TextListLevel? _formatLevel;
@@ -53,13 +56,17 @@ public partial class WordEditor
         public WorksCommand RemoveParagraphTab { get; }
 
         public Visibility ParagraphLayoutVisibility => UiState.Visible(ParagraphLayoutOpen);
-        public bool FormatTabs => _formatTabs;
-        public bool FormatGeometry => !_formatTabs;
-        public Visibility FormatTabsVisibility => UiState.Visible(_formatTabs);
-        public Visibility FormatGeometryVisibility => UiState.Visible(!_formatTabs);
-        public Visibility FormatTargetVisibility => UiState.Visible(_formatParagraph is not null);
-        public Visibility FormatEmptyVisibility => UiState.Visible(_formatParagraph is null);
-        public Visibility FormatScopeVisibility => UiState.Visible(_formatLevel is not null);
+        public bool FormatTabs => _formatTab == ParagraphFormatTab.Tabs;
+        public bool FormatGeometry => _formatTab == ParagraphFormatTab.Geometry;
+        public bool FormatEastAsian => _formatTab == ParagraphFormatTab.EastAsian;
+        public Visibility FormatTabsVisibility => UiState.Visible(FormatTabs);
+        public Visibility FormatGeometryVisibility => UiState.Visible(FormatGeometry);
+        public Visibility FormatEastAsianVisibility => UiState.Visible(FormatEastAsian);
+        private bool HasFormatTarget => FormatEastAsian ? _formatDocument is not null : _formatParagraph is not null;
+        public Visibility FormatTargetVisibility => UiState.Visible(HasFormatTarget);
+        public Visibility FormatEmptyVisibility => UiState.Visible(!HasFormatTarget);
+        public Visibility FormatScopeVisibility => UiState.Visible(!FormatEastAsian && _formatLevel is not null);
+        public Visibility FormatResetVisibility => UiState.Visible(!FormatEastAsian);
         public string FormatListLevelLabel => _formatLevel is { } level ? $"列表第 {level.Level + 1} 级" : "";
         public string FormatResetLabel => _formatScope == 1 ? "恢复列表样式" : "恢复样式";
         public string FormatTabListLabel => _formatScope == 1 ? "列表级别制表位" : "当前段落制表位";
@@ -130,7 +137,9 @@ public partial class WordEditor
         internal void RefreshParagraphLayout(bool reload = false)
         {
             if (!ParagraphLayoutOpen) return;
-            var document = _owner.Session?.Snapshot.Document as TextDocument;
+            var snapshot = _owner.Session?.Snapshot;
+            var document = snapshot?.Document as TextDocument;
+            if (FormatEastAsian) RefreshEastAsianTypography(snapshot);
             var paragraph = document is not null && _owner.ReadNavigationRange(document) is { } range
                 ? document.Paragraphs.FirstOrDefault(item => item.Id == range.ParagraphId) : null;
             if (!reload && ReferenceEquals(paragraph, _formatParagraph) && ReferenceEquals(document, _formatDocument)) return;
@@ -236,13 +245,36 @@ public partial class WordEditor
             }
         }
 
-        private void SelectFormatTab(bool tabs)
+        private void SelectFormatTab(object? value)
         {
-            if (!Set(ref _formatTabs, tabs, nameof(FormatTabs))) return;
+            var tab = value switch
+            {
+                "Tabs" => ParagraphFormatTab.Tabs,
+                "EastAsian" => ParagraphFormatTab.EastAsian,
+                _ => ParagraphFormatTab.Geometry
+            };
+            if (_formatTab == tab) return;
+            _formatTab = tab;
+            FormatError = "";
+            if (FormatEastAsian) RefreshEastAsianTypography(_owner.Session?.Snapshot);
+            if (FormatGeometry) SetRuler();
             Notify(nameof(FormatGeometry));
+            Notify(nameof(FormatTabs));
+            Notify(nameof(FormatEastAsian));
             Notify(nameof(FormatGeometryVisibility));
             Notify(nameof(FormatTabsVisibility));
-            if (!tabs) SetRuler();
+            Notify(nameof(FormatEastAsianVisibility));
+            Notify(nameof(FormatTargetVisibility));
+            Notify(nameof(FormatEmptyVisibility));
+            Notify(nameof(FormatScopeVisibility));
+            Notify(nameof(FormatResetVisibility));
+            ApplyParagraphLayout.Requery();
+        }
+
+        private void ApplySelectedParagraphFormat()
+        {
+            if (FormatEastAsian) ApplyEastAsianTypography();
+            else ApplyFormat(reset: false);
         }
 
         private void UpdateTabRows()

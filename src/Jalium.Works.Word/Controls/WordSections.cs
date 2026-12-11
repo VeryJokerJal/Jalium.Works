@@ -47,8 +47,8 @@ public partial class WordEditor
             InheritPageSetup = new(InheritPageDraft, () => _owner.CanEdit && _anchor is not null);
             ApplyPageSetup = new(CommitPageSetup, () => _owner.CanEdit && PageSetupOpen && _layout is not null);
             ClosePane = new(Close, () => IsOpen);
-            SelectParagraphLayoutTab = new(value => SelectFormatTab(value is "Tabs"));
-            ApplyParagraphLayout = new(() => ApplyFormat(reset: false), () => CanSetParagraphLayout);
+            SelectParagraphLayoutTab = new(SelectFormatTab);
+            ApplyParagraphLayout = new(ApplySelectedParagraphFormat, () => FormatEastAsian ? CanApplyEastAsianTypography : CanSetParagraphLayout);
             ResetParagraphLayout = new(() => ApplyFormat(reset: true), () => CanSetParagraphLayout);
             StoreParagraphTab = new(() => ChangeTab(remove: false), () => CanSetParagraphLayout);
             RemoveParagraphTab = new(() => ChangeTab(remove: true), () => CanSetParagraphLayout && FormatTabIndex >= 0);
@@ -183,6 +183,7 @@ public partial class WordEditor
             RefreshPagination();
             RefreshParagraphLayout();
             Notify(nameof(CanSetParagraphLayout));
+            Notify(nameof(CanSetEastAsianTypography));
             ApplyParagraphLayout.Requery();
             ResetParagraphLayout.Requery();
             StoreParagraphTab.Requery();

@@ -475,6 +475,12 @@ else
 
 `WordSdk.SetSectionTypography` 设置首节或指定节的行号和文档网格。`WordSdk.SetParagraphGrid` 设置段落是否跳过行号及是否贴合网格。行号可按页、按节或连续计数，固定页面使用行网格及受支持的东亚字符网格。[Word 行号与网格示例](../samples/Jalium.Works.Sdk.Headless/WordPageTypographyExample.cs)
 
+### Word 中文排版
+
+桌面端可在「段落格式 → 中文排版」调整当前段落或选中段落的行首行尾禁则、中西文间距、中文与数字间距。在同一处可设置整篇文档的标点压缩。各段已有不同设置时，可保留各自的值。点击「应用」一次提交，可一次撤销。
+
+`WordSdk.SetEastAsianTypography` 接收正文段落 ID 和可选的预期修订号。每个段落选项可启用、关闭、恢复默认或保持原设置。`TextTypographyChange.Default` 清除显式设置，`Unchanged` 保留各段已有值。传入空段落集合可单独调整全篇标点压缩。DOCX 和 JWORK 保留段落设置与标点压缩模式。固定页面导出应用中文排版设置，假名压缩模式随文件保存，目前与仅压缩标点使用相同的渲染规则。 [Word 排版 SDK 示例](../samples/Jalium.Works.Sdk.Headless/WordPageTypographyExample.cs)
+
 ### Word 段落格式
 
 `WordSdk.SetParagraphLayout` 可对正文或表格段落提交可撤销的缩进、间距、行距、对齐和制表位。缩进、间距及制表位置使用磅，负的首行缩进形成悬挂缩进。行距支持自然行高的倍数、最小值和固定值。`GetEffectiveParagraphLayout` 解析命名样式、表格样式、编号级别和段落覆盖。`SetDefaultTabWidth` 设置文档的自动制表间距。
