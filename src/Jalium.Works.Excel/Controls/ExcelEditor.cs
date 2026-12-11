@@ -829,7 +829,7 @@ public partial class ExcelEditor : DocumentPane, ICellGridEditHost
             if (ReadWorksheetClipboard(data) is { } cells)
                 PasteWorksheetCells(grid, sheet, session.Snapshot, cells, default);
             else if (WorksClipboardHost.ReadTable(data) is { } table)
-                await ReviewWorksheetPasteAsync(ExcelSdk.PreviewPasteTable(session.Snapshot, sheet.Id, destination, table), session, grid, "粘贴正文表格");
+                await ReviewWorksheetPasteAsync(ExcelSdk.PreviewPasteTable(session.Snapshot, sheet.Id, destination, table), session, grid, "粘贴表格");
             else if (WorksClipboardHost.ReadRichText(data, nativeClipboard: true) is { } rich)
                 await ReviewWorksheetPasteAsync(ExcelSdk.PreviewPasteRich(session.Snapshot, sheet.Id, destination, rich), session, grid, "粘贴到工作表");
             else if (WorksClipboardHost.ReadImages(data, preferPlainText: true) is { } input)

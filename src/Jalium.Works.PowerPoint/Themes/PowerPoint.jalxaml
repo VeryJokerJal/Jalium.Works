@@ -1510,6 +1510,9 @@
                   <sdk:WorkButton Style="{StaticResource Works.Outline}" Content="编辑公式" Command="{Binding EditEquationCommand}"
                                   Visibility="{Binding SelectedEquationVisibility}" Height="32" Margin="0,0,0,10"
                                   automation:AutomationProperties.Name="打开所选公式编辑" />
+                  <sdk:WorkButton Style="{StaticResource Works.Outline}" Content="复制表格" Command="{Binding Table.CopyCommand}"
+                                  Visibility="{Binding Table.CopyVisibility}" Height="32" Margin="0,0,0,9"
+                                  ToolTip="复制整张表格（选中表格后按 Ctrl+C）" />
                   <StackPanel Visibility="{Binding Table.Visibility}" Margin="0,0,0,11">
                     <Border Background="{DynamicResource Works.Paper}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="1"
                             CornerRadius="6" Padding="9,8" Margin="0,0,0,11">
@@ -1909,6 +1912,8 @@
               <DockPanel DockPanel.Dock="Top" LastChildFill="True" Margin="0,0,0,5">
                 <sdk:WorkButton DockPanel.Dock="Right" Style="{StaticResource Works.SlideLayoutAction}" Content="清除选区" Command="{Binding Deselect}" />
                 <sdk:WorkButton DockPanel.Dock="Right" Style="{StaticResource Works.SlideLayoutAction}" Content="全选对象" Command="{Binding SelectAll}" />
+                <sdk:WorkButton DockPanel.Dock="Right" Style="{StaticResource Works.SlideLayoutAction}" Content="复制表格"
+                                Command="{Binding CopyTable}" Visibility="{Binding CopyTableVisibility}" ToolTip="复制所选表格（Ctrl+C）" />
                 <TextBlock Style="{StaticResource Works.GroupLabel}" Text="选择窗格" VerticalAlignment="Center" />
               </DockPanel>
               <Border DockPanel.Dock="Top" Background="{DynamicResource Works.Paper}" BorderBrush="{DynamicResource Works.Line}"

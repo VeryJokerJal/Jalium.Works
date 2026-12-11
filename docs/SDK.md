@@ -2300,6 +2300,8 @@ WordSdk.RemoveTableFormula(word, tableId, target);
 
 `WordSdk.CopyTable(word, tableId)` 复制正文表格。用 `ExcelSdk.PreviewPasteTable(excel, sheetId, address, table)` 查看目标范围、将覆盖的单元格和样式差异，再调用 `ExcelSdk.PasteTable`。文字以字面量写入，前导零和以 `=` 开头的文字照常保留。矩形合并、PNG/JPEG 图片、裁剪、旋转和替代文字可随 XLSX 保存。保留源格式时使用支持的字色、填充、粗斜体和对齐。匹配目标格式时沿用目标单元格样式。列宽两种方式均沿用目标工作表。
 
+`PowerPointSdk.CopyTable(deck, slideId, objectId, revision)` 复制指定修订的整张幻灯片表格，可复制组内选中的表格。`WorksClipboard.EncodeTable` 和 `DecodeTable` 在进程或会话间传输文字、合并、单元格样式与混排字符样式。Excel 的 `KeepSource` 保留支持的底色、对齐、字体、字号、旋转、边框和字符样式，`MatchDestination` 沿用目标单元格样式。粘贴预览会报告行高、原稿排版及边框线宽等转换，确认后按同一目标修订一次提交，可一步撤销。
+
 `ExcelSdk.CopyChart(excel, sheetId, chartId)` 按指定修订计算图表。用 `PowerPointSdk.PreviewPasteChart(deck, slideId, clipboard)` 查看当前幻灯片上的插入位置、类别、系列和转换提示，再调用 `PowerPointSdk.PasteChart`。保留源格式时可携带显式系列颜色。匹配目标格式时应用演示图表默认配色。两种方式都保留可编辑数据，保存 PPTX 时同步写入内嵌工作簿与缓存。跨系列类别差异、工作簿链接和高级图表格式会在预览中列出。散点图仍待支持。
 
 存在转换提示或内容覆盖时，调用方在用户确认后传入 `acceptChanges: true`。预览绑定目标修订，其他编辑使预览失效时可重新生成。提交后的表格、合并、图片与行高可一次撤销。

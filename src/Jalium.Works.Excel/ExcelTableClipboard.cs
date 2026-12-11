@@ -46,7 +46,10 @@ public sealed class WorksheetTablePastePreview
                 style = source with { Locked = style?.Locked, HiddenFormula = style?.HiddenFormula ?? false };
             string literal = item?.Text ?? "";
             edits[address] = literal.Length == 0 && (style is null || style == new CellStyle())
-                ? null : new Cell(literal, CellValueKind.Text, style);
+                ? null : new Cell(literal, CellValueKind.Text, style)
+                {
+                    RichText = formatting == WorksPasteFormatting.KeepSource ? item?.RichText : null
+                };
         }
         return new([new SetCells(SheetId, edits.ToImmutable()), .. _layoutEdits]);
     }

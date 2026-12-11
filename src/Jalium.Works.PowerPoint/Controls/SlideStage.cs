@@ -79,6 +79,7 @@ public partial class SlideStage : Control
     internal event EventHandler? ClearCellRequested;
     internal event EventHandler? PasteRequested;
     internal event EventHandler? CopyPictureRequested;
+    internal Func<bool>? CopyTableRequested { get; set; }
 
     internal (double X, double Y)? ImageDropPosition(DragEventArgs e)
     {
@@ -251,12 +252,13 @@ public partial class SlideStage : Control
             var target = selected is null ? local : Unrotate(selected, local);
             bool preserve = !toggle && selected is not null && _selection.Count > 1 && _selection.Contains(selected.Id);
             var table = selected?.Id == hit?.Root.Id ? selected?.Table : null;
-            SlideTableRange? cell = toggle || preserve ? null : table?.Layout(selected!.Bounds).FirstOrDefault(entry => AsRect(entry.Bounds).Contains(target))?.Range;
-            var mode = toggle ? SlidePickMode.Toggle : preserve ? SlidePickMode.Preserve : SlidePickMode.Replace;
-            SelectionChanged?.Invoke(this, new SlidePick(selected?.Id, cell, (e.KeyboardModifiers & ModifierKeys.Shift) != 0, e.ClickCount > 1, mode));
             double border = 5 / frame.Scale;
             bool tableEdge = selected is not null && Math.Min(Math.Min(target.X - selected.Bounds.X, selected.Bounds.X + selected.Bounds.Width - target.X),
                 Math.Min(target.Y - selected.Bounds.Y, selected.Bounds.Y + selected.Bounds.Height - target.Y)) < border;
+            SlideTableRange? cell = toggle || preserve || tableEdge && e.ClickCount == 1
+                ? null : table?.Layout(selected!.Bounds).FirstOrDefault(entry => AsRect(entry.Bounds).Contains(target))?.Range;
+            var mode = toggle ? SlidePickMode.Toggle : preserve ? SlidePickMode.Preserve : SlidePickMode.Replace;
+            SelectionChanged?.Invoke(this, new SlidePick(selected?.Id, cell, (e.KeyboardModifiers & ModifierKeys.Shift) != 0, e.ClickCount > 1, mode));
             if (selected is not null && _layoutSelection is { } selection && selection.Items.Any(item => item.Projected.Id == selected.Id) &&
                 !_readOnly && !toggle && selection.Items is not [{ Projected.Connector: { Start: not null, End: not null } }] &&
                 (table is null || preserve || tableEdge || (e.KeyboardModifiers & ModifierKeys.Alt) != 0) && CaptureMouse())
@@ -489,6 +491,18 @@ public partial class SlideStage : Control
         if (!_readOnly && e.Key == Key.V && e.KeyboardModifiers == ModifierKeys.Control && PasteRequested is { } paste)
         {
             paste(this, EventArgs.Empty);
+            e.Handled = true;
+            return;
+        }
+        if (IsKeyboardFocused && e.Key == Key.C && e.KeyboardModifiers == ModifierKeys.Control &&
+            CopyTableRequested?.Invoke() == true)
+        {
+            e.Handled = true;
+            return;
+        }
+        if (e.Key == Key.Escape && e.KeyboardModifiers == ModifierKeys.None && _cell is not null && _selected is { } selectedTable)
+        {
+            SelectionChanged?.Invoke(this, new SlidePick(selectedTable));
             e.Handled = true;
             return;
         }

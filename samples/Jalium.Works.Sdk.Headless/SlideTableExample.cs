@@ -1,4 +1,5 @@
 using Jalium.Works.Engine;
+using Jalium.Works.Excel;
 using Jalium.Works.Output;
 using Jalium.Works.PowerPoint;
 using Jalium.Works.Sdk;
@@ -20,6 +21,7 @@ internal static class SlideTableExample
         copy.Position = 0;
         await using var opened = await PowerPointSdk.OpenAsync(copy, new WorksOpenOptions("milestones.pptx"), token);
         Verify(opened);
+        await VerifyClipboardAsync(opened, token);
 
         var layout = await opened.LayoutAsync(cancellationToken: token);
         var cells = WorksLayout.GetAccessibilityTree(layout, 1, layout.Pages[0].Bounds).Children.Single(node => node.Role == LayoutRole.Table).Children;
@@ -63,8 +65,46 @@ internal static class SlideTableExample
             AlternateText: "Delivery timeline") { Table = table };
         var slide = DocumentFactory.CreateSlide() with { Objects = [item], Notes = Notes };
         var updated = table.WithCell(0, 0, table.Rows[0].Cells[0] with { Text = Heading, Alignment = ParagraphAlignment.Center })
+            .WithCell(2, 0, table.Rows[2].Cells[0] with { Text = "0012" })
+            .WithCell(2, 1, table.Rows[2].Cells[1] with { Text = "=1+2" })
+            .WithCell(2, 2, table.Rows[2].Cells[2].WithRichText(new([
+                new([new("Pilot", new(Bold: true)), new(" ready", new(Bold: false, Italic: true))])
+            ])))
             .Merge(new(0, 0, 1, 1)).InsertRow(3, 36);
         return (new PresentationDocument(Guid.NewGuid(), [slide]), new SetSlideTable(slide.Id, item.Id, updated));
+    }
+
+    private static async Task VerifyClipboardAsync(WorksSession source, CancellationToken token)
+    {
+        var revision = source.GetSnapshot().Revision;
+        var slide = PowerPointSdk.GetDocument(source).Slides[0];
+        var copied = PowerPointSdk.CopyTable(source, slide.Id, slide.Objects[0].Id, revision);
+        var transfer = WorksClipboard.DecodeTable(WorksClipboard.EncodeTable(copied));
+
+        await using var workbook = ExcelSdk.Create();
+        var sheetId = ExcelSdk.GetDocument(workbook).Sheets[0].Id;
+        var initial = workbook.GetSnapshot();
+        var preview = ExcelSdk.PreviewPasteTable(workbook, sheetId, new(1, 1), transfer, initial.Revision);
+        if (preview.Range != new CellRange(new(1, 1), new(4, 3)) || !ReferenceEquals(initial, workbook.GetSnapshot()))
+            throw new InvalidDataException("The slide table paste preview changed the workbook or sized the range incorrectly.");
+        var pasted = ExcelSdk.PasteTable(workbook, preview, WorksPasteFormatting.KeepSource, acceptChanges: true);
+        if (!pasted.Changed || pasted.Revision != initial.Revision + 1)
+            throw new InvalidDataException("Pasting the slide table did not commit a single workbook revision.");
+
+        using var copy = new MemoryStream();
+        await workbook.SaveCopyAsync(copy, DocumentFormat.Xlsx, cancellationToken: token);
+        copy.Position = 0;
+        await using var reopened = await ExcelSdk.OpenAsync(copy, new WorksOpenOptions("milestones.xlsx"), token);
+        var sheet = ExcelSdk.GetDocument(reopened).Sheets[0];
+        if (sheet.Merges.Length != 1 || sheet.Merges[0].Range != new CellRange(new(1, 1), new(2, 2)) ||
+            sheet.Cells.GetValueOrDefault(new(1, 1)) is not { Input: Heading } ||
+            sheet.Cells.GetValueOrDefault(new(3, 1)) is not { Input: "0012", ValueKind: CellValueKind.Text } ||
+            sheet.Cells.GetValueOrDefault(new(3, 2)) is not { Input: "=1+2", ValueKind: CellValueKind.Text, IsFormula: false })
+            throw new InvalidDataException("The workbook lost the slide table's merged heading or literal cell values.");
+        if (sheet.Cells.GetValueOrDefault(new(3, 3)) is not { Input: "Pilot ready", RichText.Runs.Length: 2 } mixed ||
+            mixed.RichText.Runs[1].Style?.Italic != true)
+            throw new InvalidDataException("The workbook lost the slide table's mixed character formatting.");
+        Console.WriteLine("WORKS_PRESENTATION_TABLE_CLIPBOARD_OK");
     }
 
     private static void Verify(WorksSession session)

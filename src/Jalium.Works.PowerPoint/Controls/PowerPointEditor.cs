@@ -89,6 +89,7 @@ public partial class PowerPointEditor : DocumentPane
             _stage.RemoveRequested -= DeleteObject;
             _stage.ClearCellRequested -= ClearTableCell;
             _stage.PasteRequested -= PasteRequested;
+            _stage.CopyTableRequested = null;
             _stage.CopyPictureRequested -= CopyPictureRequested;
             _stage.DragOver -= PictureDragOver;
             _stage.Drop -= PictureDrop;
@@ -137,6 +138,7 @@ public partial class PowerPointEditor : DocumentPane
             _stage.RemoveRequested += DeleteObject;
             _stage.ClearCellRequested += ClearTableCell;
             _stage.PasteRequested += PasteRequested;
+            _stage.CopyTableRequested = () => TryCopyTable(wholeSelection: true);
             _stage.CopyPictureRequested += CopyPictureRequested;
             _stage.DragOver += PictureDragOver;
             _stage.Drop += PictureDrop;
@@ -181,6 +183,7 @@ public partial class PowerPointEditor : DocumentPane
         _tools.Layout.Close();
         _tools.Layout.ClearLayerFocus();
         _selection = ImmutableHashSet<Guid>.Empty;
+        _tableCellObject = null;
         _tools.NotifyInspectorMode();
         _tools.Requery();
     }
@@ -207,6 +210,16 @@ public partial class PowerPointEditor : DocumentPane
     private SlideObjectLocation? SelectedGroupMember => CurrentSlide is { } slide &&
         _tools.Layout.FocusedLocation(slide) is { Parent: not null, IsVisible: true, CanTransform: true } member ? member : null;
 
+    protected override void OnKeyDown(KeyEventArgs e)
+    {
+        base.OnKeyDown(e);
+        if (!e.Handled && e.Key == Key.C && e.KeyboardModifiers == ModifierKeys.Control &&
+            _layoutPane?.IsKeyboardFocusWithin == true &&
+            e.OriginalSource is WorkButton { DataContext: LayoutTools.ObjectEntry layer } row &&
+            ReferenceEquals(row.Command, layer.Activate) && layer.Id == TableForCopy?.Id)
+            e.Handled = TryCopyTable();
+    }
+
     private void UpdateStage(bool refreshThumbnails)
     {
         if (_document is not { } document || CurrentSlide is not { } slide)
@@ -217,7 +230,8 @@ public partial class PowerPointEditor : DocumentPane
         else if (!_selection.Contains(_picked!.Value)) _selection = ImmutableHashSet.Create(_picked.Value);
         if (_picked is not null) _tools.Layout.ClearLayerFocus();
         NormalizeTablePosition();
-        _stage?.SetScene(slide, document.Width, document.Height, _picked, _selection, _tableSelection, _tableFocus, !CanEdit, _images,
+        _stage?.SetScene(slide, document.Width, document.Height, _picked, _selection,
+            _tableCellObject is { } cellObject && cellObject == _picked ? _tableSelection : null, _tableFocus, !CanEdit, _images,
             document.ViewSettings ?? SlideViewSettings.Default, document.VisualAssets, _tools.Layout.FocusedLocation(slide));
         OnZoomChanged();
         SetStatus($"幻灯片 {_index + 1} / {document.Slides.Length}" + (slide.Hidden ? " · 隐藏" : ""));
@@ -400,7 +414,12 @@ public partial class PowerPointEditor : DocumentPane
         if (!sameObject || _selection.Count != 1)
             _tableSelection = _tableFocus = _tableAnchor = null;
         if (_selection.Count == 1 && pick.Cell is { } cell)
+        {
+            _tableCellObject = _picked;
             SetTablePosition(cell, sameObject && pick.Extend);
+        }
+        else if (!sameObject || pick.Mode == SlidePickMode.Replace)
+            _tableCellObject = null;
         UpdateStage(refreshThumbnails: false);
         if (pick.Edit && CanEdit && _tableTextBox is not null)
         {

@@ -151,6 +151,7 @@ public partial class PowerPointEditor
         public Visibility PagesVisibility => UiState.Visible(Count > PageSize);
         public Visibility EmptyVisibility => UiState.Visible(Count == 0);
         public Visibility ObjectActionsVisibility => UiState.Visible(Count > 0);
+        public Visibility CopyTableVisibility => _owner._tools.Table.CopyVisibility;
         public string Summary => $"已选 {(_focusedObject.HasValue ? 1 : _owner._selection.Count)} 项 · 共 {_allLayers.Length} 项";
         public string PageLabel => $"{_page + 1} / {Math.Max(1, (Count + PageSize - 1) / PageSize)}";
         public int Target { get => _target; set { if (Set(ref _target, value)) Arrange.Requery(); } }
@@ -177,6 +178,7 @@ public partial class PowerPointEditor
         public WorksCommand Next { get; }
         public WorksCommand SelectAll { get; }
         public WorksCommand Deselect { get; }
+        public WorksCommand CopyTable => _owner._tools.Table.CopyCommand;
         public WorksCommand Group { get; }
         public WorksCommand Ungroup { get; }
         public WorksCommand FlipHorizontal { get; }
@@ -254,7 +256,7 @@ public partial class PowerPointEditor
                 foreach (string property in new[] { nameof(Grid), nameof(Rulers), nameof(Guides), nameof(GridSnap), nameof(GuideSnap), nameof(ObjectSnap) }) Notify(property);
             }
             foreach (string property in new[] { nameof(Summary), nameof(PageLabel), nameof(PagesVisibility), nameof(EmptyVisibility),
-                nameof(ObjectActionsVisibility), nameof(CanEdit), nameof(IsReadOnly) }) Notify(property);
+                nameof(ObjectActionsVisibility), nameof(CopyTableVisibility), nameof(CanEdit), nameof(IsReadOnly) }) Notify(property);
             Notify(nameof(IsFlippedHorizontally)); Notify(nameof(IsFlippedVertically));
             foreach (var action in new[] { Previous, Next, SelectAll, Deselect, Group, Ungroup, FlipHorizontal, FlipVertical,
                 BringForward, SendBackward, Arrange, ToggleSetting, SaveGrid, SaveGuide, AddCenter, NewGuide }) action.Requery();

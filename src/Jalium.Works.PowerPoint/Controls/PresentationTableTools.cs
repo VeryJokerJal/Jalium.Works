@@ -10,11 +10,56 @@ public partial class PowerPointEditor
     private TextBox? _tableTextBox;
     private SlideTableRange? _tableSelection, _tableAnchor, _tableFocus;
 
+    private Guid? _tableCellObject;
+
+    private SlideObject? TableForCopy
+    {
+        get
+        {
+            if (_selection.Count == 1) return SelectedObject is { Table: not null } table ? table : null;
+            return _selection.IsEmpty && CurrentSlide is { } slide &&
+                _tools.Layout.FocusedLocation(slide) is { Parent: not null, IsVisible: true, Source: { Table: not null } child }
+                    ? child : null;
+        }
+    }
+
+    private bool TryCopyTable(bool wholeSelection = false)
+    {
+        if (TableForCopy is not { Table: { } table } item || CurrentSlide is not { } slide || Session is not { } session)
+            return false;
+        if (wholeSelection && _tableCellObject == item.Id &&
+            _tableSelection != new SlideTableRange(0, 0, table.RowCount - 1, table.ColumnCount - 1))
+            return false;
+
+        if (!TryCommitInput() || !ReferenceEquals(Session, session) || CurrentSlide?.Id != slide.Id ||
+            TableForCopy?.Id != item.Id || session.Snapshot.Document is not PresentationDocument document)
+            return true;
+        try
+        {
+            var copied = PowerPointSdk.CopyTable(document, slide.Id, item.Id);
+            WorksClipboardHost.CopyTable(copied);
+            string status = $"已复制幻灯片表格 · {copied.Rows.Length:N0} 行 × {copied.ColumnWidths.Length:N0} 列";
+            SetStatus(status);
+            if (!copied.Notices.IsDefaultOrEmpty)
+            {
+                string additional = copied.Notices.Length > 1 ? $" 另有 {copied.Notices.Length - 1} 项转换说明。" : "";
+                Report?.Invoke($"{status}。{copied.Notices[0].Message}{additional}");
+            }
+        }
+        catch (Exception error) when (error is not OutOfMemoryException)
+        {
+            SetStatus(error.Message);
+            Report?.Invoke(error.Message);
+        }
+        return true;
+    }
+
     private void NormalizeTablePosition()
     {
         if (_selection.Count != 1 || SelectedObject?.Table is not { } table)
         {
             _tableSelection = _tableAnchor = _tableFocus = null;
+            _tableCellObject = null;
             return;
         }
         var anchor = Clamp(_tableAnchor);
@@ -38,7 +83,7 @@ public partial class PowerPointEditor
     private void GoToTableCell()
     {
         string input = _tools.Table.Address;
-        if (!TryCommitInput() || SelectedObject?.Table is not { } table)
+        if (!TryCommitInput() || SelectedObject is not { Table: { } table } item)
             return;
         var locations = input.Split(':', 2, StringSplitOptions.TrimEntries);
         if (!Address(locations[0], out var first) || !Address(locations[^1], out var last))
@@ -46,6 +91,7 @@ public partial class PowerPointEditor
             Report?.Invoke("请输入表格内的单元格或区域，例如 A1 或 A1:B2。");
             return;
         }
+        _tableCellObject = item.Id;
         _tableAnchor = table.ResolveCell(first.Row, first.Column);
         SetTablePosition(table.ResolveCell(last.Row, last.Column), extend: true);
         UpdateStage(refreshThumbnails: false);
@@ -130,6 +176,7 @@ public partial class PowerPointEditor
         {
             _owner = owner;
             GoCommand = new(owner.GoToTableCell, () => _table is not null);
+            CopyCommand = new(() => _ = owner.TryCopyTable(), () => owner.TableForCopy is not null);
             ApplyCommand = new(() => owner.ApplyInspector(), () => owner.CanEdit && _table is not null);
             StructureCommand = new(value => { if (value is string action) owner.ChangeTableAxis(action); }, value =>
                 owner.CanEdit && _table is { } table && value is string action && action switch
@@ -146,10 +193,12 @@ public partial class PowerPointEditor
         }
 
         public WorksCommand GoCommand { get; }
+        public WorksCommand CopyCommand { get; }
         public WorksCommand ApplyCommand { get; }
         public WorksCommand StructureCommand { get; }
         public WorksCommand FormatCommand { get; }
         public Visibility Visibility => UiState.Visible(_table is not null);
+        public Visibility CopyVisibility => UiState.Visible(_owner.TableForCopy is not null);
         public bool IsReadOnly => !_owner.CanEdit;
         public string Dimensions => _table is { } table ? $"{table.RowCount} 行 · {table.ColumnCount} 列" : "";
         public string Caption => $"单元格 {new CellAddress(_cell.Top, _cell.Left)}";
@@ -221,7 +270,8 @@ public partial class PowerPointEditor
         internal void Requery()
         {
             Notify(nameof(IsReadOnly));
-            GoCommand.Requery(); ApplyCommand.Requery(); StructureCommand.Requery(); FormatCommand.Requery();
+            Notify(nameof(CopyVisibility));
+            GoCommand.Requery(); CopyCommand.Requery(); ApplyCommand.Requery(); StructureCommand.Requery(); FormatCommand.Requery();
         }
 
         private void Change(ref string field, string value, [System.Runtime.CompilerServices.CallerMemberName] string? name = null)

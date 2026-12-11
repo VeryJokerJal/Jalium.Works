@@ -14,7 +14,11 @@ public enum WorksPasteFormatting { KeepSource, MatchDestination }
 public sealed record WorksPasteNotice(string Code, string Message);
 
 /// <summary>A table cell whose text is always literal. Pictures reference the clipboard's own asset set.</summary>
-public sealed record WorksTableClipboardCell(string Text, int ColumnSpan, CellStyle? Style, ImmutableArray<TextPicture> Pictures);
+public sealed record WorksTableClipboardCell(string Text, int ColumnSpan, CellStyle? Style, ImmutableArray<TextPicture> Pictures)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public WorksheetRichText? RichText { get; init; }
+}
 
 public sealed record WorksTableClipboardRow(ImmutableArray<WorksTableClipboardCell> Cells, bool Header);
 
@@ -34,6 +38,7 @@ public static partial class WorksClipboard
     public const string TableFormat = "Jalium Works Table 1";
     public const string ChartFormat = "Jalium Works Chart 1";
     public const int MaximumTableCells = 20_000;
+    internal const int MaximumTableCharacters = 2_000_000;
     private const int MaximumTableBytes = 24 * 1024 * 1024;
     private const int MaximumChartBytes = 2 * 1024 * 1024;
     private const int MaximumPictureCount = 64;
@@ -122,7 +127,8 @@ public static partial class WorksClipboard
                 html.Append(" style=\"white-space:pre-wrap;vertical-align:top;text-align:");
                 html.Append(cell.Style?.HorizontalAlignment switch
                 {
-                    CellHorizontalAlignment.Center => "center", CellHorizontalAlignment.Right => "right", _ => "left"
+                    CellHorizontalAlignment.Center => "center", CellHorizontalAlignment.Right => "right",
+                    CellHorizontalAlignment.Justify => "justify", _ => "left"
                 });
                 if (cell.Style is { } style)
                 {
@@ -131,7 +137,8 @@ public static partial class WorksClipboard
                     if (style.Color is { } ink) html.Append(";color:").Append(ink);
                     if (style.Fill is { } fill) html.Append(";background-color:").Append(fill);
                 }
-                html.Append("\">").Append(WebUtility.HtmlEncode(cell.Text));
+                html.Append("\">");
+                AppendTableCellHtmlText(html, cell);
                 foreach (var picture in cell.Pictures)
                 {
                     var asset = table.Assets[picture.AssetId];
@@ -165,6 +172,35 @@ public static partial class WorksClipboard
         return text.ToString();
     }
 
+    private static void AppendTableCellHtmlText(StringBuilder html, WorksTableClipboardCell cell)
+    {
+        if (cell.RichText is not { } rich)
+        {
+            html.Append(WebUtility.HtmlEncode(cell.Text));
+            return;
+        }
+
+        foreach (var run in rich.Runs)
+        {
+            if (run.Style is not { } style)
+            {
+                html.Append(WebUtility.HtmlEncode(run.Text));
+                continue;
+            }
+
+            html.Append("<span style=\"");
+            if (style.Bold is { } bold) html.Append(bold ? "font-weight:bold;" : "font-weight:normal;");
+            if (style.Italic is { } italic) html.Append(italic ? "font-style:italic;" : "font-style:normal;");
+            if (style.Underline is { } underline)
+                html.Append(underline == WorksheetUnderline.None ? "text-decoration:none;" : "text-decoration:underline;");
+            if (style.Color is { Source: WorksheetColorSource.Rgb } color)
+                html.Append("color:").Append(WorkbookCellPalette.Default.Resolve(color)).Append(';');
+            if (style.PointSize is { } points)
+                html.Append("font-size:").Append(points.ToString("0.##", CultureInfo.InvariantCulture)).Append("pt;");
+            html.Append("\">").Append(WebUtility.HtmlEncode(run.Text)).Append("</span>");
+        }
+    }
+
     internal static void Validate(WorksTableClipboard table)
     {
         ArgumentNullException.ThrowIfNull(table);
@@ -195,16 +231,18 @@ public static partial class WorksClipboard
             foreach (var cell in row.Cells)
             {
                 if (cell is null || cell.ColumnSpan < 1 || cell.ColumnSpan > table.ColumnWidths.Length - column ||
-                    !ValidText(cell.Text, 32_767) || (characters += cell.Text.Length) > 2_000_000 ||
+                    !ValidText(cell.Text, WorksheetRichText.MaximumCharacters) ||
+                    (characters += cell.Text.Length) > MaximumTableCharacters ||
                     !ValidStyle(cell.Style) || cell.Pictures.IsDefault ||
                     (pictures += cell.Pictures.Length) > MaximumPictureCount) throw InvalidTable();
                 if (merges.At(rowIndex, column) is { } merge)
                 {
                     if (cell.ColumnSpan != merge.Right - merge.Left + 1 ||
-                        rowIndex != merge.Top && (cell.Text.Length != 0 || !cell.Pictures.IsEmpty))
+                        rowIndex != merge.Top && (cell.Text.Length != 0 || !cell.Pictures.IsEmpty || cell.RichText is not null))
                         throw InvalidTable();
                     mergeCells++;
                 }
+                cell.RichText?.Validate(cell.Text);
                 column += cell.ColumnSpan;
                 foreach (var picture in cell.Pictures)
                     if (picture is null || picture.Id == Guid.Empty || !table.Assets.TryGetValue(picture.AssetId, out var asset) ||
@@ -237,7 +275,8 @@ public static partial class WorksClipboard
     private static bool ValidStyle(CellStyle? style) => style is null ||
         ValidColor(style.Color) && ValidColor(style.Fill) && style.Locked is null && !style.HiddenFormula &&
         style.NumberFormat == CellNumberFormat.General && style.HorizontalAlignment is
-            CellHorizontalAlignment.General or CellHorizontalAlignment.Left or CellHorizontalAlignment.Center or CellHorizontalAlignment.Right;
+            CellHorizontalAlignment.General or CellHorizontalAlignment.Left or CellHorizontalAlignment.Center or
+            CellHorizontalAlignment.Right or CellHorizontalAlignment.Justify;
 
     private static bool ValidNotices(ImmutableArray<WorksPasteNotice> notices) => !notices.IsDefault &&
         notices.Length <= 32 && notices.All(item => item is not null && item.Code is { Length: > 0 and <= 48 } &&
