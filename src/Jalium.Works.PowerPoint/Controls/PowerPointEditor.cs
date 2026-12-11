@@ -198,7 +198,7 @@ public partial class PowerPointEditor : DocumentPane
         _tableSelection = _tableFocus = _tableAnchor = null;
         _tableCellObject = null;
         _stage?.ClearScene();
-        _tools.Slides.Clear();
+        _tools.ClearSlides();
         _tools.SlideLabel = "";
         SetStatus("");
         SetSelectionSummary("");
@@ -1037,6 +1037,8 @@ public partial class PowerPointEditor : DocumentPane
                 ToggleLayoutCommand, ToggleDesignCommand, ResetCropCommand, FillCommand, ApplyCommand, DeleteObjectCommand })
                 command.Requery();
         }
+
+        internal void ClearSlides() => Slides.Clear();
 
         internal void SetSlides(PresentationDocument model, int selected)
         {
