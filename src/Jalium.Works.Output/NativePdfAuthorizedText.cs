@@ -9,6 +9,34 @@ internal sealed partial class NativePdfStructure
 {
     private List<byte[]>? _sensitiveTextBuffers;
 
+    internal static NativePdfTextSearchPage ReadSelectionPage(ReadOnlyMemory<byte> bytes, int pageNumber,
+        CancellationToken token, ReadOnlyMemory<char>? password)
+    {
+        token.ThrowIfCancellationRequested();
+        if (bytes.Length is < 20 or > MaximumBytes) throw Invalid();
+        if (password is { } secret)
+        {
+            if (!TryOpenProtectedReader(bytes, secret, token, out var reader, out var metadata))
+                throw PdfAccessException.Unsupported();
+            try
+            {
+                reader.RequireTextExtractionPermission();
+                return reader.ReadDocumentSelectionPage(metadata, pageNumber);
+            }
+            finally { reader.ClearAuthorizedTextState(); }
+        }
+        var document = new NativePdfStructure(bytes, token, allowPageUnits: true);
+        return document.ReadDocumentSelectionPage(document.Read(), pageNumber);
+    }
+
+    private NativePdfTextSearchPage ReadDocumentSelectionPage(NativePdfMetadata metadata, int pageNumber)
+    {
+        if (pageNumber < 1 || pageNumber > metadata.Pages.Length) throw new ArgumentOutOfRangeException(nameof(pageNumber));
+        int index = pageNumber - 1;
+        var frame = metadata.Pages[index];
+        return new(frame, ReadPositionedGlyphs(frame, index, NativePdfTextClipMode.Selection));
+    }
+
     internal static bool TryReadAuthorizedPageText(ReadOnlyMemory<byte> bytes, ReadOnlyMemory<char> password, int pageNumber,
         [NotNullWhen(true)] out string? text, CancellationToken token)
     {

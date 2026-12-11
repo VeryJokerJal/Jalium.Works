@@ -73,7 +73,7 @@ public static partial class WorksSdk
             "输出需要确认兼容性损失。", "检查差异报告，再选择保留原件或允许转换。"), compatible, compatible.Preview.Notices),
         EditConflictException when location == "save" => Error("REVISION_CONFLICT", location, error.Message,
             "重新检查当前文档和保存目标，再确认保存。", true, error),
-        PdfAccessException pdf when location == "render-png" => pdf.Error switch
+        PdfAccessException pdf when location is "render-png" or "pdf-text-page" => pdf.Error switch
         {
             PdfAccessError.PasswordRequired => Error("PDF_PASSWORD_REQUIRED", location, pdf.Message, "授权读取 PDF 后重试。", true, error),
             PdfAccessError.InvalidPassword => Error("PDF_PASSWORD_INCORRECT", location, pdf.Message, "核对 PDF 口令后重试。", true, error),
@@ -82,6 +82,8 @@ public static partial class WorksSdk
         },
         EditConflictException when location == "render-png" => Error("REVISION_CONFLICT", location, error.Message,
             "重新预检指定页面，再导出 PNG。", true, error),
+        EditConflictException when location == "pdf-text-page" => Error("REVISION_CONFLICT", location, error.Message,
+            "重新读取当前 PDF 修订并取得对应授权。", true, error),
         EditConflictException => Error("REVISION_CONFLICT", location, "文档版本或编辑目标已变化。", "重新读取快照，再提交修改。", true, error),
         WorksheetValidationException validation => Error("CELL_VALIDATION_FAILED", validation.Address.ToString(), validation.Message,
             "按工作表的数据验证条件调整输入。", error: error),

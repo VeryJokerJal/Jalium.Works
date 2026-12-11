@@ -82,9 +82,7 @@ internal sealed partial class NativePdfStructure
         for (int i = 0; i < metadata.Pages.Length; i++)
         {
             var frame = metadata.Pages[i];
-            var program = ReadProgram(_pageReferences[i], new NativePdfTextClip(frame.CropBox, clipMode),
-                allowAdvancingFonts: clipMode != NativePdfTextClipMode.Layout, pageRotation: frame.Rotation);
-            var page = program?.ReadGlyphs() ?? [];
+            var page = ReadPositionedGlyphs(frame, i, clipMode);
             glyphs += page.Count;
             if (glyphs > 250_000) return false;
             result.Add(new(frame, page));
@@ -93,13 +91,21 @@ internal sealed partial class NativePdfStructure
         return true;
     }
 
+    private IReadOnlyList<NativePdfTextGlyph> ReadPositionedGlyphs(NativePdfPageMetadata frame, int index,
+        NativePdfTextClipMode clipMode)
+    {
+        var program = ReadProgram(_pageReferences[index], new NativePdfTextClip(frame.CropBox, clipMode),
+            allowAdvancingFonts: clipMode != NativePdfTextClipMode.Layout, pageRotation: frame.Rotation);
+        return program?.ReadGlyphs() ?? [];
+    }
+
     private NativePdfTextProgram? ReadProgram(NativePdfReference page, NativePdfTextClip? clip,
         Dictionary<int, string>? recoveryFonts = null, bool allowAdvancingFonts = false, int pageRotation = 0,
         bool inspectOcrText = false, bool recordReplayLayout = false)
     {
         var fields = GetPageObject(page);
         if (!fields.TryGetValue("Contents", out var contents)) return null;
-        if (inspectOcrText)
+        if (inspectOcrText || clip?.Mode == NativePdfTextClipMode.Selection)
         {
             var value = OpenPageValue(contents, out bool indirect);
             if (value.TryKeyword("null"u8))
@@ -124,7 +130,7 @@ internal sealed partial class NativePdfStructure
         var paint = ReadResourceGroup(resources, "ExtGState");
         var fontsByName = new Dictionary<string, NativePdfTextFont>(StringComparer.Ordinal);
         var objectsByName = new Dictionary<string, NativePdfTextForm?>(StringComparer.Ordinal);
-        var verifiedPaint = new HashSet<string>(StringComparer.Ordinal);
+        var verifiedPaint = new Dictionary<string, bool?>(StringComparer.Ordinal);
         Dictionary<string, NativePdfValueRange>? shading = null;
         var verifiedShading = new HashSet<string>(StringComparer.Ordinal);
         Dictionary<string, NativePdfValueRange>? properties = null;
@@ -237,20 +243,28 @@ internal sealed partial class NativePdfStructure
             return new(reference, ReadDecodedStream(reference), bounds, matrix, localResources);
         }
 
-        void VerifyPaint(string name)
+        bool? VerifyPaint(string name)
         {
-            if (verifiedPaint.Contains(name)) return;
+            if (verifiedPaint.TryGetValue(name, out var previous)) return previous;
             var state = ReadDictionary(Required(paint, name));
             if (state.TryGetValue("Type", out var type) && ReadName(type) != "ExtGState")
                 throw Invalid();
+            bool? fillVisible = null;
             foreach (var (key, range) in state)
             {
                 if (key == "Type") continue;
                 var cursor = Cursor(range.Start, range.End);
+                if (key == "ca")
+                {
+                    double alpha = cursor.ReadReal();
+                    if (alpha is not (>= 0 and <= 1) || !cursor.AtEnd) throw Invalid();
+                    fillVisible = alpha > 0;
+                    continue;
+                }
                 bool supported = key switch
                 {
                     "BM" => cursor.ReadName() == "Normal",
-                    "ca" or "CA" => cursor.ReadReal() is >= 0 and <= 1,
+                    "CA" => cursor.ReadReal() is >= 0 and <= 1,
                     "LC" or "LJ" => cursor.ReadInteger() is >= 0 and <= 2,
                     "LW" => cursor.ReadReal() >= 0,
                     "ML" => cursor.ReadReal() >= 1,
@@ -259,7 +273,8 @@ internal sealed partial class NativePdfStructure
                 };
                 if (!supported || !cursor.AtEnd) throw Invalid();
             }
-            verifiedPaint.Add(name);
+            verifiedPaint.Add(name, fillVisible);
+            return fillVisible;
         }
 
         void VerifyShading(string name)

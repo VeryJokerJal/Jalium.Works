@@ -10,6 +10,7 @@ internal sealed class NativePdfTextProgram(byte[] bytes, NativePdfReadBudget bud
     bool inspectOcrText = false, bool recordReplayLayout = false)
 {
     private const int MaximumCharacters = 500_000;
+    private const int MaximumSelectionGlyphs = 250_000;
     private const int MaximumFormDepth = 16;
     private const int MaximumFormInvocations = 1_024;
     private const int MaximumExpandedFormBytes = 16 * 1024 * 1024;
@@ -232,7 +233,9 @@ internal sealed class NativePdfTextProgram(byte[] bytes, NativePdfReadBudget bud
                 return;
             case "gs":
                 RequireCount(1);
-                _resources.VerifyPaint(Name(0));
+                bool? fillVisible = _resources.VerifyPaint(Name(0));
+                if (clip?.Mode == NativePdfTextClipMode.Selection && fillVisible is { } visible)
+                    _state = _state with { FillVisible = visible };
                 return;
         }
         RequireOutsideText();
@@ -503,8 +506,14 @@ internal sealed class NativePdfTextProgram(byte[] bytes, NativePdfReadBudget bud
 
     private void RecordSearchGlyph(NativePdfTextGlyph glyph, bool positioned = false)
     {
-        glyph = glyph with { Ink = clip!.VisibleInk(glyph, positioned, shapedCluster: positioned && _actualText is not null) };
-        if (ApplyReplacement(glyph) is not { } visible)
+        var activeClip = clip!;
+        var ink = activeClip.VisibleInk(glyph, positioned, shapedCluster: positioned && _actualText is not null);
+        bool hidden = activeClip.Mode == NativePdfTextClipMode.Selection &&
+            (glyph.Ink is not null && ink is null || _state.RenderingMode == 0 && !_state.FillVisible);
+        glyph = glyph with { Ink = ink };
+        var replacement = ApplyReplacement(glyph);
+        if (hidden) return;
+        if (replacement is not { } visible)
         {
             if (_positionedActualTextCluster is { } cluster)
                 AccumulatePositionedCluster(cluster, glyph, positioned);
@@ -546,8 +555,12 @@ internal sealed class NativePdfTextProgram(byte[] bytes, NativePdfReadBudget bud
     private void StorePositionedGlyph(NativePdfTextGlyph glyph)
     {
         _searchCharacters += glyph.Value.Length;
-        if (_searchCharacters > MaximumCharacters || _glyphs!.Count >= MaximumCharacters) throw NativePdfStructure.Invalid();
-        _glyphs.Add(glyph);
+        var glyphs = _glyphs!;
+        if (clip?.Mode == NativePdfTextClipMode.Selection &&
+            (_searchCharacters > MaximumCharacters || glyphs.Count >= MaximumSelectionGlyphs))
+            throw new InvalidDataException("此 PDF 页面的字形数量或文字量超过选择预算。");
+        if (_searchCharacters > MaximumCharacters || glyphs.Count >= MaximumCharacters) throw NativePdfStructure.Invalid();
+        glyphs.Add(glyph);
     }
 
     private NativePdfTextGlyph? ApplyReplacement(NativePdfTextGlyph glyph)
@@ -802,7 +815,7 @@ internal sealed class NativePdfTextProgram(byte[] bytes, NativePdfReadBudget bud
     private enum OperandKind { Number, Name, String, Array, Dictionary }
     private readonly record struct Operand(OperandKind Kind, double Number = 0, string? Text = null, NativePdfValueRange Range = default);
     private readonly record struct TextState(NativePdfTextFont? Font, double Points, double HorizontalScale, double CharacterSpacing,
-        double WordSpacing, double Leading, double Rise, int RenderingMode = 0);
+        double WordSpacing, double Leading, double Rise, int RenderingMode = 0, bool FillVisible = true);
     private readonly record struct Baseline(double X, double Y, double DirX, double DirY);
 
     private static Baseline GetBaseline(NativePdfTextMatrix matrix)

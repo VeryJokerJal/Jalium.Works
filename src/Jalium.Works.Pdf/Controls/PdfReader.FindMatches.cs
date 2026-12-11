@@ -41,7 +41,7 @@ public partial class PdfReader
         e.Handled = true;
     }
 
-    private sealed record FindCue(Thickness Margin, double Width, double Height);
+    private sealed record PageTextCue(Thickness Margin, double Width, double Height);
 
     private sealed partial class ReaderTools
     {
@@ -50,12 +50,14 @@ public partial class PdfReader
         public WorksCommand NextFindCommand { get; }
         public string CurrentFindPosition => _currentHit is null ? "" : $"{Hits.IndexOf(_currentHit) + 1} / {Hits.Count}";
         public Visibility FindNavigationVisibility => UiState.Visible(Hits.Count > 0);
-        public ImmutableArray<FindCue> FindCues => _owner._bitmap is null || _owner._findPage != _owner.CurrentPageNumber || _owner._findBounds.IsDefaultOrEmpty
-            ? [] : _owner._findBounds.Select(box =>
+        public ImmutableArray<PageTextCue> FindCues => _owner._bitmap is null || _owner._findPage != _owner.CurrentPageNumber || _owner._findBounds.IsDefaultOrEmpty
+            ? [] : PageTextCues(_owner._findBounds);
+
+        private ImmutableArray<PageTextCue> PageTextCues(ImmutableArray<LogicalBounds> bounds) => bounds.Select(box =>
             {
                 double left = Math.Max(0, box.X * PageWidth - 1);
                 double top = Math.Max(0, box.Y * PageHeight - 1);
-                return new FindCue(new Thickness(left, top, 0, 0),
+                return new PageTextCue(new Thickness(left, top, 0, 0),
                     Math.Min(box.Width * PageWidth + 2, PageWidth - left),
                     Math.Min(box.Height * PageHeight + 2, PageHeight - top));
             }).ToImmutableArray();

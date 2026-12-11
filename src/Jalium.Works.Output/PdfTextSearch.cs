@@ -187,10 +187,7 @@ public static partial class DocumentOutput
 
         internal ImmutableArray<LogicalBounds> Bounds(int start, int length, NativePdfPageMetadata frame)
         {
-            var crop = frame.CropBox;
-            double width = crop.Right - crop.Left, height = crop.Top - crop.Bottom;
-            if (RawOffsets is { Length: 0 } || !double.IsFinite(width + height) || width <= 0 || height <= 0)
-                return [];
+            if (RawOffsets is { Length: 0 }) return [];
             if (RawOffsets is { } positions)
             {
                 int end = start + length;
@@ -207,40 +204,25 @@ public static partial class DocumentOutput
             }
 
             var boxes = ImmutableArray.CreateBuilder<LogicalBounds>();
-            LogicalBounds? current = null;
+            PdfTextBox current = default;
             int line = -1;
             for (int i = low; i < Glyphs.Count && Glyphs[i].Start < start + length; i++)
             {
                 var glyph = Glyphs[i];
-                if (glyph.Rectangle is not { } b || !double.IsFinite(b.Left + b.Right + b.Top + b.Bottom)) continue;
-                double left = Math.Clamp((b.Left - crop.Left) / width, 0, 1);
-                double right = Math.Clamp((b.Right - crop.Left) / width, 0, 1);
-                double top = Math.Clamp(1 - (b.Top - crop.Bottom) / height, 0, 1);
-                double bottom = Math.Clamp(1 - (b.Bottom - crop.Bottom) / height, 0, 1);
-                if (left >= right || top >= bottom) continue;
-                (left, top, right, bottom) = frame.Rotation switch
-                {
-                    90 => (1 - bottom, left, 1 - top, right),
-                    180 => (1 - right, 1 - bottom, 1 - left, 1 - top),
-                    270 => (top, 1 - right, bottom, 1 - left),
-                    _ => (left, top, right, bottom)
-                };
-                if (current is { } box && line == glyph.Line)
-                    current = FromEdges(Math.Min(box.X, left), Math.Min(box.Y, top),
-                        Math.Max(box.X + box.Width, right), Math.Max(box.Y + box.Height, bottom));
+                var box = NormalizePdfTextBounds(glyph.Rectangle, frame);
+                if (box.IsEmpty) continue;
+                if (line == glyph.Line)
+                    current = current.Union(box);
                 else
                 {
-                    if (current is { } complete) boxes.Add(complete);
-                    current = FromEdges(left, top, right, bottom);
+                    if (!current.IsEmpty) boxes.Add(current.ToBounds());
+                    current = box;
                     line = glyph.Line;
                 }
             }
-            if (current is { } last) boxes.Add(last);
+            if (!current.IsEmpty) boxes.Add(current.ToBounds());
             return boxes.ToImmutable();
         }
-
-        private static LogicalBounds FromEdges(double left, double top, double right, double bottom) =>
-            new(left, top, right - left, bottom - top);
     }
 
     private readonly record struct SearchGlyph(int Start, int End, int Line, NativePdfBox? Rectangle);

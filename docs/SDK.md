@@ -1484,6 +1484,14 @@ SDK 在要求写入的恢复文件不可用时返回 `SAVE_RECOVERY_UNAVAILABLE`
 
 带 ToUnicode 的 `Identity-V` 和嵌入式 `WMode 1` 复合字体可用托管路径复制、查找及高亮。字形位置采用 `DW2`、`W2` 和 PDF 文字矩阵。整页为正向竖排文字时，复制和查找按从右至左的栏序、从上至下的字序读取。横竖混排或倾斜文字沿用内容流顺序。跨栏匹配分别标出各栏，坐标随裁剪和旋转投影。 [PDF 32000-1 §9.7.4、§9.7.6](https://opensource.adobe.com/dc-acrobat-sdk-docs/pdfstandards/PDF32000_2008.pdf)
 
+### PDF 页面选区
+
+桌面放大或缩小页面时，选区高亮跟随字形。按 `Ctrl+C` 复制当前选区，按 `Esc` 或点空白清除。「复制本页文本」仍可单独使用。扫描页提示无可选文字。批注和脱敏保留自己的拖动交互。
+
+通过 `PdfSdk.ReadTextPageAsync` 读取会话指定修订的一页，页码从 1 开始。授权阅读加密 PDF 时可传入 `PdfReadAccess`，或直接使用该授权的 `ReadTextPageAsync`。两种入口都检查文本提取权限。读取返回该页可供命中的字形，以旋转、裁剪后页面左上为原点，横纵坐标均在 0–1 内。
+
+`HitTest(x, y)` 返回命中字形的从零开始索引。拖选已经开始时，可用 `nearest: true` 将空白位置延伸至相邻字形。`Select(anchor, active)` 包含两端，完整保留组合文字。正向和反向拖动都按同一阅读顺序返回文字及高亮矩形。支持原生文字位置可解析的单页。扫描页、被裁掉的文字与无法定位的字形不会形成选区。 [Native AOT 竖排选区示例](../samples/Jalium.Works.Sdk.Headless/VerticalPdfSearchExample.cs)
+
 ## PDF 归档与合规验证
 
 `PdfSdk.ExportArchiveAsync` 将一个 Word、Excel 或 PowerPoint 修订导出为 PDF/A-2b。生成的 PDF 通过本地 veraPDF 检查后才写入目标位置。验证未通过时，结果的 `Path` 为空，`Validation` 包含失败规则。原件带潜在内容损失的兼容告知时，可在核对后传入 `allowLoss: true`。

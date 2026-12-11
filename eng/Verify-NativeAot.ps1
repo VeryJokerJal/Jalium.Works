@@ -193,6 +193,13 @@ exec "$1"
             if ($lifetimeExitCode -ne 0 -or $lifetimeEvidence -notcontains 'WORKS_SDK_EDITOR_LIFETIME_DESKTOP_OK') {
                 throw 'The native Linux SDK editor lifetime check failed.'
             }
+            $pdfSelectionProbe = Join-Path $PSScriptRoot 'Verify-LinuxPdfTextSelection.py'
+            $pdfSelectionEvidence = & timeout --kill-after=5s 70s xvfb-run --auto-servernum '--server-args=-screen 0 1920x1080x24 -dpi 96' python3 $pdfSelectionProbe $desktop $work
+            $pdfSelectionExitCode = $LASTEXITCODE
+            $pdfSelectionEvidence | Out-Host
+            if ($pdfSelectionExitCode -ne 0 -or !($pdfSelectionEvidence -like 'PDF_TEXT_SELECTION_X11_OK:*')) {
+                throw 'The native Linux PDF text selection check failed.'
+            }
             $presentationFixture = Join-Path $root 'eng/compatibility/brand-review.pptx'
             $clipboardProbe = Join-Path $PSScriptRoot 'Verify-LinuxPresentationTableClipboard.py'
             & timeout --kill-after=8s 105s xvfb-run --auto-servernum '--server-args=-screen 0 1920x1080x24 -dpi 96' python3 $clipboardProbe $desktop $presentationFixture $fixture $work
@@ -264,6 +271,7 @@ exec "$1"
         $sampleEvidence -notcontains 'WORKS_EXCEL_SORT_PREFLIGHT_OK' -or
         $sampleEvidence -notcontains 'WORKS_WORD_EAST_ASIAN_TYPOGRAPHY_OK' -or
         $sampleEvidence -notcontains 'WORKS_EXCEL_TEXT_FORMULAS_OK' -or
+        $sampleEvidence -notcontains 'WORKS_PDF_TEXT_SELECTION_OK' -or
         $sampleEvidence -notcontains 'WORKS_PRESENTATION_TABLE_CLIPBOARD_OK') { throw 'The headless SDK verification failed.' }
 
     $wordEditingEvidence = & $sample '--word-editing-protection-sample' (Join-Path $work 'word-editing-protection')

@@ -14,7 +14,7 @@ internal readonly record struct NativePdfTextGlyph(string Value, NativePdfTextPo
 internal sealed record NativePdfTextSearchPage(NativePdfPageMetadata Frame, IEnumerable<NativePdfTextGlyph> Glyphs);
 
 internal sealed record NativePdfTextResources(Func<string, NativePdfTextFont> Font,
-    Func<string, NativePdfTextForm?> XObject, Action<string> VerifyPaint, Action<string> VerifyShading,
+    Func<string, NativePdfTextForm?> XObject, Func<string, bool?> VerifyPaint, Action<string> VerifyShading,
     Func<string, ReadOnlyMemory<byte>> MarkedProperties);
 
 internal sealed record NativePdfTextForm(NativePdfReference Reference, byte[] Content, NativePdfBox Bounds,
@@ -150,6 +150,7 @@ internal enum NativePdfTextClipMode
 {
     Search,
     Layout,
+    Selection,
     Ignore
 }
 
@@ -212,8 +213,9 @@ internal sealed class NativePdfTextClip(NativePdfBox viewport, NativePdfTextClip
         {
             if (_complex || _path.Count != 4 || !RectangleEdges(_path[0], _path[1], _path[2], _path[3]))
             {
-                if (mode != NativePdfTextClipMode.Layout) throw NativePdfStructure.Invalid();
-                // A clip used only for artwork does not affect word layout. Any text
+                if (mode != NativePdfTextClipMode.Layout && mode != NativePdfTextClipMode.Selection)
+                    throw NativePdfStructure.Invalid();
+                // A clip used only for artwork does not affect text. Any text
                 // shown before graphics-state restoration still requires a known clip.
                 _unproven = true;
             }
@@ -226,9 +228,13 @@ internal sealed class NativePdfTextClip(NativePdfBox viewport, NativePdfTextClip
     internal NativePdfBox? VisibleInk(NativePdfTextGlyph glyph, bool positioned, bool shapedCluster)
     {
         if (mode == NativePdfTextClipMode.Ignore) return glyph.Ink;
+        if (_unproven && mode == NativePdfTextClipMode.Selection)
+            throw new NotSupportedException("无法确认此 PDF 页面的文字在复杂裁剪路径内是否可见。");
         if (_pending || _unproven) throw NativePdfStructure.Invalid();
         if (glyph.Ink is not { } shape) return null;
         var visible = Intersection(shape, _bounds);
+        if (mode == NativePdfTextClipMode.Selection)
+            return visible.Right > visible.Left && visible.Top > visible.Bottom ? visible : null;
         if (visible.Right <= visible.Left || visible.Top <= visible.Bottom) throw NativePdfStructure.Invalid();
         // Word layout exposes the original glyph geometry even for ink extending past a clip.
         if (mode == NativePdfTextClipMode.Layout) return shape;

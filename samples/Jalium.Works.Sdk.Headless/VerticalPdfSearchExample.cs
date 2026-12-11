@@ -29,6 +29,17 @@ internal static class VerticalPdfSearchExample
             if (report.PageCount != 1 || report.PagesWithText != 1 || boxes.Length != 2 || boxes[0].X <= boxes[1].X)
                 throw new InvalidDataException("Vertical PDF search did not preserve separate highlight columns.");
 
+            var textPage = await PdfSdk.ReadTextPageAsync(session, 1, cancellationToken: token);
+            if (!textPage.HasText || textPage.GlyphCount != 6)
+                throw new InvalidDataException("The PDF selection layer did not expose all visible vertical glyphs.");
+            var first = textPage.Select(0, 0).Bounds.Single();
+            if (textPage.HitTest(first.X + first.Width / 2, first.Y + first.Height / 2) != 0)
+                throw new InvalidDataException("The normalized glyph position did not hit the first character.");
+            var selection = textPage.Select(4, 1);
+            if (selection.Text != "文書\n書中" || selection.Bounds.Length != 2 ||
+                selection.Bounds[0].X <= selection.Bounds[1].X)
+                throw new InvalidDataException("A backwards selection did not retain partial text in right-to-left column order.");
+
             var cropped = CreatePdf(mappedEncoding, rotatedAndCropped: true);
             var rotated = await DocumentOutput.SearchPdfTextAsync(cropped, "中文書", token);
             var bounds = rotated.Hits.Single().Occurrences.Single().Bounds.Single();
@@ -39,6 +50,7 @@ internal static class VerticalPdfSearchExample
                 throw new InvalidDataException("Vertical PDF search did not clip and rotate the true glyph outlines.");
         }
         Console.WriteLine("WORKS_PDF_VERTICAL_CJK_OK: copied and recovered vertical CJK text and located its cropped, rotated glyphs.");
+        Console.WriteLine("WORKS_PDF_TEXT_SELECTION_OK");
     }
 
     internal static ImmutableArray<byte> CreatePdf(bool mappedEncoding, bool rotatedAndCropped = false,

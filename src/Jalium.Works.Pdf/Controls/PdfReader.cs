@@ -37,7 +37,7 @@ public partial class PdfReader : DocumentPane
 
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(ReaderTools))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(ReaderHit))]
-    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(FindCue))]
+    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(PageTextCue))]
     public PdfReader() : base(DocumentKind.Pdf)
     {
         _tools = new ReaderTools(this);
@@ -87,6 +87,7 @@ public partial class PdfReader : DocumentPane
         DetachForms();
         DetachContentEdit();
         DetachOcr();
+        DetachTextSelection();
         DetachRedaction();
         DetachAnnotations();
         DetachPageLinks();
@@ -107,6 +108,7 @@ public partial class PdfReader : DocumentPane
         AttachContentEdit();
         AttachOcr();
         AttachRedaction();
+        AttachTextSelection();
         AttachAccess();
         if (_pageBox is not null) _pageBox.KeyDown += PageKey;
         if (_searchBox is not null) _searchBox.KeyDown += SearchKey;
@@ -170,6 +172,7 @@ public partial class PdfReader : DocumentPane
         _render.Cancel();
         _search.Cancel();
         _copy.Cancel();
+        ResetTextSelection();
         DismissAnnotations();
         ResetForms();
         DismissContentEdit();
@@ -273,6 +276,7 @@ public partial class PdfReader : DocumentPane
             CancelReviewPlacement();
             SetAnnotationCue(null);
             _copy.Cancel();
+            ResetTextSelection();
             ResetPageLinks();
             ReplaceBitmap(null);
             _organizer?.SetActivePage(page + 1);
@@ -302,6 +306,7 @@ public partial class PdfReader : DocumentPane
                 ApplyPendingDestination();
                 ApplyRestoredView();
                 LoadPageLinks();
+                LoadTextPage();
                 NotifyDisplayedZoom();
             }).ConfigureAwait(false);
         }
@@ -324,6 +329,7 @@ public partial class PdfReader : DocumentPane
         _bitmap = image;
         _tools.PageImage = image;
         _tools.NotifySearchGeometry();
+        _tools.NotifyTextSelectionGeometry();
         _tools.PageLinksChanged();
         previous?.Dispose();
     }
@@ -505,6 +511,8 @@ public partial class PdfReader : DocumentPane
         _render.Dispose();
         _search.Dispose();
         _copy.Dispose();
+        _readTextPage.Dispose();
+        DetachTextSelection();
         PreviewKeyDown -= StepFindShortcut;
         _fitTimer.Stop();
         _fitTimer.Tick -= OnFitTimer;
@@ -619,6 +627,7 @@ public partial class PdfReader : DocumentPane
             AnnotationCueChanged();
             RedactionBoxesChanged();
             NotifySearchGeometry();
+            NotifyTextSelectionGeometry();
         }
         public string Message
         {

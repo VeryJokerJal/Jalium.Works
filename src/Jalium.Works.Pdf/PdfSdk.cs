@@ -54,6 +54,22 @@ public static partial class PdfSdk
         CancellationToken cancellationToken = default) =>
         DocumentOutput.SearchPdfTextAsync(((PdfDocument)RequirePdfSnapshot(session, revision).Document).Bytes, query, cancellationToken);
 
+    /// <summary>Reads selectable native text and visible geometry from a one-based page of the requested PDF revision.</summary>
+    public static Task<PdfTextPage> ReadTextPageAsync(WorksSession session, int pageNumber, long? revision = null,
+        CancellationToken cancellationToken = default, PdfReadAccess? authorization = null)
+    {
+        ArgumentNullException.ThrowIfNull(session);
+        return session.Start(async token =>
+        {
+            var snapshot = RequirePdfSnapshot(session, revision);
+            var bytes = ((PdfDocument)snapshot.Document).Bytes;
+            if (authorization is not null)
+                return await authorization.ReadTextPageAsync(bytes, snapshot.Revision, pageNumber, token).ConfigureAwait(false);
+            using var access = await PdfReadAccess.OpenAsync(bytes, null, token, snapshot.Revision).ConfigureAwait(false);
+            return await access.ReadTextPageAsync(pageNumber, token).ConfigureAwait(false);
+        }, cancellationToken, "pdf-text-page");
+    }
+
     /// <summary>Checks the selected PDF revision against PDF/A-2b or PDF/UA-1 using a local veraPDF installation.</summary>
     public static Task<PdfValidationReport> ValidateConformanceAsync(WorksSession session, PdfValidationProfile profile,
         PdfValidationOptions validator, long? revision = null, CancellationToken cancellationToken = default)

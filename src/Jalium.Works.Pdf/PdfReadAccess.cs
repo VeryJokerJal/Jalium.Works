@@ -150,6 +150,24 @@ public sealed class PdfReadAccess : IDisposable
     public Task<PdfTextSearchReport> SearchTextAsync(string query, CancellationToken cancellationToken = default)
         => WithPassword(password => DocumentOutput.SearchPdfTextCoreAsync(_bytes, query, cancellationToken, password), forText: true);
 
+    /// <summary>Reads selectable native text and visible geometry from a one-based page of this authorized revision.</summary>
+    public Task<PdfTextPage> ReadTextPageAsync(int pageNumber, CancellationToken cancellationToken = default)
+    {
+        if (pageNumber < 1 || pageNumber > Info.PageCount) throw new ArgumentOutOfRangeException(nameof(pageNumber));
+        cancellationToken.ThrowIfCancellationRequested();
+        return WithPassword(password => DocumentOutput.ReadPdfTextPageCoreAsync(_bytes, _revision, pageNumber,
+            cancellationToken, password), forText: true);
+    }
+
+    internal Task<PdfTextPage> ReadTextPageAsync(ImmutableArray<byte> bytes, long revision, int pageNumber,
+        CancellationToken token)
+    {
+        if (_bytes != bytes || _revision != revision)
+            throw new Jalium.Works.Engine.EditConflictException("授权与要读取的 PDF 修订不匹配。");
+        try { return ReadTextPageAsync(pageNumber, token); }
+        catch (ObjectDisposedException) { throw PdfAccessException.RequiresPassword(); }
+    }
+
     /// <summary>Recovers editable paragraphs using this revision's text extraction permission.</summary>
     public Task<PdfTextRecoveryResult> RecoverTextAsync(PdfTextRecoveryOptions? options = null, IProgress<int>? progress = null,
         CancellationToken cancellationToken = default)

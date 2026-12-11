@@ -10,6 +10,8 @@
   <SolidColorBrush x:Key="Works.PdfDarkPaper" Color="#1B1B1B" />
   <SolidColorBrush x:Key="Works.PdfDarkEdge" Color="#434A51" />
   <SolidColorBrush x:Key="Works.PdfReadingFocus" Color="#397C76" />
+  <SolidColorBrush x:Key="Works.PdfTextSelectionFill" Color="#575179E5" />
+  <SolidColorBrush x:Key="Works.PdfTextSelectionEdge" Color="#804263CF" />
   <Style TargetType="{x:Type works:PdfPageLinkButton}">
     <Setter Property="Cursor" Value="Hand" />
     <Setter Property="Template">
@@ -373,6 +375,11 @@
     <Border HorizontalAlignment="Left" VerticalAlignment="Top" Margin="{Binding Margin}"
             Width="{Binding Width}" Height="{Binding Height}" Background="#65F6BD49"
             BorderBrush="#B36A1D" BorderThickness="1" CornerRadius="2" />
+  </DataTemplate>
+  <DataTemplate x:Key="Works.PdfTextSelectionCue">
+    <Border HorizontalAlignment="Left" VerticalAlignment="Top" Margin="{Binding Margin}"
+            Width="{Binding Width}" Height="{Binding Height}" Background="{DynamicResource Works.PdfTextSelectionFill}"
+            BorderBrush="{DynamicResource Works.PdfTextSelectionEdge}" BorderThickness="1" CornerRadius="1" />
   </DataTemplate>
   <DataTemplate x:Key="Works.PdfSigner">
     <Border BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,1,0,0" Padding="0,7,0,2" Margin="0,6,0,0">
@@ -1034,9 +1041,22 @@
                     </Border.Style>
                     <Grid ClipToBounds="True">
                       <Image x:Name="PART_PdfImage" Source="{Binding PageImage}" Width="{Binding PageWidth}" Height="{Binding PageHeight}" Stretch="Uniform"
-                             automation:AutomationProperties.Name="PDF 页面预览" />
+                             Focusable="True" automation:AutomationProperties.Name="PDF 页面预览">
+                        <Image.Style>
+                          <Style TargetType="{x:Type Image}">
+                            <Style.Triggers>
+                              <DataTrigger Binding="{Binding TextUnderPointer}" Value="True">
+                                <Setter Property="Cursor" Value="IBeam" />
+                              </DataTrigger>
+                            </Style.Triggers>
+                          </Style>
+                        </Image.Style>
+                      </Image>
                       <works:PdfPageLinksPanel x:Name="PART_PdfPageLinks" Visibility="{Binding PageLinksVisibility}" />
                       <ItemsControl IsHitTestVisible="False" ItemsSource="{Binding FindCues}" ItemTemplate="{StaticResource Works.PdfFindCue}">
+                        <ItemsControl.ItemsPanel><ItemsPanelTemplate><Grid /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+                      </ItemsControl>
+                      <ItemsControl IsHitTestVisible="False" ItemsSource="{Binding TextSelectionCues}" ItemTemplate="{StaticResource Works.PdfTextSelectionCue}">
                         <ItemsControl.ItemsPanel><ItemsPanelTemplate><Grid /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
                       </ItemsControl>
                       <Border IsHitTestVisible="False" HorizontalAlignment="Left" VerticalAlignment="Top" BorderThickness="2"
