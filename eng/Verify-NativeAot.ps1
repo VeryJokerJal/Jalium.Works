@@ -152,7 +152,7 @@ python3 "$4" "$application" "$3" "$budget" "$neighbor"
 '
             $fixture = Join-Path $root 'eng/compatibility/fixtures/workbook-budget.xlsx'
             $tabProbe = Join-Path $PSScriptRoot 'Verify-LinuxDesktopTabs.py'
-            & timeout --kill-after=5s 90s xvfb-run --auto-servernum '--server-args=-screen 0 1920x1080x24 -dpi 96' bash -c $probe desktop-smoke $desktop $fixture $profile $tabProbe
+            & timeout --kill-after=5s 130s xvfb-run --auto-servernum '--server-args=-screen 0 1920x1080x24 -dpi 96' bash -c $probe desktop-smoke $desktop $fixture $profile $tabProbe
             if ($LASTEXITCODE -ne 0) { throw 'The native Linux desktop tab drag check failed.' }
             $presentationFixture = Join-Path $root 'eng/compatibility/brand-review.pptx'
             $clipboardProbe = Join-Path $PSScriptRoot 'Verify-LinuxPresentationTableClipboard.py'

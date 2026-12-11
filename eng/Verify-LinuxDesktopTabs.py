@@ -1,5 +1,6 @@
 """Drive the native print preview and tab rail with X11 input in the AOT verification session."""
 
+from contextlib import contextmanager
 import ctypes
 import json
 import os
@@ -7,6 +8,7 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+from tempfile import TemporaryDirectory
 import time
 import xml.etree.ElementTree as ET
 from zipfile import BadZipFile, ZipFile
@@ -64,43 +66,45 @@ def new_owned_windows(owner, baseline):
     return result
 
 
-def wait_for(description, check, time_limit=10):
+def wait_for(description, check, time_limit=10, *, pid=None, directory=None):
     deadline = time.monotonic() + time_limit
     while time.monotonic() < deadline:
-        os.kill(application, 0)
+        os.kill(application if pid is None else pid, 0)
         if result := check():
             return result
         time.sleep(0.15)
-    raise RuntimeError(f"{description}. Current layout: {layout()}")
+    raise RuntimeError(f"{description}. Current layout: {layout(directory)}")
 
 
-def layout():
+def layout(directory=None):
+    directory = profile if directory is None else directory
     try:
-        return json.loads((profile / "workspace.json").read_text(encoding="utf-8-sig"))["layout"]["windows"]
+        return json.loads((directory / "workspace.json").read_text(encoding="utf-8-sig"))["layout"]["windows"]
     except (OSError, KeyError, json.JSONDecodeError):
         return []
 
 
-def wait_for_tabs(description, expected):
-    def matches():
-        saved = layout()
-        actual = [
-            [Path(tab["key"]["path"]).stem for tab in window["tabs"]]
-            for window in saved
-        ]
-        return saved if actual == expected else None
+def tab_names(saved):
+    return [[Path(tab["key"]["path"]).stem for tab in window["tabs"]] for window in saved]
 
-    return wait_for(description, matches)
+
+def wait_for_tabs(description, expected, **wait_options):
+    def matches():
+        saved = layout(wait_options.get("directory"))
+        return saved if tab_names(saved) == expected else None
+
+    return wait_for(description, matches, **wait_options)
 
 
 def document_windows():
     return windows(r"^workbook-(budget|neighbor).*Jalium Works$")
 
 
-def document_window(file_name):
+def document_window(file_name, **wait_options):
     return wait_for(
         f"Did not find a window for {file_name}",
         lambda: next(iter(windows(rf"^{re.escape(file_name)}.*Jalium Works$")), None),
+        **wait_options,
     )
 
 
@@ -108,9 +112,8 @@ def move_pointer(window, x, y):
     xdotool("mousemove", "--window", window, x, y)
 
 
-def cancel_png_settings(preview):
-    # The dialog dims the existing client instead of creating a new X11 window.
-    # Read one pixel in the left toolbar padding, clear of both text and the centered card.
+@contextmanager
+def x11_pixels():
     x11 = ctypes.CDLL("libX11.so.6")
     x11.XOpenDisplay.argtypes = (ctypes.c_char_p,)
     x11.XOpenDisplay.restype = ctypes.c_void_p
@@ -127,17 +130,28 @@ def cancel_png_settings(preview):
     if not display:
         raise RuntimeError("Cannot open the isolated X11 display")
 
-    def toolbar_pixel():
+    def read(window, x, y, width=1, height=1, step=1):
         all_planes, z_pixmap = -1, 2
-        image = x11.XGetImage(display, preview, 8, 24, 1, 1, all_planes, z_pixmap)
+        image = x11.XGetImage(display, int(window), x, y, width, height, all_planes, z_pixmap)
         if not image:
-            raise RuntimeError("Cannot read the workbook preview toolbar")
+            raise RuntimeError(f"Cannot read the pixels of X11 client {window}")
         try:
-            return x11.XGetPixel(image, 0, 0)
+            return tuple(x11.XGetPixel(image, ox, oy) for oy in range(0, height, step) for ox in range(0, width, step))
         finally:
             x11.XDestroyImage(image)
 
     try:
+        yield read
+    finally:
+        x11.XCloseDisplay(display)
+
+
+def cancel_png_settings(preview):
+    # The dialog dims the existing client. Sample clear toolbar padding.
+    with x11_pixels() as pixels:
+        def toolbar_pixel():
+            return pixels(preview, 8, 24)[0]
+
         uncovered = wait_for("The workbook preview toolbar did not render", toolbar_pixel)
 
         def open_settings():
@@ -150,11 +164,9 @@ def cancel_png_settings(preview):
         wait_for("The PNG export command did not show its settings dialog", open_settings)
         xdotool("key", "--clearmodifiers", "Escape")
         wait_for("Escape did not dismiss the PNG settings", lambda: toolbar_pixel() == uncovered)
-    finally:
-        x11.XCloseDisplay(display)
 
 
-def drag_tab(source, target, x, y, cancel=False):
+def drag_tab(source, target, x, y, cancel=False, check_target=None):
     xdotool("windowactivate", "--sync", source)
     move_pointer(source, TAB_LABEL_X, TAB_LABEL_Y)
     xdotool("mousedown", 1)
@@ -163,6 +175,8 @@ def drag_tab(source, target, x, y, cancel=False):
         time.sleep(0.12)
         move_pointer(target, x, y)
         time.sleep(0.2)
+        if check_target is not None:
+            check_target()
         if cancel:
             xdotool("key", "Escape")
     finally:
@@ -191,13 +205,127 @@ def saved_cells(path):
         return ()
 
 
-def recovered_input(recovery_id):
-    recovery = profile / "Recovery" / (recovery_id.replace("-", "") + ".json")
+def recovered_input(recovery_id, directory=None):
+    directory = profile if directory is None else directory
+    recovery = directory / "Recovery" / (recovery_id.replace("-", "") + ".json")
     try:
         record = json.loads(recovery.read_text(encoding="utf-8-sig"))
         return record["model"]["sheets"][0]["cells"]["A1"]["input"]
     except (OSError, KeyError, IndexError, json.JSONDecodeError):
         return None
+
+
+def check_tab_capacity():
+    executable = os.readlink(f"/proc/{application}/exe")
+    with TemporaryDirectory(prefix="tab-capacity-", dir=profile) as scratch:
+        directory = Path(scratch)
+        source_path = directory / "capacity-source.xlsx"
+        target_paths = [directory / f"capacity-receiver-{index:02d}.xlsx" for index in range(24)]
+        source_path.write_bytes(original_neighbor)
+        for path in target_paths:
+            path.write_bytes(original_budget)
+
+        target_tabs = [path.stem for path in target_paths]
+        source_tabs = [source_path.stem]
+        source_position, target_position = (840, 240), (32, 35)
+        target_width = 1060
+
+        def placement(paths, position):
+            return {
+                "placement": {
+                    "screenLeft": position[0], "screenTop": position[1],
+                    "width": target_width, "height": 710, "maximized": False,
+                },
+                "tabs": [{"key": {"path": str(path)}} for path in paths],
+                "activeTabIndex": 0,
+            }
+
+        preferences = {
+            "initialized": True,
+            "layout": {
+                "windows": [placement(target_paths, target_position), placement([source_path], source_position)],
+                "activeWindowIndex": 1,
+            },
+        }
+        (directory / "workspace.json").write_text(json.dumps(preferences), encoding="utf-8")
+        instance = subprocess.Popen([executable], env=os.environ | {"JALIUM_WORKS_DATA": str(directory)})
+        wait_options = {"pid": instance.pid, "directory": directory}
+        try:
+            source = document_window(source_path.stem, time_limit=25, **wait_options)
+            target = document_window(target_tabs[0], **wait_options)
+            for window, position in ((target, target_position), (source, source_position)):
+                xdotool("windowsize", "--sync", window, target_width, 710)
+                xdotool("windowmove", window, *position)
+
+            # Capture a real unsaved edit in the window whose only tab will be moved.
+            edit = "9462"
+            enter_a1(source, edit, commit=True)
+
+            def retained_edit():
+                saved = layout(directory)
+                if tab_names(saved) != [target_tabs, source_tabs]:
+                    return None
+                recovery = saved[1]["tabs"][0]["key"].get("recoveryId")
+                return recovery if recovery and recovered_input(recovery, directory) == edit else None
+
+            recovery = wait_for("The full workspace or source edit was not restored", retained_edit, **wait_options)
+            original_windows = managed_windows()
+            geometry = [xdotool("getwindowgeometry", "--shell", item) for item in (target, source)]
+            drop_x = 560
+            with x11_pixels() as pixels:
+                def hint_region():
+                    # The hint is right-aligned below the rail, well away from the drop point.
+                    return pixels(target, target_width - 176, 98, 160, 72, step=2)
+
+                before = hint_region()
+
+                def hint_is_visible():
+                    return sum(first != after for first, after in zip(before, hint_region())) > 40
+
+                def check_blocked_hover():
+                    wait_for("The full window did not show its tab capacity hint", hint_is_visible, **wait_options)
+                    move_pointer(target, drop_x, 280)
+                    wait_for("The capacity hint did not clear outside the rail", lambda: not hint_is_visible(), **wait_options)
+                    move_pointer(target, drop_x, TAB_LABEL_Y)
+                    wait_for("The capacity hint did not return over the full tab rail", hint_is_visible, **wait_options)
+
+                drag_tab(source, target, drop_x, TAB_LABEL_Y, check_target=check_blocked_hover)
+                wait_for("The capacity hint did not clear after rejection", lambda: not hint_is_visible(), **wait_options)
+
+            if (managed_windows() != original_windows
+                    or [xdotool("getwindowgeometry", "--shell", item) for item in (target, source)] != geometry
+                    or retained_edit() != recovery or source_path.read_bytes() != original_neighbor):
+                raise RuntimeError("Dropping on a full rail changed the window placement, tabs, or unsaved source edit")
+
+            xdotool("windowactivate", "--sync", target)
+            xdotool("key", "--clearmodifiers", "ctrl+w")
+            remaining = target_tabs[1:]
+            wait_for_tabs("Closing a tab did not make room in the receiving window", [remaining, source_tabs], **wait_options)
+            drag_tab(source, target, drop_x, TAB_LABEL_Y)
+
+            def moved_with_edit():
+                saved = layout(directory)
+                if len(saved) != 1:
+                    return False
+                names = tab_names(saved)[0]
+                if names.count(source_path.stem) != 1 or [name for name in names if name != source_path.stem] != remaining:
+                    return False
+                key = saved[0]["tabs"][names.index(source_path.stem)]["key"]
+                return key.get("recoveryId") == recovery and recovered_input(recovery, directory) == edit
+
+            wait_for("The free slot did not accept the same tab and unsaved edit", moved_with_edit, **wait_options)
+            wait_for("The emptied source window did not close", lambda: int(source) not in managed_windows(), **wait_options)
+            if int(target) not in managed_windows() or source_path.read_bytes() != original_neighbor:
+                raise RuntimeError("Accepting the tab replaced the target window or saved the source implicitly")
+            print("TAB_CAPACITY_FEEDBACK_X11_OK: full rail showed and cleared its hint, preserved the source, and accepted the tab after a slot opened.", flush=True)
+        finally:
+            if instance.poll() is None:
+                instance.terminate()
+                try:
+                    instance.wait(timeout=2)
+                except subprocess.TimeoutExpired:
+                    instance.kill()
+                    instance.wait(timeout=2)
 
 
 application = int(sys.argv[1])
@@ -297,3 +425,4 @@ xdotool("key", "ctrl+s")
 wait_for("The receiving workbook did not save the pending edit and its recalculated formula",
          lambda: saved_cells(budget_path) == ("5317", "5338"))
 print("Native Linux tab reorder, drag cancellation, detach, and reattach preserved both edits.", flush=True)
+check_tab_capacity()

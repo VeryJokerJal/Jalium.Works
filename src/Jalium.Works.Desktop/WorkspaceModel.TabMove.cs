@@ -11,8 +11,13 @@ internal sealed partial class WorkspaceModel
     internal bool CanMoveTab(DocumentTab tab) => _initialized && !_group.IsChangingWindows && !_window.IsClosingWorkspace &&
         !tab.Busy && !_closingTabs.Contains(tab) && Tabs.Contains(tab);
 
-    internal bool CanReceiveTab => _initialized && !_group.IsChangingWindows && !_window.IsClosingWorkspace &&
-        Tabs.Count < MaximumTabs;
+    private static readonly string TabCapacityMessage = $"此窗口最多打开 {MaximumTabs} 个标签";
+
+    private bool CanAcceptTabTransfer => _initialized && !_group.IsChangingWindows && !_window.IsClosingWorkspace;
+
+    internal bool CanReceiveTab => CanAcceptTabTransfer && Tabs.Count < MaximumTabs;
+
+    internal string? TabCapacityHint => CanAcceptTabTransfer && Tabs.Count >= MaximumTabs ? TabCapacityMessage : null;
 
     internal Task ReorderTabAsync(DocumentTab tab, int destination)
     {

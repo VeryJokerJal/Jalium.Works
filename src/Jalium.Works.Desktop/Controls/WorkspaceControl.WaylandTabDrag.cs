@@ -99,7 +99,7 @@ public partial class WorkspaceControl
         var target = native.TargetAt(workspace, e.GetPosition(workspace));
         bool detach = target is null && native.CanDetachAt(window, e.GetPosition(window));
         native.UpdatePreview(target, detach ? e.GetPosition(workspace) : null);
-        if (target is not null || detach) e.Effects = DragDropEffects.Move;
+        if (native.Drag.TargetAcceptsDrop || detach) e.Effects = DragDropEffects.Move;
     }
 
     private static void LeaveWaylandTabDrag(object sender, DragEventArgs e)
@@ -128,6 +128,7 @@ public partial class WorkspaceControl
         var position = e.GetPosition(workspace);
         if (native.TargetAt(workspace, position) is { } target)
         {
+            if (!target.CanDrop(native.Drag.Tab)) return;
             workspace._tabItems!.UpdateLayout();
             int index = workspace.FindTabSlot(target, native.Drag).Index;
             if (index < 0 || !native.CanVisit(workspace) || !target.CanDrop(native.Drag.Tab)) return;
@@ -155,9 +156,11 @@ public partial class WorkspaceControl
         }
         if (native.Drop is null && native.Drag.Target is { } target)
         {
-            if (!native.CanVisit(target.Workspace) || !target.CanDrop(native.Drag.Tab))
+            // Wayland renegotiates acceptance on the next drag-over event.
+            if (!native.CanVisit(target.Workspace) || !target.CanPreview(native.Drag.Tab) ||
+                native.Drag.TargetAcceptsDrop != target.CanDrop(native.Drag.Tab))
                 native.UpdatePreview(null, null);
-            else if (ScrollTabRail(native.Drag))
+            else if (native.Drag.TargetAcceptsDrop && ScrollTabRail(native.Drag))
                 native.UpdatePreview(target, null);
         }
         native.Render();
@@ -177,12 +180,11 @@ public partial class WorkspaceControl
 
         internal bool CanVisit(WorkspaceControl workspace) =>
             Drag.Model.CanMoveTab(Drag.Tab) && workspace.IsEnabled && workspace.IsVisible &&
-            workspace.DataContext is WorkspaceModel model && Drag.Model.Windows.Contains(model) &&
-            (ReferenceEquals(workspace, Source) || model.CanReceiveTab);
+            workspace.DataContext is WorkspaceModel model && Drag.Model.Windows.Contains(model);
 
         internal TabDropTarget? TargetAt(WorkspaceControl workspace, Point position) =>
             CanVisit(workspace) && workspace.TabTargetAt(position, isSourceRail: ReferenceEquals(workspace, Source)) is { } target &&
-            target.CanDrop(Drag.Tab) ? target : null;
+            target.CanPreview(Drag.Tab) ? target : null;
 
         internal bool CanDetachAt(WorksWindow window, Point position) =>
             ReferenceEquals(window.WorkspaceView, Source) && CanVisit(Source) && ContainsClientPoint(window, position);

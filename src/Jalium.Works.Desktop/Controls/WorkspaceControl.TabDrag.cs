@@ -13,6 +13,7 @@ namespace Jalium.Works.Desktop;
 [TemplatePart(Name = "PART_TabScroll", Type = typeof(ScrollViewer))]
 [TemplatePart(Name = "PART_TabRail", Type = typeof(FrameworkElement))]
 [TemplatePart(Name = "PART_TabDropMarker", Type = typeof(FrameworkElement))]
+[TemplatePart(Name = "PART_TabCapacityHint", Type = typeof(ContentPresenter))]
 [TemplatePart(Name = "PART_TabDragPreview", Type = typeof(FrameworkElement))]
 [TemplatePart(Name = "PART_TabDragFace", Type = typeof(FrameworkElement))]
 [TemplatePart(Name = "PART_TabDetachHint", Type = typeof(FrameworkElement))]
@@ -29,6 +30,7 @@ public partial class WorkspaceControl
     private ScrollViewer? _tabScroll;
     private FrameworkElement? _tabRail;
     private FrameworkElement? _tabDropMarker;
+    private ContentPresenter? _tabCapacityHint;
     private FrameworkElement? _tabDragPreview;
     private FrameworkElement? _tabDragFace;
     private FrameworkElement? _tabDetachHint;
@@ -49,6 +51,7 @@ public partial class WorkspaceControl
         _tabScroll = GetTemplateChild("PART_TabScroll") as ScrollViewer;
         _tabRail = GetTemplateChild("PART_TabRail") as FrameworkElement;
         _tabDropMarker = GetTemplateChild("PART_TabDropMarker") as FrameworkElement;
+        _tabCapacityHint = GetTemplateChild("PART_TabCapacityHint") as ContentPresenter;
         _tabDragPreview = GetTemplateChild("PART_TabDragPreview") as FrameworkElement;
         _tabDragFace = GetTemplateChild("PART_TabDragFace") as FrameworkElement;
         _tabDetachHint = GetTemplateChild("PART_TabDetachHint") as FrameworkElement;
@@ -207,8 +210,16 @@ public partial class WorkspaceControl
             preview.Clip = null;
         }
         if (_tabDropMarker is { } marker) marker.Visibility = Visibility.Collapsed;
+        SetTabCapacityHint(null);
         if (_tabDetachHint is { } hint) hint.Visibility = Visibility.Collapsed;
         if (_emptyTabDropArea is { } empty) empty.Opacity = 0;
+    }
+
+    private void SetTabCapacityHint(string? message)
+    {
+        if (_tabCapacityHint is not { } hint || Equals(hint.Content, message)) return;
+        hint.Content = message;
+        hint.Visibility = WorkspaceModel.Visible(message is not null);
     }
 
     private WorkButton? TabHeaderFromSource(object? source)
@@ -300,7 +311,8 @@ public partial class WorkspaceControl
     {
         drag.Target = target;
         var workspace = target?.Workspace ?? this;
-        var slot = target is { } drop && drop.CanDrop(drag.Tab)
+        drag.TargetAcceptsDrop = target?.CanDrop(drag.Tab) == true;
+        var slot = drag.TargetAcceptsDrop && target is { } drop
             ? workspace.FindTabSlot(drop, drag)
             : (Index: -1, Left: 0d);
         int destination = drag.SourceIndex;
@@ -337,6 +349,7 @@ public partial class WorkspaceControl
         bool inlineDetach = detach && !floating;
         double rowHeight = emptyRail ? viewport.Height : Math.Min(viewport.Height, _tabItems!.ActualHeight);
         if (_tabDetachHint is { } hint) hint.Visibility = WorkspaceModel.Visible(inlineDetach);
+        SetTabCapacityHint(drag.Target?.CapacityHint(drag.Tab));
         if (_tabDragFace is { } face) face.Visibility = WorkspaceModel.Visible(!useNativePreview);
         if (_emptyTabDropArea is { } empty)
             empty.Opacity = canInsert && emptyRail ? 1 : 0;
@@ -512,6 +525,7 @@ public partial class WorkspaceControl
         internal Point Grab { get; } = grab;
         internal WorkspaceControl? PreviewWorkspace { get; set; }
         internal TabDropTarget? Target { get; set; }
+        internal bool TargetAcceptsDrop { get; set; }
         internal Point Position { get; set; }
         internal long ScrollTimestamp { get; set; }
         internal DocumentTabPanel? Panel { get; private set; }
@@ -562,5 +576,11 @@ public partial class WorkspaceControl
     private readonly record struct TabDropTarget(WorkspaceControl Workspace, WorkspaceModel Model, Point Position, Rect Viewport)
     {
         internal bool CanDrop(DocumentTab tab) => Workspace.IsEnabled && (ReferenceEquals(Model, tab.Workspace) || Model.CanReceiveTab);
+
+        internal string? CapacityHint(DocumentTab tab) => Workspace.IsEnabled && !ReferenceEquals(Model, tab.Workspace)
+            ? Model.TabCapacityHint
+            : null;
+
+        internal bool CanPreview(DocumentTab tab) => CanDrop(tab) || CapacityHint(tab) is not null;
     }
 }
