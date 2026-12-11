@@ -6,6 +6,8 @@ Jalium Works 使用 .NET 10 Native AOT 构建 Windows x64 和 Linux x64 的桌�
 
 GitHub Actions 在 Windows x64 和 Ubuntu 24.04 x64 使用 `global.json` 指定的 SDK 和锁定的依赖执行回归测试及原生发布。Linux 桌面通过 X11 打开示例工作簿。独立 SDK 示例从本次构建的产品 NuGet 包还原，验证无窗口文档往返和服务调用。Windows 同时发布仅引用 Excel SDK 的嵌入示例。编译与验收文件写入运行器的临时目录，运行结束时清理。 [Native AOT 验证记录](https://github.com/VeryJokerJal/Jalium.Works/actions/workflows/native-aot.yml)
 
+本地可运行 `./eng/Verify-NativeAot.ps1 -Target Desktop` 或 `./eng/Verify-NativeAot.ps1 -Target SDK` 做临时验证。用 `-TemporaryRoot` 可指定其他盘上已存在的目录。每次运行的构建、发布、验证文件和 NuGet 缓存集中在该目录下的独立子目录中，验证通过或报错后自动清理。
+
 ## 从解决方案发布
 
 安装 `global.json` 指定的 .NET 10 SDK、Visual Studio 的 C++ 桌面工具和 Windows SDK。在具备 x64 工具链的命令行发布。

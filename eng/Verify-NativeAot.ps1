@@ -18,9 +18,13 @@ if ($CheckHeadlessContainer) {
 $root = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..')).ProviderPath
 $tempRoot = (Resolve-Path -LiteralPath $TemporaryRoot).ProviderPath
 $work = Join-Path $tempRoot ('jalium-works-aot-' + [Guid]::NewGuid().ToString('N'))
-[void][IO.Directory]::CreateDirectory($work)
-$previousPackages = $env:NUGET_PACKAGES
-$env:NUGET_PACKAGES = Join-Path $work 'packages'
+$nugetDirectories = @{
+    NUGET_PACKAGES = 'packages'
+    NUGET_HTTP_CACHE_PATH = 'http-cache'
+    NUGET_PLUGINS_CACHE_PATH = 'plugins-cache'
+    NUGET_SCRATCH = 'nuget-scratch'
+}
+$previousNuGetEnvironment = @{}
 
 function Invoke-CheckedDotNet([string[]] $Arguments) {
     & dotnet @Arguments | Out-Host
@@ -73,6 +77,12 @@ function Set-LocalPackageHashes([string] $LockPath, [hashtable] $Hashes, [string
 
 Push-Location -LiteralPath $root
 try {
+    [void][IO.Directory]::CreateDirectory($work)
+    foreach ($name in $nugetDirectories.Keys) {
+        $previousNuGetEnvironment[$name] = [Environment]::GetEnvironmentVariable($name)
+        [Environment]::SetEnvironmentVariable($name, (Join-Path $work $nugetDirectories[$name]))
+    }
+
     $expectedSdk = (Get-Content -LiteralPath global.json -Raw | ConvertFrom-Json).sdk.version
     $actualSdk = & dotnet --version
     if ($LASTEXITCODE -ne 0 -or $actualSdk -ne $expectedSdk) {
@@ -224,11 +234,16 @@ python3 "$4" "$application" "$3" "$budget" "$neighbor"
     Write-Host 'Native AOT SDK and service verification passed.'
 } finally {
     Pop-Location
-    $env:NUGET_PACKAGES = $previousPackages
-    $output = Get-Item -LiteralPath $work -Force
-    if ($output.FullName -ne [IO.Path]::GetFullPath($work) -or $output.Parent.FullName -ne $tempRoot -or
-        $output.Attributes.HasFlag([IO.FileAttributes]::ReparsePoint)) {
-        throw 'Unexpected Native AOT verification directory.'
+    foreach ($name in $previousNuGetEnvironment.Keys) {
+        Set-Item -LiteralPath "Env:$name" -Value $previousNuGetEnvironment[$name]
     }
-    Remove-Item -LiteralPath $output.FullName -Recurse -Force
+
+    if (Test-Path -LiteralPath $work) {
+        $output = Get-Item -LiteralPath $work -Force
+        if ($output.FullName -ne [IO.Path]::GetFullPath($work) -or $output.Parent.FullName -ne $tempRoot -or
+            $output.Attributes.HasFlag([IO.FileAttributes]::ReparsePoint)) {
+            throw 'Unexpected Native AOT verification directory.'
+        }
+        Remove-Item -LiteralPath $output.FullName -Recurse -Force
+    }
 }
