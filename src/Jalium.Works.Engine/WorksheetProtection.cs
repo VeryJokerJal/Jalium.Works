@@ -87,9 +87,14 @@ public static class WorksheetProtectionPolicy
         "deleteColumns", "deleteRows", "selectLockedCells", "selectUnlockedCells", "pivotTables"
     ];
     public static bool CanWriteCell(Worksheet sheet, CellAddress address) =>
-        sheet.Protection is null || sheet.Cells.GetValueOrDefault(address)?.Style?.Locked == false ||
-        sheet.EditableRanges.Any(range => range.Key is null && range.SecurityDescriptor is null &&
-            range.Areas.Any(area => area.Contains(address)));
+        sheet.Protection is null || HasUnlockedStyle(sheet, address) ||
+        sheet.EditableRanges.Any(range => GrantsIndependentWrite(range) && range.Areas.Any(area => area.Contains(address)));
+
+    private static bool HasUnlockedStyle(Worksheet sheet, CellAddress address) =>
+        sheet.Cells.GetValueOrDefault(address)?.Style?.Locked == false;
+
+    private static bool GrantsIndependentWrite(WorksheetEditableRange range) =>
+        range.Key is null && range.SecurityDescriptor is null;
 
     public static bool CanShowFormula(Worksheet sheet, CellAddress address) =>
         sheet.Protection is null || sheet.Cells.GetValueOrDefault(address)?.Style?.HiddenFormula != true;
@@ -113,6 +118,12 @@ public static class WorksheetProtectionPolicy
 
     internal static void CheckCommand(WorkbookDocument workbook, DocumentEdit command, CancellationToken cancellationToken = default)
     {
+        if (command is SortRows sort)
+        {
+            SortWriteRegion.Authorize(workbook, sort, cancellationToken);
+            return;
+        }
+
         cancellationToken.ThrowIfCancellationRequested();
         if (command is ApplyWorkbookCalculation) return;
         if (command is AddWorksheet or RenameWorksheet or DeleteWorksheet or MoveWorksheet or CopyWorksheet or
@@ -124,11 +135,7 @@ public static class WorksheetProtectionPolicy
         }
         if (command is not (EditBatch or SetWorksheetChart or SetWorksheetPrintSettings or SetWorkbookName or RenameWorkbookName or DeleteWorkbookName) &&
             workbook.Sheets.Any(sheet => sheet.IsChartSheet && command.Targets.Contains(sheet.Id)))
-        {
-            const string message = "图表工作表没有可编辑的单元格。";
-            if (command is SortRows) throw new WorksheetSortConstraintException("SORT_CHART_SHEET", message);
-            throw new InvalidOperationException(message);
-        }
+            throw new InvalidOperationException("图表工作表没有可编辑的单元格。");
         if (command is EditBatch or SetWorkbookSlicer or RefreshWorkbookSlicer or SetCells or ApplyWorksheetScenario or ImportWorksheetDelimitedText or SetWorkbookCells or FillRange or AutoFillWorksheetRange or SetWorkbookProtection or SetWorksheetProtection or VerifiedProtectionRemoval or
             SetFrozenPane or SetWorksheetSplitView or SetWorksheetPrintSettings or ApplyWorksheetAdvancedFilter { CopyTo: not null })
             return;
@@ -137,20 +144,6 @@ public static class WorksheetProtectionPolicy
         foreach (var sheet in workbook.Sheets)
         {
             if (sheet.Protection is not { } protection || !targets.Contains(sheet.Id)) continue;
-            if (command is SortRows sort && protection.AllowSort)
-            {
-                if (!WorksheetAdvancedFilters.ValidRange(sort.Range) || sort.Range.Count > SortRows.MaximumCells)
-                    throw new InvalidDataException("排序区域超出保护检查预算。");
-                if (sort.DataRange() is { } data)
-                    for (int row = data.Top; row <= data.Bottom; row++)
-                        for (int column = data.Left; column <= data.Right; column++)
-                        {
-                            cancellationToken.ThrowIfCancellationRequested();
-                            var address = new CellAddress(row, column);
-                            if (!CanWriteCell(sheet, address)) throw Locked(sheet, address);
-                        }
-                continue;
-            }
             if (command is SetWorksheetFilter { Filter: { } filter } && protection.AllowFilter && sheet.AutoFilter?.Range == filter.Range)
                 continue;
             if (command is SetWorkbookTableFilter tableFilter && protection.AllowFilter &&
@@ -165,7 +158,7 @@ public static class WorksheetProtectionPolicy
         }
     }
 
-    internal static Cell? CheckCellChange(Worksheet sheet, CellAddress address, Cell? replacement)
+    internal static Cell? CheckCellChange(Worksheet sheet, CellAddress address, Cell? replacement, SortWriteRegion? sortWriteRegion = null)
     {
         if (sheet.IsChartSheet)
             throw new InvalidOperationException("图表工作表没有可编辑的单元格。");
@@ -173,7 +166,8 @@ public static class WorksheetProtectionPolicy
         var previous = sheet.Cells.GetValueOrDefault(address);
         bool content = Cell.ContentChanged(previous, replacement) ||
             previous?.ImportedCache != replacement?.ImportedCache || previous?.ImportedCacheKind != replacement?.ImportedCacheKind;
-        if (content && !CanWriteCell(sheet, address)) throw Locked(sheet, address);
+        if (content && sortWriteRegion?.Contains(sheet, address) != true && !CanWriteCell(sheet, address))
+            throw Locked(sheet, address);
         var style = replacement?.Style ?? previous?.Style;
         if (style is not null)
         {
@@ -203,6 +197,85 @@ public static class WorksheetProtectionPolicy
         foreach (var (address, cell) in generated)
             if (CheckCellChange(original, address, cell) != cell)
                 throw new SpreadsheetProtectionException($"自动写入不能替换 {address} 的保护格式。", original.Id, address);
+    }
+
+    internal sealed class SortWriteRegion
+    {
+        private readonly Worksheet _sheet;
+        private readonly CellRange _data;
+
+        private SortWriteRegion(Worksheet sheet, CellRange data)
+        {
+            _sheet = sheet;
+            _data = data;
+        }
+
+        internal static SortWriteRegion? Authorize(WorkbookDocument workbook, SortRows sort, CancellationToken cancellationToken = default)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var sheet = workbook.Sheets.FirstOrDefault(sheet => sheet.Id == sort.SheetId);
+            if (sheet?.IsChartSheet == true)
+                throw new WorksheetSortConstraintException("SORT_CHART_SHEET", "图表工作表没有可编辑的单元格。");
+            if (sheet is null || sheet.Protection is not { } protection) return null;
+            if (!protection.AllowSort)
+                throw new SpreadsheetProtectionException("工作表已保护，当前操作需要先取消保护。", sheet.Id);
+            if (!WorksheetAdvancedFilters.ValidRange(sort.Range) || sort.Range.Count > SortRows.MaximumCells)
+                throw new InvalidDataException("排序区域超出保护检查预算。");
+            if (sort.DataRange() is not { } data) return null;
+
+            CheckData(sheet, data, cancellationToken);
+            return new(sheet, data);
+        }
+
+        internal bool Contains(Worksheet sheet, CellAddress address) => ReferenceEquals(sheet, _sheet) && _data.Contains(address);
+
+        private static void CheckData(Worksheet sheet, CellRange data, CancellationToken cancellationToken)
+        {
+            int width = data.Right - data.Left + 1, height = data.Bottom - data.Top + 1;
+            int stride = width + 1;
+            int[]? coverage = null;
+            foreach (var grant in sheet.EditableRanges)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (!GrantsIndependentWrite(grant)) continue;
+                foreach (var area in grant.Areas)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    int left = Math.Max(area.Left, data.Left) - data.Left;
+                    int top = Math.Max(area.Top, data.Top) - data.Top;
+                    int right = Math.Min(area.Right, data.Right) - data.Left + 1;
+                    int bottom = Math.Min(area.Bottom, data.Bottom) - data.Top + 1;
+                    if (left >= right || top >= bottom) continue;
+                    if (left == 0 && top == 0 && right == width && bottom == height) return;
+
+                    // Four corners mark a clipped rectangle. The extra row and column hold its exclusive boundaries.
+                    coverage ??= new int[checked((height + 1) * stride)];
+                    coverage[top * stride + left]++;
+                    coverage[top * stride + right]--;
+                    coverage[bottom * stride + left]--;
+                    coverage[bottom * stride + right]++;
+                }
+            }
+
+            for (int row = 0; row < height; row++)
+            {
+                int across = 0, start = row * stride;
+                for (int column = 0; column < width; column++)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    if (coverage is not null)
+                    {
+                        int index = start + column;
+                        across += coverage[index];
+                        coverage[index] = across + (row == 0 ? 0 : coverage[index - stride]);
+                        if (coverage[index] > 0) continue;
+                    }
+
+                    var address = new CellAddress(data.Top + row, data.Left + column);
+                    if (!HasUnlockedStyle(sheet, address)) throw Locked(sheet, address);
+                }
+            }
+        }
     }
 
     private static SpreadsheetProtectionException Locked(Worksheet sheet, CellAddress address) =>

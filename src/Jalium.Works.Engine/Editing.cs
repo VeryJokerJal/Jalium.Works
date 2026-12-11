@@ -194,7 +194,8 @@ public abstract record DocumentEdit
 
     internal OfficeDocument ApplyChecked(OfficeDocument document)
     {
-        if (document is WorkbookDocument workbook) WorksheetProtectionPolicy.CheckCommand(workbook, this);
+        // Sorting retains its checked region for the explicit cell changes.
+        if (document is WorkbookDocument workbook && this is not SortRows) WorksheetProtectionPolicy.CheckCommand(workbook, this);
         if (document is TextDocument text) TextEditingProtectionPolicy.CheckCommand(text, this);
         var result = Apply(document);
         if (this is TextSectionFormatEdit formatting && document is TextDocument original && result is TextDocument formatted)
@@ -361,8 +362,15 @@ public sealed record SetCells(Guid SheetId, ImmutableDictionary<CellAddress, Cel
     internal WorkbookDocument ApplyTo(WorkbookDocument workbook, ICollection<WorksheetValidationIssue>? validationPreview = null)
         => ApplyAll(workbook, [this], validationPreview);
 
+    internal WorkbookDocument ApplySortTo(WorkbookDocument workbook, WorksheetProtectionPolicy.SortWriteRegion? sortWriteRegion)
+        => ApplyAll(workbook, [this], null, sortWriteRegion);
+
     internal static WorkbookDocument ApplyAll(WorkbookDocument workbook, ImmutableArray<SetCells> edits,
         ICollection<WorksheetValidationIssue>? validationPreview = null)
+        => ApplyAll(workbook, edits, validationPreview, null);
+
+    private static WorkbookDocument ApplyAll(WorkbookDocument workbook, ImmutableArray<SetCells> edits,
+        ICollection<WorksheetValidationIssue>? validationPreview, WorksheetProtectionPolicy.SortWriteRegion? sortWriteRegion)
     {
         if (edits.IsDefault || edits.Length > workbook.Sheets.Length || edits.Any(edit => edit?.Values is null) ||
             edits.Select(edit => edit.SheetId).Distinct().Count() != edits.Length)
@@ -381,7 +389,7 @@ public sealed record SetCells(Guid SheetId, ImmutableDictionary<CellAddress, Cel
                 DocumentValidation.Cell(address, cell);
                 var original = sheet.Cells.GetValueOrDefault(address);
                 var prepared = WorksheetNamedStyles.PrepareCell(workbook, original, cell);
-                var replacement = WorksheetProtectionPolicy.CheckCellChange(sheet, address, prepared);
+                var replacement = WorksheetProtectionPolicy.CheckCellChange(sheet, address, prepared, sortWriteRegion);
                 if (workbook.PrecisionAsDisplayed)
                 {
                     replacement = WorkbookDisplayPrecision.RoundConstant(sheet, address, replacement);

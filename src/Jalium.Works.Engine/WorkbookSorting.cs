@@ -80,6 +80,7 @@ public sealed record SortRows(Guid SheetId, CellRange Range, ImmutableArray<Shee
     {
         if (document is not WorkbookDocument workbook)
             throw new InvalidOperationException("当前文档不是工作簿。");
+        var sortWriteRegion = WorksheetProtectionPolicy.SortWriteRegion.Authorize(workbook, this);
         if (ValidateStructure(workbook) is not { } target) return workbook;
         var (data, options, sheet, sheetIndex, table) = target;
         bool byColumn = options.Orientation == WorksheetSortOrientation.Columns;
@@ -138,7 +139,7 @@ public sealed record SortRows(Guid SheetId, CellRange Range, ImmutableArray<Shee
             }
         }
 
-        var updated = changes.Count == 0 ? workbook : new SetCells(SheetId, changes.ToImmutable()).ApplyTo(workbook);
+        var updated = changes.Count == 0 ? workbook : new SetCells(SheetId, changes.ToImmutable()).ApplySortTo(workbook, sortWriteRegion);
         var sorted = WorksheetNotes.Sort(updated.Sheets[sheetIndex], data, moves, byColumn);
         var existing = table is null ? sorted.SortState : table.SortState;
         if (!WorksheetSorting.Same(existing, state))
