@@ -43,7 +43,7 @@ function Stop-QuotaService([Diagnostics.Process]$Process) {
     } finally { $Process.Dispose() }
 }
 
-function Start-QuotaService([string]$Name, [int]$MemoryMiB = 256, [int]$OutputKiB = 16) {
+function Start-QuotaService([string]$Name, [int]$MemoryMiB = 256, [int]$CpuSeconds = 30, [string]$WorkerPath = $worker) {
     $launch = @{
         FilePath = $binary
         WorkingDirectory = Split-Path $binary
@@ -51,12 +51,12 @@ function Start-QuotaService([string]$Name, [int]$MemoryMiB = 256, [int]$OutputKi
         Environment = @{
             JALIUM_WORKS_SERVICE_KEYS = $keys
             JALIUM_WORKS_SERVICE_DATA = $store
-            JALIUM_WORKS_WORKER = $worker
+            JALIUM_WORKS_WORKER = $WorkerPath
             JALIUM_WORKS_WORKERS = '1'
             JALIUM_WORKS_JOB_STORE_MIB = '2'
             JALIUM_WORKS_JOB_TENANT_MIB = '1'
-            JALIUM_WORKS_JOB_OUTPUT_KIB = [string]$OutputKiB
-            JALIUM_WORKS_JOB_CPU_SECONDS = '30'
+            JALIUM_WORKS_JOB_OUTPUT_KIB = '16'
+            JALIUM_WORKS_JOB_CPU_SECONDS = [string]$CpuSeconds
             JALIUM_WORKS_JOB_MEMORY_MIB = [string]$MemoryMiB
             Logging__LogLevel__Default = 'Warning'
         }
@@ -82,6 +82,86 @@ function Start-QuotaService([string]$Name, [int]$MemoryMiB = 256, [int]$OutputKi
     } catch {
         Stop-QuotaService $process
         throw
+    }
+}
+
+function New-QuotaProbeWorker {
+    $projectDirectory = Join-Path $run 'worker-probe'
+    [void][IO.Directory]::CreateDirectory($projectDirectory)
+    Copy-Item -LiteralPath (Join-Path $PSScriptRoot '../global.json') -Destination $projectDirectory
+    $project = Join-Path $projectDirectory 'QuotaProbe.csproj'
+    $nugetConfig = Join-Path $projectDirectory 'NuGet.Config'
+    $publish = Join-Path $projectDirectory 'out'
+    @'
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+  </PropertyGroup>
+</Project>
+'@ | Set-Content -LiteralPath $project -Encoding utf8NoBOM
+    '<configuration><packageSources><clear /></packageSources></configuration>' |
+        Set-Content -LiteralPath $nugetConfig -Encoding utf8NoBOM
+    @'
+using System;
+using System.Diagnostics;
+using System.IO;
+using System.Threading;
+
+if (args.Length != 3 || args[0] != "convert")
+    return 2;
+
+switch (File.ReadAllText(args[1]))
+{
+    case "memory":
+        var buffer = GC.AllocateUninitializedArray<byte>(64 * 1024 * 1024, pinned: true);
+        for (int page = 0; page < buffer.Length; page += Environment.SystemPageSize)
+            buffer[page] = 1;
+        Thread.Sleep(TimeSpan.FromSeconds(5));
+        GC.KeepAlive(buffer);
+        break;
+
+    case "cpu":
+        using (var process = Process.GetCurrentProcess())
+        {
+            var elapsed = Stopwatch.StartNew();
+            var startingCpu = process.TotalProcessorTime;
+            while (elapsed.Elapsed < TimeSpan.FromSeconds(10))
+            {
+                Thread.SpinWait(100_000);
+                process.Refresh();
+                if (process.TotalProcessorTime - startingCpu >= TimeSpan.FromSeconds(3))
+                    break;
+            }
+        }
+        break;
+
+    default:
+        return 2;
+}
+
+return 3;
+'@ | Set-Content -LiteralPath (Join-Path $projectDirectory 'Program.cs') -Encoding utf8NoBOM
+
+    $previousCliHome = $env:DOTNET_CLI_HOME
+    Push-Location -LiteralPath $projectDirectory
+    try {
+        $env:DOTNET_CLI_HOME = Join-Path $projectDirectory 'dotnet-home'
+        $build = @(
+            'build', $project, '-c', 'Release', '--nologo', '--disable-build-servers', '-o', $publish
+            "-p:RestoreConfigFile=$nugetConfig"
+            "-p:RestorePackagesPath=$(Join-Path $projectDirectory 'packages')"
+            '-p:ImportDirectoryBuildProps=false', '-p:ImportDirectoryBuildTargets=false'
+        )
+        & dotnet @build | Out-Host
+        $assembly = Join-Path $publish 'QuotaProbe.dll'
+        if ($LASTEXITCODE -ne 0 -or !(Test-Path -LiteralPath $assembly -PathType Leaf)) {
+            throw 'Could not build the isolated resource quota probe.'
+        }
+        $assembly
+    } finally {
+        $env:DOTNET_CLI_HOME = $previousCliHome
+        Pop-Location
     }
 }
 
@@ -292,14 +372,30 @@ try {
     $child = $null
     Stop-QuotaService $process
 
-    # Reuse the actual packaged raster worker and give it enough work to cross a process sample boundary.
-    $child = Start-QuotaService 'worker-memory' -MemoryMiB 8 -OutputKiB 256
-    $memoryInput = [Text.Encoding]::UTF8.GetBytes('Native PNG resource quota verification')
-    $memoryJob = @{ Principal = $foreign; Filename = 'memory-probe.txt'; Payload = $memoryInput; Expected = 202 }
-    $png = Invoke-QuotaRequest '/v1/render-jobs/png?dpi=600&background=White' @memoryJob
-    Assert-QuotaFailure $foreign $png.id 'WORKER_MEMORY_LIMIT'
+    # A small native job can complete between samples. Keep the probe process above each limit across several samples.
+    $probeWorker = New-QuotaProbeWorker
+    $textConversion = '/v1/render-jobs?format=Text'
+    $child = Start-QuotaService 'worker-memory' -MemoryMiB 32 -WorkerPath $probeWorker
+    $memoryInput = [Text.Encoding]::UTF8.GetBytes('memory')
+    $memoryJob = Invoke-QuotaRequest $textConversion $foreign -Filename 'memory-probe.txt' -Payload $memoryInput -Expected 202
+    Assert-QuotaFailure $foreign $memoryJob.id 'WORKER_MEMORY_LIMIT'
+    $process = $child
+    $child = $null
+    Stop-QuotaService $process
+
+    $child = Start-QuotaService 'worker-cpu' -CpuSeconds 1 -WorkerPath $probeWorker
+    $cpuInput = [Text.Encoding]::UTF8.GetBytes('cpu')
+    $cpuJob = Invoke-QuotaRequest $textConversion $foreign -Filename 'cpu-probe.txt' -Payload $cpuInput -Expected 202
+    Assert-QuotaFailure $foreign $cpuJob.id 'WORKER_CPU_LIMIT'
+    $process = $child
+    $child = $null
+    Stop-QuotaService $process
+
+    $child = Start-QuotaService 'worker-limits-restart'
+    Assert-QuotaFailure $foreign $memoryJob.id 'WORKER_MEMORY_LIMIT'
+    Assert-QuotaFailure $foreign $cpuJob.id 'WORKER_CPU_LIMIT'
     if ((Assert-QuotaValidation $owner $first.id) -cne $hash) {
-        throw 'A worker resource failure affected a stored artifact from another tenant.'
+        throw 'Worker resource failures affected a stored artifact from another tenant.'
     }
     Write-Output 'WORKS_SERVICE_JOB_RESOURCE_QUOTAS_OK'
 } catch {
