@@ -84,6 +84,8 @@ public static partial class WorksSdk
         EditConflictException => Error("REVISION_CONFLICT", location, "文档版本或编辑目标已变化。", "重新读取快照，再提交修改。", true, error),
         WorksheetValidationException validation => Error("CELL_VALIDATION_FAILED", validation.Address.ToString(), validation.Message,
             "按工作表的数据验证条件调整输入。", error: error),
+        WorksheetSortConstraintException sort => Error(sort.Code, sort.Range?.ToString() ?? location, sort.Message,
+            "按工作表结构调整排序范围和方向。", error: error),
         WorksheetMergeException merge => Error("MERGED_CELL_CONFLICT", merge.Range.ToString(), merge.Message,
             "调整合并范围或编辑左上单元格。", error: error),
         WorksheetRangeOverwriteException move => Error("RANGE_MOVE_OVERWRITE", move.Preview.Destination.ToString(), move.Message,

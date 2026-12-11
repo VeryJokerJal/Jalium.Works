@@ -183,6 +183,7 @@ public partial class ExcelEditor : DocumentPane, ICellGridEditHost
         {
             if (previous?.Id == book.Id && previous.Sheets.Any(sheet => sheet.Id == _selectedSheet && !sheet.IsChartSheet) && _grid is { } grid)
                 _views[_selectedSheet] = grid.Capture();
+            _tools.SortOpen = false;
             _selectedSheet = _tabSelection.ActiveSheetId;
             _groupAnchor = _selectedSheet;
             _tools.Charts.ResetSheet();
@@ -907,6 +908,7 @@ public partial class ExcelEditor : DocumentPane, ICellGridEditHost
     {
         CancelCut();
         _tools.Cleanup.Dispose();
+        _tools.Sort.Dispose();
         _dimensionRequests.Dispose();
         UnbindFormulaBox();
         CancelSelectionSummary();

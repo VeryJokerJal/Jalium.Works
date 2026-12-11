@@ -419,6 +419,32 @@ Excel PDF 使用同一分页结果，由托管写入器绘制单元格、页眉�
 
 `ExcelSdk.ApplySort` 在指定修订上应用 `SortRows`，接受矩形区域、标题选项和最多 64 个按优先级排列的键。默认按行重排，使用 `WorksheetSortOrientation.Columns` 可重排普通区域中的列。键的坐标是绝对零基列号或行号。结构化表格按完整数据行排序，保留标题和汇总行。筛选、手工隐藏或大纲折叠造成的隐藏位置保持原位。值排序可按数值比较数字文本并保留单元格类型，空白保持在末尾，同键记录保持原顺序。
 
+#### Excel 排序预检
+
+`ExcelSdk.PreflightSortAsync` 检查同一修订下的排序键、实际数据范围、筛选区域和表格边界，并逐格复核受保护范围的可写性。结果为 `Ready`、`ReadOnly`、`Blocked` 或 `NoChanges`，包含排除标题后的 `DataRange` 及可定位的 `ConflictRange`。预检不计算排序键值，也不会产生编辑或撤销记录。动态筛选、公式排序值和移动后的数据验证在提交时计算。
+
+```csharp
+using Jalium.Works.Engine;
+using Jalium.Works.Excel;
+
+await using var workbook = await ExcelSdk.OpenAsync("budget.xlsx");
+var sheet = ExcelSdk.GetDocument(workbook).Sheets.First();
+var sort = new SortRows(sheet.Id, new CellRange(new(0, 0), new(9, 2)),
+    [new SheetSortKey(0, SortDirection.Ascending)], FirstRowIsHeader: true);
+var plan = await ExcelSdk.PreflightSortAsync(workbook, sort);
+if (plan.IsReady)
+{
+    var requestId = Guid.NewGuid();
+    ExcelSdk.ApplySortWithPreflight(workbook, plan, requestId);
+}
+else
+{
+    Console.WriteLine(plan.Diagnostic?.Message);
+}
+```
+
+预检只可提交到创建它的工作簿会话。提交时会复核修订、工作表保护和命令约束。修订过期或会话不匹配返回 `REVISION_CONFLICT`。可在原会话中使用同一个 `requestId` 重试同一批命令。桌面排序面板会显示锁定单元格、合并范围或筛选边界。当前单元格输入仍待确认时，排序会等待用户完成输入。
+
 通过 `GetSortVisualsAsync` 查询当前数据范围的填充色、字体色或条件图标。设置 `SheetSortKey.Appearance` 可指定优先或靠后的颜色和图标，同一字段可组合多个不同外观条件。`CustomList` 按列出的值建立顺序。`WorksheetSortOptions` 支持区分大小写、按区域文字比较，以及中文拼音和笔画。文字细排顺序使用运行时的系统排序规则。
 
 `GetSortState` 读取上次应用的工作表或表格设置，`ReapplySort` 在新修订上重排。XLSX 保存原生排序范围、样式引用、图标、自定义列表与排序方法。指定区域名称和数字文本选项由 Works 扩展保存，外部编辑器可能省略这些选项。

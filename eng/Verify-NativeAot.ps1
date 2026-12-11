@@ -207,7 +207,8 @@ python3 "$4" "$application" "$3" "$budget" "$neighbor"
     $sampleExitCode = $LASTEXITCODE
     $sampleEvidence | Out-Host
     if ($sampleExitCode -ne 0 -or !(Test-Path -LiteralPath $pdf -PathType Leaf) -or
-        $sampleEvidence -notcontains 'WORKS_EXCEL_PRINT_SCOPE_OK') { throw 'The headless SDK verification failed.' }
+        $sampleEvidence -notcontains 'WORKS_EXCEL_PRINT_SCOPE_OK' -or
+        $sampleEvidence -notcontains 'WORKS_EXCEL_SORT_PREFLIGHT_OK') { throw 'The headless SDK verification failed.' }
 
     if ($IsWindows) {
         $embeddedProject = Join-Path $consumer 'samples/Jalium.Works.Sdk.Embedded'

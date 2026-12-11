@@ -9,12 +9,16 @@ namespace Jalium.Works.Excel;
 
 public partial class ExcelEditor
 {
-    private sealed class SortTools : Bindable
+    private sealed class SortTools : Bindable, IDisposable
     {
         private readonly ExcelEditor _owner;
-        private bool _open, _busy, _header, _matchCase;
+        private readonly LatestUiRequest _preflight = new();
+        private bool _open, _busy, _header, _matchCase, _checkQueued, _disposed;
         private int _orientation, _textOrder = (int)WorksheetSortTextOrder.Regional;
-        private string _range = "", _culture = "", _scope = "", _status = "";
+        private string _range = "", _culture = "", _scope = "";
+        private string _resultStatus = "", _capabilityStatus = "", _selectionIssue = "", _rangeIssue = "";
+        private SortContext? _fieldsContext, _resultContext;
+        private WorksheetSortPreflight? _approval;
         private SortFieldChoice[] _fields = [];
         private CellRange? _data;
         private bool _fixedOrientation;
@@ -22,11 +26,10 @@ public partial class ExcelEditor
         internal SortTools(ExcelEditor owner)
         {
             _owner = owner;
-            Toggle = new(() => IsOpen = !IsOpen, () => owner.CanEdit || IsOpen);
+            Toggle = new(() => IsOpen = !IsOpen, () => IsOpen || !_busy && !_disposed && owner.ActiveTab is not null);
             UseSelection = new(() => LoadSelection(loadSaved: false), () => owner._grid is not null && !_busy);
             Add = new(AddKey, () => Keys.Count < SortRows.MaximumKeys && Fields.Length > 0 && !_busy);
-            Apply = new(() => _ = ApplyAsync(), () => owner.CanEdit && _data is not null && Keys.Count > 0 &&
-                !_busy && Keys.All(key => key.Ready));
+            Apply = new(() => _ = ApplyAsync(), CanApply);
         }
 
         public WorksCommand Toggle { get; }
@@ -36,7 +39,7 @@ public partial class ExcelEditor
         public ObservableCollection<SortKeyRow> Keys { get; } = [];
         public SortFieldChoice[] Fields => _fields;
         public string Scope { get => _scope; private set { if (Set(ref _scope, value)) Notify(nameof(ScopeVisibility)); } }
-        public string Status { get => _status; private set => Set(ref _status, value); }
+        public string Status => _resultStatus.Length != 0 ? _resultStatus : _capabilityStatus;
         public bool CanChangeOrientation => !_fixedOrientation && !_busy;
         public bool CanEditSettings => !_busy;
         public string HeaderLabel => ByColumn ? "首列是标题" : "首行是标题";
@@ -73,7 +76,15 @@ public partial class ExcelEditor
                     LoadSelection(loadSaved: true);
                 }
                 else
+                {
+                    _preflight.Cancel();
+                    _approval = null;
+                    _fieldsContext = null;
+                    _selectionIssue = "";
+                    SetResult("");
+                    SetCapability("");
                     foreach (var key in Keys) key.Stop();
+                }
                 Requery();
             }
         }
@@ -85,8 +96,7 @@ public partial class ExcelEditor
             {
                 if (Set(ref _range, value))
                 {
-                    Status = "";
-                    RefreshFields();
+                    RefreshFieldsForDraft();
                 }
             }
         }
@@ -98,14 +108,14 @@ public partial class ExcelEditor
             {
                 if (value is < 0 or > 1 || !CanChangeOrientation || !Set(ref _orientation, value)) return;
                 Notify(nameof(HeaderLabel));
-                RefreshFields();
+                RefreshFieldsForDraft();
             }
         }
 
         public bool Header
         {
             get => _header;
-            set { if (Set(ref _header, value)) RefreshFields(); }
+            set { if (Set(ref _header, value)) RefreshFieldsForDraft(); }
         }
 
         public int TextOrderIndex
@@ -115,16 +125,41 @@ public partial class ExcelEditor
             {
                 if (value is < 0 or > 3 || !Set(ref _textOrder, value)) return;
                 Notify(nameof(CultureVisibility));
+                DraftChanged();
             }
         }
 
-        public bool MatchCase { get => _matchCase; set => Set(ref _matchCase, value); }
-        public string CultureName { get => _culture; set => Set(ref _culture, value); }
+        public bool MatchCase { get => _matchCase; set { if (Set(ref _matchCase, value)) DraftChanged(); } }
+        public string CultureName { get => _culture; set { if (Set(ref _culture, value)) DraftChanged(); } }
 
         private void LoadSelection(bool loadSaved)
         {
-            _owner.CommitPendingInput();
-            if (_owner.ActiveSheet is not { } sheet || _owner._grid is not { } grid) return;
+            if (loadSaved)
+            {
+                foreach (var key in Keys) key.Stop();
+                Keys.Clear();
+                Set(ref _range, "", nameof(Range));
+            }
+            SetResult("");
+            if (!_owner.TryCommitPendingInput())
+            {
+                _selectionIssue = "请先完成当前单元格输入。";
+                RefreshFields(CurrentContext());
+                return;
+            }
+            if (CurrentContext() is not { Sheet.IsChartSheet: false } context || _owner._grid is not { } grid)
+            {
+                RefreshFields(CurrentContext());
+                return;
+            }
+            if (!_owner.RequireSingleArea())
+            {
+                _selectionIssue = "请选择一个连续区域，或直接输入排序区域。";
+                RefreshFields(context);
+                return;
+            }
+            _selectionIssue = "";
+            var sheet = context.Sheet;
             var selection = grid.Selection;
             var table = sheet.Tables.FirstOrDefault(item => Contains(item.Range, selection));
             var filter = sheet.AutoFilter?.Range ?? (sheet.AdvancedFilter is { IsActive: true } advanced ? advanced.Source : (CellRange?)null);
@@ -140,22 +175,19 @@ public partial class ExcelEditor
             {
                 Set(ref _header, header, nameof(Header));
                 Set(ref _range, area.ToString(), nameof(Range));
-                Status = "";
-                RefreshFields();
+                RefreshFields(context);
                 return;
             }
 
-            foreach (var key in Keys) key.Stop();
-            Keys.Clear();
             Set(ref _orientation, (int)(saved?.Options.Orientation ?? WorksheetSortOrientation.Rows), nameof(OrientationIndex));
             Set(ref _header, header, nameof(Header));
             Set(ref _range, area.ToString(), nameof(Range));
             Notify(nameof(HeaderLabel));
-            MatchCase = saved?.Options.MatchCase ?? false;
-            CultureName = saved?.Options.CultureName ?? CultureInfo.CurrentCulture.Name;
-            TextOrderIndex = (int)(saved?.Options.TextOrder ?? WorksheetSortTextOrder.Regional);
-            Status = "";
-            RefreshFields();
+            Set(ref _matchCase, saved?.Options.MatchCase ?? false, nameof(MatchCase));
+            Set(ref _culture, saved?.Options.CultureName ?? CultureInfo.CurrentCulture.Name, nameof(CultureName));
+            if (Set(ref _textOrder, (int)(saved?.Options.TextOrder ?? WorksheetSortTextOrder.Regional), nameof(TextOrderIndex)))
+                Notify(nameof(CultureVisibility));
+            RefreshFields(context);
             if (saved is not null)
                 foreach (var key in saved.Keys) Keys.Add(new SortKeyRow(this, key));
             else
@@ -221,27 +253,41 @@ public partial class ExcelEditor
             return separated;
         }
 
-        private bool TryRange(out CellRange range)
+        private SortContext? CurrentContext()
+        {
+            if (_owner.Session is not { } session || session.Snapshot is not { Document: WorkbookDocument book } snapshot ||
+                book.Sheets.FirstOrDefault(sheet => sheet.Id == _owner._selectedSheet && sheet.IsVisible) is not { } sheet)
+                return null;
+            return new(session, snapshot, book, sheet, _owner.HasSheetGroup);
+        }
+
+        private static bool TryRange(SortContext context, string text, out CellRange range)
         {
             range = default;
-            if (_owner._workbook is not { } book || _owner.ActiveSheet is not { } sheet ||
-                !WorksheetRangeAddress.TryParse(book, sheet.Id, Range, out var address) || address.SheetId != sheet.Id)
-                return false;
+            if (!WorksheetRangeAddress.TryParse(context.Book, context.Sheet.Id, text, out var address) ||
+                address.SheetId != context.Sheet.Id) return false;
             range = address.Range;
             return true;
         }
 
-        private void RefreshFields()
+        private void RefreshFieldsForDraft()
         {
+            _selectionIssue = "";
+            SetResult("");
+            RefreshFields(CurrentContext());
+        }
+
+        private void RefreshFields(SortContext? context)
+        {
+            _fieldsContext = context;
             _data = null;
             _fixedOrientation = false;
+            _rangeIssue = "";
             Scope = "";
             SortFieldChoice[] fields = [];
-            bool parsed = TryRange(out var area);
-            if (parsed && area.Count > SortRows.MaximumCells)
-                Status = $"一次排序最多可选 {SortRows.MaximumCells:N0} 个单元格。";
-            else if (parsed && _owner.ActiveSheet is { } sheet)
+            if (context is { Sheet.IsChartSheet: false } current && TryRange(current, Range, out var area))
             {
+                var sheet = current.Sheet;
                 var table = sheet.Tables.FirstOrDefault(item => item.Range.Intersects(area));
                 var filter = sheet.AutoFilter?.Range ?? (sheet.AdvancedFilter is { IsActive: true } advanced ? advanced.Source : (CellRange?)null);
                 _fixedOrientation = table is not null || filter is { } active && active.Intersects(area);
@@ -255,7 +301,9 @@ public partial class ExcelEditor
                 {
                     Options = new(Orientation: (WorksheetSortOrientation)OrientationIndex), FirstColumnIsHeader = Header && ByColumn
                 };
-                if (shape.DataRange() is { } data)
+                if (area.Count > SortRows.MaximumCells)
+                    _rangeIssue = $"一次排序最多可选 {SortRows.MaximumCells:N0} 个单元格。";
+                else if (shape.DataRange() is { } data)
                 {
                     _data = data;
                     int start = ByColumn ? area.Top : area.Left, end = ByColumn ? area.Bottom : area.Right;
@@ -272,7 +320,11 @@ public partial class ExcelEditor
                         return new(index, label);
                     }
                 }
+                else
+                    _rangeIssue = ByColumn ? "标题右侧没有可排序的记录。" : "标题下方没有可排序的记录。";
             }
+            else if (Range.Length != 0)
+                _rangeIssue = "请输入当前工作表中的有效排序区域。";
             Set(ref _fields, fields, nameof(Fields));
             Notify(nameof(CanChangeOrientation));
             RefreshKeys();
@@ -283,6 +335,7 @@ public partial class ExcelEditor
             if (Fields.Length == 0 || Keys.Count >= SortRows.MaximumKeys) return;
             var field = Fields.FirstOrDefault(candidate => Keys.All(key => key.Field != candidate.Index)) ?? Fields[0];
             Keys.Add(new SortKeyRow(this, new(field.Index)));
+            DraftChanged();
             RefreshKeys();
         }
 
@@ -290,6 +343,7 @@ public partial class ExcelEditor
         {
             for (int index = 0; index < Keys.Count; index++) Keys[index].Refresh(index);
             Requery();
+            ScheduleCheck();
         }
 
         private void ChangeKeyPosition(SortKeyRow key, int offset)
@@ -297,6 +351,7 @@ public partial class ExcelEditor
             int from = Keys.IndexOf(key), to = from + offset;
             if (from < 0 || to < 0 || to >= Keys.Count || _busy) return;
             Keys.Move(from, to);
+            DraftChanged();
             RefreshKeys();
         }
 
@@ -305,54 +360,173 @@ public partial class ExcelEditor
             if (Keys.Count > 1 && !_busy && Keys.Remove(key))
             {
                 key.Stop();
+                DraftChanged();
                 RefreshKeys();
             }
         }
 
-        private async Task ApplyAsync()
-        {
-            if (!_owner.RequireSingleWorksheet()) return;
-            _owner.CommitPendingInput();
-            if (_owner.Session is not { IsReadOnly: false } session || _owner.ActiveSheet is not { } sheet || !TryRange(out var range))
-                return;
-            var snapshot = session.Snapshot;
-            var sort = new SortRows(sheet.Id, range, [.. Keys.Select(key => key.Build())], Header && !ByColumn)
+        private bool CanApply() =>
+            IsOpen && !_busy && _approval is { IsReady: true } plan && _fieldsContext is { } context &&
+            SameView(context) && context.Session.Snapshot.Revision == plan.Revision;
+
+        private bool SameView(SortContext context) =>
+            IsOpen && !_disposed && ReferenceEquals(_owner.Session, context.Session) &&
+            _owner._selectedSheet == context.Sheet.Id && _owner.HasSheetGroup == context.Grouped;
+
+        private bool IsCurrent(SortContext context) =>
+            SameView(context) && context.Session.Snapshot.Revision == context.Snapshot.Revision;
+
+        private SortRows BuildSort(SortContext context, CellRange range) =>
+            new(context.Sheet.Id, range, [.. Keys.Select(key => key.Build())], Header && !ByColumn)
             {
                 FirstColumnIsHeader = Header && ByColumn,
                 Options = new((WorksheetSortOrientation)OrientationIndex, (WorksheetSortTextOrder)TextOrderIndex,
                     TextOrderIndex == (int)WorksheetSortTextOrder.Regional ? CultureName.Trim() : null, MatchCase)
             };
-            if (sort.DataRange() is not { } data || (ByColumn ? data.Left == data.Right : data.Top == data.Bottom))
+
+        private void DraftChanged()
+        {
+            _selectionIssue = "";
+            SetResult("");
+            ScheduleCheck();
+        }
+
+        private void SetResult(string value, SortContext? context = null)
+        {
+            _resultContext = context;
+            Set(ref _resultStatus, value, nameof(Status));
+        }
+
+        private void SetCapability(string value) => Set(ref _capabilityStatus, value, nameof(Status));
+
+        private void ScheduleCheck()
+        {
+            _approval = null;
+            Apply.Requery();
+            if (!IsOpen || _busy || _disposed) return;
+            _preflight.Cancel();
+            SetCapability("");
+            if (_checkQueued) return;
+            _checkQueued = true;
+            _owner.Dispatcher.BeginInvoke(() =>
             {
-                Status = ByColumn ? "请选择至少两列数据。" : "请选择至少两行数据。";
+                _checkQueued = false;
+                if (IsOpen && !_busy && !_disposed) _ = CheckAsync();
+            });
+        }
+
+        private async Task CheckAsync()
+        {
+            var current = CurrentContext();
+            if (current != _fieldsContext)
+            {
+                RefreshSnapshot();
                 return;
             }
+            if (current is not { } context) return;
+            if (LocalIssue(context) is { } issue)
+            {
+                SetCapability(issue);
+                return;
+            }
+            if (_data is null || Keys.Count == 0 || Keys.Any(key => !key.Ready) || !TryRange(context, Range, out var range))
+                return;
+
+            using var request = _preflight.Begin();
+            if (request is null) return;
+            var sort = BuildSort(context, range);
+            SetCapability("正在检查排序范围…");
+            try
+            {
+                var plan = await ExcelSdk.PreflightSortAsync(context.Session, context.Snapshot, sort, request.Token).ConfigureAwait(false);
+                await UiState.PublishAsync(_owner.Dispatcher, request, () =>
+                {
+                    if (!IsCurrent(context)) return;
+                    _approval = plan;
+                    SetCapability(Describe(plan));
+                    Apply.Requery();
+                }).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (request.Token.IsCancellationRequested) { }
+            catch (Exception error) when (error is ArgumentException or InvalidOperationException or IOException or InvalidDataException)
+            {
+                await UiState.PublishAsync(_owner.Dispatcher, request, () =>
+                {
+                    if (IsCurrent(context)) SetCapability(error.Message);
+                }).ConfigureAwait(false);
+            }
+        }
+
+        private string? LocalIssue(SortContext context)
+        {
+            if (context.Session.IsReadOnly) return "工作簿以只读方式打开。";
+            if (context.Sheet.IsChartSheet) return "图表工作表没有可排序的单元格。";
+            if (context.Grouped) return "请先取消工作表编组，再执行排序。";
+            if (_selectionIssue.Length != 0) return _selectionIssue;
+            return _rangeIssue.Length == 0 ? null : _rangeIssue;
+        }
+
+        private static string Describe(WorksheetSortPreflight plan) => plan.Diagnostic?.Message ??
+            (plan.Status == WorksheetSortPreflightStatus.NoChanges ? "选区顺序保持不变。" : "");
+
+        private async Task ApplyAsync()
+        {
+            if (!CanApply() || _approval is not { } approval || _fieldsContext is not { } original ||
+                !_owner.RequireSingleWorksheet()) return;
+            string rangeText = Range;
+            if (!_owner.TryCommitPendingInput())
+            {
+                SetResult("请先完成当前单元格输入。", CurrentContext());
+                return;
+            }
+            if (!SameView(original) || CurrentContext() is not { } context) return;
+            if (!TryRange(context, rangeText, out var range) || range != approval.RequestedRange)
+            {
+                RefreshFields(context);
+                SetResult("排序区域已更新，请检查后重新应用排序。", context);
+                return;
+            }
+
+            using var request = _preflight.Begin();
+            if (request is null) return;
             _busy = true;
             Notify(nameof(CanEditSettings));
             Notify(nameof(CanChangeOrientation));
             Requery();
-            Status = "正在排序…";
+            SetResult("正在排序…", context);
             try
             {
-                var result = await Task.Run(() => session.Execute(new EditCommand(Guid.NewGuid(), snapshot.Document.Id,
-                    snapshot.Revision, "local", sort, "Desktop")));
-                if (IsOpen && _owner.Session == session && _owner.ActiveSheet?.Id == sheet.Id)
-                    Status = result.Changed ? $"已应用排序 · {range}" : "选区顺序保持不变。";
+                if (context.Snapshot.Revision != approval.Revision)
+                {
+                    approval = await ExcelSdk.PreflightSortAsync(context.Session, context.Snapshot, approval.Sort, request.Token);
+                    if (!request.IsCurrent || !SameView(context)) return;
+                    if (!approval.IsReady)
+                    {
+                        SetResult(Describe(approval), context);
+                        return;
+                    }
+                }
+
+                var result = await Task.Run(() => ExcelSdk.ApplySortWithPreflight(context.Session, approval), request.Token);
+                if (request.IsCurrent && SameView(context))
+                    SetResult(result.Changed ? $"已应用排序 · {range}" : "选区顺序保持不变。", CurrentContext());
             }
+            catch (OperationCanceledException) when (request.Token.IsCancellationRequested) { }
             catch (EditConflictException)
             {
-                if (IsOpen && _owner.Session == session) Status = "工作表已更新，请重新应用排序。";
+                if (request.IsCurrent && SameView(context)) SetResult("工作表已更新，请重新应用排序。", CurrentContext());
             }
             catch (Exception error) when (error is ArgumentException or InvalidOperationException or IOException or InvalidDataException)
             {
-                if (IsOpen && _owner.Session == session) Status = error.Message;
+                if (request.IsCurrent && SameView(context)) SetResult(error.Message, CurrentContext());
             }
             finally
             {
                 _busy = false;
                 Notify(nameof(CanEditSettings));
                 Notify(nameof(CanChangeOrientation));
-                Requery();
+                RefreshSnapshot();
+                ScheduleCheck();
             }
         }
 
@@ -367,25 +541,44 @@ public partial class ExcelEditor
 
         internal void RefreshSnapshot()
         {
-            if (IsOpen)
-                foreach (var key in Keys) key.RequestChoices();
-            Requery();
+            var context = IsOpen && !_disposed ? CurrentContext() : null;
+            if (IsOpen && !_disposed && context != _fieldsContext)
+            {
+                if (!_busy && _resultContext != context) SetResult("");
+                RefreshFields(context);
+            }
+            else Requery();
         }
+
+        public void Dispose()
+        {
+            _disposed = true;
+            _preflight.Dispose();
+            foreach (var key in Keys) key.Stop();
+        }
+
+        private readonly record struct SortContext(DocumentSession Session, DocumentSnapshot Snapshot, WorkbookDocument Book,
+            Worksheet Sheet, bool Grouped);
 
         private async Task RefreshChoicesAsync(SortKeyRow key, LatestUiRequest.Request request, WorksheetFilterVisualKind kind)
         {
-            if (_data is not { } data || _owner.ActiveSheet is not { } sheet || _owner.Session?.Snapshot is not { } snapshot)
-                return;
+            if (_data is not { } data || _fieldsContext is not { } context) return;
             try
             {
-                var choices = await ExcelSdk.GetSortVisualsAsync(snapshot, sheet.Id, data, key.Field,
+                var choices = await ExcelSdk.GetSortVisualsAsync(context.Snapshot, context.Sheet.Id, data, key.Field,
                     (WorksheetSortOrientation)OrientationIndex, kind, request.Token).ConfigureAwait(false);
-                await UiState.PublishAsync(_owner.Dispatcher, request, () => key.SetChoices(choices)).ConfigureAwait(false);
+                await UiState.PublishAsync(_owner.Dispatcher, request, () =>
+                {
+                    if (IsCurrent(context) && _fieldsContext == context) key.SetChoices(choices);
+                }).ConfigureAwait(false);
             }
             catch (OperationCanceledException) when (request.Token.IsCancellationRequested) { }
             catch (Exception error) when (error is ArgumentException or InvalidOperationException or IOException or InvalidDataException)
             {
-                await UiState.PublishAsync(_owner.Dispatcher, request, () => key.VisualStatus = error.Message).ConfigureAwait(false);
+                await UiState.PublishAsync(_owner.Dispatcher, request, () =>
+                {
+                    if (IsCurrent(context) && _fieldsContext == context) key.VisualStatus = error.Message;
+                }).ConfigureAwait(false);
             }
         }
 
@@ -397,7 +590,7 @@ public partial class ExcelEditor
             private readonly LatestUiRequest _requests = new();
             private FilterVisualChoice[] _choices = [];
             private WorksheetFilterCriteria? _selected;
-            private (CellRange? Range, int Field, int Mode, int Orientation, long? Revision) _lastRequest;
+            private (SortContext Context, CellRange Range, int Field, int Mode, int Orientation)? _lastRequest;
             private string _title = "", _custom = "", _visualStatus = "";
             private bool _descending, _textAsNumber;
             private int _index, _field, _mode;
@@ -419,7 +612,12 @@ public partial class ExcelEditor
                 Up = new(() => tools.ChangeKeyPosition(this, -1), () => _index > 0 && !tools._busy);
                 Down = new(() => tools.ChangeKeyPosition(this, 1), () => _index < tools.Keys.Count - 1 && !tools._busy);
                 Remove = new(() => tools.RemoveKey(this), () => tools.Keys.Count > 1 && !tools._busy);
-                ToggleDirection = new(() => { _descending = !_descending; Notify(nameof(Direction)); }, () => !tools._busy);
+                ToggleDirection = new(() =>
+                {
+                    _descending = !_descending;
+                    Notify(nameof(Direction));
+                    tools.DraftChanged();
+                }, () => !tools._busy);
             }
 
             public string Title { get => _title; private set => Set(ref _title, value); }
@@ -430,8 +628,8 @@ public partial class ExcelEditor
             public string Direction => Mode is >= 1 and <= 3
                 ? _tools.ByColumn ? _descending ? "靠右" : "靠左" : _descending ? "置底" : "置顶"
                 : _descending ? "降序" : "升序";
-            public string CustomList { get => _custom; set { if (Set(ref _custom, value)) _tools.Apply.Requery(); } }
-            public bool TextAsNumber { get => _textAsNumber; set => Set(ref _textAsNumber, value); }
+            public string CustomList { get => _custom; set { if (Set(ref _custom, value)) _tools.DraftChanged(); } }
+            public bool TextAsNumber { get => _textAsNumber; set { if (Set(ref _textAsNumber, value)) _tools.DraftChanged(); } }
             public Visibility CustomVisibility => UiState.Visible(Mode == 4);
             public Visibility ValueVisibility => UiState.Visible(Mode == 0);
             public Visibility VisualVisibility => UiState.Visible(Mode is >= 1 and <= 3);
@@ -450,6 +648,7 @@ public partial class ExcelEditor
                     {
                         _selected = null;
                         RequestChoices();
+                        _tools.DraftChanged();
                     }
                 }
             }
@@ -466,6 +665,7 @@ public partial class ExcelEditor
                     Notify(nameof(ValueVisibility));
                     Notify(nameof(VisualVisibility));
                     RequestChoices();
+                    _tools.DraftChanged();
                 }
             }
 
@@ -478,7 +678,7 @@ public partial class ExcelEditor
                     {
                         _selected = Choices[value].Criterion;
                         Notify(nameof(ChoiceIndex));
-                        _tools.Apply.Requery();
+                        _tools.DraftChanged();
                     }
                 }
             }
@@ -516,30 +716,36 @@ public partial class ExcelEditor
                 ToggleDirection.Requery();
             }
 
-            internal void Stop() => _requests.Cancel();
+            internal void Stop()
+            {
+                _lastRequest = null;
+                _requests.Cancel();
+            }
 
             internal void SetChoices(WorksheetFilterVisualOptions options)
             {
                 var values = options.Choices.ToList();
                 if (_selected is { } saved && !values.Contains(saved)) values.Add(saved);
-                _selected ??= values.FirstOrDefault();
+                bool selectedFirst = _selected is null && values.Count != 0;
+                if (selectedFirst) _selected = values[0];
                 Set(ref _choices, values.Select(criterion => new FilterVisualChoice(criterion)).ToArray(), nameof(Choices));
                 Notify(nameof(ChoiceIndex));
                 VisualStatus = !options.IsComplete ? "仅显示部分外观选项。" : values.Count == 0 ? "这个字段没有可用的外观。" : "";
-                _tools.Apply.Requery();
+                if (selectedFirst) _tools.ScheduleCheck();
             }
 
             internal void RequestChoices()
             {
-                var scope = (_tools._data, Field, Mode, _tools.OrientationIndex, _tools._owner.Session?.Snapshot.Revision);
-                if (scope == _lastRequest) { _tools.Apply.Requery(); return; }
+                (SortContext, CellRange, int, int, int)? scope =
+                    _tools._fieldsContext is { } context && _tools._data is { } range
+                        ? (context, range, Field, Mode, _tools.OrientationIndex) : null;
+                if (scope == _lastRequest) return;
                 _lastRequest = scope;
-                Stop();
+                _requests.Cancel();
                 Set(ref _choices, [], nameof(Choices));
                 Notify(nameof(ChoiceIndex));
                 VisualStatus = "";
-                _tools.Apply.Requery();
-                if (Mode is >= 1 and <= 3 && _tools._data is not null && FieldIndex >= 0) _ = LoadAsync();
+                if (scope.HasValue && Mode is >= 1 and <= 3 && FieldIndex >= 0) _ = LoadAsync();
             }
 
             private async Task LoadAsync()

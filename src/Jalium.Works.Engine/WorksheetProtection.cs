@@ -111,8 +111,9 @@ public static class WorksheetProtectionPolicy
             command is EditBatch batch && batch.Edits.Any(ChangesProtection);
     }
 
-    internal static void CheckCommand(WorkbookDocument workbook, DocumentEdit command)
+    internal static void CheckCommand(WorkbookDocument workbook, DocumentEdit command, CancellationToken cancellationToken = default)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         if (command is ApplyWorkbookCalculation) return;
         if (command is AddWorksheet or RenameWorksheet or DeleteWorksheet or MoveWorksheet or CopyWorksheet or
             SetWorksheetVisibility or SetWorksheetTabColor or MoveWorksheetChart or SetWorkbookDataModel)
@@ -123,7 +124,11 @@ public static class WorksheetProtectionPolicy
         }
         if (command is not (EditBatch or SetWorksheetChart or SetWorksheetPrintSettings or SetWorkbookName or RenameWorkbookName or DeleteWorkbookName) &&
             workbook.Sheets.Any(sheet => sheet.IsChartSheet && command.Targets.Contains(sheet.Id)))
-            throw new InvalidOperationException("图表工作表没有可编辑的单元格。");
+        {
+            const string message = "图表工作表没有可编辑的单元格。";
+            if (command is SortRows) throw new WorksheetSortConstraintException("SORT_CHART_SHEET", message);
+            throw new InvalidOperationException(message);
+        }
         if (command is EditBatch or SetWorkbookSlicer or RefreshWorkbookSlicer or SetCells or ApplyWorksheetScenario or ImportWorksheetDelimitedText or SetWorkbookCells or FillRange or AutoFillWorksheetRange or SetWorkbookProtection or SetWorksheetProtection or VerifiedProtectionRemoval or
             SetFrozenPane or SetWorksheetSplitView or SetWorksheetPrintSettings or ApplyWorksheetAdvancedFilter { CopyTo: not null })
             return;
@@ -139,8 +144,11 @@ public static class WorksheetProtectionPolicy
                 if (sort.DataRange() is { } data)
                     for (int row = data.Top; row <= data.Bottom; row++)
                         for (int column = data.Left; column <= data.Right; column++)
-                            if (!CanWriteCell(sheet, new(row, column)))
-                                throw Locked(sheet, new(row, column));
+                        {
+                            cancellationToken.ThrowIfCancellationRequested();
+                            var address = new CellAddress(row, column);
+                            if (!CanWriteCell(sheet, address)) throw Locked(sheet, address);
+                        }
                 continue;
             }
             if (command is SetWorksheetFilter { Filter: { } filter } && protection.AllowFilter && sheet.AutoFilter?.Range == filter.Range)

@@ -40,21 +40,24 @@ public sealed record SortRows(Guid SheetId, CellRange Range, ImmutableArray<Shee
         return top > Range.Bottom || left > Range.Right ? null : new(new(top, left), Range.End);
     }
 
-    internal override OfficeDocument Apply(OfficeDocument document)
+    internal WorksheetSortTarget? ValidateStructure(WorkbookDocument workbook, CancellationToken cancellationToken = default)
     {
-        if (document is not WorkbookDocument workbook)
-            throw new InvalidOperationException("当前文档不是工作簿。");
+        cancellationToken.ThrowIfCancellationRequested();
         if (!WorksheetAdvancedFilters.ValidRange(Range) || Range.Count > MaximumCells)
             throw new InvalidDataException($"一次排序最多支持 {MaximumCells:N0} 个有效单元格。");
-        if (!WorksheetSorting.Valid(new(Range, Keys, Options!)))
+        if (!WorksheetSorting.Valid(new(Range, Keys, Options!), cancellationToken))
             throw new ArgumentException("排序键、目标列或行、外观条件或自定义列表无效。", nameof(Keys));
-        if (DataRange() is not { } data) return workbook;
+        if (DataRange() is not { } data) return null;
 
         int sheetIndex = DocumentValidation.IndexOf(workbook.Sheets, candidate => candidate.Id == SheetId);
         var sheet = workbook.Sheets[sheetIndex];
         WorkbookDataTables.GuardRegion(sheet, data);
-        if (sheet.Merges.FirstOrDefault(merge => merge.Range.Intersects(Range)) is { } merged)
-            throw new WorksheetMergeException(merged.Range, "选区包含合并单元格。请先取消合并再排序。");
+        foreach (var merge in sheet.Merges)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (merge.Range.Intersects(Range))
+                throw new WorksheetMergeException(merge.Range, "选区包含合并单元格。请先取消合并再排序。");
+        }
 
         var options = WorksheetSorting.Resolve(Options);
         bool byColumn = options.Orientation == WorksheetSortOrientation.Columns;
@@ -62,11 +65,24 @@ public sealed record SortRows(Guid SheetId, CellRange Range, ImmutableArray<Shee
         var advancedFilter = sheet.AdvancedFilter is { IsActive: true } advanced ? advanced.Source : (CellRange?)null;
         foreach (var filter in new[] { rangeFilter, advancedFilter }.OfType<CellRange>())
             if (data.Intersects(filter) && (byColumn || data.Left > filter.Left || data.Right < filter.Right || data.Top <= filter.Top))
-                throw new InvalidOperationException("筛选区域必须一起移动完整的可见记录，标题行需留在原位。");
+                throw new WorksheetSortConstraintException("SORT_FILTER_RANGE",
+                    "筛选区域必须一起移动完整的可见记录，标题行需留在原位。", filter);
 
         var table = sheet.Tables.FirstOrDefault(item => item.Range.Intersects(data));
         if (table is not null && (byColumn || WorksheetSorting.TableData(table) != data))
-            throw new InvalidOperationException("请对整张结构化表格的数据行排序。表头和汇总行会留在原位。");
+            throw new WorksheetSortConstraintException("SORT_TABLE_RANGE",
+                "请对整张结构化表格的数据行排序。表头和汇总行会留在原位。", table.Range);
+        cancellationToken.ThrowIfCancellationRequested();
+        return new(data, options, sheet, sheetIndex, table);
+    }
+
+    internal override OfficeDocument Apply(OfficeDocument document)
+    {
+        if (document is not WorkbookDocument workbook)
+            throw new InvalidOperationException("当前文档不是工作簿。");
+        if (ValidateStructure(workbook) is not { } target) return workbook;
+        var (data, options, sheet, sheetIndex, table) = target;
+        bool byColumn = options.Orientation == WorksheetSortOrientation.Columns;
 
         var calculation = new WorkbookCalculation(workbook);
         int first = byColumn ? data.Left : data.Top;
@@ -139,11 +155,21 @@ public sealed record SortRows(Guid SheetId, CellRange Range, ImmutableArray<Shee
     }
 }
 
+internal readonly record struct WorksheetSortTarget(CellRange Data, WorksheetSortOptions Options, Worksheet Sheet, int SheetIndex,
+    WorkbookTable? Table);
+
+internal sealed class WorksheetSortConstraintException(string code, string message, CellRange? range = null)
+    : InvalidOperationException(message)
+{
+    internal string Code { get; } = code;
+    internal CellRange? Range { get; } = range;
+}
+
 internal readonly record struct WorksheetSortValue(FormulaValue Value, int Priority);
 
 internal static class WorksheetSorting
 {
-    internal static bool Valid(WorksheetSortState state)
+    internal static bool Valid(WorksheetSortState state, CancellationToken cancellationToken = default)
     {
         if (!WorksheetAdvancedFilters.ValidRange(state.Range) || state.Options is not { } options ||
             !Enum.IsDefined(options.Orientation) || !Enum.IsDefined(options.TextOrder) ||
@@ -157,6 +183,7 @@ internal static class WorksheetSorting
         var criteria = new HashSet<(int, WorksheetFilterCriteria?)>();
         foreach (var key in state.Keys)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             if (key is null || key.Column < first || key.Column > last || !Enum.IsDefined(key.Direction) || key.CustomList.IsDefault ||
                 key.CustomList.Length > 1024 || key.CustomList.Any(item => string.IsNullOrEmpty(item) || item.Length > 255 ||
                     item.Contains(',') || item.Any(char.IsControl)) ||
