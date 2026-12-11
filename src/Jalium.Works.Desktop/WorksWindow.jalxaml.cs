@@ -84,6 +84,8 @@ public partial class WorksWindow : Window
 #if WORKS_VERIFY_WORD_TYPOGRAPHY
         if (Environment.GetEnvironmentVariable("JALIUM_WORKS_VERIFY_WORD_TYPOGRAPHY") == "1")
             await VerifyWordTypographyAsync();
+        if (Environment.GetEnvironmentVariable("JALIUM_WORKS_VERIFY_WORD_PARAGRAPH_TABS") == "1")
+            await VerifyWordParagraphTabsAsync();
 #endif
 #if WORKS_VERIFY_EDITOR_LIFETIME
         if (Environment.GetEnvironmentVariable("JALIUM_WORKS_VERIFY_EDITOR_LIFETIME") == "1")

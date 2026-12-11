@@ -1,3 +1,4 @@
+using System.Collections.Immutable;
 using System.IO.Compression;
 using System.Xml.Linq;
 using DocumentFormat.OpenXml.Packaging;
@@ -15,6 +16,83 @@ namespace Jalium.Works.Tests;
 public sealed class WordParagraphLayoutTests
 {
     [Fact]
+    public void TabDraftAddsMovesAndRemovesStopsWithoutChangingItsSource()
+    {
+        var inheritedStop = new TextTabStop(72, TextTabAlignment.Center, TextTabLeader.Dot);
+        var localStop = new TextTabStop(96, TextTabAlignment.Right, TextTabLeader.Hyphen);
+        ImmutableArray<TextTabStop> inherited = [inheritedStop];
+        ImmutableArray<TextTabStop> original = [localStop];
+        var newStop = new TextTabStop(140, TextTabAlignment.Bar);
+        var added = WordParagraphTabs.Set(original, inherited, newStop, requireVacant: true);
+        Assert.Equal(WordParagraphTabError.None, added.Error);
+        Assert.Equal(new[] { inheritedStop, localStop, newStop }, WordParagraphTabs.Visible(added.Stops, inherited).AsEnumerable());
+
+        var samePosition = WordParagraphTabs.Move(added.Stops, inherited, 96, 96.01);
+        Assert.Equal(WordParagraphTabError.None, samePosition.Error);
+        Assert.Equal(added.Stops.AsEnumerable(), samePosition.Stops.AsEnumerable());
+        var occupied = WordParagraphTabs.Move(added.Stops, inherited, 96, 72.01);
+        Assert.Equal(WordParagraphTabError.Occupied, occupied.Error);
+        Assert.Equal(added.Stops.AsEnumerable(), occupied.Stops.AsEnumerable());
+
+        var movedStop = inheritedStop with { Position = 80 };
+        var clear = new TextTabStop(72, TextTabAlignment.Clear);
+        var moved = WordParagraphTabs.Move(added.Stops, inherited, 72, 80);
+        Assert.Equal(WordParagraphTabError.None, moved.Error);
+        Assert.Equal(new[] { clear, movedStop, localStop, newStop }, moved.Stops.AsEnumerable());
+        Assert.Equal(new[] { movedStop, localStop, newStop }, WordParagraphTabs.Visible(moved.Stops, inherited).AsEnumerable());
+
+        var removed = WordParagraphTabs.Remove(moved.Stops, inherited, 80);
+        Assert.Equal(WordParagraphTabError.None, removed.Error);
+        Assert.Equal(new[] { clear, localStop, newStop }, removed.Stops.AsEnumerable());
+        var removedInherited = WordParagraphTabs.Remove(added.Stops, inherited, 72);
+        Assert.Equal(WordParagraphTabError.None, removedInherited.Error);
+        Assert.Equal(removed.Stops.AsEnumerable(), removedInherited.Stops.AsEnumerable());
+        var overridden = WordParagraphTabs.Set(added.Stops, inherited, inheritedStop with { Alignment = TextTabAlignment.Left });
+        Assert.Equal(WordParagraphTabError.None, overridden.Error);
+        var removedOverride = WordParagraphTabs.Remove(overridden.Stops, inherited, 72.01);
+        Assert.Equal(WordParagraphTabError.None, removedOverride.Error);
+        Assert.Equal(removed.Stops.AsEnumerable(), removedOverride.Stops.AsEnumerable());
+        Assert.Equal(localStop, Assert.Single(original));
+        Assert.Equal(inheritedStop, Assert.Single(inherited));
+    }
+
+    [Fact]
+    public void ListNumberStopsRetainTheirAlignmentAndUseTheListLevelPositionRange()
+    {
+        var marker = new TextTabStop(72, TextTabAlignment.Number);
+        var separate = new TextTabStop(156, TextTabAlignment.Right, TextTabLeader.Underline);
+        ImmutableArray<TextTabStop> original = [marker, separate];
+
+        var body = WordParagraphTabs.Move(original, [], 72, 1800);
+        Assert.Equal(WordParagraphTabError.Invalid, body.Error);
+        Assert.Equal(original.AsEnumerable(), body.Stops.AsEnumerable());
+
+        var moved = WordParagraphTabs.Move(original, [], 72, 1800, forListLevel: true);
+        Assert.Equal(WordParagraphTabError.None, moved.Error);
+        Assert.Equal(new[] { separate, marker with { Position = 1800 } }, moved.Stops.AsEnumerable());
+    }
+
+    [Fact]
+    public void FullDraftAllowsMovingOrReplacingAnExistingStopWithoutGrowing()
+    {
+        const int limit = 64;
+        var full = Enumerable.Range(1, limit).Select(index => new TextTabStop(index * 5)).ToImmutableArray();
+        var extra = WordParagraphTabs.Set(full, [], new TextTabStop(330), requireVacant: true);
+        Assert.Equal(WordParagraphTabError.Limit, extra.Error);
+        Assert.Equal(full.AsEnumerable(), extra.Stops.AsEnumerable());
+
+        var replacement = new TextTabStop(5, TextTabAlignment.Decimal, TextTabLeader.Dot);
+        var replaced = WordParagraphTabs.Set(full, [], replacement);
+        Assert.Equal(WordParagraphTabError.None, replaced.Error);
+        Assert.Equal(limit, replaced.Stops.Length);
+        Assert.Equal(replacement, replaced.Stops[0]);
+        var moved = WordParagraphTabs.Move(replaced.Stops, [], 5, 330);
+        Assert.Equal(WordParagraphTabError.None, moved.Error);
+        Assert.Equal(limit, moved.Stops.Length);
+        Assert.Equal(replacement with { Position = 330 }, moved.Stops[^1]);
+    }
+
+    [Fact]
     public async Task NativeFormatsPreserveDirectLayoutStyleInheritanceAndTabClears()
     {
         var baseTab = new TextTabStop(72, TextTabAlignment.Center);
@@ -31,8 +109,13 @@ public sealed class WordParagraphLayoutTests
         };
         var decimalTab = new TextTabStop(120, TextTabAlignment.Decimal, TextTabLeader.Dot);
         var clearTab = new TextTabStop(72, TextTabAlignment.Clear);
+        ImmutableArray<TextTabStop> inherited = [baseTab, subsectionTab];
+        var moved = WordParagraphTabs.Move([], inherited, baseTab.Position, decimalTab.Position);
+        Assert.Equal(WordParagraphTabError.None, moved.Error);
+        var changed = WordParagraphTabs.Set(moved.Stops, inherited, decimalTab);
+        Assert.Equal(WordParagraphTabError.None, changed.Error);
         var direct = new TextParagraphLayout(LeftIndent: 30, FirstLineIndent: -12, SpaceAfter: 7,
-            LineSpacing: new(TextLineSpacingRule.Exact, 23)) { Tabs = [clearTab, decimalTab] };
+            LineSpacing: new(TextLineSpacingRule.Exact, 23)) { Tabs = changed.Stops };
         await using var session = WordSdk.FromDocument(document);
         Assert.True(WordSdk.SetParagraphLayout(session, paragraph.Id, direct, ParagraphAlignment.Left).Changed);
         Assert.True(WordSdk.SetParagraphLayout(session, cellText.Id, new(LeftIndent: 11, LineSpacing: new(TextLineSpacingRule.AtLeast, 20))).Changed);
@@ -77,6 +160,11 @@ public sealed class WordParagraphLayoutTests
             Assert.Equal(9, effective.SpaceBefore);
             Assert.Equal(new[] { clearTab, decimalTab, subsectionTab }, effective.Tabs.AsEnumerable());
             Assert.Equal(11, WordSdk.GetEffectiveParagraphLayout(opened, cell.Id).LeftIndent);
+
+            var output = await DocumentOutput.RenderPdfAsync(opened.GetSnapshot(), "Reopened tab positions");
+            using var pdf = PdfDocument.Open(output.Bytes);
+            var radix = Assert.Single(pdf.GetPage(1).Letters, letter => letter.Value == ".");
+            Assert.InRange(radix.StartBaseLine.X, 155.5, 156.5);
         }
     }
 

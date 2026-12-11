@@ -1,0 +1,163 @@
+"""Drive a Word ruler drag and numeric tab entry in the native X11 desktop."""
+
+import os
+from pathlib import Path
+from queue import Empty, Queue
+import resource
+import signal
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+from threading import Thread
+import time
+from zipfile import ZipFile
+
+
+def write_fixture(path):
+    with ZipFile(path, "w") as package:
+        package.writestr("[Content_Types].xml", """
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+  <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+  <Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>
+</Types>""".strip())
+        package.writestr("_rels/.rels", """
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/>
+</Relationships>""".strip())
+        package.writestr("word/document.xml", """
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>
+  <w:p><w:pPr><w:tabs><w:tab w:val="right" w:leader="dot" w:pos="960"/></w:tabs></w:pPr>
+    <w:r><w:t>Price</w:t><w:tab/><w:t>42</w:t></w:r></w:p>
+  <w:p><w:r><w:t>Price</w:t><w:tab/><w:t>42</w:t></w:r></w:p>
+  <w:p><w:r><w:t>Unchanged paragraph</w:t></w:r></w:p>
+  <w:sectPr><w:pgSz w:w="12240" w:h="15840"/></w:sectPr>
+</w:body></w:document>""".strip())
+
+
+def xdotool(*arguments, optional=False):
+    result = subprocess.run(
+        ["xdotool", *map(str, arguments)], capture_output=True, text=True, check=not optional, timeout=5
+    )
+    return result.stdout.split()
+
+
+def open_window(application):
+    deadline = time.monotonic() + 20
+    while time.monotonic() < deadline and application.poll() is None:
+        windows = xdotool("search", "--onlyvisible", "--name", r"^word-paragraph-tabs.*Jalium Works$", optional=True)
+        if len(windows) == 1:
+            window = windows[0]
+            xdotool("windowsize", "--sync", window, 1320, 940)
+            xdotool("windowmove", window, 70, 60)
+            xdotool("windowactivate", "--sync", window)
+            return window
+        time.sleep(.15)
+    raise RuntimeError(f"The Word ruler fixture did not open an X11 window. Exit: {application.poll()}")
+
+
+def desktop_lines(application):
+    output = Queue()
+
+    def collect():
+        for line in application.stdout:
+            print(line, end="", flush=True)
+            output.put(line.strip())
+        output.put(None)
+
+    Thread(target=collect, daemon=True).start()
+    return output
+
+
+def read_phase(output, marker, timeout=20):
+    deadline = time.monotonic() + timeout
+    while (remaining := deadline - time.monotonic()) > 0:
+        try:
+            line = output.get(timeout=remaining)
+        except Empty:
+            break
+        if line is None:
+            raise RuntimeError(f"The native probe exited before {marker}")
+        fields = line.split()
+        if fields and fields[0] == marker:
+            return fields[1:]
+    raise RuntimeError(f"The native probe did not report {marker}")
+
+
+def signal_phase(application, value):
+    application.stdin.write(value + "\n")
+    application.stdin.flush()
+
+
+def drag_stop(window, x, y, distance):
+    xdotool("mousemove", "--window", window, x, y, "mousedown", 1)
+    try:
+        for fraction in (.33, .66, 1):
+            xdotool("mousemove", "--window", window, x + round(distance * fraction), y)
+            time.sleep(.09)
+    finally:
+        xdotool("mouseup", 1)
+    time.sleep(.15)
+
+
+def enter_position(window, x, y, store_x, store_y, value):
+    xdotool("mousemove", "--window", window, x, y, "click", 1)
+    xdotool("key", "--clearmodifiers", "ctrl+a")
+    xdotool("type", "--delay", 45, value)
+    xdotool("mousemove", "--window", window, store_x, store_y, "click", 1)
+    time.sleep(.15)
+
+
+def verify(desktop, temporary_root):
+    env = dict(os.environ)
+    for name in ("WAYLAND_DISPLAY", "WAYLAND_SOCKET", "DBUS_SESSION_BUS_ADDRESS"):
+        env.pop(name, None)
+    env.update(NO_AT_BRIDGE="1", XDG_SESSION_TYPE="x11", JALIUM_WINDOW_SYSTEM="x11", LC_ALL="C.UTF-8")
+
+    with TemporaryDirectory(prefix="word-paragraph-tabs-", dir=temporary_root) as directory:
+        profile = Path(directory)
+        document = profile / "word-paragraph-tabs.docx"
+        write_fixture(document)
+        (profile / "workspace.json").write_text('{"initialized":true,"recoveryEnabled":false}', encoding="utf-8")
+        processes = []
+        try:
+            processes.append(subprocess.Popen(["openbox", "--sm-disable"], env=env, stdout=subprocess.DEVNULL))
+            application = subprocess.Popen(
+                [desktop, document], text=True, bufsize=1, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                env=env | {"JALIUM_WORKS_DATA": str(profile), "JALIUM_WORKS_VERIFY_WORD_PARAGRAPH_TABS": "1"},
+            )
+            processes.append(application)
+            output = desktop_lines(application)
+            read_phase(output, "WORD_TABS_OPEN", timeout=25)
+            window = open_window(application)
+            signal_phase(application, "window-ready")
+
+            x, y, distance = map(int, read_phase(output, "WORD_TABS_DRAG"))
+            drag_stop(window, x, y, distance)
+            signal_phase(application, "dragged")
+            x, y, store_x, store_y, position = read_phase(output, "WORD_TABS_INPUT")
+            enter_position(window, int(x), int(y), int(store_x), int(store_y), position)
+            signal_phase(application, "typed")
+
+            read_phase(output, "WORD_TABS_NATIVE_VERIFIED")
+            if application.wait(timeout=5) != 0:
+                raise RuntimeError("The desktop reported failure after the Word ruler verification")
+            print("WORD_PARAGRAPH_TABS_X11_OK: dragged and typed the same tab stop, saved it, and compared the reopened layout.", flush=True)
+        finally:
+            for process in reversed(processes):
+                if process.poll() is None:
+                    process.terminate()
+                    try:
+                        process.wait(timeout=2)
+                    except subprocess.TimeoutExpired:
+                        process.kill()
+                        process.wait(timeout=2)
+
+
+if __name__ == "__main__":
+    resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+
+    def stop(signum, _frame):
+        raise SystemExit(f"Word ruler verification interrupted by signal {signum}")
+
+    signal.signal(signal.SIGTERM, stop)
+    verify(*(Path(argument).resolve(strict=True) for argument in sys.argv[1:3]))

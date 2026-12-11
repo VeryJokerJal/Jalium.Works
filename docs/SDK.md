@@ -483,6 +483,10 @@ else
 
 ### Word 段落格式
 
+正文段落的「缩进与间距」和「制表位」共用段落标尺。在下轨点击新建制表位，拖动标记可修改位置，选中后按 `Delete` 可删除。移动时保留对齐和引导符，按 `Esc` 取消当前拖动。继承的标记以较浅的颜色显示，移动或删除它会在原位写入清除标记。点击「应用」后才提交当前段落或列表级别，并可一步撤销。
+
+标尺与数值窗格写入相同的磅值，鼠标定位按 0.05 磅对齐。固定页面、打印和导出使用原生制表位，连续编辑视图使用默认制表间距。可使用 SDK 的 `GetPageTextLayoutAsync` 比较目标文字在页面上的位置。 [Native AOT 示例](../samples/Jalium.Works.Sdk.Headless/WordParagraphTabsExample.cs)
+
 `WordSdk.SetParagraphLayout` 可对正文或表格段落提交可撤销的缩进、间距、行距、对齐和制表位。缩进、间距及制表位置使用磅，负的首行缩进形成悬挂缩进。行距支持自然行高的倍数、最小值和固定值。`GetEffectiveParagraphLayout` 解析命名样式、表格样式、编号级别和段落覆盖。`SetDefaultTabWidth` 设置文档的自动制表间距。
 
 ```csharp

@@ -2577,7 +2577,7 @@
                   <UniformGrid DockPanel.Dock="Top" Columns="3" Margin="0,0,0,12">
                     <sdk:WorkButton Content="缩进与间距" Height="34" Margin="0,0,3,0" IsCurrent="{Binding Sections.FormatGeometry}"
                                     Command="{Binding Sections.SelectParagraphLayoutTab}" CommandParameter="Geometry" />
-                    <sdk:WorkButton Content="制表位" Height="34" Margin="3,0" IsCurrent="{Binding Sections.FormatTabs}"
+                    <sdk:WorkButton x:Name="PART_ParagraphTabsTab" Content="制表位" Height="34" Margin="3,0" IsCurrent="{Binding Sections.FormatTabs}"
                                     Command="{Binding Sections.SelectParagraphLayoutTab}" CommandParameter="Tabs" />
                     <sdk:WorkButton x:Name="PART_ParagraphEastAsianTab" Content="中文排版" Height="34" Margin="3,0,0,0" IsCurrent="{Binding Sections.FormatEastAsian}"
                                     Command="{Binding Sections.SelectParagraphLayoutTab}" CommandParameter="EastAsian" />
@@ -2600,19 +2600,22 @@
                                Visibility="{Binding Sections.FormatEmptyVisibility}" Margin="3,8" TextWrapping="Wrap" />
                     <ScrollViewer Visibility="{Binding Sections.FormatTargetVisibility}" VerticalScrollBarVisibility="Auto"
                                   HorizontalScrollBarVisibility="Disabled">
-                      <Grid>
-                        <StackPanel Visibility="{Binding Sections.FormatGeometryVisibility}" IsEnabled="{Binding Sections.CanSetParagraphLayout}">
-                          <Border Background="{DynamicResource Works.Paper}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="1"
-                                  CornerRadius="8" Padding="12,10" Margin="0,0,0,13">
-                            <StackPanel>
-                              <DockPanel Margin="0,0,0,7">
-                                <TextBlock DockPanel.Dock="Right" Style="{StaticResource Works.SecondaryText}" Text="{Binding Sections.RulerWidth}" />
-                                <TextBlock Style="{StaticResource Works.GroupLabel}" Text="缩进标尺" />
-                              </DockPanel>
-                              <works:WordParagraphRuler x:Name="PART_ParagraphRuler" Height="39"
-                                                        automation:AutomationProperties.Name="当前段落缩进标尺" />
-                            </StackPanel>
-                          </Border>
+                      <StackPanel>
+                        <Border Visibility="{Binding Sections.FormatRulerVisibility}" IsEnabled="{Binding Sections.CanSetParagraphLayout}"
+                                Background="{DynamicResource Works.Paper}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="1"
+                                CornerRadius="8" Padding="12,10" Margin="0,0,0,13">
+                          <StackPanel>
+                            <DockPanel Margin="0,0,0,7">
+                              <TextBlock DockPanel.Dock="Right" Style="{StaticResource Works.SecondaryText}" Text="{Binding Sections.RulerWidth}" />
+                              <TextBlock Style="{StaticResource Works.GroupLabel}" Text="段落标尺" />
+                            </DockPanel>
+                            <works:WordParagraphRuler x:Name="PART_ParagraphRuler" Height="57"
+                                                      automation:AutomationProperties.Name="当前段落标尺"
+                                                      ToolTip="上方拖动缩进。下方点击添加制表位，拖动移动，按 Delete 删除。" />
+                          </StackPanel>
+                        </Border>
+                        <Grid>
+                          <StackPanel Visibility="{Binding Sections.FormatGeometryVisibility}" IsEnabled="{Binding Sections.CanSetParagraphLayout}">
                           <TextBlock Style="{StaticResource Works.GroupLabel}" Text="缩进（磅）" Margin="0,0,0,8" />
                           <UniformGrid Columns="2">
                         <StackPanel Margin="0,0,4,9">
@@ -2685,13 +2688,13 @@
                           <UniformGrid Columns="2">
                         <StackPanel Margin="0,0,4,11">
                           <TextBlock Style="{StaticResource Works.SecondaryText}" Text="位置（磅）" Margin="0,0,0,4" />
-                          <TextBox Style="{StaticResource Works.Field}" Height="33" MaxLength="12"
+                          <TextBox x:Name="PART_ParagraphTabPosition" Style="{StaticResource Works.Field}" Height="33" MaxLength="12"
                                    Text="{Binding Sections.TabPosition, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
                                    automation:AutomationProperties.Name="位置（磅）" />
                         </StackPanel>
                             <StackPanel Margin="4,0,0,11">
                               <TextBlock Style="{StaticResource Works.SecondaryText}" Text="对齐" Margin="0,0,0,4" />
-                              <ComboBox Height="33" SelectedIndex="{Binding Sections.TabAlignment, Mode=TwoWay}"
+                              <ComboBox x:Name="PART_ParagraphTabAlignment" Height="33" SelectedIndex="{Binding Sections.TabAlignment, Mode=TwoWay}"
                                         automation:AutomationProperties.Name="制表位对齐">
                                 <ComboBoxItem Content="左对齐" /><ComboBoxItem Content="居中" /><ComboBoxItem Content="右对齐" />
                                 <ComboBoxItem Content="小数点" /><ComboBoxItem Content="竖线" />
@@ -2700,13 +2703,13 @@
                             </StackPanel>
                           </UniformGrid>
                           <TextBlock Style="{StaticResource Works.SecondaryText}" Text="引导符" Margin="0,0,0,4" />
-                          <ComboBox Height="34" SelectedIndex="{Binding Sections.TabLeader, Mode=TwoWay}" Margin="0,0,0,9"
+                          <ComboBox x:Name="PART_ParagraphTabLeader" Height="34" SelectedIndex="{Binding Sections.TabLeader, Mode=TwoWay}" Margin="0,0,0,9"
                                     automation:AutomationProperties.Name="制表位引导符">
                             <ComboBoxItem Content="无" /><ComboBoxItem Content="点线" /><ComboBoxItem Content="短划线" />
                             <ComboBoxItem Content="下划线" /><ComboBoxItem Content="粗线" /><ComboBoxItem Content="中点" />
                           </ComboBox>
                           <DockPanel Margin="0,0,0,13">
-                            <sdk:WorkButton DockPanel.Dock="Left" Content="设置制表位" Height="32" Command="{Binding Sections.StoreParagraphTab}" />
+                            <sdk:WorkButton x:Name="PART_StoreParagraphTab" DockPanel.Dock="Left" Content="设置制表位" Height="32" Command="{Binding Sections.StoreParagraphTab}" />
                             <sdk:WorkButton HorizontalAlignment="Right" Content="删除选中" Height="32" Command="{Binding Sections.RemoveParagraphTab}" />
                           </DockPanel>
                           <Border BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,1,0,0" Padding="0,12,0,0">
@@ -2755,8 +2758,9 @@
                               </ComboBox>
                             </StackPanel>
                           </Border>
-                        </StackPanel>
-                      </Grid>
+                          </StackPanel>
+                        </Grid>
+                      </StackPanel>
                     </ScrollViewer>
                   </Grid>
                 </DockPanel>
@@ -3305,14 +3309,81 @@
     </Setter>
   </Style>
 
+  <Style TargetType="{x:Type works:WordParagraphRulerTabThumb}">
+    <Setter Property="Width" Value="21" />
+    <Setter Property="Height" Value="20" />
+    <Setter Property="Cursor" Value="SizeWE" />
+    <Setter Property="Foreground" Value="{DynamicResource Works.DocumentText}" />
+    <Setter Property="Template">
+      <ControlTemplate TargetType="{x:Type works:WordParagraphRulerTabThumb}">
+        <Border x:Name="ThumbBorder" Background="Transparent" BorderBrush="Transparent" BorderThickness="1" CornerRadius="4">
+          <Grid x:Name="Glyph">
+            <Path x:Name="LeftStop" Data="M 2,1 L 2,9 L 9,9" Width="11" Height="11" Stretch="Uniform"
+                  Stroke="{TemplateBinding Foreground}" StrokeThickness="1.5" HorizontalAlignment="Center" VerticalAlignment="Center" />
+            <Path x:Name="CenterStop" Data="M 1,9 L 10,9 M 5.5,9 L 5.5,1" Width="11" Height="11" Stretch="Uniform"
+                  Stroke="{TemplateBinding Foreground}" StrokeThickness="1.5" HorizontalAlignment="Center" VerticalAlignment="Center" Visibility="Collapsed" />
+            <Path x:Name="RightStop" Data="M 9,1 L 9,9 L 2,9" Width="11" Height="11" Stretch="Uniform"
+                  Stroke="{TemplateBinding Foreground}" StrokeThickness="1.5" HorizontalAlignment="Center" VerticalAlignment="Center" Visibility="Collapsed" />
+            <Path x:Name="DecimalStop" Data="M 0.5,9 L 8,9 M 4.25,9 L 4.25,1 M 10,8.5 L 10.15,8.5" Width="12" Height="11" Stretch="Uniform"
+                  Stroke="{TemplateBinding Foreground}" StrokeThickness="1.5" StrokeEndLineCap="Round"
+                  HorizontalAlignment="Center" VerticalAlignment="Center" Visibility="Collapsed" />
+            <Path x:Name="BarStop" Data="M 5,0 L 5,10" Width="11" Height="11" Stretch="Uniform"
+                  Stroke="{TemplateBinding Foreground}" StrokeThickness="1.5" HorizontalAlignment="Center" VerticalAlignment="Center" Visibility="Collapsed" />
+            <Path x:Name="NumberStop" Data="M 0,5 L 9,5 M 5,1 L 9,5 L 5,9" Width="11" Height="11" Stretch="Uniform"
+                  Stroke="{TemplateBinding Foreground}" StrokeThickness="1.5" HorizontalAlignment="Center" VerticalAlignment="Center" Visibility="Collapsed" />
+          </Grid>
+        </Border>
+        <ControlTemplate.Triggers>
+          <Trigger Property="TabAlignment" Value="Center">
+            <Setter TargetName="LeftStop" Property="Visibility" Value="Collapsed" />
+            <Setter TargetName="CenterStop" Property="Visibility" Value="Visible" />
+          </Trigger>
+          <Trigger Property="TabAlignment" Value="Right">
+            <Setter TargetName="LeftStop" Property="Visibility" Value="Collapsed" />
+            <Setter TargetName="RightStop" Property="Visibility" Value="Visible" />
+          </Trigger>
+          <Trigger Property="TabAlignment" Value="Decimal">
+            <Setter TargetName="LeftStop" Property="Visibility" Value="Collapsed" />
+            <Setter TargetName="DecimalStop" Property="Visibility" Value="Visible" />
+          </Trigger>
+          <Trigger Property="TabAlignment" Value="Bar">
+            <Setter TargetName="LeftStop" Property="Visibility" Value="Collapsed" />
+            <Setter TargetName="BarStop" Property="Visibility" Value="Visible" />
+          </Trigger>
+          <Trigger Property="TabAlignment" Value="Number">
+            <Setter TargetName="LeftStop" Property="Visibility" Value="Collapsed" />
+            <Setter TargetName="NumberStop" Property="Visibility" Value="Visible" />
+          </Trigger>
+          <Trigger Property="IsInherited" Value="True">
+            <Setter TargetName="Glyph" Property="Opacity" Value="0.64" />
+          </Trigger>
+          <Trigger Property="IsMouseOver" Value="True">
+            <Setter TargetName="ThumbBorder" Property="Background" Value="{DynamicResource Works.Hover}" />
+          </Trigger>
+          <Trigger Property="IsCurrent" Value="True">
+            <Setter TargetName="Glyph" Property="Opacity" Value="1" />
+            <Setter TargetName="ThumbBorder" Property="Background" Value="{DynamicResource Works.Selection}" />
+          </Trigger>
+          <Trigger Property="IsDragging" Value="True">
+            <Setter TargetName="ThumbBorder" Property="BorderBrush" Value="{DynamicResource Works.Accent}" />
+          </Trigger>
+          <Trigger Property="IsKeyboardFocused" Value="True">
+            <Setter TargetName="ThumbBorder" Property="BorderBrush" Value="{DynamicResource Works.Focus}" />
+          </Trigger>
+        </ControlTemplate.Triggers>
+      </ControlTemplate>
+    </Setter>
+  </Style>
+
   <Style TargetType="{x:Type works:WordParagraphRuler}">
+    <Setter Property="Focusable" Value="True" />
     <Setter Property="Template">
       <ControlTemplate TargetType="{x:Type works:WordParagraphRuler}">
         <Border Background="{DynamicResource Works.Surface}" BorderBrush="{DynamicResource Works.Line}"
                 BorderThickness="1" CornerRadius="5" Padding="12,0">
           <Grid>
-            <Border VerticalAlignment="Center" Height="1" Background="{DynamicResource Works.Line}" />
-            <TickBar VerticalAlignment="Center" Height="9" Minimum="0" Maximum="8" TickFrequency="1"
+            <Border VerticalAlignment="Top" Margin="0,18,0,0" Height="1" Background="{DynamicResource Works.Line}" />
+            <TickBar VerticalAlignment="Top" Margin="0,19,0,0" Height="9" Minimum="0" Maximum="8" TickFrequency="1"
                      Fill="{DynamicResource Works.Muted}" Placement="Bottom" IsHitTestVisible="False" />
             <Canvas x:Name="PART_Track">
               <Thumb x:Name="PART_FirstLine" Canvas.Top="0" Style="{StaticResource Works.ParagraphRulerThumb}"
@@ -3322,6 +3393,10 @@
               <Thumb x:Name="PART_Right" Canvas.Top="18" Style="{StaticResource Works.ParagraphRulerThumb}"
                      ToolTip="右缩进" automation:AutomationProperties.Name="拖动右缩进" />
             </Canvas>
+            <Border VerticalAlignment="Bottom" Height="21" Background="{DynamicResource Works.Paper}"
+                    BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,1,0,0">
+              <Canvas x:Name="PART_TabTrack" Background="Transparent" />
+            </Border>
           </Grid>
         </Border>
       </ControlTemplate>

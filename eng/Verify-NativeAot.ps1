@@ -174,6 +174,13 @@ exec "$1" "$3"
             if ($wordExitCode -ne 0 -or $wordEvidence -notcontains 'WORKS_WORD_TYPOGRAPHY_DESKTOP_OK') {
                 throw 'The native Linux Word typography template check failed.'
             }
+            $wordTabsProbe = Join-Path $PSScriptRoot 'Verify-LinuxWordParagraphTabs.py'
+            $wordTabsEvidence = & timeout --kill-after=8s 75s xvfb-run --auto-servernum '--server-args=-screen 0 1920x1080x24 -dpi 96' python3 $wordTabsProbe $desktop $work
+            $wordTabsExitCode = $LASTEXITCODE
+            $wordTabsEvidence | Out-Host
+            if ($wordTabsExitCode -ne 0 -or !($wordTabsEvidence -like 'WORD_PARAGRAPH_TABS_X11_OK*')) {
+                throw 'The native Linux Word tab ruler and numeric equivalence check failed.'
+            }
             $lifetimeProfile = Join-Path $work 'editor-lifetime'
             [void][IO.Directory]::CreateDirectory($lifetimeProfile)
             '{"initialized":true,"recoveryEnabled":false}' | Set-Content -LiteralPath (Join-Path $lifetimeProfile 'workspace.json') -Encoding utf8
@@ -270,6 +277,7 @@ exec "$1"
         $sampleEvidence -notcontains 'WORKS_EXCEL_PRINT_SCOPE_OK' -or
         $sampleEvidence -notcontains 'WORKS_EXCEL_SORT_PREFLIGHT_OK' -or
         $sampleEvidence -notcontains 'WORKS_WORD_EAST_ASIAN_TYPOGRAPHY_OK' -or
+        $sampleEvidence -notcontains 'WORKS_WORD_PARAGRAPH_TABS_OK' -or
         $sampleEvidence -notcontains 'WORKS_EXCEL_TEXT_FORMULAS_OK' -or
         $sampleEvidence -notcontains 'WORKS_PDF_TEXT_SELECTION_OK' -or
         $sampleEvidence -notcontains 'WORKS_PRESENTATION_TABLE_CLIPBOARD_OK') { throw 'The headless SDK verification failed.' }

@@ -14,7 +14,7 @@ public sealed record WordParagraphRulerChange(WordParagraphRulerHandle Handle, d
 [TemplatePart(Name = "PART_Left", Type = typeof(Thumb))]
 [TemplatePart(Name = "PART_FirstLine", Type = typeof(Thumb))]
 [TemplatePart(Name = "PART_Right", Type = typeof(Thumb))]
-public sealed class WordParagraphRuler : Control
+public sealed partial class WordParagraphRuler : Control
 {
     private Canvas? _track;
     private Thumb? _left, _first, _right;
@@ -43,6 +43,7 @@ public sealed class WordParagraphRuler : Control
 
     public override void OnApplyTemplate()
     {
+        DetachTabTrack();
         if (_track is not null) _track.SizeChanged -= TrackResized;
         Unwire(_left);
         Unwire(_first);
@@ -56,6 +57,7 @@ public sealed class WordParagraphRuler : Control
         Wire(_left);
         Wire(_first);
         Wire(_right);
+        AttachTabTrack();
         PositionHandles();
     }
 
@@ -86,6 +88,7 @@ public sealed class WordParagraphRuler : Control
         Place(_left, LeftIndent);
         Place(_first, LeftIndent + FirstLineIndent);
         Place(_right, BodyWidth - RightIndent);
+        PositionTabHandles();
 
         void Place(Thumb? thumb, double points)
         {

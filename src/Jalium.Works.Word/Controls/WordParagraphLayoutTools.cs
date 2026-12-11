@@ -1,5 +1,4 @@
 using System.Collections.Immutable;
-using System.Globalization;
 using Jalium.UI;
 using Jalium.Works.Engine;
 
@@ -16,6 +15,10 @@ public partial class WordEditor
             _paragraphRuler.IndentDragStarted -= ParagraphRulerStarted;
             _paragraphRuler.IndentDragged -= ParagraphRulerChanged;
             _paragraphRuler.IndentDragCanceled -= ParagraphRulerCanceled;
+            _paragraphRuler.TabAddRequested -= ParagraphRulerTabAdded;
+            _paragraphRuler.TabSelectRequested -= ParagraphRulerTabSelected;
+            _paragraphRuler.TabRemoveRequested -= ParagraphRulerTabRemoved;
+            _paragraphRuler.TabMoveRequested -= ParagraphRulerTabMoved;
         }
         _paragraphRuler = GetTemplateChild("PART_ParagraphRuler") as WordParagraphRuler;
         if (_paragraphRuler is not null)
@@ -23,12 +26,22 @@ public partial class WordEditor
             _paragraphRuler.IndentDragStarted += ParagraphRulerStarted;
             _paragraphRuler.IndentDragged += ParagraphRulerChanged;
             _paragraphRuler.IndentDragCanceled += ParagraphRulerCanceled;
+            _paragraphRuler.TabAddRequested += ParagraphRulerTabAdded;
+            _paragraphRuler.TabSelectRequested += ParagraphRulerTabSelected;
+            _paragraphRuler.TabRemoveRequested += ParagraphRulerTabRemoved;
+            _paragraphRuler.TabMoveRequested += ParagraphRulerTabMoved;
+            _tools.Sections.SetRuler();
+            _tools.Sections.SetRulerTabs();
         }
     }
 
     private void ParagraphRulerStarted(object? sender, WordParagraphRulerHandle handle) => _tools.Sections.StartParagraphIndent(handle);
     private void ParagraphRulerChanged(object? sender, WordParagraphRulerChange change) => _tools.Sections.MoveParagraphIndent(change);
     private void ParagraphRulerCanceled(object? sender, WordParagraphRulerHandle handle) => _tools.Sections.CancelParagraphIndent(handle);
+    private void ParagraphRulerTabAdded(object? sender, double position) => _tools.Sections.AddRulerTab(position);
+    private void ParagraphRulerTabSelected(object? sender, double position) => _tools.Sections.SelectRulerTab(position);
+    private void ParagraphRulerTabRemoved(object? sender, double position) => _tools.Sections.RemoveRulerTab(position);
+    private void ParagraphRulerTabMoved(object? sender, WordParagraphRulerTabMove move) => _tools.Sections.MoveRulerTab(move);
 
     private sealed partial class SectionTools
     {
@@ -38,6 +51,7 @@ public partial class WordEditor
         private bool _ignoreHangingIndentForNumberingTab;
         private TextParagraph? _formatParagraph;
         private TextDocument? _formatDocument;
+        private long? _formatRevision;
         private TextListLevel? _formatLevel;
         private TextParagraphLayout _inheritedFormat = TextParagraphLayout.Empty;
         private ImmutableArray<TextTabStop> _draftTabStops = [], _visibleTabStops = [];
@@ -62,6 +76,7 @@ public partial class WordEditor
         public Visibility FormatTabsVisibility => UiState.Visible(FormatTabs);
         public Visibility FormatGeometryVisibility => UiState.Visible(FormatGeometry);
         public Visibility FormatEastAsianVisibility => UiState.Visible(FormatEastAsian);
+        public Visibility FormatRulerVisibility => UiState.Visible(!FormatEastAsian);
         private bool HasFormatTarget => FormatEastAsian ? _formatDocument is not null : _formatParagraph is not null;
         public Visibility FormatTargetVisibility => UiState.Visible(HasFormatTarget);
         public Visibility FormatEmptyVisibility => UiState.Visible(!HasFormatTarget);
@@ -125,13 +140,19 @@ public partial class WordEditor
             set
             {
                 if (!Set(ref _tabIndex, value)) return;
+                SetRulerSelection();
                 RemoveParagraphTab.Requery();
-                if (value < 0 || value >= _visibleTabStops.Length) return;
-                var tab = _visibleTabStops[value];
-                TabPosition = Measure(tab.Position);
-                TabAlignment = tab.Alignment == TextTabAlignment.Number ? 5 : (int)tab.Alignment;
-                TabLeader = (int)tab.Leader;
+                if (SelectedTab is { } tab) ReadTabFields(tab);
             }
+        }
+
+        private TextTabStop? SelectedTab => (uint)_tabIndex < (uint)_visibleTabStops.Length ? _visibleTabStops[_tabIndex] : null;
+
+        private void ReadTabFields(TextTabStop tab)
+        {
+            TabPosition = Measure(tab.Position);
+            TabAlignment = tab.Alignment == TextTabAlignment.Number ? 5 : (int)tab.Alignment;
+            TabLeader = (int)tab.Leader;
         }
 
         internal void RefreshParagraphLayout(bool reload = false)
@@ -142,10 +163,12 @@ public partial class WordEditor
             if (FormatEastAsian) RefreshEastAsianTypography(snapshot);
             var paragraph = document is not null && _owner.ReadNavigationRange(document) is { } range
                 ? document.Paragraphs.FirstOrDefault(item => item.Id == range.ParagraphId) : null;
-            if (!reload && ReferenceEquals(paragraph, _formatParagraph) && ReferenceEquals(document, _formatDocument)) return;
+            if (!reload && ReferenceEquals(paragraph, _formatParagraph) && ReferenceEquals(document, _formatDocument) &&
+                _formatRevision == snapshot?.Revision) return;
             var previousList = _formatParagraph?.Numbering;
             _formatParagraph = paragraph;
             _formatDocument = document;
+            _formatRevision = snapshot?.Revision;
             var list = paragraph?.Numbering;
             _formatLevel = null;
             if (document is not null && list is not null)
@@ -187,6 +210,12 @@ public partial class WordEditor
                 UpdateTabRows();
                 SetRuler();
             }
+            else
+            {
+                _draftTabStops = [];
+                _inheritedFormat = TextParagraphLayout.Empty;
+                UpdateTabRows();
+            }
             Notify(nameof(FormatTargetVisibility));
             Notify(nameof(FormatEmptyVisibility));
             Notify(nameof(CanSetParagraphLayout));
@@ -213,7 +242,7 @@ public partial class WordEditor
             return section;
         }
 
-        private void SetRuler()
+        internal void SetRuler()
         {
             if (_owner._paragraphRuler is not { } ruler || _formatParagraph is null) return;
             ruler.BodyWidth = _formatWidth;
@@ -223,6 +252,20 @@ public partial class WordEditor
 
             static double Shown(string value, double? inherited) =>
                 TryMeasure(value, out double numeric) && TextParagraphLayout.ValidIndent(numeric) ? numeric : inherited ?? 0;
+        }
+
+        internal void SetRulerTabs()
+        {
+            if (_owner._paragraphRuler is not { } ruler) return;
+            var directPositions = _draftTabStops.Select(stop => stop.Position).ToHashSet();
+            ruler.TabStops = _visibleTabStops.Select(stop => new WordParagraphRulerTab(stop,
+                !directPositions.Contains(stop.Position))).ToArray();
+            SetRulerSelection();
+        }
+
+        private void SetRulerSelection()
+        {
+            if (_owner._paragraphRuler is { } ruler) ruler.SelectedTabPosition = SelectedTab?.Position;
         }
 
         internal void StartParagraphIndent(WordParagraphRulerHandle handle) => _indentOnGrab = handle switch
@@ -257,13 +300,14 @@ public partial class WordEditor
             _formatTab = tab;
             FormatError = "";
             if (FormatEastAsian) RefreshEastAsianTypography(_owner.Session?.Snapshot);
-            if (FormatGeometry) SetRuler();
+            if (!FormatEastAsian) SetRuler();
             Notify(nameof(FormatGeometry));
             Notify(nameof(FormatTabs));
             Notify(nameof(FormatEastAsian));
             Notify(nameof(FormatGeometryVisibility));
             Notify(nameof(FormatTabsVisibility));
             Notify(nameof(FormatEastAsianVisibility));
+            Notify(nameof(FormatRulerVisibility));
             Notify(nameof(FormatTargetVisibility));
             Notify(nameof(FormatEmptyVisibility));
             Notify(nameof(FormatScopeVisibility));
@@ -277,55 +321,109 @@ public partial class WordEditor
             else ApplyFormat(reset: false);
         }
 
-        private void UpdateTabRows()
+        private void UpdateTabRows(double? select = null)
         {
-            _visibleTabStops = new TextParagraphLayout { Tabs = _draftTabStops }.Overlay(_inheritedFormat).Tabs
-                .Where(tab => tab.Alignment != TextTabAlignment.Clear).OrderBy(tab => tab.Position).ToImmutableArray();
             FormatTabIndex = -1;
+            _visibleTabStops = WordParagraphTabs.Visible(_draftTabStops, _inheritedFormat.Tabs);
             FormatTabRows = _visibleTabStops.Select(tab => $"{Measure(tab.Position)} 磅 · {TabName(tab.Alignment)}").ToArray();
             Notify(nameof(FormatTabRows));
+            SetRulerTabs();
+            if (select is { } position) SelectRulerTab(position);
             RemoveParagraphTab.Requery();
         }
 
         private void ChangeTab(bool remove)
         {
             if (!CanSetParagraphLayout) return;
-            double position;
-            if (remove && FormatTabIndex >= 0 && FormatTabIndex < _visibleTabStops.Length)
-                position = _visibleTabStops[FormatTabIndex].Position;
-            else if (!TryMeasure(TabPosition, out position) || !TextParagraphLayout.ValidIndent(position))
+            if (remove && SelectedTab is { } selected)
+            {
+                RemoveRulerTab(selected.Position);
+                return;
+            }
+            if (!TryMeasure(TabPosition, out var position) || remove && !TextParagraphLayout.ValidIndent(position))
             {
                 FormatError = "请输入有效的制表位置。";
                 return;
             }
-            position = Math.Round(position * 20, MidpointRounding.AwayFromZero) / 20;
-            var draft = _draftTabStops.RemoveAll(tab => tab.Position == position);
-            if (!remove)
+            if (remove) RemoveRulerTab(position);
+            else SetTab(position, requireVacant: false);
+        }
+
+        internal void AddRulerTab(double position)
+        {
+            if (CanSetParagraphLayout) SetTab(position, requireVacant: true);
+        }
+
+        internal void SelectRulerTab(double position)
+        {
+            if (!CanSetParagraphLayout) return;
+            int index = DocumentValidation.FindIndex(_visibleTabStops, stop => stop.Position == position);
+            if (index < 0)
+                index = DocumentValidation.FindIndex(_visibleTabStops,
+                    stop => WordParagraphTabs.Round(stop.Position) == WordParagraphTabs.Round(position));
+            if (index < 0) return;
+            if (index == FormatTabIndex) ReadTabFields(_visibleTabStops[index]);
+            else FormatTabIndex = index;
+        }
+
+        internal void RemoveRulerTab(double position)
+        {
+            if (!CanSetParagraphLayout) return;
+            SetTabDraft(WordParagraphTabs.Remove(_draftTabStops, _inheritedFormat.Tabs, position, _formatScope == 1));
+        }
+
+        internal void MoveRulerTab(WordParagraphRulerTabMove move)
+        {
+            if (!CanSetParagraphLayout) return;
+            SetTabDraft(WordParagraphTabs.Move(_draftTabStops, _inheritedFormat.Tabs, move.Position, move.Destination,
+                _formatScope == 1), move.Destination);
+        }
+
+        private void SetTab(double position, bool requireVacant)
+        {
+            var alignment = TabAlignment == 5 ? TextTabAlignment.Number : (TextTabAlignment)TabAlignment;
+            SetTabDraft(WordParagraphTabs.Set(_draftTabStops, _inheritedFormat.Tabs,
+                new(position, alignment, (TextTabLeader)TabLeader), _formatScope == 1, requireVacant), position);
+        }
+
+        private void SetTabDraft(WordParagraphTabEdit edit, double? select = null)
+        {
+            FormatError = edit.Error switch
             {
-                var alignment = TabAlignment == 5 ? TextTabAlignment.Number : (TextTabAlignment)TabAlignment;
-                draft = draft.Add(new(position, alignment, (TextTabLeader)TabLeader));
-            }
-            else if (_inheritedFormat.Tabs.Any(tab => tab.Position == position)) draft = draft.Add(new(position, TextTabAlignment.Clear));
-            if (draft.Length > TextParagraphLayout.TabLimit)
+                WordParagraphTabError.Invalid => "请输入有效的制表位置。",
+                WordParagraphTabError.Limit => "制表位已达上限。",
+                WordParagraphTabError.Occupied => "此位置已有制表位。",
+                _ => ""
+            };
+            if (edit.Error != WordParagraphTabError.None) return;
+            if (_draftTabStops != edit.Stops)
             {
-                FormatError = "此段的制表位已达上限。";
-                return;
+                _draftTabStops = edit.Stops;
+                UpdateTabRows(select);
             }
-            _draftTabStops = draft.Sort(static (left, right) => left.Position.CompareTo(right.Position));
-            FormatError = "";
-            UpdateTabRows();
+            else if (select is { } position) SelectRulerTab(position);
         }
 
         private void ApplyFormat(bool reset)
         {
-            if (!CanSetParagraphLayout || !_owner.TryCommitPendingInput() || _formatParagraph is not { } paragraph ||
-                _owner.Session?.Snapshot.Document is not TextDocument document) return;
-            var list = _formatScope == 1 ? paragraph.Numbering : null;
+            if (!CanSetParagraphLayout || _formatParagraph is not { } paragraph || _formatDocument is not { } basis ||
+                _formatRevision is not { } revision || _owner.Session is not { } session) return;
+            int scope = _formatScope;
+            if (!_owner.TryCommitPendingInput()) return;
+            var snapshot = session.Snapshot;
+            if (!CanSetParagraphLayout || !ReferenceEquals(_owner.Session, session) || snapshot.Revision != revision ||
+                !ReferenceEquals(snapshot.Document, basis) || !ReferenceEquals(_formatParagraph, paragraph) || _formatScope != scope)
+            {
+                RefreshParagraphLayout(reload: true);
+                FormatError = "段落或文档版本已变化，请重新设置段落布局。";
+                return;
+            }
+            var document = basis;
+            var list = scope == 1 ? paragraph.Numbering : null;
             if (reset)
             {
-                _owner.Execute(list is null ? ParagraphLayoutEdit(null, null) :
+                Commit(list is null ? ParagraphLayoutEdit(null, null) :
                     WordSdk.CreateListLevelLayoutEdit(document, list.ListId, list.Level, null, null, restoreStyle: true));
-                RefreshParagraphLayout(reload: true);
                 return;
             }
             if (!TryOptionalMeasure(IndentLeft, out double? left) || !TryOptionalMeasure(IndentFirst, out double? first) ||
@@ -352,8 +450,24 @@ public partial class WordEditor
             if (interval != document.DefaultTabWidth || IgnoreHangingIndentForNumberingTab != document.IgnoreHangingIndentForNumberingTab)
                 edit = new EditBatch([edit, new SetTextDefaultTabWidth(interval)
                     { IgnoreHangingIndentForNumberingTab = IgnoreHangingIndentForNumberingTab }]);
-            _owner.Execute(edit);
-            RefreshParagraphLayout(reload: true);
+            Commit(edit);
+
+            void Commit(DocumentEdit command)
+            {
+                try { session.Execute(EditCommand.Create(snapshot, command, "Desktop")); }
+                catch (EditConflictException)
+                {
+                    RefreshParagraphLayout(reload: true);
+                    FormatError = "段落或文档版本已变化，请重新设置段落布局。";
+                    return;
+                }
+                catch (Exception error) when (error is not OutOfMemoryException)
+                {
+                    FormatError = error.Message;
+                    return;
+                }
+                RefreshParagraphLayout(reload: true);
+            }
 
             SetTextParagraphLayout ParagraphLayoutEdit(TextParagraphLayout? direct, ParagraphAlignment? align) =>
                 new(paragraph.Id, direct, align, InheritAlignment: align is null)
