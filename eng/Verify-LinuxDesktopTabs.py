@@ -215,6 +215,44 @@ def recovered_input(recovery_id, directory=None):
         return None
 
 
+def stop_process(process):
+    if process.poll() is not None:
+        return
+    process.terminate()
+    try:
+        process.wait(timeout=2)
+    except subprocess.TimeoutExpired:
+        process.kill()
+        process.wait(timeout=2)
+
+
+@contextmanager
+def file_clipboard(paths, wait_options):
+    payload = ("\r\n".join(path.as_uri() for path in paths) + "\r\n").encode()
+    owner = subprocess.Popen(
+        ["xclip", "-quiet", "-in", "-selection", "clipboard", "-target", "text/uri-list"],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    try:
+        with owner.stdin as stream:
+            stream.write(payload)
+
+        def selection_is_ready():
+            offered = subprocess.run(
+                ["xclip", "-out", "-selection", "clipboard", "-target", "text/uri-list"],
+                capture_output=True,
+                timeout=3,
+            )
+            return offered.returncode == 0 and offered.stdout == payload
+
+        wait_for("The isolated X11 clipboard did not offer workbook files", selection_is_ready, **wait_options)
+        yield
+    finally:
+        stop_process(owner)
+
+
 def check_tab_capacity():
     executable = os.readlink(f"/proc/{application}/exe")
     with TemporaryDirectory(prefix="tab-capacity-", dir=profile) as scratch:
@@ -227,35 +265,33 @@ def check_tab_capacity():
 
         target_tabs = [path.stem for path in target_paths]
         source_tabs = [source_path.stem]
-        source_position, target_position = (840, 240), (32, 35)
         target_width = 1060
 
-        def placement(paths, position):
-            return {
-                "placement": {
-                    "screenLeft": position[0], "screenTop": position[1],
-                    "width": target_width, "height": 710, "maximized": False,
-                },
-                "tabs": [{"key": {"path": str(path)}} for path in paths],
-                "activeTabIndex": 0,
-            }
-
-        preferences = {
-            "initialized": True,
-            "layout": {
-                "windows": [placement(target_paths, target_position), placement([source_path], source_position)],
-                "activeWindowIndex": 1,
-            },
-        }
-        (directory / "workspace.json").write_text(json.dumps(preferences), encoding="utf-8")
-        instance = subprocess.Popen([executable], env=os.environ | {"JALIUM_WORKS_DATA": str(directory)})
+        (directory / "workspace.json").write_text('{"initialized":true}', encoding="utf-8")
+        instance = subprocess.Popen(
+            [executable, source_path, target_paths[0]],
+            env=os.environ | {"JALIUM_WORKS_DATA": str(directory)},
+        )
         wait_options = {"pid": instance.pid, "directory": directory}
         try:
-            source = document_window(source_path.stem, time_limit=25, **wait_options)
-            target = document_window(target_tabs[0], **wait_options)
-            for window, position in ((target, target_position), (source, source_position)):
-                xdotool("windowsize", "--sync", window, target_width, 710)
-                xdotool("windowmove", window, *position)
+            target = document_window(target_tabs[0], time_limit=25, **wait_options)
+            wait_for_tabs("The capacity probe did not open both starting files", [source_tabs + target_tabs[:1]], **wait_options)
+            xdotool("windowsize", "--sync", target, target_width, 710)
+            xdotool("windowmove", target, 32, 35)
+            drag_tab(target, target, 300, 280)
+            wait_for_tabs("The capacity probe could not detach its source tab", [target_tabs[:1], source_tabs], **wait_options)
+            source = document_window(source_path.stem, **wait_options)
+            xdotool("windowsize", "--sync", source, target_width, 710)
+            xdotool("windowmove", source, 840, 240)
+
+            # The workspace opens at most 12 clipboard files per command.
+            for start in range(1, len(target_paths), 12):
+                end = min(start + 12, len(target_paths))
+                with file_clipboard(target_paths[start:end], wait_options):
+                    xdotool("windowactivate", "--sync", target)
+                    xdotool("key", "--clearmodifiers", "ctrl+v")
+                    wait_for_tabs("Pasting workbook files did not fill the receiving rail",
+                                  [target_tabs[:end], source_tabs], time_limit=28, **wait_options)
 
             # Capture a real unsaved edit in the window whose only tab will be moved.
             edit = "9462"
@@ -299,7 +335,7 @@ def check_tab_capacity():
 
             xdotool("windowactivate", "--sync", target)
             xdotool("key", "--clearmodifiers", "ctrl+w")
-            remaining = target_tabs[1:]
+            remaining = target_tabs[:-1]
             wait_for_tabs("Closing a tab did not make room in the receiving window", [remaining, source_tabs], **wait_options)
             drag_tab(source, target, drop_x, TAB_LABEL_Y)
 
@@ -319,13 +355,7 @@ def check_tab_capacity():
                 raise RuntimeError("Accepting the tab replaced the target window or saved the source implicitly")
             print("TAB_CAPACITY_FEEDBACK_X11_OK: full rail showed and cleared its hint, preserved the source, and accepted the tab after a slot opened.", flush=True)
         finally:
-            if instance.poll() is None:
-                instance.terminate()
-                try:
-                    instance.wait(timeout=2)
-                except subprocess.TimeoutExpired:
-                    instance.kill()
-                    instance.wait(timeout=2)
+            stop_process(instance)
 
 
 application = int(sys.argv[1])
