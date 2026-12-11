@@ -154,6 +154,10 @@ public sealed class PresentationPrintJob
         return pdf;
     }
 
+    /// <summary>Prepares a page by its print order without writing pixels. PNG clip coordinates are in paper points.</summary>
+    public Task<PngPagePreflight> PreflightPagePngAsync(PngPageOptions options, CancellationToken cancellationToken = default) =>
+        DocumentOutput.PreflightPresentationPrintPngAsync(this, options, cancellationToken);
+
     /// <summary>Writes a page by its print order. PNG clip coordinates are in paper points.</summary>
     public Task<PngPageReceipt> RenderPagePngAsync(Stream output, PngPageOptions options,
         CancellationToken cancellationToken = default) =>
@@ -162,4 +166,13 @@ public sealed class PresentationPrintJob
     public Task<PngPageReceipt> ExportPagePngAsync(string path, PngPageOptions options, bool overwrite = false,
         CancellationToken cancellationToken = default) =>
         AtomicFile.WriteAsync(path, overwrite, (output, token) => RenderPagePngAsync(output, options, token), cancellationToken);
+
+    /// <summary>Exports an approved page from this frozen print layout.</summary>
+    public Task<PngPageReceipt> ExportPagePngWithPreflightAsync(string path, PngPagePreflight preflight, bool overwrite = false,
+        CancellationToken cancellationToken = default)
+    {
+        DocumentOutput.ValidatePngPreflightSnapshot(Snapshot, preflight, this);
+        return AtomicFile.WriteAsync(path, overwrite, (output, token) =>
+            DocumentOutput.RenderPresentationPrintPngAsync(this, output, preflight.Options, token, preflight), cancellationToken);
+    }
 }

@@ -170,21 +170,53 @@ public sealed class WordPrintJob
         return pdf;
     }
 
+    /// <summary>Prepares a printable side as PNG without writing pixels. Clip coordinates are on the paper, in points.</summary>
+    public Task<PngPagePreflight> PreflightPagePngAsync(PngPageOptions options, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(options);
+        var effective = _preview.EffectivePngOptions(options);
+        return UsePngSideAsync(effective, (scene, token) =>
+            DocumentOutput.PreflightWordPreviewPngAsync(_snapshot, scene, effective, PngRendererVersion, this, token),
+            cancellationToken);
+    }
+
     /// <summary>Writes a one-based printable side as PNG. Clip coordinates are on the paper, in points.</summary>
-    public Task<PngPageReceipt> RenderPagePngAsync(Stream output, PngPageOptions options, CancellationToken cancellationToken = default)
+    public Task<PngPageReceipt> RenderPagePngAsync(Stream output, PngPageOptions options, CancellationToken cancellationToken = default) =>
+        RenderPagePngAsync(output, options, null, cancellationToken);
+
+    private Task<PngPageReceipt> RenderPagePngAsync(Stream output, PngPageOptions options, PngPagePreflight? preflight,
+        CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(output);
         ArgumentNullException.ThrowIfNull(options);
         if (!output.CanWrite) throw new ArgumentException("输出流需要可写。", nameof(output));
+        return UsePngSideAsync(options, (scene, token) =>
+            DocumentOutput.WriteWordPreviewPngAsync(output, scene, Revision, options, PngRendererVersion, preflight, token),
+            cancellationToken);
+    }
+
+    private string PngRendererVersion => IsOriginalLayout ? DocumentOutput.WordPreviewPngRenderer : DocumentOutput.WordPrintPngRenderer;
+
+    private Task<T> UsePngSideAsync<T>(PngPageOptions options, Func<DocumentOutput.WordPreviewScene, CancellationToken, Task<T>> render,
+        CancellationToken token)
+    {
+        if (IsOriginalLayout) return _preview.UsePagePngSceneAsync(options, render, token);
         PngPageWriter.ValidateOptions(options);
-        return IsOriginalLayout ? _preview.RenderPagePngAsync(output, options, cancellationToken) :
-            UseSideAsync(options.PageNumber, options.Background, (scene, token) =>
-                DocumentOutput.WriteWordPreviewPngAsync(output, scene, Revision, options, token), cancellationToken);
+        return UseSideAsync(options.PageNumber, options.Background, render, token);
     }
 
     public Task<PngPageReceipt> ExportPagePngAsync(string path, PngPageOptions options, bool overwrite = false,
         CancellationToken cancellationToken = default) =>
         AtomicFile.WriteAsync(path, overwrite, (output, token) => RenderPagePngAsync(output, options, token), cancellationToken);
+
+    /// <summary>Exports an approved page from this frozen print layout.</summary>
+    public Task<PngPageReceipt> ExportPagePngWithPreflightAsync(string path, PngPagePreflight preflight, bool overwrite = false,
+        CancellationToken cancellationToken = default)
+    {
+        DocumentOutput.ValidatePngPreflightSnapshot(_snapshot, preflight, this);
+        return AtomicFile.WriteAsync(path, overwrite,
+            (output, token) => RenderPagePngAsync(output, preflight.Options, preflight, token), cancellationToken);
+    }
 
     internal Task<DecodedRaster> RenderPrintPageAsync(int side, int maximumWidth, int maximumHeight, CancellationToken token)
     {

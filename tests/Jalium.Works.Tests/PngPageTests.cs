@@ -132,7 +132,7 @@ public sealed class PngPageTests
     }
 
     [Fact]
-    public async Task DenseGraphicalSlideCanFallBackWithAnAsyncOnlyStream()
+    public async Task DenseGraphicalSlideWorksWithAnAsyncOnlyStream()
     {
         var layers = Enumerable.Range(0, 110).Select(index => new SlideObject(Guid.NewGuid(), SlideObjectKind.Rectangle,
             new(0, 0, 1540, 128), Fill: index == 109 ? "#235854" : "#B19B34")).ToImmutableArray();
@@ -141,6 +141,24 @@ public sealed class PngPageTests
         await DocumentOutput.RenderPagePngAsync(new(0, deck), output, new PngPageOptions(Dpi: 72));
         using var png = SKBitmap.Decode(output.ToArray());
         Assert.Equal(new SKColor(0x23, 0x58, 0x54), png.GetPixel(500, 80));
+    }
+
+    [Fact]
+    public async Task PreflightAndAsyncOnlyStreamUseTheSameFixedPageFallbackForASlideTable()
+    {
+        var simple = new PresentationDocument(Guid.NewGuid(), [new Slide(Guid.NewGuid(), "#FFFFFF", [])], 320, 180);
+        var deck = NativePdfPresentationTextTests.WithUnsupportedSlide(simple);
+        var snapshot = new DocumentSnapshot(5, deck);
+        var plan = await DocumentOutput.PreflightPagePngAsync(snapshot, new PngPageOptions(PageNumber: 2, Dpi: 72));
+        Assert.Equal("works-png-fixed-page-1", plan.RendererVersion);
+        Assert.Equal((5L, 2, 320, 180), (plan.Image.Revision, plan.Image.PageNumber, plan.Image.PixelWidth, plan.Image.PixelHeight));
+
+        using var prepared = new AsyncOnlyOutput();
+        Assert.Equal(plan.Image, await DocumentOutput.RenderPagePngWithPreflightAsync(snapshot, prepared, plan));
+        using var ordinary = new MemoryStream();
+        var report = await DocumentOutput.RenderPagePngWithEnvironmentAsync(snapshot, ordinary, plan.Options);
+        Assert.Equal(plan.RendererVersion, report.Environment.RendererVersion);
+        Assert.Equal(ordinary.ToArray(), prepared.ToArray());
     }
 
     [Fact]

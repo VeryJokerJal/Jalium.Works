@@ -1473,11 +1473,12 @@ using Jalium.Works.Output;
 using Jalium.Works.Word;
 
 await using var document = await WordSdk.OpenAsync("brief.docx");
-await using var output = File.Create("detail.png");
-var png = await document.RenderPagePngAsync(output,
-    new PngPageOptions(1, 144, new LogicalBounds(48, 48, 320, 210), PngBackground.Transparent),
-    revision: document.GetSnapshot().Revision);
+var request = new PngPageOptions(1, 144, new LogicalBounds(48, 48, 320, 210), PngBackground.Transparent);
+var plan = await document.PreflightPagePngAsync(request);
+var png = await document.ExportPagePngWithPreflightAsync("detail.png", plan);
 ```
+
+`PreflightPagePngAsync` 使用实际的分页与渲染后端准备页面，返回完整页幅、选区、像素尺寸、后端版本和有效选项。预检止于绘制准备阶段。按预检写入时，SDK 读取当时的文档修订，在写流前复核页面尺寸和渲染后端。历史修订已移出快照窗口会返回 `REVISION_NOT_AVAILABLE`，页面或后端条件不一致会返回 `REVISION_CONFLICT`。文件导出使用暂存文件和原子替换。需要写入宿主管理的流时使用 `RenderPagePngWithPreflightAsync`。Word、PowerPoint 的打印作业也提供 `PreflightPagePngAsync` 和 `ExportPagePngWithPreflightAsync`，沿用同一作业冻结的纸张和版式。
 
 输出为 sRGB RGBA，写入 DPI 元数据并返回修订号、区域和像素尺寸。分辨率支持 36 到 600 DPI，背景可使用文档颜色、白色或透明。大图按页面固定像素坐标分块，单边上限为 32,768 像素，总量上限为 1.6 亿像素。工作簿默认采用本地当前时间。用 `CalculationTime` 固定时间及偏移可复现含日期、时间公式的输出。同一版本、字体和渲染环境下，重复请求应得到相同像素。流写入被取消或遇到 I/O 错误时，调用方应舍弃未完成的内容。
 

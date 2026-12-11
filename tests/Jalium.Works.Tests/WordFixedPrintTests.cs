@@ -61,8 +61,14 @@ public sealed class WordFixedPrintTests
         });
         var prepared = await WordSdk.OpenPagePreviewAsync(word);
         var preview = await prepared.RenderPageAsync(1);
+        var options = new PngPageOptions(1, 144, new(24, 20, 260, 140));
+        var plan = await prepared.PreflightPagePngAsync(options);
+        Assert.Equal(word.DocumentId, plan.DocumentId);
+        Assert.Equal("works-png-word-preview-1", plan.RendererVersion);
+        Assert.Equal((480d, 300d), (plan.PageWidth, plan.PageHeight));
         using var cropped = new MemoryStream();
-        var receipt = await prepared.RenderPagePngAsync(cropped, new(1, 144, new(24, 20, 260, 140)));
+        var receipt = await prepared.RenderPagePngAsync(cropped, options);
+        Assert.Equal(plan.Image, receipt);
         var png = RasterAssetDecoder.Decode(RasterAsset.Read(cropped.ToArray()));
         Assert.Equal(520, png.Width);
         Assert.Equal(280, png.Height);

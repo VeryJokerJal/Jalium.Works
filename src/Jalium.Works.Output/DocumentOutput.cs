@@ -18,6 +18,7 @@ public sealed record PdfArtifact(long Revision, int PageCount, byte[] Bytes)
 public static partial class DocumentOutput
 {
     private const string FixedPageDrawingVersion = "works-page-drawing-1";
+    private const string FixedPngRendererVersion = "works-png-fixed-page-1";
 
     public static Task<PdfArtifact> RenderPdfAsync(DocumentSnapshot snapshot, string title, CancellationToken token = default)
         => RenderPdfAsync(snapshot, title, calculationTime: null, token);
@@ -98,15 +99,18 @@ public static partial class DocumentOutput
 
     internal static async Task<PngPageReceipt> RenderPagePngAsync(DocumentSnapshot snapshot, Stream output,
         PngPageOptions options, PresentationPageCache? presentationPages, CancellationToken token)
-        => (await RenderPagePngCoreAsync(snapshot, output, options, presentationPages, null, token).ConfigureAwait(false)).Image;
+    {
+        ArgumentNullException.ThrowIfNull(output);
+        return (await RenderPagePngCoreAsync(snapshot, output, options, presentationPages, null, token).ConfigureAwait(false)).Image;
+    }
 
-    private static Task<RenderedPngPage> RenderPagePngCoreAsync(DocumentSnapshot snapshot, Stream output, PngPageOptions options,
-        PresentationPageCache? presentationPages, IncrementalHash? pixelHash, CancellationToken token)
+    private static Task<RenderedPngPage> RenderPagePngCoreAsync(DocumentSnapshot snapshot, Stream? output, PngPageOptions options,
+        PresentationPageCache? presentationPages, IncrementalHash? pixelHash, CancellationToken token,
+        PngPagePreflight? preflight = null, (string Path, bool Overwrite)? destination = null)
         => Task.Run(async () =>
         {
-            ArgumentNullException.ThrowIfNull(output);
             ArgumentNullException.ThrowIfNull(options);
-            if (!output.CanWrite)
+            if (output is { CanWrite: false })
                 throw new ArgumentException("输出流需要可写。", nameof(output));
             var culture = options.CultureName is { } name ? CultureInfo.GetCultureInfo(name) : null;
             PngPageWriter.ValidateOptions(options);
@@ -115,8 +119,8 @@ public static partial class DocumentOutput
             if (snapshot.Document is PresentationDocument deck &&
                 GraphicsSlidePng.Prepare(snapshot, deck, options, presentationPages, token) is { } graphics)
             {
-                await PngPageWriter.WriteAsync(output, graphics, token, pixelHash).ConfigureAwait(false);
-                return new RenderedPngPage(graphics.Receipt, deck.Width, deck.Height, "works-png-graphics-1", null);
+                var page = new PreparedPngPage(graphics.Receipt, deck.Width, deck.Height, graphics.DrawTile);
+                return await CompletePngPageAsync(page, "works-png-graphics-1", null).ConfigureAwait(false);
             }
 
             var fonts = pixelHash is null ? null : new FixedPageFontCollector();
@@ -130,11 +134,7 @@ public static partial class DocumentOutput
                 _ => (null, "")
             };
             if (prepared is not null)
-            {
-                await PngPageWriter.WriteManagedAsync(output, prepared.Receipt, prepared.DrawTile, token, pixelHash: pixelHash)
-                    .ConfigureAwait(false);
-                return new RenderedPngPage(prepared.Receipt, prepared.Width, prepared.Height, version, fonts);
-            }
+                return await CompletePngPageAsync(prepared, version, fonts).ConfigureAwait(false);
 
             fonts = pixelHash is null ? null : new FixedPageFontCollector();
             using var renderer = new PageRenderer(snapshot, token, options.CalculationTime, presentationPages, culture)
@@ -143,8 +143,29 @@ public static partial class DocumentOutput
                 FontUsage = fonts,
                 TrackPngFontEvidence = fonts is not null
             };
-            var (receipt, width, height) = await renderer.WritePngPageWithGeometryAsync(output, options, pixelHash).ConfigureAwait(false);
-            return new RenderedPngPage(receipt, width, height, "works-png-fixed-page-1", fonts);
+            var (recorded, resources, binary) = renderer.PrepareRecordedPngPage(options);
+            using (resources)
+                return await CompletePngPageAsync(recorded, FixedPngRendererVersion, fonts, binary).ConfigureAwait(false);
+
+            async Task<RenderedPngPage> CompletePngPageAsync(PreparedPngPage page, string rendererVersion,
+                FixedPageFontCollector? fontUsage, bool binary = false)
+            {
+                ValidatePngPreflightRender(preflight, page.Receipt, page.Width, page.Height, rendererVersion);
+                token.ThrowIfCancellationRequested();
+                var result = new RenderedPngPage(page.Receipt, page.Width, page.Height, rendererVersion, fontUsage);
+                if (output is not null)
+                    await WriteAsync(output, token).ConfigureAwait(false);
+                else if (destination is { } file)
+                    return await AtomicFile.WriteAsync(file.Path, file.Overwrite, async (stream, cancellation) =>
+                    {
+                        await WriteAsync(stream, cancellation).ConfigureAwait(false);
+                        return result;
+                    }, token).ConfigureAwait(false);
+                return result;
+
+                Task WriteAsync(Stream stream, CancellationToken cancellation) =>
+                    PngPageWriter.WriteManagedAsync(stream, page.Receipt, page.DrawTile, cancellation, binary, pixelHash);
+            }
         }, token);
 
     public static Task<PngPageReceipt> ExportPagePngAsync(DocumentSnapshot snapshot, string path, PngPageOptions options,
@@ -303,14 +324,26 @@ public static partial class DocumentOutput
             (await WritePngPageWithGeometryAsync(output, options, null).ConfigureAwait(false)).Receipt;
 
         internal async Task<(PngPageReceipt Receipt, double Width, double Height)> WritePngPageWithGeometryAsync(
-            Stream output, PngPageOptions options, IncrementalHash? pixelHash)
+            Stream? output, PngPageOptions options, IncrementalHash? pixelHash, Action<PngPageReceipt, double, double>? verify = null)
+        {
+            var (page, resources, binary) = PrepareRecordedPngPage(options);
+            using (resources)
+            {
+                verify?.Invoke(page.Receipt, page.Width, page.Height);
+                token.ThrowIfCancellationRequested();
+                if (output is not null)
+                    await PngPageWriter.WriteManagedAsync(output, page.Receipt, page.DrawTile, token, binary, pixelHash)
+                        .ConfigureAwait(false);
+                return (page.Receipt, page.Width, page.Height);
+            }
+        }
+
+        internal (PreparedPngPage Page, IDisposable Resources, bool Binary) PrepareRecordedPngPage(PngPageOptions options)
         {
             var page = RecordPngPage(options);
             var printColors = PrintColors();
-            using var raster = ReplayPageRaster(page, token, printColors);
-            await PngPageWriter.WriteManagedAsync(output, page.Receipt, raster.DrawTile, token,
-                binary: printColors?.IsBinary == true, pixelHash: pixelHash).ConfigureAwait(false);
-            return (page.Receipt, page.Width, page.Height);
+            var raster = ReplayPageRaster(page, token, printColors);
+            return (new(page.Receipt, page.Width, page.Height, raster.DrawTile), raster, printColors?.IsBinary == true);
         }
 
         private static ManagedPageRaster ReplayPageRaster(RecordedPngPage page, CancellationToken token,

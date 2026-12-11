@@ -1,6 +1,7 @@
 using System.Collections.ObjectModel;
 using System.Diagnostics.CodeAnalysis;
 using System.Diagnostics;
+using System.Globalization;
 using Jalium.UI;
 using Jalium.UI.Controls;
 using Jalium.UI.Media;
@@ -1065,6 +1066,7 @@ internal sealed partial class WorkspaceModel : Bindable, IDisposable
             }
             var sourcePath = tab.Session.Path;
             var calculationTime = DateTimeOffset.Now;
+            string cultureName = CultureInfo.CurrentCulture.Name;
             var pages = tab.PresentationPages;
             var printSource = PrintSource(snapshot, sourcePath, tab.Title);
             var pdf = await DocumentOutput.RenderPdfAsync(snapshot, tab.Title, calculationTime, pages, _lifetime.Token, printSource);
@@ -1072,26 +1074,34 @@ internal sealed partial class WorkspaceModel : Bindable, IDisposable
                 return;
             var preview = PrintPreviewWindow.ForPdf(_window, tab.Title, pdf.Bytes, Inform,
                 snapshot.Document.Kind == DocumentKind.Pdf ? null :
-                    (owner, page, token) => ExportPreviewPngAsync(sourcePath, owner, page,
-                        (output, cancellation) => DocumentOutput.ExportPagePngAsync(snapshot, output,
-                            new(page, CalculationTime: calculationTime) { WorksheetSource = printSource }, true, pages, cancellation), token));
+                    (owner, page, token) => ExportPreviewPngAsync(sourcePath, owner,
+                        cancellation => DocumentOutput.PreflightPagePngAsync(snapshot, new(page, CalculationTime: calculationTime)
+                        {
+                            WorksheetSource = printSource,
+                            CultureName = cultureName
+                        }, pages, cancellation),
+                        (output, plan, cancellation) => DocumentOutput.ExportPagePngWithPreflightAsync(snapshot, output,
+                            plan, overwrite: true, pages, cancellation), token));
             preview.Show();
         }
         finally { tab.Busy = false; }
     }
 
-    private async Task ExportPreviewPngAsync(string? sourcePath, Window owner, int page,
-        Func<string, CancellationToken, Task<PngPageReceipt>> write, CancellationToken previewToken)
+    private async Task ExportPreviewPngAsync(string? sourcePath, Window owner,
+        Func<CancellationToken, Task<PngPagePreflight>> preflight,
+        Func<string, PngPagePreflight, CancellationToken, Task<PngPageReceipt>> write, CancellationToken previewToken)
     {
         using var operation = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token, previewToken);
         var token = operation.Token;
         try
         {
+            var plan = await preflight(token);
             token.ThrowIfCancellationRequested();
+            var image = plan.Image;
             var picker = new SaveFileDialog
             {
-                Title = $"导出第 {page} 页", DefaultExt = ".png", Filter = "PNG 图像 (*.png)|*.png",
-                InitialDirectory = DialogDirectory(sourcePath)
+                Title = $"导出第 {image.PageNumber} 页 · {image.PixelWidth:N0} × {image.PixelHeight:N0} 像素",
+                DefaultExt = ".png", Filter = "PNG 图像 (*.png)|*.png", InitialDirectory = DialogDirectory(sourcePath)
             };
             if (picker.ShowDialog(owner) != true)
                 return;
@@ -1100,7 +1110,7 @@ internal sealed partial class WorkspaceModel : Bindable, IDisposable
             if (!string.Equals(Path.GetExtension(output), ".png", StringComparison.OrdinalIgnoreCase) ||
                 _group.Tabs.Any(other => other.Session.Path is { } path && SamePath(path, output)))
                 throw new IOException("请选择单独的 .png 输出路径。");
-            var result = await write(output, token);
+            var result = await write(output, plan, token);
             token.ThrowIfCancellationRequested();
             Inform($"已导出「{Path.GetFileName(output)}」，{result.PixelWidth} × {result.PixelHeight} 像素。");
         }

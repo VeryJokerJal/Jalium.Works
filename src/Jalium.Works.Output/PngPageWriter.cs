@@ -50,8 +50,8 @@ internal static partial class PngPageWriter
             region.X + region.Width <= pageWidth + 0.000001 && region.Y + region.Height <= pageHeight + 0.000001))
             throw new ArgumentException("裁剪区域必须完整位于所选页面内。", nameof(options));
 
-        double width = Math.Ceiling(DevicePixels(region.Width, options.Dpi));
-        double height = Math.Ceiling(DevicePixels(region.Height, options.Dpi));
+        double width = Math.Max(1, Math.Ceiling(DevicePixels(region.Width, options.Dpi)));
+        double height = Math.Max(1, Math.Ceiling(DevicePixels(region.Height, options.Dpi)));
         if (width > MaximumEdge || height > MaximumEdge || width * height > MaximumPixels)
             throw new InvalidDataException("PNG 超出单边 32,768 像素或总计 1.6 亿像素的输出预算。");
         return new PngPageReceipt(revision, options.PageNumber, options.Dpi, (int)width, (int)height, region, options.Background);

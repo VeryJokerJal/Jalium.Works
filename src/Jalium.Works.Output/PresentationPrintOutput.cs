@@ -17,18 +17,43 @@ public static partial class DocumentOutput
             return renderer.CreatePdf(title, archival: false);
         }, token);
 
-    internal static Task<PngPageReceipt> RenderPresentationPrintPngAsync(PresentationPrintJob job, Stream output,
-        PngPageOptions options, CancellationToken token) => Task.Run(async () =>
+    private const string PresentationPrintPngRenderer = "works-png-presentation-print-1";
+
+    internal static async Task<PngPagePreflight> PreflightPresentationPrintPngAsync(PresentationPrintJob job,
+        PngPageOptions options, CancellationToken token)
+    {
+        ArgumentNullException.ThrowIfNull(options);
+        var effective = options with
+        {
+            CalculationTime = job.Environment.CalculationTime,
+            CultureName = job.Environment.CultureName,
+            WorksheetSource = null
+        };
+        var (image, width, height) = await RenderPresentationPrintPngCoreAsync(job, null, effective, null, token).ConfigureAwait(false);
+        return CreatePngPreflight(job.Snapshot, effective, image, width, height, PresentationPrintPngRenderer, job);
+    }
+
+    internal static async Task<PngPageReceipt> RenderPresentationPrintPngAsync(PresentationPrintJob job, Stream output,
+        PngPageOptions options, CancellationToken token, PngPagePreflight? preflight = null)
     {
         ArgumentNullException.ThrowIfNull(output);
-        ArgumentNullException.ThrowIfNull(options);
         if (!output.CanWrite) throw new ArgumentException("输出流需要可写。", nameof(output));
-        PngPageWriter.ValidateOptions(options);
-        if (options.PageNumber > job.PageCount)
-            throw new ArgumentOutOfRangeException(nameof(options), "指定的打印页面不存在。");
-        using var renderer = CreatePrintRenderer(job, token);
-        return await renderer.WritePngPageAsync(output, options).ConfigureAwait(false);
-    }, token);
+        return (await RenderPresentationPrintPngCoreAsync(job, output, options, preflight, token).ConfigureAwait(false)).Receipt;
+    }
+
+    private static Task<(PngPageReceipt Receipt, double Width, double Height)> RenderPresentationPrintPngCoreAsync(
+        PresentationPrintJob job, Stream? output, PngPageOptions options, PngPagePreflight? preflight, CancellationToken token) =>
+        Task.Run(async () =>
+        {
+            ArgumentNullException.ThrowIfNull(options);
+            PngPageWriter.ValidateOptions(options);
+            if (options.PageNumber > job.PageCount)
+                throw new ArgumentOutOfRangeException(nameof(options), "指定的打印页面不存在。");
+            using var renderer = CreatePrintRenderer(job, token);
+            return await renderer.WritePngPageWithGeometryAsync(output, options, null, preflight is null ? null :
+                (image, width, height) => ValidatePngPreflightRender(preflight, image, width, height, PresentationPrintPngRenderer))
+                .ConfigureAwait(false);
+        }, token);
 
     internal static Task<DecodedRaster> RenderPresentationPrintRasterAsync(PresentationPrintJob job, int pageNumber,
         double dpi, CancellationToken token) => Task.Run(() =>

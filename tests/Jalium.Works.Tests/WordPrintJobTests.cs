@@ -131,8 +131,15 @@ public sealed class WordPrintJobTests
         Assert.Equal(new int?[] { 1, 2, 3, null }, side.Slots.Select(slot => slot.SourcePage));
         Assert.Equal(new LayoutRect(20, 20, 275, 395), side.Slots[0].Cell);
         Assert.Equal(new LayoutRect(305, 425, 275, 395), side.Slots[3].Cell);
+        var options = new PngPageOptions(Dpi: 72, CalculationTime: DateTimeOffset.UnixEpoch) { CultureName = "fr-FR" };
+        var plan = await job.PreflightPagePngAsync(options);
+        Assert.Equal("works-png-word-print-1", plan.RendererVersion);
+        Assert.Equal((600d, 840d), (plan.PageWidth, plan.PageHeight));
+        Assert.Equal(System.Globalization.CultureInfo.CurrentCulture.Name, plan.Options.CultureName);
+        Assert.Null(plan.Options.CalculationTime);
         using var png = new MemoryStream();
-        var receipt = await job.RenderPagePngAsync(png, new(Dpi: 72));
+        var receipt = await job.RenderPagePngAsync(png, options);
+        Assert.Equal(plan.Image, receipt);
         var bitmap = RasterAssetDecoder.Decode(RasterAsset.Read(png.ToArray()));
         var print = await job.RenderPrintPageAsync(1, 600, 840, default);
         Assert.Equal(600, receipt.PixelWidth);

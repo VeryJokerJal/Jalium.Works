@@ -30,6 +30,7 @@ public static partial class DocumentOutput
     public static async Task<PngPageRenderReport> RenderPagePngWithEnvironmentAsync(DocumentSnapshot snapshot, Stream output,
         PngPageOptions? options = null, CancellationToken cancellationToken = default)
     {
+        ArgumentNullException.ThrowIfNull(output);
         options ??= new();
         var culture = CultureInfo.GetCultureInfo(options.CultureName ?? CultureInfo.CurrentCulture.Name);
         var instant = (options.CalculationTime ?? DateTimeOffset.UtcNow).ToUniversalTime();

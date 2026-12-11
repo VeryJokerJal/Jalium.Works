@@ -25,8 +25,13 @@ internal sealed partial class WorkspaceModel
         pageView.ShowPreparedPreview(job, openPage?.PageNumber ?? 1);
         var window = new PrintPreviewWindow(_window, title, pageView, () => pageView.CurrentPageNumber,
             (owner, page, token) => PrintWordAsync(owner, job, page, title, token), Inform,
-            (owner, page, token) => ExportPreviewPngAsync(sourcePath, owner, page,
-                (output, cancellation) => job.ExportPagePngAsync(output, new(page), overwrite: true, cancellation), token),
+            (owner, page, token) =>
+            {
+                var preparedJob = job;
+                return ExportPreviewPngAsync(sourcePath, owner,
+                    cancellation => preparedJob.PreflightPagePngAsync(new(page), cancellation),
+                    (output, plan, cancellation) => preparedJob.ExportPagePngWithPreflightAsync(output, plan, overwrite: true, cancellation), token);
+            },
             (owner, token) => SavePrintPdfAsync(sourcePath, owner, cancellation => job.RenderPdfAsync(title, cancellation), token),
             layoutSettings: setup);
         setup.Configure(preview, updated =>

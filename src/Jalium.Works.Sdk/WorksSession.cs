@@ -283,10 +283,44 @@ public sealed class WorksSession : IAsyncDisposable
         => Start(token =>
         {
             var snapshot = GetSnapshot(revision);
-            var renderOptions = options is { WorksheetSource: null } && WorksheetSource(snapshot) is { } source
-                ? options with { WorksheetSource = source } : options;
-            return DocumentOutput.RenderPagePngAsync(snapshot, output, renderOptions!, _presentationPages, token);
+            return DocumentOutput.RenderPagePngAsync(snapshot, output, ResolvePngOptions(snapshot, options), _presentationPages, token);
         }, cancellationToken, "render-png");
+
+    /// <summary>Prepares the selected revision's page layout and checks its PNG geometry and output budget.</summary>
+    public Task<PngPagePreflight> PreflightPagePngAsync(PngPageOptions options, long? revision = null,
+        CancellationToken cancellationToken = default)
+        => Start(token =>
+        {
+            var snapshot = GetSnapshot(revision);
+            return DocumentOutput.PreflightPagePngAsync(snapshot, ResolvePngOptions(snapshot, options), _presentationPages, token);
+        }, cancellationToken, "render-png");
+
+    /// <summary>Renders the approved revision and checks its PNG preparation before writing to the stream.</summary>
+    public Task<PngPageReceipt> RenderPagePngWithPreflightAsync(Stream output, PngPagePreflight preflight,
+        CancellationToken cancellationToken = default)
+        => Start(token => DocumentOutput.RenderPagePngWithPreflightAsync(GetPngPreflightSnapshot(preflight), output,
+            preflight, _presentationPages, token), cancellationToken, "render-png");
+
+    /// <summary>Checks the approved page and exports it to a file using atomic replacement.</summary>
+    public Task<PngPageReceipt> ExportPagePngWithPreflightAsync(string path, PngPagePreflight preflight, bool overwrite = false,
+        CancellationToken cancellationToken = default)
+        => Start(token => DocumentOutput.ExportPagePngWithPreflightAsync(GetPngPreflightSnapshot(preflight), path,
+            preflight, overwrite, _presentationPages, token), cancellationToken, "render-png");
+
+    private DocumentSnapshot GetPngPreflightSnapshot(PngPagePreflight preflight)
+    {
+        ArgumentNullException.ThrowIfNull(preflight);
+        if (preflight.DocumentId != DocumentId || preflight.Image is not { } image)
+            throw new EditConflictException("PNG 预检与当前文档不匹配，请重新检查导出页面。");
+        return GetSnapshot(image.Revision);
+    }
+
+    private PngPageOptions ResolvePngOptions(DocumentSnapshot snapshot, PngPageOptions options)
+    {
+        ArgumentNullException.ThrowIfNull(options);
+        return options.WorksheetSource is null && WorksheetSource(snapshot) is { } source
+            ? options with { WorksheetSource = source } : options;
+    }
 
     public SavePreview PreviewSave(DocumentFormat format)
     {

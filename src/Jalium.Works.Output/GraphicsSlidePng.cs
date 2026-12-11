@@ -93,9 +93,6 @@ internal static partial class PngPageWriter
         return true;
     }
 
-    internal static Task WriteAsync(Stream output, GraphicsSlidePng page, CancellationToken token, IncrementalHash? pixelHash = null)
-        => WriteManagedAsync(output, page.Receipt, page.DrawTile, token, pixelHash: pixelHash);
-
     internal static Task WriteManagedAsync(Stream output, PngPageReceipt receipt,
         Action<FixedRasterSurface, Matrix3x2, CancellationToken> draw, CancellationToken token, bool binary = false,
         IncrementalHash? pixelHash = null)

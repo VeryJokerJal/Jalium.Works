@@ -40,8 +40,20 @@ public static partial class DocumentOutput
     internal static DecodedRaster RasterizeWordPreviewPage(WordPreviewScene scene, long revision, int pageNumber,
         double dpi, CancellationToken token) => PageRenderer.RasterizeWordPreviewPage(scene, revision, pageNumber, dpi, token);
 
+    internal const string WordPreviewPngRenderer = "works-png-word-preview-1";
+    internal const string WordPrintPngRenderer = "works-png-word-print-1";
+
+    internal static async Task<PngPagePreflight> PreflightWordPreviewPngAsync(DocumentSnapshot snapshot, WordPreviewScene scene,
+        PngPageOptions options, string rendererVersion, object context, CancellationToken token)
+    {
+        var image = await PageRenderer.WriteWordPreviewPngAsync(null, scene, snapshot.Revision, options,
+            rendererVersion, null, token).ConfigureAwait(false);
+        return CreatePngPreflight(snapshot, options, image, scene.Width, scene.Height, rendererVersion, context);
+    }
+
     internal static Task<PngPageReceipt> WriteWordPreviewPngAsync(Stream output, WordPreviewScene scene, long revision,
-        PngPageOptions options, CancellationToken token) => PageRenderer.WriteWordPreviewPngAsync(output, scene, revision, options, token);
+        PngPageOptions options, string rendererVersion, PngPagePreflight? preflight, CancellationToken token) =>
+        PageRenderer.WriteWordPreviewPngAsync(output, scene, revision, options, rendererVersion, preflight, token);
 
     private sealed partial class PageRenderer
     {
@@ -54,12 +66,15 @@ public static partial class DocumentOutput
                 PngPageWriter.RenderManagedPixels(page.Receipt, raster.DrawTile, token), page.Background >> 24 != 255);
         }
 
-        internal static async Task<PngPageReceipt> WriteWordPreviewPngAsync(Stream output, WordPreviewScene scene, long revision,
-            PngPageOptions options, CancellationToken token)
+        internal static async Task<PngPageReceipt> WriteWordPreviewPngAsync(Stream? output, WordPreviewScene scene, long revision,
+            PngPageOptions options, string rendererVersion, PngPagePreflight? preflight, CancellationToken token)
         {
             var page = PreparePreviewPng(scene, revision, options);
             using var raster = ReplayPageRaster(page, token);
-            await PngPageWriter.WriteManagedAsync(output, page.Receipt, raster.DrawTile, token).ConfigureAwait(false);
+            ValidatePngPreflightRender(preflight, page.Receipt, scene.Width, scene.Height, rendererVersion);
+            token.ThrowIfCancellationRequested();
+            if (output is not null)
+                await PngPageWriter.WriteManagedAsync(output, page.Receipt, raster.DrawTile, token).ConfigureAwait(false);
             return page.Receipt;
         }
 

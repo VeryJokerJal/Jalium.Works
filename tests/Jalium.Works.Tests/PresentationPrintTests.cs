@@ -15,7 +15,8 @@ public sealed class PresentationPrintTests
     {
         var deck = Deck();
         await using var session = PowerPointSdk.FromDocument(deck);
-        var job = PowerPointSdk.PreparePrint(session, Options() with { FirstSlide = 2 });
+        var environment = new FixedPageSettings(DateTimeOffset.UnixEpoch, "en-US", TimeZoneInfo.Utc.Id);
+        var job = PowerPointSdk.PreparePrint(session, Options() with { FirstSlide = 2 }, environment: environment);
         Assert.Equal(new[] { 3, 4 }, job.SlideNumbers);
         Assert.Equal(new LogicalBounds(30, 20, 240, 180), job.PrintableArea);
         var hidden = PowerPointSdk.PreparePrint(session, job.Options with { IncludeHiddenSlides = true });
@@ -57,10 +58,38 @@ public sealed class PresentationPrintTests
         Pixel(full, 80, 90, [255, 255, 255, 255]);
         Pixel(full, 530, 320, [240, 242, 244, 255]);
 
+        var request = new PngPageOptions(2, 600, new(48, 54, 24, 12), CalculationTime: DateTimeOffset.UnixEpoch.AddDays(1))
+        {
+            CultureName = "fr-FR",
+            WorksheetSource = new("unrelated.xlsx")
+        };
+        var plan = await job.PreflightPagePngAsync(request);
+        Assert.Equal(deck.Id, plan.DocumentId);
+        Assert.Equal("works-png-presentation-print-1", plan.RendererVersion);
+        Assert.Equal((300d, 240d), (plan.PageWidth, plan.PageHeight));
+        Assert.Equal(environment.CalculationTime, plan.Options.CalculationTime);
+        Assert.Equal(environment.CultureName, plan.Options.CultureName);
+        Assert.Null(plan.Options.WorksheetSource);
         using var sharp = new MemoryStream();
-        var highResolution = await job.RenderPagePngAsync(sharp, new(2, 600, new(48, 54, 24, 12)));
+        var highResolution = await job.RenderPagePngAsync(sharp, request);
+        Assert.Equal(plan.Image, highResolution);
         Assert.Equal((0L, 2, 200, 100), (highResolution.Revision, highResolution.PageNumber,
             highResolution.PixelWidth, highResolution.PixelHeight));
+
+        var otherJob = PowerPointSdk.PreparePrint(session, job.Options with { Paper = new(330, 240) },
+            revision: job.Revision, environment: environment);
+        string destination = Path.Combine(Path.GetTempPath(), $"works-print-preflight-{Guid.NewGuid():N}.png");
+        byte[] existing = "prior print preview"u8.ToArray();
+        await File.WriteAllBytesAsync(destination, existing);
+        try
+        {
+            await Assert.ThrowsAsync<EditConflictException>(() =>
+                otherJob.ExportPagePngWithPreflightAsync(destination, plan, true, default));
+            Assert.Equal(existing, await File.ReadAllBytesAsync(destination));
+            Assert.Equal(plan.Image, await job.ExportPagePngWithPreflightAsync(destination, plan, true, default));
+            Assert.Equal(sharp.ToArray(), await File.ReadAllBytesAsync(destination));
+        }
+        finally { File.Delete(destination); }
     }
 
     [Theory]

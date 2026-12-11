@@ -208,12 +208,14 @@ var imageOptions = new PngPageOptions(PageNumber: 1, Dpi: 96, Clip: region, Back
     CalculationTime: DateTimeOffset.UnixEpoch);
 using var firstPng = new MemoryStream();
 using var secondPng = new MemoryStream();
-var png = await session.RenderPagePngAsync(firstPng, imageOptions, edit.Revision, token);
-await session.RenderPagePngAsync(secondPng, imageOptions, edit.Revision, token);
-if (png.Revision != edit.Revision || png.Region != region || png.PixelWidth != 507 || png.PixelHeight != 347 ||
+var imagePlan = await session.PreflightPagePngAsync(imageOptions, edit.Revision, token);
+var png = await session.RenderPagePngWithPreflightAsync(firstPng, imagePlan, token);
+await session.RenderPagePngAsync(secondPng, imagePlan.Options, edit.Revision, token);
+if (png != imagePlan.Image || png.Revision != edit.Revision || png.Region != region || png.PixelWidth != 507 || png.PixelHeight != 347 ||
     !firstPng.ToArray().AsSpan().SequenceEqual(secondPng.ToArray()))
     throw new InvalidDataException("The same workbook export produced different PNG data or geometry.");
 Console.WriteLine("Rendered a reproducible PNG crop of the pinned workbook revision.");
+await PngPreflightExample.VerifyAsync(token);
 await TextNavigationExample.RunAsync(token);
 await SlideTableExample.RunAsync(token);
 await TextPictureExample.RunAsync(token);
