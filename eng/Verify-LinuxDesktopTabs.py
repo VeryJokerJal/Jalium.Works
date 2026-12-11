@@ -1,4 +1,4 @@
-"""Drive the native desktop tab rail with X11 input in the AOT verification session."""
+"""Drive the native print preview and tab rail with X11 input in the AOT verification session."""
 
 import json
 import os
@@ -29,6 +29,38 @@ def xdotool(*arguments, optional=False):
 
 def windows(title):
     return xdotool("search", "--onlyvisible", "--name", title, optional=True)
+
+
+def xprop(*arguments, optional=False):
+    result = subprocess.run(
+        ["xprop", *map(str, arguments)],
+        capture_output=True,
+        encoding="utf-8",
+        errors="replace",
+        env=os.environ | {"LC_ALL": "C"},
+        check=not optional,
+        timeout=5,
+    )
+    return result.stdout
+
+
+def window_ids(property_line):
+    # xprop prefixes the XIDs with “window id #”. Normalize to the decimal IDs from xdotool.
+    return {int(value, 0) for value in re.findall(r"0[xX][0-9a-fA-F]+|[0-9]+", property_line.partition("#")[2])}
+
+
+def managed_windows():
+    return window_ids(xprop("-root", "_NET_CLIENT_LIST"))
+
+
+def new_owned_windows(owner, baseline):
+    result = []
+    for window in managed_windows() - baseline:
+        hints = xprop("-id", window, "WM_TRANSIENT_FOR", "WM_STATE", optional=True).splitlines()
+        transient = next((line for line in hints if line.startswith("WM_TRANSIENT_FOR")), "")
+        if window_ids(transient) == {owner} and any(line.strip() == "window state: Normal" for line in hints):
+            result.append(window)
+    return result
 
 
 def wait_for(description, check, time_limit=10):
@@ -127,28 +159,39 @@ budget, neighbor = budget_path.stem, neighbor_path.stem
 original_budget, original_neighbor = budget_path.read_bytes(), neighbor_path.read_bytes()
 
 wait_for("Native desktop did not open its two workbooks", document_windows, time_limit=35)
-wait_for_tabs("Initial tabs were not recorded", [[budget, neighbor]])
+initial_layout = wait_for_tabs("Initial tabs were not recorded", [[budget, neighbor]])
 primary = document_window(neighbor)
 print("Opened workbook-budget.xlsx in the native Linux desktop.", flush=True)
 
-# Use the real workbook command and identify the native preview by its title.
-source_before_preview = neighbor_path.read_bytes()
-preview_title = rf"^{re.escape(neighbor)}(\.xlsx)? · 打印预览$"
+# Find the new visible transient using its native owner. X11 clients need not publish a PID
+# and the xdotool title search depends on how the server exposes non-ASCII titles.
+owner = int(primary)
+baseline = managed_windows()
+if owner not in baseline:
+    raise RuntimeError(f"The workbook is not a managed X11 client: {owner}")
 xdotool("windowactivate", "--sync", primary)
 xdotool("key", "ctrl+p")
-preview = wait_for(
-    "The workbook print command did not open a preview",
-    lambda: next(iter(windows(preview_title)), None),
+previews = wait_for(
+    "The workbook print command did not show a new owned preview",
+    lambda: new_owned_windows(owner, baseline),
 )
-if preview == primary:
-    raise RuntimeError("Workbook print preview did not open a separate window")
+if len(previews) != 1:
+    raise RuntimeError(f"Expected one new workbook preview, found {previews}")
+preview = previews[0]
+title = " | ".join(xprop("-id", preview, "_NET_WM_NAME", "WM_NAME", optional=True).splitlines())
 xdotool("windowactivate", "--sync", preview)
-xdotool("key", "alt+F4")
-wait_for("The workbook print preview did not close", lambda: not windows(preview_title))
-wait_for_tabs("Print preview changed the workspace layout", [[budget, neighbor]])
-if neighbor_path.read_bytes() != source_before_preview:
-    raise RuntimeError("Opening print preview changed the workbook file")
-print("EXCEL_PRINT_PREVIEW_OK: opened and closed the native workbook preview.", flush=True)
+if xdotool("getactivewindow") != [str(preview)] or preview not in new_owned_windows(owner, baseline):
+    raise RuntimeError(f"The workbook print preview lost activation or ownership: {preview}")
+xdotool("key", "--clearmodifiers", "alt+F4")
+wait_for("The workbook print preview did not close", lambda: preview not in managed_windows())
+if owner not in managed_windows():
+    raise RuntimeError("Closing print preview also closed the workbook window")
+after_preview = wait_for_tabs("Print preview changed the workspace layout", [[budget, neighbor]])
+if after_preview[0].get("activeTabIndex") != initial_layout[0].get("activeTabIndex"):
+    raise RuntimeError("Print preview changed the active workbook tab")
+if neighbor_path.read_bytes() != original_neighbor or budget_path.read_bytes() != original_budget:
+    raise RuntimeError("Opening print preview changed a workbook file")
+print(f"EXCEL_PRINT_PREVIEW_OK: opened and closed X11 client {preview} for {owner}. {title}", flush=True)
 
 xdotool("windowsize", "--sync", primary, 1060, 710)
 xdotool("windowmove", primary, 32, 35)
