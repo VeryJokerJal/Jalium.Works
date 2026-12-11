@@ -64,6 +64,20 @@ def wait_for(description, check, processes, limit=12):
     raise RuntimeError(description)
 
 
+def page_transform(width, centers):
+    (left, top), (right, bottom) = centers
+    scale_x = (right - left) / (MARKS[1][0] - MARKS[0][0])
+    scale_y = (bottom - top) / (MARKS[0][1] - MARKS[1][1])
+    if scale_x <= 0 or scale_y <= 0 or abs(scale_x - scale_y) > .08:
+        return None
+    # The reader centers this page with no side panels open. X11 can report
+    # the new client size while the old frame is still visible after a resize.
+    center = left + (PAGE_WIDTH / 2 - MARKS[0][0]) * scale_x
+    if abs(width - WINDOW_WIDTH) > 16 or abs(center - width / 2) > 16:
+        return None
+    return left, top, scale_x, scale_y
+
+
 def locate_paper(window, processes):
     # Each fiducial is part of the PDF, so it follows the real rendered page through layout and zoom.
     x11 = ctypes.CDLL("libX11.so.6")
@@ -108,15 +122,10 @@ def locate_paper(window, processes):
                 return None
             x, y = zip(*points)
             centers.append(((min(x) + max(x)) / 2, (min(y) + max(y)) / 2))
-        (left, top), (right, bottom) = centers
-        scale_x = (right - left) / (MARKS[1][0] - MARKS[0][0])
-        scale_y = (bottom - top) / (MARKS[0][1] - MARKS[1][1])
-        if scale_x <= 0 or scale_y <= 0 or abs(scale_x - scale_y) > .08:
-            return None
-        return left, top, scale_x, scale_y
+        return page_transform(width, centers)
 
     try:
-        return wait_for("Did not locate the two PDF page colors in the X11 window", read_marks, processes)
+        return wait_for("The resized X11 window did not show the centered PDF page markers", read_marks, processes)
     finally:
         x11.XCloseDisplay(display)
 
@@ -183,7 +192,7 @@ def verify(desktop, temporary_root):
             xdotool("windowsize", "--sync", window, WINDOW_WIDTH, WINDOW_HEIGHT)
             xdotool("windowmove", window, 65, 55)
             xdotool("windowactivate", "--sync", window)
-            paper = locate_paper(window, processes)
+            paper = None
             for expected, backward in (("alpha bravo", False), ("bravo right", True)):
                 first = LINE.index(expected)
                 last = first + len(expected) - 1
@@ -192,7 +201,8 @@ def verify(desktop, temporary_root):
                 actual = ""
 
                 def matches_clipboard():
-                    nonlocal actual
+                    nonlocal actual, paper
+                    paper = locate_paper(window, processes)
                     select_text(window, paper, first, last)
                     actual = read_clipboard()
                     return actual == expected
