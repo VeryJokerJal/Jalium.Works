@@ -17,6 +17,7 @@ public static class AtomicFile
         Func<CancellationToken, Task>? verifyDestination, CancellationToken token, string? sha256 = null)
     {
         token.ThrowIfCancellationRequested();
+        WorkerArtifactOutputLimit.CheckLength(content.Length);
         string expected = sha256 ?? DocumentStore.Digest(content.Span);
         return WriteCoreAsync(destination, overwrite, async (stream, cancellation) =>
         {
@@ -54,7 +55,10 @@ public static class AtomicFile
             await using (var stream = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None, 65_536, FileOptions.Asynchronous))
             {
                 created = true;
-                result = await write(stream, token).ConfigureAwait(false);
+                long maximum = WorkerArtifactOutputLimit.MaximumBytes;
+                using var bounded = maximum > 0 ? new BoundedWorkerArtifactStream(stream, maximum) : null;
+                result = await write((Stream?)bounded ?? stream, token).ConfigureAwait(false);
+                bounded?.EnsureComplete();
                 await stream.FlushAsync(token).ConfigureAwait(false);
                 stream.Flush(flushToDisk: true);
             }

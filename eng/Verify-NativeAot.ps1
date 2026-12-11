@@ -182,6 +182,7 @@ python3 "$4" "$application" "$3" "$budget" "$neighbor"
 
     & "$PSScriptRoot/Verify-Service.ps1" -ServerPath $server -WorkerPath $worker -SdkSamplePath $sample -OutputDirectory $work
     & "$PSScriptRoot/Verify-ServiceQueue.ps1" -ServerPath $server -WorkerPath $worker -OutputDirectory $work
+    & "$PSScriptRoot/Verify-JobResourceQuotas.ps1" -ServerPath $server -WorkerPath $worker -OutputDirectory $work
     $sharedLinks = Publish-NativeApplication 'eng/acceptance/SharedLinks' 'SharedLinks' @('-p:PublishAot=true') -UnlockedRestore
     & "$PSScriptRoot/Verify-ServiceAccessLinks.ps1" -ServerPath $server -WorkerPath $worker -ProbePath $sharedLinks -OutputDirectory $work -RequireNative -PdfPreviewOnly
     Write-Host 'Native AOT SDK and service verification passed.'

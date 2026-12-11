@@ -83,6 +83,23 @@ PDF 到 DOCX 的任务使用 `format=Docx&allowLoss=true`，从文字层生成�
 
 可编辑格式作业使用现有的 `format` 参数。XLSX 转 ODS 使用 `format=Ods`，文字文档转 RTF 使用 `format=Rtf`。接收 RTF、DOC 或 DOT 时，可按兼容性预览迁移到 DOCX 或其他文字格式。新版工作进程的成功结果在 `conversion` 字段包含源文档标识、修订、源与目标格式、`allowLoss` 和逐项兼容性诊断。SDK 通过 `WorksJob.Conversion` 读取同一报告。 [OpenDocument 转换与 SDK](SDK.md#opendocument-电子表格) · [RTF 与 SDK](SDK.md#rtf-文字文档) · [旧版 Word 文档和模板](SDK.md#旧版-word-文档和模板)
 
+### 转换作业配额
+
+| 环境变量 | 默认值 | 允许范围 |
+| --- | ---: | ---: |
+| `JALIUM_WORKS_JOB_STORE_MIB` | 8192 MiB | 1–65536 MiB |
+| `JALIUM_WORKS_JOB_TENANT_MIB` | 2048 MiB | 1–65536 MiB |
+| `JALIUM_WORKS_JOB_OUTPUT_KIB` | 98304 KiB | 1–98304 KiB |
+| `JALIUM_WORKS_JOB_TENANT_ACTIVE` | 24 个作业 | 1–64 个作业 |
+| `JALIUM_WORKS_JOB_CPU_SECONDS` | 120 秒 | 1–3600 秒 |
+| `JALIUM_WORKS_JOB_MEMORY_MIB` | 1024 MiB | 8–8192 MiB |
+
+作业存储按节点和租户计算，包括正在上传的输入、留档输入、已发布制品及活动作业的输出预留。验证报告最多预留 128 KiB。租户的有效存储上限同时受节点上限约束。新作业超限时返回 HTTP 429，调用方可通过 `JOB_TENANT_STORAGE_LIMIT` 和 `JOB_STORE_STORAGE_LIMIT` 区分原因。活动作业数达到租户上限时返回 `JOB_TENANT_QUEUE_LIMIT`。全节点最多同时读取 8 份作业上传，每租户占用其中至多 4 份，租户达到该限制时返回 `JOB_TENANT_INGRESS_BUSY`。
+
+服务在作业终止并清理暂存文件后释放未使用的预留空间。重启时依据留档文件和活动作业恢复用量，清理上次进程遗留且未入队的上传暂存。调低上限后继续保留已提交的数据。缺少有效作业记录的孤立输入仍占用容量，可在服务停止后由管理员检查和归档。同一调用方重放已存在的幂等键时，服务直接核对流的摘要，无须写入第二份输入。作业元数据和独立文档库使用各自的限制。
+
+内置工作进程在写入暂存制品时执行输出文件上限。自定义外部工作进程在退出后接受制品大小检查。服务在 Windows 和 Linux 每约 100 毫秒采样直接工作进程的累计 CPU 用时及驻留内存，触及预算后终止工作进程。输出、CPU 和内存超限分别记录为 `WORKER_OUTPUT_LIMIT`、`WORKER_CPU_LIMIT` 和 `WORKER_MEMORY_LIMIT`，作业直接进入失败终态。服务无法确认工作进程退出时，在当前服务实例中保留该作业的输出预留，并停止自动重试。进程树的操作系统硬限制、GPU 配额和各内容缓存的独立预算仍待实现。
+
 ## 文档、版本与共享
 
 | 方式 | 路径 | 请求与结果 |

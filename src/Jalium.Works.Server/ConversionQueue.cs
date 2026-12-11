@@ -25,6 +25,8 @@ internal sealed record JobRecord(WorksJob Status, Guid TenantId, Guid SubjectId,
     public Guid? AuditTraceId { get; init; }
     public int? PublishedAttempt { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public long? OutputBudgetBytes { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public SharedPdfPreviewMode? SharedPdfPreview { get; init; }
 
     internal bool IsValidation => Status.Format == "Validation";
@@ -41,6 +43,8 @@ internal sealed record JobRecord(WorksJob Status, Guid TenantId, Guid SubjectId,
 
     internal bool HasValidOutput()
     {
+        if (OutputBudgetBytes is { } budget && (budget is <= 0 or > ConversionQueue.MaximumInputBytes || Status.Bytes > budget))
+            return false;
         if (Status.PngOptions is null && (Status.PngEnvironment is not null || PngReplay is not null)) return false;
         if (SharedPdfPreview is { } preview)
         {
@@ -110,6 +114,7 @@ internal sealed partial class ConversionQueue : BackgroundService
     private readonly ServiceConfiguration _configuration;
     private readonly ILogger<ConversionQueue> _logger;
     private readonly ServiceAuditJournal _audit;
+    private readonly JobPayloadQuota _payloadQuota;
     private readonly SemaphoreSlim _gate = new(1, 1);
     private readonly SemaphoreSlim _uploadSlots = new(8, 8);
     private readonly Dictionary<Guid, JobRecord> _jobs = [];
@@ -127,21 +132,29 @@ internal sealed partial class ConversionQueue : BackgroundService
         _configuration = configuration;
         _logger = logger;
         _audit = audit;
+        _payloadQuota = new(configuration.JobStoreBytes, configuration.JobTenantBytes);
     }
 
     public override async Task StartAsync(CancellationToken cancellationToken)
     {
         foreach (var tenantRoot in Directory.EnumerateDirectories(_configuration.Root))
         {
-            if (!Guid.TryParseExact(Path.GetFileName(tenantRoot), "N", out var tenant))
+            if (!Guid.TryParseExact(Path.GetFileName(tenantRoot), "N", out var tenant) ||
+                File.GetAttributes(tenantRoot).HasFlag(FileAttributes.ReparsePoint))
                 continue;
+            RecoverUploadStages(tenant, tenantRoot);
             foreach (var jobRoot in Directory.EnumerateDirectories(tenantRoot))
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                if (!Guid.TryParseExact(Path.GetFileName(jobRoot), "N", out var id))
+                if (!Guid.TryParseExact(Path.GetFileName(jobRoot), "N", out var id) ||
+                    File.GetAttributes(jobRoot).HasFlag(FileAttributes.ReparsePoint))
                     continue;
                 string path = Path.Combine(jobRoot, "job.json");
-                if (!File.Exists(path)) continue;
+                if (!File.Exists(path))
+                {
+                    RecoverPayloadCharges(tenant, jobRoot, null);
+                    continue;
+                }
                 try
                 {
                     JobRecord? entry;
@@ -167,6 +180,7 @@ internal sealed partial class ConversionQueue : BackgroundService
                 {
                     _logger.LogWarning("Skipped invalid conversion record {JobId}: {ErrorKind}", id, error.GetType().Name);
                 }
+                RecoverPayloadCharges(tenant, jobRoot, _jobs.GetValueOrDefault(id) is { } job && job.TenantId == tenant ? job : null);
             }
         }
         await base.StartAsync(cancellationToken);
@@ -200,14 +214,43 @@ internal sealed partial class ConversionQueue : BackgroundService
         options ??= new();
         if (!options.IsValid)
             throw Failure(400, "INVALID_ARGUMENT", "转换优先级或尝试次数无效。", "使用低、普通或高优先级以及 1 至 5 次尝试。");
-        if (!await _uploadSlots.WaitAsync(0, token))
-            throw Failure(429, "INGRESS_BUSY", "当前上传繁忙。", "稍后重试即可。", true);
-        var tenantDirectory = Path.Combine(_configuration.Root, principal.TenantId.ToString("N"));
-        string temporary = Path.Combine(tenantDirectory, $".upload-{Guid.NewGuid():N}");
+        var tenant = principal.TenantId;
+        if (!_payloadQuota.BeginUpload(tenant))
+            throw Failure(429, "JOB_TENANT_INGRESS_BUSY", "该租户正在进行的上传已达到上限。", "等待现有上传完成后重试。", true);
+
+        var keyId = (tenant, principal.SubjectId, key);
+        string? temporary = null;
+        string? attemptedInput = null;
+        long stagedBytes = 0;
+        bool accepted = false;
+        bool uploadSlot = false;
         try
         {
-            Directory.CreateDirectory(tenantDirectory);
-            string digest = await WriteInput(input, temporary, token);
+            uploadSlot = await _uploadSlots.WaitAsync(0, token);
+            if (!uploadSlot)
+                throw Failure(429, "INGRESS_BUSY", "当前上传繁忙。", "稍后重试即可。", true);
+
+            bool knownRequest;
+            await _gate.WaitAsync(token);
+            try { knownRequest = _idempotent.ContainsKey(keyId); }
+            finally { _gate.Release(); }
+
+            string digest;
+            if (knownRequest)
+            {
+                digest = await ReadInput(input, null, null, token);
+            }
+            else
+            {
+                var tenantDirectory = Path.Combine(_configuration.Root, tenant.ToString("N"));
+                Directory.CreateDirectory(tenantDirectory);
+                temporary = Path.Combine(tenantDirectory, $".upload-{Guid.NewGuid():N}");
+                digest = await ReadInput(input, temporary, amount =>
+                {
+                    _payloadQuota.Reserve(tenant, amount);
+                    stagedBytes += amount;
+                }, token);
+            }
             if (expectedDigest is not null && !string.Equals(digest, expectedDigest, StringComparison.OrdinalIgnoreCase))
                 throw Failure(409, "SHARE_PREVIEW_SOURCE_CHANGED", "归档文件与共享版本的摘要不一致。", "联系文档所有者检查归档。");
             if (replayedJob is not null && digest != replayedJob.Digest)
@@ -217,7 +260,6 @@ internal sealed partial class ConversionQueue : BackgroundService
             await _gate.WaitAsync(token);
             try
             {
-                var keyId = (principal.TenantId, principal.SubjectId, key);
                 if (_idempotent.TryGetValue(keyId, out var id))
                 {
                     var prior = _jobs[id];
@@ -231,8 +273,11 @@ internal sealed partial class ConversionQueue : BackgroundService
                 }
                 if (_jobs.Count >= MaximumRecords)
                     throw Failure(507, "STORAGE_QUOTA", "作业存储已达到记录预算。", "请管理员归档已结束作业。");
-                if (_jobs.Values.Count(IsActive) >= MaximumActive || _jobs.Values.Count(job => job.IsOwnedBy(principal) && IsActive(job)) >= MaximumPerPrincipal)
+                if (_jobs.Values.Count(IsActive) >= MaximumActive ||
+                    _jobs.Values.Count(job => job.IsOwnedBy(principal) && IsActive(job)) >= MaximumPerPrincipal)
                     throw Failure(429, "QUEUE_FULL", "待处理作业已达到队列预算。", "等候当前作业或取消不需要的作业。", true);
+                if (_jobs.Values.Count(job => job.TenantId == tenant && IsActive(job)) >= _configuration.JobTenantActive)
+                    throw Failure(429, "JOB_TENANT_QUEUE_LIMIT", "该租户的待处理作业已达到上限。", "等候当前作业或取消不需要的作业。", true);
                 var time = DateTimeOffset.UtcNow;
                 string format = outputFormat?.ToString() ?? (pngOptions is null ? "Validation" : "Png");
                 string stage = sharedPdfPreview is not null ? "等待生成共享预览" : format switch
@@ -256,8 +301,20 @@ internal sealed partial class ConversionQueue : BackgroundService
                     AuditTraceId = auditTraceId,
                     SharedPdfPreview = sharedPdfPreview
                 };
+                long budget = OutputBudget(entry);
+                entry = entry with { OutputBudgetBytes = budget };
                 token.ThrowIfCancellationRequested();
-                await Install(entry, temporary);
+                if (temporary is null) throw new InvalidOperationException("The job intake stage is missing.");
+                attemptedInput = Input(entry);
+                _payloadQuota.Reserve(tenant, budget);
+                try { await Install(entry, temporary); }
+                catch
+                {
+                    _payloadQuota.Release(tenant, budget);
+                    throw;
+                }
+                accepted = true;
+                _reservedOutputs.Add(entry.Status.Id, budget);
                 _idempotent.Add(keyId, entry.Status.Id);
                 Wake();
                 return status;
@@ -266,8 +323,17 @@ internal sealed partial class ConversionQueue : BackgroundService
         }
         finally
         {
-            Clean(temporary);
-            _uploadSlots.Release();
+            try
+            {
+                if (!accepted && temporary is not null && TryDeleteStage(temporary) &&
+                    (attemptedInput is null || StageAbsent(attemptedInput)))
+                    _payloadQuota.Release(tenant, stagedBytes);
+            }
+            finally
+            {
+                if (uploadSlot) _uploadSlots.Release();
+                _payloadQuota.EndUpload(tenant);
+            }
         }
     }
 
@@ -377,6 +443,7 @@ internal sealed partial class ConversionQueue : BackgroundService
             {
                 entry = With(entry, WorksJobState.Cancelled, "已取消");
                 await Commit(entry, token);
+                if (!_active.ContainsKey(id)) SettleOutputReservation(entry, CleanUncommittedAttempts(entry));
                 Wake();
             }
             else if (entry.Status.State == WorksJobState.Running)
@@ -439,6 +506,21 @@ internal sealed partial class ConversionQueue : BackgroundService
             var (job, next) = _scheduling.Select(_jobs.Values.Where(item =>
                 item.Status.State != WorksJobState.Queued || !_active.ContainsKey(item.Status.Id)), DateTimeOffset.UtcNow);
             if (job is null) return (null, next);
+            if (!_reservedOutputs.TryGetValue(job.Status.Id, out long budget))
+            {
+                // A queued record from before quotas had no persisted output reservation.
+                budget = job.OutputBudgetBytes ?? OutputBudget(job);
+                try { _payloadQuota.Reserve(job.TenantId, budget); }
+                catch (JobFailure error)
+                {
+                    await Commit(RetryOrFail(job, error.Issue with { Retryable = false }, DateTimeOffset.UtcNow), stopping);
+                    Wake();
+                    return (null, next);
+                }
+                _reservedOutputs.Add(job.Status.Id, budget);
+            }
+            job = job with { OutputBudgetBytes = budget };
+            bool stagingReady = CleanUncommittedAttempts(job);
             string stage = job.SharedPdfPreview is not null ? "生成共享预览中" : job.Status.Format switch
             {
                 "Validation" => "验证文档中", "Png" => "渲染图像中", _ => "转换中"
@@ -453,7 +535,7 @@ internal sealed partial class ConversionQueue : BackgroundService
             var cancellation = CancellationTokenSource.CreateLinkedTokenSource(stopping);
             _active.Add(running.Status.Id, cancellation);
             _scheduling.RecordDispatch(running, _jobs.Values);
-            return (new(running, cancellation), next);
+            return (new(running, cancellation, stagingReady), next);
         }
         finally { _gate.Release(); }
     }
@@ -482,6 +564,7 @@ internal sealed partial class ConversionQueue : BackgroundService
         var id = entry.Status.Id;
         using var cancellation = attempt.Cancellation;
         string temporary = Path.Combine(Folder(entry), $".result-{Guid.NewGuid():N}{entry.OutputExtension()}");
+        bool workerStopped = true;
         try
         {
             long started = Stopwatch.GetTimestamp();
@@ -492,6 +575,8 @@ internal sealed partial class ConversionQueue : BackgroundService
             try
             {
                 await AppendWorkerAudit(entry, RemoteAuditStage.WorkerStarted, null);
+                if (!attempt.StagingReady)
+                    throw Failure(503, "WORKER_PUBLISH_UNAVAILABLE", "无法清理上次尝试的暂存文件。", "检查作业存储后重试。", true);
                 receipt = await Convert(entry, temporary, deadline.Token);
             }
             catch (OperationCanceledException) when (deadline.IsCancellationRequested)
@@ -499,7 +584,11 @@ internal sealed partial class ConversionQueue : BackgroundService
                 if (!cancellation.IsCancellationRequested)
                     failure = Issue("TASK_TIMEOUT", "转换超过本次执行时间预算。", "检查输入复杂度或调整工作进程容量。", true);
             }
-            catch (JobFailure error) { failure = error.Issue; }
+            catch (JobFailure error)
+            {
+                failure = error.Issue;
+                workerStopped = failure.Code != WorkerStopUnconfirmed;
+            }
             catch (Exception error) when (error is IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception)
             {
                 _logger.LogWarning("Conversion worker unavailable for {JobId}: {ErrorKind}", id, error.GetType().Name);
@@ -522,7 +611,7 @@ internal sealed partial class ConversionQueue : BackgroundService
 
                 if (current.Status.State == WorksJobState.CancelRequested)
                     updated = With(current, WorksJobState.Cancelled, "已取消");
-                else if (stopping.IsCancellationRequested)
+                else if (stopping.IsCancellationRequested && workerStopped)
                     updated = RetryOrFail(current, Interrupted(), DateTimeOffset.UtcNow);
                 else if (receipt is not { } converted)
                     updated = RetryOrFail(current, failure ?? Issue("WORKER_FAILED", "转换进程未生成制品。", "核对输入或使用较小文件。"),
@@ -562,11 +651,11 @@ internal sealed partial class ConversionQueue : BackgroundService
         }
         finally
         {
-            Clean(temporary);
             await _gate.WaitAsync();
             try
             {
-                CleanUncommittedAttempts(_jobs[id]);
+                var current = _jobs[id];
+                if (workerStopped) SettleOutputReservation(current, CleanUncommittedAttempts(current));
                 _active.Remove(id);
             }
             finally { _gate.Release(); }
@@ -593,7 +682,7 @@ internal sealed partial class ConversionQueue : BackgroundService
         return record with { Status = status };
     }
 
-    private sealed record JobAttempt(JobRecord Record, CancellationTokenSource Cancellation);
+    private sealed record JobAttempt(JobRecord Record, CancellationTokenSource Cancellation, bool StagingReady);
 
     private static WorksDiagnostic WorkerError(JobRecord job, WorksDiagnostic failure)
         => job.AuditTraceId is { } trace ? failure with { TraceId = trace.ToString("N") } : failure;
@@ -637,6 +726,8 @@ internal sealed partial class ConversionQueue : BackgroundService
         }
         foreach (var name in new[] { "JALIUM_WORKS_SERVICE_KEYS", "JALIUM_WORKS_SERVICE_DATA", "ASPNETCORE_URLS" })
             start.Environment.Remove(name);
+        long outputBudget = entry.OutputBudgetBytes ?? throw new InvalidOperationException("The job has no output reservation.");
+        start.Environment[WorkerArtifactOutputLimit.EnvironmentVariable] = outputBudget.ToString(CultureInfo.InvariantCulture);
         var png = entry.Status.PngOptions;
         start.ArgumentList.Add(previewMode is not null ? SharedPdfPreviewCommand.Name :
             entry.IsValidation ? "validate-document" : png is null ? "convert" : "render-png");
@@ -661,18 +752,11 @@ internal sealed partial class ConversionQueue : BackgroundService
         }
         token.ThrowIfCancellationRequested();
         using var process = Process.Start(start) ?? throw new IOException("工作进程无法启动。");
-        var report = ReadReport(process.StandardOutput, previewMode is null ? MaximumWorkerReportChars : 1024, token);
-        var errors = ReadReport(process.StandardError, 0, token);
-        try { await Task.WhenAll(process.WaitForExitAsync(token), report, errors); }
-        catch (Exception error) when (token.IsCancellationRequested && error is (OperationCanceledException or IOException))
-        {
-            await StopWorker(process, entry.Status.Id);
-            token.ThrowIfCancellationRequested();
-            throw;
-        }
-        var outputText = await report;
+        var outputText = await WaitForWorkerAsync(process, previewMode is null ? MaximumWorkerReportChars : 1024, entry.Status.Id, token);
         if (process.ExitCode is < 0 or >= 128 and <= 159)
             throw Failure(503, "WORKER_TERMINATED", "转换工作进程意外终止。", "检查服务是否稳定后重试。", true);
+        if (process.ExitCode == WorkerArtifactOutputLimit.ExitCode)
+            throw OutputLimitFailure();
         if (previewMode is not null && process.ExitCode != 0)
         {
             if (process.ExitCode == SharedPdfPreviewCommand.UnsupportedExitCode)
@@ -691,8 +775,8 @@ internal sealed partial class ConversionQueue : BackgroundService
         if (process.ExitCode != 0 || !hasArtifact)
             throw Failure(422, "WORKER_INPUT_FAILED", "转换进程无法处理该输入。", "核对格式、兼容性及当前输入预算。");
         var info = new FileInfo(temporary);
-        if (info.Length > MaximumInputBytes)
-            throw Failure(413, "RESOURCE_LIMIT", "输出制品超出文件预算。", "拆分输入文档。");
+        if (info.Length > outputBudget)
+            throw OutputLimitFailure();
         using var source = File.OpenRead(temporary);
         string digest = System.Convert.ToHexString(await SHA256.HashDataAsync(source, token));
         int? pages = null;
@@ -751,20 +835,25 @@ internal sealed partial class ConversionQueue : BackgroundService
         return new WorkerReceipt(digest, info.Length, pages, warnings, environment, textRecovery, conversion);
     }
 
-    private async Task StopWorker(Process process, Guid id)
+    private async Task<bool> StopWorker(Process process, Guid id)
     {
         try
         {
-            if (process.HasExited) return;
+            if (process.HasExited) return true;
             process.Kill(entireProcessTree: true);
             using var termination = new CancellationTokenSource(TimeSpan.FromSeconds(5));
             await process.WaitForExitAsync(termination.Token);
+            return true;
         }
         catch (Exception error) when (error is InvalidOperationException or OperationCanceledException or System.ComponentModel.Win32Exception or AggregateException)
         {
             _logger.LogWarning("Conversion worker could not be reaped for {JobId}: {ErrorKind}", id, error.GetType().Name);
+            return false;
         }
     }
+
+    private static JobFailure OutputLimitFailure() =>
+        Failure(413, WorkerArtifactOutputLimit.ErrorCode, "输出制品超出作业暂存预算。", "拆分输入文档或调整服务的输出限额。");
 
     private static async Task<string> ReadReport(StreamReader reader, int limit, CancellationToken token)
     {
@@ -778,22 +867,28 @@ internal sealed partial class ConversionQueue : BackgroundService
         return text.ToString();
     }
 
-    internal static async Task<string> WriteInput(Stream input, string temporary, CancellationToken token)
+    internal static Task<string> WriteInput(Stream input, string temporary, CancellationToken token) =>
+        ReadInput(input, temporary, null, token);
+
+    private static async Task<string> ReadInput(Stream input, string? temporary, Action<int>? reserve, CancellationToken token)
     {
-        await using var output = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None, 65_536,
-            FileOptions.Asynchronous | FileOptions.SequentialScan);
+        await using var output = temporary is null ? null : new FileStream(temporary, FileMode.CreateNew, FileAccess.Write,
+            FileShare.None, 65_536, FileOptions.Asynchronous | FileOptions.SequentialScan);
         using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
         byte[] buffer = new byte[65_536];
+        long length = 0;
         for (int read; (read = await input.ReadAsync(buffer, token)) != 0;)
         {
-            if (output.Length + read > MaximumInputBytes)
+            if (length + read > MaximumInputBytes)
                 throw Failure(413, "RESOURCE_LIMIT", "上传文件超过 96 MB。", "拆分输入后重试。");
+            reserve?.Invoke(read);
             hash.AppendData(buffer.AsSpan(0, read));
-            await output.WriteAsync(buffer.AsMemory(0, read), token);
+            if (output is not null) await output.WriteAsync(buffer.AsMemory(0, read), token);
+            length += read;
         }
-        if (output.Length == 0)
+        if (length == 0)
             throw Failure(400, "INVALID_ARGUMENT", "上传内容为空。", "提交有效的办公文件。");
-        output.Flush(flushToDisk: true);
+        output?.Flush(flushToDisk: true);
         return System.Convert.ToHexString(hash.GetHashAndReset());
     }
 
@@ -816,32 +911,30 @@ internal sealed partial class ConversionQueue : BackgroundService
         }
     }
 
-    private void CleanUncommittedAttempts(JobRecord entry)
+    private bool CleanUncommittedAttempts(JobRecord entry)
     {
-        string extension = entry.OutputExtension();
-        string? published = IsSuccessful(entry) ? entry.ArtifactFileName() : null;
+        bool removed = true;
         try
         {
             foreach (string path in Directory.EnumerateFiles(Folder(entry)))
             {
-                string name = Path.GetFileName(path);
-                if (name.Length == 44 && name.StartsWith(".jalium-", StringComparison.Ordinal) &&
-                    name.EndsWith(".tmp", StringComparison.Ordinal) && Guid.TryParseExact(name.AsSpan(8, 32), "N", out _))
+                if (!IsUncommittedAttempt(entry, Path.GetFileName(path))) continue;
+                if (!TryDeleteStage(path))
                 {
-                    Clean(path);
+                    removed = false;
                     continue;
                 }
-                if (name == published || !name.EndsWith(extension, StringComparison.Ordinal)) continue;
-                var stem = name.AsSpan(0, name.Length - extension.Length);
-                if (stem.StartsWith(".result-", StringComparison.Ordinal) && Guid.TryParseExact(stem[8..], "N", out _) ||
-                    IsAttemptArtifactStem(stem))
-                    Clean(path);
+                if (_recoveredStages.Remove(path, out long bytes))
+                    _payloadQuota.Release(entry.TenantId, bytes);
             }
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
         {
             _logger.LogWarning("Skipped stale attempt cleanup for {JobId}: {ErrorKind}", entry.Status.Id, error.GetType().Name);
+            return false;
         }
+        if (!removed) _logger.LogWarning("Could not delete an uncommitted attempt for {JobId}", entry.Status.Id);
+        return removed;
     }
 
     private async Task Commit(JobRecord entry, CancellationToken token)

@@ -21,6 +21,12 @@ internal sealed class ServiceConfiguration
     public int Parallelism { get; }
     internal long UploadStoreBytes { get; }
     internal long UploadTenantBytes { get; }
+    internal long JobStoreBytes { get; private init; }
+    internal long JobTenantBytes { get; private init; }
+    internal long JobOutputBytes { get; private init; }
+    internal int JobTenantActive { get; private init; }
+    internal TimeSpan JobCpuBudget { get; private init; }
+    internal long JobMemoryBytes { get; private init; }
 
     private ServiceConfiguration(string root, string worker, int parallelism, Dictionary<string, ServicePrincipal> principals,
         Dictionary<(Guid Tenant, Guid Subject), string?> subjects, long uploadStoreBytes, long uploadTenantBytes,
@@ -53,9 +59,27 @@ internal sealed class ServiceConfiguration
         int concurrency = int.TryParse(values["JALIUM_WORKS_WORKERS"], out var budget) ? Math.Clamp(budget, 1, 4) : 2;
         long Mebibytes(string name, int fallback) =>
             (int.TryParse(values[name], out int amount) ? Math.Clamp(amount, 1, 4096) : fallback) * 1024L * 1024;
+        int JobLimit(string name, int fallback, int min, int max)
+        {
+            if (values[name] is not { } value) return fallback;
+            if (!int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out int amount) || amount < min || amount > max)
+                throw new InvalidOperationException($"请将 {name} 设置为 {min} 至 {max}。");
+            return amount;
+        }
+
+        const long mib = 1024 * 1024;
+        long jobStoreBytes = JobLimit("JALIUM_WORKS_JOB_STORE_MIB", 8192, 1, 65_536) * mib;
         return new ServiceConfiguration(root, worker, concurrency, principals, subjects,
             Mebibytes("JALIUM_WORKS_UPLOAD_STORE_MIB", 768), Mebibytes("JALIUM_WORKS_UPLOAD_TENANT_MIB", 256),
-            ReadSharedCapacity(values));
+            ReadSharedCapacity(values))
+        {
+            JobStoreBytes = jobStoreBytes,
+            JobTenantBytes = Math.Min(jobStoreBytes, JobLimit("JALIUM_WORKS_JOB_TENANT_MIB", 2048, 1, 65_536) * mib),
+            JobOutputBytes = JobLimit("JALIUM_WORKS_JOB_OUTPUT_KIB", 98_304, 1, 98_304) * 1024L,
+            JobTenantActive = JobLimit("JALIUM_WORKS_JOB_TENANT_ACTIVE", 24, 1, 64),
+            JobCpuBudget = TimeSpan.FromSeconds(JobLimit("JALIUM_WORKS_JOB_CPU_SECONDS", 120, 1, 3600)),
+            JobMemoryBytes = JobLimit("JALIUM_WORKS_JOB_MEMORY_MIB", 1024, 8, 8192) * mib
+        };
     }
 
     internal SharedCapacityPolicy? SharedCapacityFor(DocumentKind kind) => _sharedCapacity.GetValueOrDefault(kind);

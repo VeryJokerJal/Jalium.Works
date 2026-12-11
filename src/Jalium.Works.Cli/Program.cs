@@ -14,6 +14,8 @@ var json = CliJson.Default;
 
 try
 {
+    if (args is ["convert" or "render-png" or "validate-document", ..])
+        WorkerArtifactOutputLimit.ConfigureFromEnvironment();
     if (args.Length == 0 || args is ["--help"] or ["-h"])
     {
         Console.WriteLine(
@@ -221,6 +223,11 @@ catch (FixedPageFontsUnavailableException error)
 {
     Console.Error.WriteLine(JsonSerializer.Serialize(new CliFailure("FIXED_PAGE_FONTS_UNAVAILABLE", error.Message), json.CliFailure));
     return 7;
+}
+catch (WorkerOutputLimitException error)
+{
+    Console.Error.WriteLine(JsonSerializer.Serialize(new CliFailure(WorkerArtifactOutputLimit.ErrorCode, error.Message), json.CliFailure));
+    return WorkerArtifactOutputLimit.ExitCode;
 }
 catch (Exception error)
 {

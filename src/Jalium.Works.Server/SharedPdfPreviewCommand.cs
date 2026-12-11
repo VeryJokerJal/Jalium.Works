@@ -28,6 +28,7 @@ internal static class SharedPdfPreviewCommand
         Console.CancelKeyPress += cancel;
         try
         {
+            WorkerArtifactOutputLimit.ConfigureFromEnvironment();
             PdfDocument preview;
             int pages;
             try { (preview, pages) = await RenderAsync(input, mode, interruption.Token); }
@@ -42,6 +43,11 @@ internal static class SharedPdfPreviewCommand
             return 0;
         }
         catch (OperationCanceledException) when (interruption.IsCancellationRequested) { return 130; }
+        catch (WorkerOutputLimitException)
+        {
+            Console.Error.WriteLine(WorkerArtifactOutputLimit.ErrorCode);
+            return WorkerArtifactOutputLimit.ExitCode;
+        }
         catch (Exception error) when (error is not OutOfMemoryException)
         {
             Console.Error.WriteLine("SHARE_PREVIEW_WORKER_FAILED");
