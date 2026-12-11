@@ -178,9 +178,9 @@ internal sealed partial class NativePdfStructure
             string cidSubtype = ReadName(Required(descendant.Fields, "Subtype"));
             if (cidSubtype is not ("CIDFontType0" or "CIDFontType2")) throw Invalid();
             bool cff = cidSubtype == "CIDFontType0";
-            bool identity = encoding == NativePdfCidCMap.Identity;
+            bool identity = encoding.IsIdentity;
             var map = ReadCompositeToUnicode(Required(font, "ToUnicode"), identity ? 2 : 0);
-            if (!identity || map.Name != "JaliumWorksUnicode")
+            if (!identity || encoding.IsVertical || map.Name != "JaliumWorksUnicode")
             {
                 if (!allowAdvancingFonts && (recoveryFonts is null || !cff)) throw Invalid();
                 if (recoveryFonts is not null)

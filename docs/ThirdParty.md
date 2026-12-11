@@ -30,6 +30,8 @@ Word 编辑器的页面视图、打印预览和打印页面由 Works 自有的�
 
 水平 TrueType 和 CFF 复合字体的托管读取器支持自定义嵌入式 CMap，包括混合码长、字符与范围映射及 `UseCMap` 基础映射。复制与查找使用 ToUnicode 读取文字，查找位置使用 CID 字宽和对应的字体轮廓。Windows 和 Linux 使用仅部署 .NET 与 Works 程序集的环境和 Native AOT 可执行文件，验证了带自定义 CMap 的拉丁文和中日韩 PDF 的复制、查找与 DOCX 恢复。 [PDF CMap 规范](https://opensource.adobe.com/dc-acrobat-sdk-docs/pdfstandards/PDF32000_2008.pdf)
 
+同一托管路径支持 `Identity-V` 及嵌入式 `WMode 1` 的复合字体，并读取 `DW2` 和 `W2` 定位字形。测试使用嵌有三枚 Noto Sans SC 字形的竖排中文 PDF，字体按 SIL OFL 1.1 许可随样本源码和已发布的示例提供。 [字形样本许可](../samples/Jalium.Works.Sdk.Headless/VerticalPdfFont.OFL.txt) · [PDF 32000-1 §9.7](https://opensource.adobe.com/dc-acrobat-sdk-docs/pdfstandards/PDF32000_2008.pdf)
+
 `Jalium.Works.Output` 使用项目自有实现读取 PDF 页数、原样导出和整理页面。页树验证最多支持 512 个修订，受总解析预算约束。原样导出逐字节保留输入文件。文字复制、搜索和恢复可读取 ASCII85、ASCIIHex、Flate，以及 ASCII85 或 ASCIIHex 后接 Flate 的内容流。这些过滤器和默认解码参数也可以通过间接对象声明。
 
 未加密 PDF 的托管复制、搜索和 OCR 重复文字检查支持符合条件的命名 `ActualText` 属性。LibreOffice 导出的符合条件的嵌入式 TrueType 子集通过 `ToUnicode` 读取文字，并用字体的 Macintosh 编码表查找字形和搜索坐标。

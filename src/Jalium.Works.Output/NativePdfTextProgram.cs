@@ -28,7 +28,8 @@ internal sealed class NativePdfTextProgram(byte[] bytes, NativePdfReadBudget bud
     private TextState _state = new(null, 0, 1, 0, 0, 0, 0);
     private NativePdfHorizontalText? _advancingText;
     private DocumentOutput.RotatedPdfTextAccumulator? _rotatedText;
-    private bool _hasRotatedAdvances;
+    private List<NativePdfTextGlyph>? _verticalCopyGlyphs;
+    private bool _hasRotatedAdvances, _hasHorizontalCopyText;
     private bool? _usesAdvancingFont;
     private bool _inText, _positioned, _requiresAdvancingFont;
     private int _markedDepth, _searchCharacters;
@@ -44,6 +45,7 @@ internal sealed class NativePdfTextProgram(byte[] bytes, NativePdfReadBudget bud
     internal string Read()
     {
         Parse();
+        if (_verticalCopyGlyphs is { Count: > 0 } vertical) return DocumentOutput.CopyVerticalPdfText(vertical, token);
         if ((pageRotation != 0 || _hasRotatedAdvances) && _rotatedText is not null) return _rotatedText.Read();
         return _advancingText?.Read() ?? _text.ToString();
     }
@@ -157,7 +159,7 @@ internal sealed class NativePdfTextProgram(byte[] bytes, NativePdfReadBudget bud
                 while (!list.TryCloseArray())
                 {
                     if (list.Next is (byte)'(' or (byte)'<') ShowString(ReadRawValue(ref list));
-                    else Advance(-list.ReadReal() / 1000 * _state.Points * _state.HorizontalScale);
+                    else Advance(-list.ReadReal() / 1000 * _state.Points);
                 }
                 if (!list.AtEnd) throw NativePdfStructure.Invalid();
                 return;
@@ -395,27 +397,45 @@ internal sealed class NativePdfTextProgram(byte[] bytes, NativePdfReadBudget bud
         var simple = font.Simple;
         var cid = font.Cid;
         ushort selector = cid?.Encoding.Resolve(code) ?? (ushort)code.Value;
-        double width = (simple?.Width((byte)selector) ?? cid!.Width(selector)) * _state.Points / 1000;
+        var vertical = font.IsVertical ? cid!.VerticalMetrics(selector) : (NativePdfVerticalMetrics?)null;
+        double displacement = (vertical?.AdvanceY ?? simple?.Width((byte)selector) ?? cid!.Width(selector)) * _state.Points / 1000;
         double size = font.IsOcrLayerFont ? OcrPointSize(basis) : basis.AdvancingPointSize(_state.Points);
         if (_glyphs is not null)
         {
-            NativePdfTextGlyph? glyph = font.IsOcrLayerFont
-                ? new(text, placed.Point(0, 0), placed.Point(width, 0), size,
-                    NativePdfTextMatrix.Enclose(placed.Point(0, -.2), placed.Point(width, -.2),
-                        placed.Point(width, .8), placed.Point(0, .8)))
-                : simple is not null ? simple.Place((byte)selector, text, width, _state.Points, size, placed)
-                    : cid!.Geometry?.Place(selector, text, width, _state.Points, size, placed);
+            NativePdfTextGlyph? glyph;
+            if (font.IsOcrLayerFont)
+                glyph = new(text, placed.Point(0, 0), placed.Point(displacement, 0), size,
+                    NativePdfTextMatrix.Enclose(placed.Point(0, -.2), placed.Point(displacement, -.2),
+                        placed.Point(displacement, .8), placed.Point(0, .8)));
+            else if (vertical is { } metrics)
+                glyph = cid!.Geometry?.PlaceVertical(selector, text, metrics, displacement, _state.Points, size, placed);
+            else
+                glyph = simple is not null ? simple.Place((byte)selector, text, displacement, _state.Points, size, placed)
+                    : cid!.Geometry?.Place(selector, text, displacement, _state.Points, size, placed);
             if (glyph is not { } positioned) throw NativePdfStructure.Invalid();
             RecordSearchGlyph(positioned);
         }
         else
         {
-            var positioned = new NativePdfTextGlyph(text, placed.Point(0, 0), placed.Point(width, 0), size, null);
-            _hasRotatedAdvances |= positioned.IsRotated;
+            var end = vertical.HasValue ? placed.Point(0, displacement) : placed.Point(displacement, 0);
+            var positioned = new NativePdfTextGlyph(text, placed.Point(0, 0), end, size, null)
+            {
+                IsVertical = vertical.HasValue
+            };
+            _hasRotatedAdvances |= positioned.IsVertical || positioned.IsRotated;
             if (ApplyReplacement(positioned) is { } visible)
             {
                 _rotatedText!.Add(visible);
                 if (_rotatedText.Length > MaximumCharacters) throw NativePdfStructure.Invalid();
+                if (!_hasHorizontalCopyText && visible.Value.Length != 0)
+                {
+                    if (visible.IsVertical) (_verticalCopyGlyphs ??= []).Add(visible);
+                    else if (!string.IsNullOrWhiteSpace(visible.Value))
+                    {
+                        _hasHorizontalCopyText = true;
+                        _verticalCopyGlyphs = null;
+                    }
+                }
                 if (!_hasRotatedAdvances) _advancingText?.Add(visible, MaximumCharacters);
             }
             // Empty ActualText continuations still advance the horizontal copy-text cursor.
@@ -423,7 +443,7 @@ internal sealed class NativePdfTextProgram(byte[] bytes, NativePdfReadBudget bud
                 _advancingText?.Add(positioned with { Value = string.Empty }, MaximumCharacters);
         }
         double spacing = _state.CharacterSpacing + (code is { Length: 1, Value: 32 } ? _state.WordSpacing : 0);
-        Advance((width + spacing) * _state.HorizontalScale);
+        Advance(displacement + spacing);
     }
 
     private double OcrPointSize(NativePdfTextMatrix basis)
@@ -542,9 +562,12 @@ internal sealed class NativePdfTextProgram(byte[] bytes, NativePdfReadBudget bud
     private void MoveLine(double x, double y) =>
         _textMatrix = _lineMatrix = new NativePdfTextMatrix(1, 0, 0, 1, x, y).Then(_lineMatrix);
 
-    private void Advance(double x)
+    private void Advance(double displacement)
     {
-        _textMatrix = new NativePdfTextMatrix(1, 0, 0, 1, x, 0).Then(_textMatrix);
+        bool vertical = _state.Font?.IsVertical == true;
+        double x = vertical ? 0 : displacement * _state.HorizontalScale;
+        double y = vertical ? displacement : 0;
+        _textMatrix = new NativePdfTextMatrix(1, 0, 0, 1, x, y).Then(_textMatrix);
         _ = _textMatrix.Point(0, 0);
     }
 

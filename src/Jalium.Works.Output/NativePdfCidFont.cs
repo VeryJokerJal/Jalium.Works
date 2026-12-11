@@ -2,10 +2,17 @@ using System.Buffers.Binary;
 
 namespace Jalium.Works.Output;
 
+internal readonly record struct NativePdfVerticalMetrics(double AdvanceY, double OriginX, double OriginY);
+
 internal sealed record NativePdfCidFont(NativePdfCidCMap Encoding, double DefaultWidth, Dictionary<ushort, double> Widths,
-    NativePdfEmbeddedFontGeometry? Geometry)
+    NativePdfEmbeddedFontGeometry? Geometry, double DefaultAdvanceY, double DefaultOriginY,
+    Dictionary<ushort, NativePdfVerticalMetrics>? VerticalOverrides)
 {
     internal double Width(ushort cid) => Widths.GetValueOrDefault(cid, DefaultWidth);
+
+    internal NativePdfVerticalMetrics VerticalMetrics(ushort cid) =>
+        VerticalOverrides?.TryGetValue(cid, out var metrics) == true
+            ? metrics : new(DefaultAdvanceY, Width(cid) / 2, DefaultOriginY);
 }
 
 internal sealed class NativePdfCidGeometry(ManagedOpenTypeFace face, byte[]? cidToGlyph, int resourceOffset)
@@ -61,13 +68,78 @@ internal sealed partial class NativePdfStructure
             if (indirect && !cursor.TryKeyword("endobj"u8) || !cursor.AtEnd) throw Invalid();
         }
 
+        var (advanceY, originY, verticalOverrides) = ReadCidVerticalMetrics(descendant, encoding.IsVertical);
         var geometry = withGeometry ? ReadCidGeometry(descendant, resourceOffset, cff) : null;
-        return new(encoding, defaultWidth, widths, geometry);
+        return new(encoding, defaultWidth, widths, geometry, advanceY, originY, verticalOverrides);
 
         void AddWidth(int code, double assigned)
         {
             if (!widths.TryAdd((ushort)code, assigned)) throw Invalid();
         }
+    }
+
+    private (double AdvanceY, double OriginY, Dictionary<ushort, NativePdfVerticalMetrics>? Overrides)
+        ReadCidVerticalMetrics(Dictionary<string, NativePdfValueRange> descendant, bool vertical)
+    {
+        const double defaultAdvanceY = -1000, defaultOriginY = 880;
+        double advanceY = defaultAdvanceY, originY = defaultOriginY;
+        if (!vertical) return (advanceY, originY, null);
+        if (descendant.TryGetValue("DW2", out var defaults))
+        {
+            var cursor = OpenPageValue(defaults, out bool indirect);
+            cursor.OpenArray();
+            originY = ReadCidVerticalComponent(ref cursor);
+            advanceY = ReadCidVerticalComponent(ref cursor);
+            if (!cursor.TryCloseArray()) throw Invalid();
+            FinishPageValue(ref cursor, indirect);
+        }
+
+        if (!descendant.TryGetValue("W2", out var entries)) return (advanceY, originY, null);
+        var metrics = new Dictionary<ushort, NativePdfVerticalMetrics>();
+        var array = OpenPageValue(entries, out bool indirectArray);
+        array.OpenArray();
+        while (!array.TryCloseArray())
+        {
+            int first = ReadCid(ref array);
+            if (array.Next == '[')
+            {
+                array.OpenArray();
+                int code = first;
+                do
+                {
+                    if (code > ushort.MaxValue) throw Invalid();
+                    Add(code++, ReadCidVerticalOverride(ref array));
+                }
+                while (!array.TryCloseArray());
+            }
+            else
+            {
+                int last = ReadCid(ref array);
+                if (last < first) throw Invalid();
+                var shared = ReadCidVerticalOverride(ref array);
+                for (int code = first; code <= last; code++)
+                {
+                    _budget.Read();
+                    Add(code, shared);
+                }
+            }
+        }
+        FinishPageValue(ref array, indirectArray);
+        return (advanceY, originY, metrics);
+
+        void Add(int code, NativePdfVerticalMetrics value)
+        {
+            if (!metrics.TryAdd((ushort)code, value)) throw Invalid();
+        }
+    }
+
+    private static NativePdfVerticalMetrics ReadCidVerticalOverride(ref NativePdfStructureCursor cursor) =>
+        new(ReadCidVerticalComponent(ref cursor), ReadCidVerticalComponent(ref cursor), ReadCidVerticalComponent(ref cursor));
+
+    private static double ReadCidVerticalComponent(ref NativePdfStructureCursor cursor)
+    {
+        double number = cursor.ReadReal();
+        return number is >= -10_000 and <= 10_000 ? number : throw Invalid();
     }
 
     private double ReadCidDefaultWidth(NativePdfValueRange value)

@@ -7,6 +7,7 @@ internal readonly record struct NativePdfTextPoint(double X, double Y);
 internal readonly record struct NativePdfTextGlyph(string Value, NativePdfTextPoint Start, NativePdfTextPoint End,
     double PointSize, NativePdfBox? Ink, int FontResourceOffset = 0)
 {
+    internal bool IsVertical { get; init; }
     internal bool IsRotated => Math.Abs(End.Y - Start.Y) > .01 || End.X < Start.X - .01;
 }
 
@@ -23,6 +24,7 @@ internal sealed record NativePdfTextFont(NativePdfUnicodeMap Unicode, NativePdfT
     NativePdfSimpleFont? Simple = null, NativePdfCidFont? Cid = null, bool IsOcrLayerFont = false)
 {
     internal bool UsesTextAdvances => Simple is not null || Cid is not null;
+    internal bool IsVertical => Cid?.Encoding.IsVertical == true;
 
     internal NativePdfCharacterCode ReadCode(ReadOnlySpan<byte> bytes, NativePdfReadBudget budget) => Simple is not null
         ? new(bytes[0], 1) : Cid?.Encoding.ReadCode(bytes, budget) ?? NativePdfCidCMap.ReadTwoByteCode(bytes);
@@ -33,6 +35,20 @@ internal abstract class NativePdfEmbeddedFontGeometry(int resourceOffset)
     protected int ResourceOffset { get; } = resourceOffset;
     internal abstract NativePdfTextGlyph Place(ushort code, string value, double width, double points, double size,
         NativePdfTextMatrix matrix);
+
+    internal NativePdfTextGlyph PlaceVertical(ushort code, string value, NativePdfVerticalMetrics metrics,
+        double advance, double points, double size, NativePdfTextMatrix matrix)
+    {
+        // W2 gives the vertical origin relative to the horizontal outline origin.
+        double x = -metrics.OriginX * points / 1000, y = -metrics.OriginY * points / 1000;
+        var outline = new NativePdfTextMatrix(1, 0, 0, 1, x, y).Then(matrix);
+        return Place(code, value, 0, points, size, outline) with
+        {
+            Start = matrix.Point(0, 0),
+            End = matrix.Point(0, advance),
+            IsVertical = true
+        };
+    }
 }
 
 internal sealed class NativePdfTextFontGeometry(double[] widths, int fontResourceOffset)

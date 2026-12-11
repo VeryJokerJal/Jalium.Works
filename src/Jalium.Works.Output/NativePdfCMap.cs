@@ -127,8 +127,12 @@ internal sealed class NativePdfCodeSpace(NativePdfCodeRange[] ranges, int fixedL
 
 internal static class NativePdfCMap
 {
-    internal static string ReadHeader(ref NativePdfStructureCursor input, int type, string? inheritedName)
+    internal static string ReadHeader(ref NativePdfStructureCursor input, int type, string? inheritedName) =>
+        ReadHeader(ref input, type, inheritedName, out _);
+
+    internal static string ReadHeader(ref NativePdfStructureCursor input, int type, string? inheritedName, out bool? isVertical)
     {
+        isVertical = null;
         ExpectName(ref input, "CIDInit");
         ExpectName(ref input, "ProcSet");
         input.ExpectKeyword("findresource"u8);
@@ -161,7 +165,9 @@ internal static class NativePdfCMap
                     if (input.ReadUnsigned() != type) throw NativePdfStructure.Invalid();
                     break;
                 case "WMode":
-                    if (input.ReadUnsigned() != 0) throw NativePdfStructure.Invalid();
+                    int mode = input.ReadUnsigned();
+                    if (mode is not (0 or 1)) throw NativePdfStructure.Invalid();
+                    isVertical = mode == 1;
                     break;
                 case "CMapVersion" or "UIDOffset" or "XUID" or "UniqueID":
                     input.SkipValue();

@@ -67,7 +67,9 @@ public static partial class DocumentOutput
         {
             token.ThrowIfCancellationRequested();
             var page = readPage(number);
-            var index = PdfPageSearchIndex.Build(page.Glyphs, number, token);
+            var letters = page.Glyphs is IReadOnlyList<NativePdfTextGlyph> positioned
+                ? OrderVerticalColumns(positioned, token, out _) : page.Glyphs;
+            var index = PdfPageSearchIndex.Build(letters, number, token);
             if (index.Text.Length == 0)
             {
                 textlessPages.Add(number);
@@ -258,7 +260,8 @@ public static partial class DocumentOutput
         double em = Math.Max(1, Math.Min(previous.PointSize, current.PointSize));
         double cross = Math.Abs((next.X - lastStart.X) * dy - (next.Y - lastStart.Y) * dx);
         double along = (next.X - lastEnd.X) * dx + (next.Y - lastEnd.Y) * dy;
-        bool line = cross > em * .65 || Math.Abs(along) > 3 * em;
+        double columnTolerance = previous.IsVertical && current.IsVertical ? VerticalColumnTolerance(em) : em * .65;
+        bool line = cross > columnTolerance || Math.Abs(along) > 3 * em;
         return (line, along > em * .18);
     }
 }

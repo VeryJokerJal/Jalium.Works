@@ -1405,6 +1405,8 @@ SDK 在要求写入的恢复文件不可用时返回 `SAVE_RECOVERY_UNAVAILABLE`
 
 未加密 PDF 的托管路径支持符合条件的 WinAnsi 和水平 TrueType 复合字体。读取使用 PDF 指定的编码或 ToUnicode 还原字符，按字宽、文字间距和旋转后的基线放置字形。遇到复用页面内容的 Form XObject 时，会读取对应字体资源，并应用对象矩阵与矩形裁剪来计算搜索命中矩形。符合条件的带标签 PDF 可读取标记内容和关联实际字形的替代文字。
 
+带 ToUnicode 的 `Identity-V` 和嵌入式 `WMode 1` 复合字体可用托管路径复制、查找及高亮。字形位置采用 `DW2`、`W2` 和 PDF 文字矩阵。整页为正向竖排文字时，复制和查找按从右至左的栏序、从上至下的字序读取。横竖混排或倾斜文字沿用内容流顺序。跨栏匹配分别标出各栏，坐标随裁剪和旋转投影。 [PDF 32000-1 §9.7.4、§9.7.6](https://opensource.adobe.com/dc-acrobat-sdk-docs/pdfstandards/PDF32000_2008.pdf)
+
 ## PDF 归档与合规验证
 
 `PdfSdk.ExportArchiveAsync` 将一个 Word、Excel 或 PowerPoint 修订导出为 PDF/A-2b。生成的 PDF 通过本地 veraPDF 检查后才写入目标位置。验证未通过时，结果的 `Path` 为空，`Validation` 包含失败规则。原件带潜在内容损失的兼容告知时，可在核对后传入 `allowLoss: true`。
@@ -1431,7 +1433,7 @@ Jalium.Works.Cli export-tagged-pdf Letter.docx Letter.tagged.pdf --language en-U
 
 符合条件的嵌入式 CFF 字体可用托管路径复制、查找和恢复文字。水平 TrueType 和 CFF 复合字体支持嵌入式编码 CMap。读取器按编码 CMap 的 1 至 4 字节范围确定字符边界，按映射后的 CID 查询字宽和字形，并用 ToUnicode 读取文字。编码 CMap 可通过 `UseCMap` 引用嵌入式基础映射或 `Identity-H`，ToUnicode 可引用嵌入式基础映射。使用真实嵌入字体的拉丁文和中日韩样例已核对查找坐标，并通过 DOCX 保存和重开验证。 [PDF 32000-1 §9.7.6、§9.10.3](https://opensource.adobe.com/dc-acrobat-sdk-docs/pdfstandards/PDF32000_2008.pdf)
 
-符合条件的未加密单栏 PDF 可用托管解析器恢复多行正文、标题和混合字形样式。恢复会合并同一段落内的自动换行，并记录来源页到可编辑段落的映射。多栏、字形重叠和段落边界有歧义的文档使用兼容阅读器。
+竖排 PDF 的文字可依照可判定的栏序恢复为可编辑段落，结果在 Word 中重新排版。符合条件的未加密单栏 PDF 可用托管解析器恢复多行正文、标题和混合字形样式。恢复会合并同一段落内的自动换行，并记录来源页到可编辑段落的映射。多栏、字形重叠和段落边界有歧义的文档使用兼容阅读器。
 
 `WorksJobClient` 提交 PDF 到 DOCX 的转换时需要允许格式损失。成功作业的 `PdfTextRecovery` 返回结构恢复报告，包括无文字页、使用内容流顺序的页和被省略的图形对象数。[服务转换](Service.md)
 

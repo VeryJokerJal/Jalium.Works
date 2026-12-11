@@ -89,25 +89,28 @@ public static partial class DocumentOutput
         foreach (var page in source.Pages)
         {
             token.ThrowIfCancellationRequested();
-            bool canUseGeometry = page.Frame.Rotation == 0 &&
-                (!spatialOrder || !page.Glyphs.Any(glyph => ContainsRtl(glyph.Value)));
-            var glyphs = spatialOrder && canUseGeometry
-                ? page.Glyphs.OrderByDescending(glyph => glyph.Start.Y).ThenBy(glyph => glyph.Start.X).ToArray()
-                : page.Glyphs;
             PdfTextRecoveryOrder order = PdfTextRecoveryOrder.Geometric;
             ImmutableArray<TextParagraph> paragraphs = [];
-            if (!canUseGeometry || !TryRecoverNativeParagraphs(glyphs, fonts, token, out paragraphs) &&
-                (!spatialOrder || !TryRecoverSeparatedLines(glyphs, fonts, token, out paragraphs)))
+            if (page.Glyphs.Any(glyph => glyph.IsVertical))
             {
-                if (!spatialOrder) return false;
-                var text = new RotatedPdfTextAccumulator(recoverParagraphs: true);
-                foreach (var glyph in page.Glyphs)
+                var glyphs = OrderVerticalColumns(page.Glyphs, token, out bool orderedByColumns);
+                paragraphs = RecoverContentParagraphs(ReadPdfGlyphText(glyphs, token, recoverParagraphs: true));
+                if (!orderedByColumns) order = PdfTextRecoveryOrder.ContentStream;
+            }
+            else
+            {
+                bool canUseGeometry = page.Frame.Rotation == 0 &&
+                    (!spatialOrder || !page.Glyphs.Any(glyph => ContainsRtl(glyph.Value)));
+                var glyphs = spatialOrder && canUseGeometry
+                    ? page.Glyphs.OrderByDescending(glyph => glyph.Start.Y).ThenBy(glyph => glyph.Start.X).ToArray()
+                    : page.Glyphs;
+                if (!canUseGeometry || !TryRecoverNativeParagraphs(glyphs, fonts, token, out paragraphs) &&
+                    (!spatialOrder || !TryRecoverSeparatedLines(glyphs, fonts, token, out paragraphs)))
                 {
-                    token.ThrowIfCancellationRequested();
-                    text.Add(glyph);
+                    if (!spatialOrder) return false;
+                    paragraphs = RecoverContentParagraphs(ReadPdfGlyphText(page.Glyphs, token, recoverParagraphs: true));
+                    order = PdfTextRecoveryOrder.ContentStream;
                 }
-                paragraphs = RecoverContentParagraphs(text.Read());
-                order = PdfTextRecoveryOrder.ContentStream;
             }
             if (paragraphs.IsEmpty) order = PdfTextRecoveryOrder.NoText;
             var box = page.Frame.CropBox;
