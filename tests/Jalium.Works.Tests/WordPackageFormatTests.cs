@@ -1,5 +1,6 @@
 using System.IO.Compression;
 using System.Runtime.InteropServices;
+using System.Xml.Linq;
 using DocumentFormat.OpenXml;
 using DocumentFormat.OpenXml.Packaging;
 using DocumentFormat.OpenXml.Validation;
@@ -266,6 +267,116 @@ public sealed class WordPackageFormatTests
             Assert.DoesNotContain(reopened.PreviewSave(file).Notices, notice => notice.Code == "DOC-PACKAGE-PRESERVED");
         }
         finally { File.Delete(file); }
+    }
+
+    [Fact]
+    public async Task EastAsianTypographyPatchesOnlyItsParagraphPropertiesOrDocumentSetting()
+    {
+        const string bodyPart = "word/document.xml", settingsPart = "word/settings.xml";
+        const string opaquePart = "customXml/east-asian-proof.xml";
+        string file = Path.Combine(Path.GetTempPath(), $"works-word-east-asian-{Guid.NewGuid():N}.docx");
+        try
+        {
+            var document = Document();
+            var first = document.Paragraphs[0] with
+            {
+                Typography = new(UseKinsoku: true, SpaceLatin: false) { SnapToGrid = false },
+                Layout = new(LeftIndent: 12)
+            };
+            var second = TextParagraph.Create("原有段落A2") with { Typography = new(SpaceDigits: false) };
+            await using var seed = WordSdk.FromDocument(document with
+            {
+                Paragraphs = [first, second],
+                PunctuationCompression = TextPunctuationCompression.Punctuation,
+                HeaderFooter = new PageHeaderFooter(EvenHeader: new RunningPageText("Even"), DifferentEvenPages: true)
+            });
+            await File.WriteAllBytesAsync(file, await Copy(seed, WorksFormat.Docx));
+            using (var package = ZipFile.Open(file, ZipArchiveMode.Update))
+            {
+                var entry = package.GetEntry(bodyPart)!;
+                XDocument native;
+                using (var input = entry.Open()) native = XDocument.Load(input);
+                var properties = FirstParagraphProperties(native);
+                var ns = properties.Name.Namespace;
+                properties.Add(new XElement(ns + "contextualSpacing", new XAttribute(ns + "val", "1")));
+                entry.Delete();
+                using (var updatedBody = package.CreateEntry(bodyPart).Open()) native.Save(updatedBody);
+                using var opaque = package.CreateEntry(opaquePart).Open();
+                opaque.Write("<metadata xmlns=\"urn:works:tests\">Keep the source part</metadata>"u8);
+            }
+            var original = Parts(file);
+
+            await using var session = await WordSdk.OpenAsync(file);
+            Assert.Equal(WorksFormat.Docx, session.SourceFormat);
+            var paragraphId = WordSdk.GetDocument(session).Paragraphs[0].Id;
+            Assert.True(WordSdk.SetEastAsianTypography(session, [paragraphId], useKinsoku: TextTypographyChange.Disabled,
+                spaceLatin: TextTypographyChange.Default, spaceDigits: TextTypographyChange.Enabled).Changed);
+            AssertNativeSave(session, file);
+            await session.SaveAsync(file);
+
+            var paragraphSave = Parts(file);
+            AssertPartsUnchangedExcept(original, paragraphSave, bodyPart);
+            var originalBody = Xml(original[bodyPart]);
+            var editedBody = Xml(paragraphSave[bodyPart]);
+            var originalProperties = FirstParagraphProperties(originalBody);
+            var editedProperties = FirstParagraphProperties(editedBody);
+            var word = originalProperties.Name.Namespace;
+            Assert.Equal("0", (string?)editedProperties.Element(word + "kinsoku")?.Attribute(word + "val"));
+            Assert.Null(editedProperties.Element(word + "autoSpaceDE"));
+            Assert.Equal("1", (string?)editedProperties.Element(word + "autoSpaceDN")?.Attribute(word + "val"));
+            foreach (var name in new[] { "kinsoku", "autoSpaceDE", "autoSpaceDN" })
+            {
+                originalProperties.Element(word + name)?.Remove();
+                editedProperties.Element(word + name)?.Remove();
+            }
+            Assert.True(XNode.DeepEquals(originalBody, editedBody), "The in-place paragraph edit replaced unrelated native markup.");
+
+            Assert.True(WordSdk.SetEastAsianTypography(session, [],
+                punctuationCompression: TextPunctuationCompressionChange.None).Changed);
+            AssertNativeSave(session, file);
+            await session.SaveAsync(file);
+
+            var compressionSave = Parts(file);
+            AssertPartsUnchangedExcept(paragraphSave, compressionSave, settingsPart);
+            var originalSettings = Xml(paragraphSave[settingsPart]);
+            var editedSettings = Xml(compressionSave[settingsPart]);
+            Assert.Equal("doNotCompress", (string?)editedSettings.Root!.Element(word + "characterSpacingControl")?.Attribute(word + "val"));
+            originalSettings.Root!.Element(word + "characterSpacingControl")!.Remove();
+            editedSettings.Root!.Element(word + "characterSpacingControl")!.Remove();
+            Assert.True(XNode.DeepEquals(originalSettings, editedSettings), "Changing punctuation compression replaced unrelated Word settings.");
+
+            using (var native = WordprocessingDocument.Open(file, false))
+            {
+                Assert.Equal(WordprocessingDocumentType.Document, native.DocumentType);
+                Assert.Empty(new OpenXmlValidator(FileFormatVersions.Office2019).Validate(native));
+            }
+            await using var reopened = await WordSdk.OpenAsync(file);
+            var restored = WordSdk.GetDocument(reopened);
+            Assert.Equal(new TextTypography(UseKinsoku: false, SpaceDigits: true) { SnapToGrid = false }, restored.Paragraphs[0].Typography);
+            Assert.Equal(second.Typography, restored.Paragraphs[1].Typography);
+            Assert.Equal(TextPunctuationCompression.None, restored.PunctuationCompression);
+        }
+        finally { File.Delete(file); }
+
+        static XElement FirstParagraphProperties(XDocument native)
+        {
+            var root = native.Root!;
+            var ns = root.Name.Namespace;
+            return root.Element(ns + "body")!.Elements(ns + "p").First().Element(ns + "pPr")!;
+        }
+
+        static XDocument Xml(byte[] bytes)
+        {
+            using var input = new MemoryStream(bytes);
+            return XDocument.Load(input);
+        }
+
+        static void AssertPartsUnchangedExcept(Dictionary<string, byte[]> before, Dictionary<string, byte[]> after, string updated)
+        {
+            Assert.Equal(before.Keys.Order(), after.Keys.Order());
+            foreach (var (name, bytes) in before)
+                if (name != updated && name != "jalium/identities.xml") Assert.Equal(bytes, after[name]);
+        }
     }
 
     private static void AssertNativeSave(WorksSession session, string path)

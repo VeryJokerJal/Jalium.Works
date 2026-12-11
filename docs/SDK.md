@@ -479,7 +479,7 @@ else
 
 桌面端可在「段落格式 → 中文排版」调整当前段落或选中段落的行首行尾禁则、中西文间距、中文与数字间距。在同一处可设置整篇文档的标点压缩。各段已有不同设置时，可保留各自的值。点击「应用」一次提交，可一次撤销。
 
-`WordSdk.SetEastAsianTypography` 接收正文段落 ID 和可选的预期修订号。每个段落选项可启用、关闭、恢复默认或保持原设置。`TextTypographyChange.Default` 清除显式设置，`Unchanged` 保留各段已有值。传入空段落集合可单独调整全篇标点压缩。DOCX 和 JWORK 保留段落设置与标点压缩模式。固定页面导出应用中文排版设置，假名压缩模式随文件保存，目前与仅压缩标点使用相同的渲染规则。 [Word 排版 SDK 示例](../samples/Jalium.Works.Sdk.Headless/WordPageTypographyExample.cs)
+`WordSdk.SetEastAsianTypography` 接收正文段落 ID 和可选的预期修订号。每个段落选项可启用、关闭、恢复默认或保持原设置。`TextTypographyChange.Default` 清除显式设置，`Unchanged` 保留各段已有值。传入空段落集合可单独调整全篇标点压缩。DOCX 和 JWORK 保留段落设置与标点压缩模式。可原位更新的原生 Word 包只改动对应段落属性和文档设置，保留其他部件和无关 XML。固定页面导出应用中文排版设置，假名压缩模式随文件保存，目前与仅压缩标点使用相同的渲染规则。 [Word 排版 SDK 示例](../samples/Jalium.Works.Sdk.Headless/WordPageTypographyExample.cs)
 
 ### Word 段落格式
 

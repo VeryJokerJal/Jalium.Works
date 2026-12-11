@@ -160,7 +160,8 @@ internal static partial class OpenXmlFormat
             ?? ImmutableHashSet<string>.Empty;
         nativeLayout = editable is null ? null : new(IndexWordParagraphs(body, editable, characterStyles, package.Cancellation),
             bodyBlocks!.MoveToImmutable(), numbering.NativeListIds, characterStyles, fieldSpans.CanPatch,
-            CanPatchWordEditingSettings(package, part, main.Name.Namespace, settingsPart, settings));
+            CanPatchWordEditingSettings(package, part, main.Name.Namespace, settingsPart, settings),
+            CanPatchWordPunctuationCompression(settings, main.Name.Namespace));
 
         var document = new TextDocument(package.Identity("document"), paragraphs.ToImmutable(), firstLayout.Page)
         {

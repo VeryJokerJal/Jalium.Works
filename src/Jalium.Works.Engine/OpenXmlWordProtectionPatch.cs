@@ -3,7 +3,8 @@ using System.Xml.Linq;
 
 namespace Jalium.Works.Engine;
 
-internal sealed record WordEditingSettingsSave(bool ProtectionChanged, TextEditingProtection? Protection, bool? TrackRevisions)
+internal sealed record WordEditingSettingsSave(bool ProtectionChanged, TextEditingProtection? Protection, bool? TrackRevisions,
+    bool CompressionChanged, TextPunctuationCompression? PunctuationCompression)
 {
     internal static WordEditingSettingsSave? ForChanges(TextDocument before, TextDocument after)
     {
@@ -11,8 +12,10 @@ internal sealed record WordEditingSettingsSave(bool ProtectionChanged, TextEditi
         // Imported tracked-change protection can imply tracking without a separate trackRevisions setting.
         bool updateTracking = before.TrackTextRevisions != after.TrackTextRevisions || protectionChanged &&
             before.EditingProtection is { IsActive: true, Mode: TextEditingMode.TrackedChanges };
-        return protectionChanged || updateTracking
-            ? new(protectionChanged, after.EditingProtection, updateTracking ? after.TrackTextRevisions : null)
+        bool compressionChanged = before.PunctuationCompression != after.PunctuationCompression;
+        return protectionChanged || updateTracking || compressionChanged
+            ? new(protectionChanged, after.EditingProtection, updateTracking ? after.TrackTextRevisions : null,
+                compressionChanged, after.PunctuationCompression)
             : null;
     }
 }
@@ -59,6 +62,8 @@ internal static partial class OpenXmlFormat
             var replacement = WriteWordEditingProtection(edit.Protection);
             ApplyWordSetting(settings, native, replacement is null ? null : InWordNamespace(replacement, ns), protection: true);
         }
+        if (edit.CompressionChanged)
+            PatchWordPunctuationCompression(settings, edit.PunctuationCompression);
         if (path is not null)
             parts.Add(path, settings);
         else if (settings.HasElements)

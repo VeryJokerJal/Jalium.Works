@@ -6,22 +6,24 @@ namespace Jalium.Works.Engine;
 
 internal sealed record WordPackageLayout(ImmutableDictionary<Guid, WordSourceParagraph> TextParagraphs,
     ImmutableArray<WordSourceBodyBlock> Body, ImmutableDictionary<Guid, int> ListIds, ImmutableHashSet<string> CharacterStyles,
-    bool CanPatchFieldSpans = false, bool CanPatchEditingSettings = false);
+    bool CanPatchFieldSpans = false, bool CanPatchEditingSettings = false, bool CanPatchPunctuationCompression = false);
 
 internal readonly record struct WordSourceParagraph(int Position, bool Literal, bool CanRewriteRuns,
-    bool CanPatchDirectoryMarks, bool CanRewriteDirectoryCache, bool CanPatchCitations = false);
+    bool CanPatchDirectoryMarks, bool CanRewriteDirectoryCache, bool CanPatchCitations = false, bool CanPatchTypography = false);
 internal readonly record struct WordSourceBodyBlock(int ParagraphCount, bool CanRemove, bool FinalSection, bool FieldContainer = false);
 
 internal sealed record WordBodySave(ImmutableArray<WordParagraphTextChange> Paragraphs,
     ImmutableArray<WordParagraphRunChange> RunChanges, ImmutableArray<WordDirectoryParagraphChange> DirectoryChanges,
     WordBodyStructureSave? Structure, WordFieldSpanSave? Spans, WordBibliographyStoreSave? Bibliography,
-    ImmutableArray<WordCitationParagraphChange> Citations, WordEditingSettingsSave? Settings)
+    ImmutableArray<WordCitationParagraphChange> Citations, WordEditingSettingsSave? Settings,
+    ImmutableArray<WordParagraphTypographyChange> Typography)
 {
     internal static WordBodySave? ForChanges(TextDocument before, TextDocument after, WordPackageLayout layout)
     {
         if (!WordBibliographyStoreSave.TryChanges(before.CustomXmlItems, after.CustomXmlItems, out var bibliography)) return null;
         var settings = WordEditingSettingsSave.ForChanges(before, after);
-        if (settings is not null && !layout.CanPatchEditingSettings) return null;
+        if (settings is not null && (!layout.CanPatchEditingSettings ||
+            settings.CompressionChanged && !layout.CanPatchPunctuationCompression)) return null;
         // Body edits can rebuild collections while rebasing their anchors, even when the values stay the same.
         if (after with
             {
@@ -37,7 +39,8 @@ internal sealed record WordBodySave(ImmutableArray<WordParagraphTextChange> Para
                 CommentThreads = ReuseUnchanged(before.CommentThreads, after.CommentThreads),
                 EditableRanges = ReuseUnchanged(before.EditableRanges, after.EditableRanges),
                 EditingProtection = before.EditingProtection,
-                TrackTextRevisions = before.TrackTextRevisions
+                TrackTextRevisions = before.TrackTextRevisions,
+                PunctuationCompression = before.PunctuationCompression
             } != before)
             return null;
         if (!WordFieldSpanSave.SameFields(before.FieldSpans, after.FieldSpans) ||
@@ -48,11 +51,12 @@ internal sealed record WordBodySave(ImmutableArray<WordParagraphTextChange> Para
         var runChanges = ImmutableArray.CreateBuilder<WordParagraphRunChange>();
         var directoryChanges = ImmutableArray.CreateBuilder<WordDirectoryParagraphChange>();
         var citations = ImmutableArray.CreateBuilder<WordCitationParagraphChange>();
+        var typography = ImmutableArray.CreateBuilder<WordParagraphTypographyChange>();
         WordBodyStructureSave? structure = null;
         if (before.Paragraphs == after.Paragraphs || (layout.Body.Any(block => block.ParagraphCount != 0) &&
             before.Paragraphs.Select(paragraph => paragraph.Id).SequenceEqual(after.Paragraphs.Select(paragraph => paragraph.Id))))
         {
-            if (!CollectParagraphs(before.Paragraphs, after.Paragraphs)) return null;
+            if (!CollectParagraphs(before.Paragraphs, after.Paragraphs, body: true)) return null;
         }
         else
         {
@@ -63,20 +67,29 @@ internal sealed record WordBodySave(ImmutableArray<WordParagraphTextChange> Para
         if (!CollectTables(before.Tables, after.Tables))
             return null;
         return new(changes.ToImmutable(), runChanges.ToImmutable(), directoryChanges.ToImmutable(), structure, spans, bibliography,
-            citations.ToImmutable(), settings);
+            citations.ToImmutable(), settings, typography.ToImmutable());
 
-        bool CollectParagraphs(ImmutableArray<TextParagraph> originals, ImmutableArray<TextParagraph> updates)
+        bool CollectParagraphs(ImmutableArray<TextParagraph> originals, ImmutableArray<TextParagraph> updates, bool body = false)
         {
             if (originals == updates) return true;
             if (originals.Length != updates.Length) return false;
             for (int index = 0; index < originals.Length; index++)
-                if (!CollectParagraph(originals[index], updates[index])) return false;
+                if (!CollectParagraph(originals[index], updates[index], body: body)) return false;
             return true;
         }
 
-        bool CollectParagraph(TextParagraph previous, TextParagraph current, bool structureChanged = false)
+        bool CollectParagraph(TextParagraph previous, TextParagraph current, bool structureChanged = false, bool body = false)
         {
             if (current == previous) return true;
+            if (current.Typography != previous.Typography)
+            {
+                if (!body || current.Typography?.SnapToGrid != previous.Typography?.SnapToGrid ||
+                    !layout.TextParagraphs.TryGetValue(previous.Id, out var sourceTypography) || !sourceTypography.CanPatchTypography)
+                    return false;
+                typography.Add(new(sourceTypography.Position, previous.Typography, current.Typography));
+                current = current with { Typography = previous.Typography };
+                if (current == previous) return true;
+            }
             if (previous.Bookmarks.Any(mark => mark.TableColumns is not null) || current.Bookmarks.Any(mark => mark.TableColumns is not null))
             {
                 // The column annotations are written on table rows and cells. Text-only patches can preserve them in place.
@@ -222,5 +235,6 @@ internal sealed record WordParagraphTextChange(int Position,
     ImmutableArray<WordTextGroup> Before, ImmutableArray<WordTextGroup> After);
 
 internal sealed record WordParagraphRunChange(int Position, TextParagraph Paragraph);
+internal sealed record WordParagraphTypographyChange(int Position, TextTypography? Before, TextTypography? After);
 internal sealed record WordDirectoryParagraphChange(int Position, TextParagraph Before, TextParagraph After, bool RebuildResult);
 internal sealed record WordTextGroup(TextFormat Format, string Text);

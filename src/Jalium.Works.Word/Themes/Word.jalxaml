@@ -1325,7 +1325,7 @@
                   <StackPanel Style="{StaticResource Works.ToolbarGroup}">
                     <sdk:WorkButton Content="列表" Command="{Binding ToggleListToolsCommand}" IsCurrent="{Binding ListToolsVisible}"
                                     Height="30" Padding="8,0" AccessibleName="列表工具" />
-                    <sdk:WorkButton Content="段落格式" Command="{Binding Sections.ToggleParagraphLayout}" IsCurrent="{Binding Sections.ParagraphLayoutOpen}"
+                    <sdk:WorkButton x:Name="PART_ParagraphFormat" Content="段落格式" Command="{Binding Sections.ToggleParagraphLayout}" IsCurrent="{Binding Sections.ParagraphLayoutOpen}"
                                     Height="30" Padding="8,0" AccessibleName="段落格式" />
                   </StackPanel>
                 </WrapPanel>
@@ -2579,7 +2579,7 @@
                                     Command="{Binding Sections.SelectParagraphLayoutTab}" CommandParameter="Geometry" />
                     <sdk:WorkButton Content="制表位" Height="34" Margin="3,0" IsCurrent="{Binding Sections.FormatTabs}"
                                     Command="{Binding Sections.SelectParagraphLayoutTab}" CommandParameter="Tabs" />
-                    <sdk:WorkButton Content="中文排版" Height="34" Margin="3,0,0,0" IsCurrent="{Binding Sections.FormatEastAsian}"
+                    <sdk:WorkButton x:Name="PART_ParagraphEastAsianTab" Content="中文排版" Height="34" Margin="3,0,0,0" IsCurrent="{Binding Sections.FormatEastAsian}"
                                     Command="{Binding Sections.SelectParagraphLayoutTab}" CommandParameter="EastAsian" />
                   </UniformGrid>
                   <StackPanel DockPanel.Dock="Bottom" Visibility="{Binding Sections.FormatTargetVisibility}" Margin="0,10,0,0">
@@ -2588,7 +2588,7 @@
                                TextWrapping="Wrap" Margin="0,0,0,8" />
                     <Border BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,1,0,0" Padding="0,10,0,0">
                       <DockPanel>
-                        <sdk:WorkButton DockPanel.Dock="Right" Style="{StaticResource Works.Primary}" Height="34" MinWidth="70"
+                        <sdk:WorkButton x:Name="PART_ApplyParagraphFormat" DockPanel.Dock="Right" Style="{StaticResource Works.Primary}" Height="34" MinWidth="70"
                                         Content="应用" Command="{Binding Sections.ApplyParagraphLayout}" AccessibleName="应用段落格式" />
                         <sdk:WorkButton HorizontalAlignment="Left" Height="34" Content="{Binding Sections.FormatResetLabel}"
                                         Command="{Binding Sections.ResetParagraphLayout}" Visibility="{Binding Sections.FormatResetVisibility}" />
@@ -2732,7 +2732,7 @@
                               <ComboBoxItem Content="启用" /><ComboBoxItem Content="关闭" />
                             </ComboBox>
                             <TextBlock Style="{StaticResource Works.SecondaryText}" Text="中西文间距" Margin="0,0,0,4" />
-                            <ComboBox Height="34" Margin="0,0,0,10" SelectedIndex="{Binding Sections.EastAsianLatin, Mode=TwoWay}"
+                            <ComboBox x:Name="PART_EastAsianLatinSpacing" Height="34" Margin="0,0,0,10" SelectedIndex="{Binding Sections.EastAsianLatin, Mode=TwoWay}"
                                       automation:AutomationProperties.Name="中西文间距">
                               <ComboBoxItem Content="保持原设置" /><ComboBoxItem Content="文档默认" />
                               <ComboBoxItem Content="启用" /><ComboBoxItem Content="关闭" />
@@ -2748,7 +2748,7 @@
                             <StackPanel>
                               <TextBlock Style="{StaticResource Works.GroupLabel}" Text="整篇文档" Margin="0,0,0,8" />
                               <TextBlock Style="{StaticResource Works.SecondaryText}" Text="标点压缩" Margin="0,0,0,4" />
-                              <ComboBox Height="34" SelectedIndex="{Binding Sections.EastAsianCompression, Mode=TwoWay}"
+                              <ComboBox x:Name="PART_EastAsianPunctuationCompression" Height="34" SelectedIndex="{Binding Sections.EastAsianCompression, Mode=TwoWay}"
                                         automation:AutomationProperties.Name="标点压缩">
                                 <ComboBoxItem Content="文档默认" /><ComboBoxItem Content="不压缩" />
                                 <ComboBoxItem Content="仅压缩标点" /><ComboBoxItem Content="压缩标点和假名" />

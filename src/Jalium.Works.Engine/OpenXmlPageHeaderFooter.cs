@@ -186,17 +186,19 @@ internal static partial class OpenXmlFormat
         ImmutableArray<CompatibilityNotice>.Builder notices)
     {
         if (Child(settings, "characterSpacingControl") is not { } control) return null;
-        var value = Attr(control, "val");
-        if (value is not ("doNotCompress" or "compressPunctuation" or "compressPunctuationAndJapaneseKana"))
+        var value = ReadWordPunctuationCompressionValue(Attr(control, "val"));
+        if (value is null)
             notices.Add(Loss("DOC-PUNCTUATION-SPACING", part, "文档中的标点压缩设置超出支持范围。"));
-        return value switch
-        {
-            "doNotCompress" => TextPunctuationCompression.None,
-            "compressPunctuation" => TextPunctuationCompression.Punctuation,
-            "compressPunctuationAndJapaneseKana" => TextPunctuationCompression.PunctuationAndKana,
-            _ => null
-        };
+        return value;
     }
+
+    private static TextPunctuationCompression? ReadWordPunctuationCompressionValue(string? value) => value switch
+    {
+        "doNotCompress" => TextPunctuationCompression.None,
+        "compressPunctuation" => TextPunctuationCompression.Punctuation,
+        "compressPunctuationAndJapaneseKana" => TextPunctuationCompression.PunctuationAndKana,
+        _ => null
+    };
 
     private static void WriteTextSettings(PackageWriter package, List<(string Id, string Type, string Target)> relationships,
         bool evenPages, TextPageBinding binding, TextPunctuationCompression? compression, bool trackRevisions, bool displayBackground,
@@ -218,12 +220,8 @@ internal static partial class OpenXmlFormat
             WriteWordEditingProtection(protection),
             evenPages ? new XElement(W + "evenAndOddHeaders") : null,
             defaultTabWidth is { } interval ? new XElement(W + "defaultTabStop", TwipAttribute("val", interval)) : null,
-            compression is null ? null : new XElement(W + "characterSpacingControl", new XAttribute(W + "val", compression switch
-            {
-                TextPunctuationCompression.None => "doNotCompress",
-                TextPunctuationCompression.PunctuationAndKana => "compressPunctuationAndJapaneseKana",
-                _ => "compressPunctuation"
-            })), footnotes, endnotes,
+            compression is { } spacing ? new XElement(W + "characterSpacingControl", WordPunctuationCompressionAttribute(W, spacing)) : null,
+            footnotes, endnotes,
             ignoreHangingIndentForNumberingTab || keepFloatingTablesOnPage ? new XElement(W + "compat",
                 keepFloatingTablesOnPage ? new XElement(W + "doNotBreakWrappedTables") : null,
                 ignoreHangingIndentForNumberingTab ? new XElement(W + "doNotUseIndentAsNumberingTabStop") : null) : null,

@@ -81,6 +81,10 @@ public partial class WorksWindow : Window
     {
         Shown -= InitializeWorkspace;
         await _model.Run(_model.InitializeAsync);
+#if WORKS_VERIFY_WORD_TYPOGRAPHY
+        if (Environment.GetEnvironmentVariable("JALIUM_WORKS_VERIFY_WORD_TYPOGRAPHY") == "1")
+            await VerifyWordTypographyAsync();
+#endif
     }
 
     private async void OnClosing(object? sender, CancelEventArgs e)

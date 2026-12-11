@@ -92,7 +92,7 @@ try {
 
     if ($Target -eq 'Desktop') {
         $desktopProperties = @()
-        if ($IsLinux) { $desktopProperties += '-p:WorksLinuxDesktop=true' }
+        if ($IsLinux) { $desktopProperties += '-p:WorksLinuxDesktop=true', '-p:WorksVerifyWordTypography=true' }
         $desktopProperties += '-p:WorksVerifySourcePdfPng=true'
         $desktop = Publish-NativeApplication 'src/Jalium.Works.Desktop' 'Jalium.Works' $desktopProperties
         $probeOutput = Join-Path $work 'source-pdf-png.stdout'
@@ -155,9 +155,25 @@ python3 "$4" "$application" "$3" "$budget" "$neighbor"
             & timeout --kill-after=5s 90s xvfb-run --auto-servernum '--server-args=-screen 0 1920x1080x24 -dpi 96' bash -c $probe desktop-smoke $desktop $fixture $profile $tabProbe
             if ($LASTEXITCODE -ne 0) { throw 'The native Linux desktop tab drag check failed.' }
             $wordFixture = Join-Path $root 'eng/compatibility/fixtures/word-report.docx'
-            $typographyProbe = Join-Path $PSScriptRoot 'Verify-LinuxWordTypography.py'
-            & timeout --kill-after=8s 90s xvfb-run --auto-servernum '--server-args=-screen 0 1920x1080x24 -dpi 96' python3 $typographyProbe $desktop $wordFixture $work
-            if ($LASTEXITCODE -ne 0) { throw 'The native Linux Word typography check failed.' }
+            $wordProfile = Join-Path $work 'word-typography'
+            [void][IO.Directory]::CreateDirectory($wordProfile)
+            '{"initialized":true,"recoveryEnabled":false}' | Set-Content -LiteralPath (Join-Path $wordProfile 'workspace.json') -Encoding utf8
+            $wordDocument = Join-Path $wordProfile 'word-typography.docx'
+            Copy-Item -LiteralPath $wordFixture -Destination $wordDocument
+            $wordProbe = '
+set -eu
+ulimit -c 0
+unset WAYLAND_DISPLAY WAYLAND_SOCKET DBUS_SESSION_BUS_ADDRESS
+export NO_AT_BRIDGE=1 XDG_SESSION_TYPE=x11 JALIUM_WINDOW_SYSTEM=x11
+export JALIUM_WORKS_DATA="$2" JALIUM_WORKS_VERIFY_WORD_TYPOGRAPHY=1
+exec "$1" "$3"
+'
+            $wordEvidence = & timeout --kill-after=8s 90s xvfb-run --auto-servernum '--server-args=-screen 0 1920x1080x24 -dpi 96' bash -c $wordProbe word-typography $desktop $wordProfile $wordDocument
+            $wordExitCode = $LASTEXITCODE
+            $wordEvidence | Out-Host
+            if ($wordExitCode -ne 0 -or $wordEvidence -notcontains 'WORKS_WORD_TYPOGRAPHY_DESKTOP_OK') {
+                throw 'The native Linux Word typography template check failed.'
+            }
             $presentationFixture = Join-Path $root 'eng/compatibility/brand-review.pptx'
             $clipboardProbe = Join-Path $PSScriptRoot 'Verify-LinuxPresentationTableClipboard.py'
             & timeout --kill-after=8s 105s xvfb-run --auto-servernum '--server-args=-screen 0 1920x1080x24 -dpi 96' python3 $clipboardProbe $desktop $presentationFixture $fixture $work

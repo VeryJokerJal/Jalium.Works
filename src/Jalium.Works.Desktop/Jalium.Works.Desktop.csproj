@@ -44,4 +44,7 @@
   <ItemGroup Condition="'$(WorksVerifySourcePdfPng)' == 'true'">
     <Compile Include="../../samples/Jalium.Works.Sdk.Headless/SourcePdfPngExample.cs" Link="Verification/SourcePdfPngExample.cs" />
   </ItemGroup>
+  <PropertyGroup Condition="'$(WorksLinuxDesktop)' == 'true' and '$(WorksVerifyWordTypography)' == 'true'">
+    <DefineConstants>$(DefineConstants);WORKS_VERIFY_WORD_TYPOGRAPHY</DefineConstants>
+  </PropertyGroup>
 </Project>

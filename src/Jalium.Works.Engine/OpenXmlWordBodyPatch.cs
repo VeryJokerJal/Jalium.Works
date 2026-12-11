@@ -24,6 +24,7 @@ internal static partial class OpenXmlFormat
                 var ns = paragraph.Name.Namespace;
                 bool knownStyles = paragraph.Elements(ns + "r").All(run =>
                     Attr(Child(Child(run, "rPr"), "rStyle"), "val") is not { } style || characterStyles.Contains(style));
+                bool canPatchTypography = CanPatchWordParagraphTypography(paragraph);
                 if (knownStyles)
                 {
                     bool literal = ReadWordLiteralTextNodes(paragraph, null);
@@ -31,9 +32,9 @@ internal static partial class OpenXmlFormat
                     bool directoryCache = !literal && !rewritable && paragraph.Parent == body && CanRewriteWordDirectoryCache(paragraph);
                     bool directoryMarks = literal || rewritable || !directoryCache && ReadNativeDirectoryMarks(paragraph) is not null;
                     bool citations = !literal && !rewritable && CanPatchWordCitations(paragraph);
-                    positions.Add(id, new(position, literal, rewritable, directoryMarks, directoryCache, citations));
+                    positions.Add(id, new(position, literal, rewritable, directoryMarks, directoryCache, citations, canPatchTypography));
                 }
-                else positions.Add(id, new(position, false, false, false, false));
+                else positions.Add(id, new(position, false, false, false, false, CanPatchTypography: canPatchTypography));
             }
             position++;
         }
@@ -148,7 +149,7 @@ internal static partial class OpenXmlFormat
     internal static (byte[] Bytes, WordPackageLayout? Layout) PatchWordBody(byte[] bytes, WordBodySave edit,
         WordPackageLayout layout, DocumentFormat format, CancellationToken token)
     {
-        bool bodyChanged = !edit.Paragraphs.IsEmpty || !edit.RunChanges.IsEmpty || !edit.DirectoryChanges.IsEmpty ||
+        bool bodyChanged = !edit.Paragraphs.IsEmpty || !edit.RunChanges.IsEmpty || !edit.DirectoryChanges.IsEmpty || !edit.Typography.IsEmpty ||
             !edit.Citations.IsEmpty || edit.Structure is not null || edit.Spans is { } spanPlan &&
                 (spanPlan.Paragraphs.Count > 0 || !spanPlan.Before.SequenceEqual(spanPlan.After));
         if (!bodyChanged && edit.Bibliography is null && edit.Settings is null) return (bytes, null);
@@ -178,6 +179,12 @@ internal static partial class OpenXmlFormat
             var ns = paragraph.Name.Namespace;
             paragraph.Elements().Where(child => child.Name == ns + "r" || child.Name == ns + "proofErr").Remove();
             paragraph.Add(change.Paragraph.Runs.Select(run => InWordNamespace(WriteProofedRun(run, change.Paragraph.Proofing), ns)));
+        }
+        foreach (var change in edit.Typography)
+        {
+            token.ThrowIfCancellationRequested();
+            if ((uint)change.Position >= paragraphs.Length) throw InvalidParagraph();
+            PatchWordParagraphTypography(paragraphs[change.Position], change);
         }
         var parts = new Dictionary<string, XElement>(StringComparer.OrdinalIgnoreCase);
         if (bodyChanged) parts.Add(part, root);
