@@ -251,6 +251,7 @@ public partial class WordEditor : DocumentPane
         {
             if (editor is WordTextCanvas canvas)
             {
+                canvas.ClearParagraphTabs();
                 canvas.SetInlineTableDocument(null);
                 canvas.SetPictureAssets(null);
                 canvas.SetEquationPresence(false);
@@ -324,6 +325,7 @@ public partial class WordEditor : DocumentPane
             current.Page == document.Page && current.Lists == document.Lists && current.ListStyles == document.ListStyles &&
             current.NumberingStyles == document.NumberingStyles &&
             current.Styles == document.Styles && current.DefaultTabWidth == document.DefaultTabWidth &&
+            current.Proofing?.DefaultLanguage == document.Proofing?.DefaultLanguage &&
             current.IgnoreHangingIndentForNumberingTab == document.IgnoreHangingIndentForNumberingTab || _applyingEdit)
         {
             _displayed = document;
@@ -352,6 +354,7 @@ public partial class WordEditor : DocumentPane
             var markers = TextNumbering.Resolve(document);
             var styles = new TextStyleResolver(document.Styles);
             var projected = new Dictionary<Guid, Paragraph>();
+            canvas?.ClearParagraphTabs();
             foreach (var model in document.Paragraphs)
             {
                 if (_chapterOwners.ContainsKey(model.Id)) continue;
@@ -368,6 +371,7 @@ public partial class WordEditor : DocumentPane
                 PresentParagraph(para, model, styles, style with { Bold = Equals(para.FontWeight, FontWeights.Bold) });
                 if (marker is not null && (marker.Text.Length > 0 || marker.PictureBullet is not null))
                     ProjectListMarker(para, marker, layout, document, canvas);
+                canvas?.RegisterParagraphTabs(para, layout, model, document);
                 flow.Blocks.Add(para);
                 projected.Add(model.Id, para);
             }
@@ -601,7 +605,8 @@ public partial class WordEditor : DocumentPane
 
     private void Edited(object sender, TextChangedEventArgs e)
     {
-        if (_projecting || _applyingEdit || !CanEdit || _editor is WordTextCanvas { UpdatingInlineTableSpacing: true })
+        if (_projecting || _applyingEdit || !CanEdit ||
+            _editor is WordTextCanvas canvas && (canvas.UpdatingInlineTableSpacing || canvas.UpdatingTabSpacing))
             return;
         string? group = null;
         if (_bodyComposition?.IsComposing == true || _bodyImeCommitPending)
@@ -667,6 +672,7 @@ public partial class WordEditor : DocumentPane
             bool hasMarker = model.Marker is { Text.Length: > 0 } or { PictureBullet: not null };
             refreshMarkers |= hasMarker != (ListPrefixLength(paragraph) != 0) ||
                 model.Marker is not null && previous is not null && model.Role != previous.Role;
+            refreshMarkers |= _editor is WordTextCanvas textCanvas && textCanvas.NeedsTabProjection(paragraph);
             refreshMarkers |= LeafInlines(paragraph.Inlines).OfType<Run>().Any(run => ProjectedEquation(run) is not null || ProjectedContentControl(run) is not null
                 ? run.Text.Length != 1 || run.Text[0] != TextEquation.Anchor : ProjectedPicture(run) is { } picture
                 ? run.Text.Length != 1 || run.Text[0] != PictureReplacement ||
@@ -717,7 +723,10 @@ public partial class WordEditor : DocumentPane
             {
                 if (inline is Span span)
                 {
-                    foreach (var nested in Read(span.Inlines))
+                    var children = Read(span.Inlines);
+                    if (span.GetValue(TabGroupProperty) is true)
+                        children = TextNavigation.JoinPlainRuns([.. children]);
+                    foreach (var nested in children)
                         yield return nested;
                 }
                 else if (inline is LineBreak line)

@@ -92,13 +92,13 @@ public sealed partial class WordTextCanvas : RichTextBox
 
     public WordTextCanvas()
     {
-        TextChanged += (_, _) => InvalidatePictures();
+        TextChanged += (_, _) => { InvalidatePictures(); RequestTabLayout(); };
         RequestBringIntoView += BringCaretIntoView;
-        Loaded += (_, _) => { BindScrollViewer(); RequestInlineTableLayout(); };
+        Loaded += (_, _) => { BindScrollViewer(); RequestInlineTableLayout(); RequestTabLayout(); };
         SizeChanged += (_, args) =>
         {
             _inlineTableTops.Clear();
-            if (args.WidthChanged) RequestInlineTableLayout();
+            if (args.WidthChanged) { RequestInlineTableLayout(); RequestTabLayout(); }
         };
         Unloaded += (_, _) =>
         {
@@ -178,6 +178,7 @@ public sealed partial class WordTextCanvas : RichTextBox
     {
         base.OnPostRender(drawingContext);
         DrawPresence(drawingContext);
+        if (_tabParagraphs.Count != 0) DrawParagraphTabs(drawingContext);
         bool hasMarkers = _hasEquations || _hasControls || _hasPictureSlots;
         if (_inlineTableSlots.Count == 0 && !hasMarkers || RenderSize.Width <= 0 || RenderSize.Height <= 0)
             return;

@@ -143,6 +143,8 @@ public sealed partial class WordTextCanvas
         previous.SectionBreaks == current.SectionBreaks &&
         previous.Columns == current.Columns && previous.Styles == current.Styles && previous.Assets == current.Assets &&
         previous.Lists == current.Lists && previous.ListStyles == current.ListStyles && previous.NumberingStyles == current.NumberingStyles &&
+        previous.DefaultTabWidth == current.DefaultTabWidth && previous.Proofing?.DefaultLanguage == current.Proofing?.DefaultLanguage &&
+        previous.IgnoreHangingIndentForNumberingTab == current.IgnoreHangingIndentForNumberingTab &&
         previous.Notes == current.Notes &&
         previous.NoteSettings == current.NoteSettings && previous.PunctuationCompression == current.PunctuationCompression &&
         (previous.Paragraphs == current.Paragraphs || previous.Lists.IsEmpty && previous.Notes.IsEmpty ||

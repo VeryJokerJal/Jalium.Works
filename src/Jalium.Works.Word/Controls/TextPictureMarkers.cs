@@ -24,7 +24,7 @@ public partial class WordEditor
         if (run.ContentControl is { } control) return PresentContentControl(control, canvas, width);
         if (run.Equation is { } equation) return PresentEquation(equation, canvas, width);
         if (run.Picture is not { } picture)
-            return PresentRun(run);
+            return PresentTabRun(run);
 
         Inline marker = canvas is not null && (picture.Svg is not null || picture.LinkTarget is not null || canvas.HasPictureAsset(picture.AssetId))
             ? WordTextCanvas.CreatePictureSlot(picture, width)
@@ -52,7 +52,7 @@ public partial class WordEditor
         if (run.ContentControl is not null || run.Equation is not null || run.Picture is not null ||
             !run.Text.Contains(PictureReplacement) && !run.Text.Contains(TextColumnLayout.Break) && !run.Text.Contains(TextParagraphPagination.PageBreak))
         {
-            yield return effective is not null ? PresentRun(run, effective) : PresentInline(run, canvas, width);
+            yield return effective is not null ? PresentTabRun(run, effective) : PresentInline(run, canvas, width);
             yield break;
         }
 
@@ -61,7 +61,7 @@ public partial class WordEditor
         {
             char character = run.Text[marker];
             if (character is not (PictureReplacement or TextColumnLayout.Break or TextParagraphPagination.PageBreak)) continue;
-            if (marker > start) yield return PresentRun(run with { Text = run.Text[start..marker] }, effective);
+            if (marker > start) yield return PresentTabRun(run with { Text = run.Text[start..marker] }, effective);
             if (character != PictureReplacement)
             {
                 var line = new LineBreak();
@@ -77,7 +77,7 @@ public partial class WordEditor
             }
             start = marker + 1;
         }
-        if (start < run.Text.Length) yield return PresentRun(run with { Text = run.Text[start..] }, effective);
+        if (start < run.Text.Length) yield return PresentTabRun(run with { Text = run.Text[start..] }, effective);
     }
 
     private void KeepMarkerOnParagraphSplit(KeyEventArgs e)

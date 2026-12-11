@@ -30,6 +30,16 @@ def write_fixture(path):
     <w:r><w:t>Price</w:t><w:tab/><w:t>42</w:t></w:r></w:p>
   <w:p><w:r><w:t>Price</w:t><w:tab/><w:t>42</w:t></w:r></w:p>
   <w:p><w:r><w:t>Unchanged paragraph</w:t></w:r></w:p>
+  <w:p><w:pPr><w:tabs>
+    <w:tab w:val="center" w:pos="1920"/>
+    <w:tab w:val="decimal" w:pos="4080" w:leader="hyphen"/>
+    <w:tab w:val="bar" w:pos="5300"/>
+  </w:tabs><w:rPr><w:lang w:val="de-DE"/></w:rPr></w:pPr>
+  <w:r><w:t>Fee</w:t><w:tab/><w:t>May</w:t><w:tab/><w:t>12,50</w:t></w:r></w:p>
+  <w:p><w:pPr><w:tabs>
+    <w:tab w:val="left" w:pos="1440"/><w:tab w:val="left" w:pos="1460"/>
+  </w:tabs><w:ind w:left="720" w:hanging="360"/></w:pPr>
+  <w:r><w:t>A</w:t><w:tab/><w:tab/><w:t>B</w:t></w:r></w:p>
   <w:sectPr><w:pgSz w:w="12240" w:h="15840"/></w:sectPr>
 </w:body></w:document>""".strip())
 
@@ -156,10 +166,17 @@ def verify(desktop, temporary_root):
             enter_position(window, int(x), int(y), int(store_x), int(store_y), position)
             signal_phase(application, "typed")
 
+            read_phase(output, "WORD_CONTINUOUS_TAB_EDIT_OK")
+            x, y = read_phase(output, "WORD_TABS_CELL")
+            xdotool("mousemove", "--window", window, x, y, "click", 1)
+            xdotool("key", "--clearmodifiers", "F2")
+            time.sleep(.2)
+            signal_phase(application, "cell")
+            read_phase(output, "WORD_CONTINUOUS_CELL_TABS_OK")
             read_phase(output, "WORD_TABS_NATIVE_VERIFIED")
             if application.wait(timeout=5) != 0:
                 raise RuntimeError("The desktop reported failure after the Word ruler verification")
-            print("WORD_PARAGRAPH_TABS_X11_OK: dragged and typed the same tab stop, saved it, and compared the reopened layout.", flush=True)
+            print("WORD_PARAGRAPH_TABS_X11_OK: checked live alignment, editing, undo and the reopened page layout.", flush=True)
         finally:
             for process in reversed(processes):
                 if process.poll() is None:

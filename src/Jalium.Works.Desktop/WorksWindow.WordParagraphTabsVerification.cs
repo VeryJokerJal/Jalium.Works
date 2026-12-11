@@ -30,10 +30,12 @@ public partial class WorksWindow
                 Environment.GetEnvironmentVariable("JALIUM_WORKS_DATA") is not { Length: > 0 } profile)
                 throw new InvalidOperationException("The Word tab fixture was not opened in its workspace.");
             string path = Path.Combine(Path.GetFullPath(profile), "word-paragraph-tabs.docx");
-            if (tab.Session.Path != path || original.Paragraphs.Length != 3 ||
+            if (tab.Session.Path != path || original.Paragraphs.Length != 5 ||
                 original.Paragraphs[0].Text != WordTabVerificationText || original.Paragraphs[1].Text != WordTabVerificationText ||
                 original.Paragraphs[0].Layout?.Tabs.SequenceEqual([WordTabStartingStop]) != true ||
-                original.Paragraphs[1].Layout is not null || original.Paragraphs[2].Text != "Unchanged paragraph")
+                original.Paragraphs[1].Layout is not null || original.Paragraphs[2].Text != "Unchanged paragraph" ||
+                original.Paragraphs[3].Text != "Fee\tMay\t12,50" || original.Paragraphs[3].Proofing?.Language != "de-DE" ||
+                original.Paragraphs[4].Text != "A\t\tB")
                 throw new InvalidOperationException("Expected a fresh copy of the Word tab fixture.");
 
             if (editor.Template?.FindName("PART_DocumentFontSurface", editor) is not Border fontSurface)
@@ -96,6 +98,11 @@ public partial class WorksWindow
                 afterEntry.Paragraphs[2] != original.Paragraphs[2])
                 throw new InvalidOperationException("Applying the typed stop did not update only the second paragraph.");
 
+            await Jalium.UI.Threading.Dispatcher.Yield(DispatcherPriority.ContextIdle);
+            UpdateLayout();
+            VerifyContinuousTabStops(editor, moved);
+            VerifyContinuousAmount(editor, "12,50");
+
             var save = DocumentStore.PreflightSave(tab.Session, path);
             if (save is not { IsOriginal: true, State: SavePreflightState.Ready or SavePreflightState.PreservesSource } ||
                 !await _model.SaveAsync(tab, saveAs: false) || tab.Session.IsDirty)
@@ -127,6 +134,22 @@ public partial class WorksWindow
             if (fontSurface.Visibility != Visibility.Collapsed)
                 throw new InvalidOperationException("The document font dialog did not release the editor.");
 
+            var body = WordTypographyPart<WordTextCanvas>(editor, "PART_Text");
+            var amount = body.Document.Blocks.OfType<Paragraph>().ElementAt(3);
+            var from = amount.ContentStart.GetPositionAtOffset(8)!;
+            body.Selection.Select(from, amount.ContentStart.GetPositionAtOffset(10)!);
+            body.Selection.Text = "7284";
+            await Jalium.UI.Threading.Dispatcher.Yield(DispatcherPriority.ContextIdle);
+            UpdateLayout();
+            VerifyContinuousAmount(editor, "7284,50");
+            if (tab.Session.Snapshot.Document is not TextDocument changed || changed.Paragraphs[3].Text != "Fee\tMay\t7284,50" ||
+                changed.Paragraphs[3].Layout?.Tabs.Length != 3 || !tab.Session.Undo())
+                throw new InvalidOperationException("Editing the decimal amount lost its original tab settings or undo.");
+            await Jalium.UI.Threading.Dispatcher.Yield(DispatcherPriority.ContextIdle);
+            UpdateLayout();
+            VerifyContinuousAmount(editor, "12,50");
+            Console.WriteLine("WORD_CONTINUOUS_TAB_EDIT_OK");
+            await VerifyWordCellTabsAsync(editor, tab.Session);
             Console.WriteLine("WORD_FONT_SURFACE_NATIVE_OK");
             Console.WriteLine("WORD_TABS_NATIVE_VERIFIED");
             exitCode = 0;
@@ -136,6 +159,84 @@ public partial class WorksWindow
             Console.Error.WriteLine($"Word paragraph tab verification failed: {error}");
         }
         Application.Current!.Shutdown(exitCode);
+    }
+
+    private static void VerifyContinuousTabStops(WordEditor editor, TextTabStop moved)
+    {
+        var body = WordTypographyPart<WordTextCanvas>(editor, "PART_Text");
+        foreach (var paragraph in body.Document.Blocks.OfType<Paragraph>().Take(2))
+        {
+            if (new TextRange(paragraph.ContentStart, paragraph.ContentEnd).Text != WordTabVerificationText)
+                throw new InvalidOperationException("The continuous editor changed the tab into display characters.");
+            var start = paragraph.ContentStart.GetCharacterRect(LogicalDirection.Forward);
+            var tab = paragraph.ContentStart.GetPositionAtOffset(5)!.GetCharacterRect(LogicalDirection.Forward);
+            var end = paragraph.ContentEnd.GetCharacterRect(LogicalDirection.Backward);
+            var actual = (end.Right - start.Left) * .75;
+            Console.WriteLine(FormattableString.Invariant($"WORD_TAB_SCREEN target={moved.Position:F2} actual={actual:F2} start={start} tab={tab} end={end}"));
+            if (start.IsEmpty || end.IsEmpty || tab.Width < 1 || Math.Abs(actual - moved.Position) > 1)
+                throw new InvalidOperationException("The right-aligned amount in the continuous editor missed its tab stop.");
+        }
+        var compact = body.Document.Blocks.OfType<Paragraph>().ElementAt(4);
+        var column = body.Document.Blocks.OfType<Paragraph>().First().ContentStart.GetCharacterRect(LogicalDirection.Forward);
+        var firstLetter = compact.ContentStart.GetCharacterRect(LogicalDirection.Forward);
+        var secondLetter = compact.ContentStart.GetPositionAtOffset(3)!.GetCharacterRect(LogicalDirection.Forward);
+        double indent = (firstLetter.Left - column.Left) * .75;
+        double lastStop = (secondLetter.Left - column.Left) * .75;
+        Console.WriteLine(FormattableString.Invariant($"WORD_TAB_COMPACT indent={indent:F2} last={lastStop:F2}"));
+        if (Math.Abs(indent - 18) > .25 || Math.Abs(lastStop - 73) > .25)
+            throw new InvalidOperationException("Consecutive tabs in a hanging indent skipped a closely spaced stop.");
+        Console.WriteLine("WORD_CONTINUOUS_TABS_OK");
+    }
+
+    private static void VerifyContinuousAmount(WordEditor editor, string amount)
+    {
+        var body = WordTypographyPart<WordTextCanvas>(editor, "PART_Text");
+        var paragraph = body.Document.Blocks.OfType<Paragraph>().ElementAt(3);
+        VerifyAmountPositions(paragraph, amount);
+    }
+
+    private static void VerifyAmountPositions(Paragraph paragraph, string amount)
+    {
+        var displayed = new TextRange(paragraph.ContentStart, paragraph.ContentEnd).Text;
+        if (displayed != $"Fee\tMay\t{amount}") throw new InvalidOperationException($"Unexpected amount row: {displayed}.");
+        var start = paragraph.ContentStart.GetCharacterRect(LogicalDirection.Forward);
+        var label = paragraph.ContentStart.GetPositionAtOffset(4)!.GetCharacterRect(LogicalDirection.Forward);
+        var last = paragraph.ContentStart.GetPositionAtOffset(7)!.GetCharacterRect(LogicalDirection.Backward);
+        var comma = paragraph.ContentStart.GetPositionAtOffset(displayed.IndexOf(','))!.GetCharacterRect(LogicalDirection.Forward);
+        double center = ((label.Left + last.Right) / 2 - start.Left) * .75;
+        double radix = (comma.Left - start.Left) * .75;
+        Console.WriteLine(FormattableString.Invariant($"WORD_TAB_DECIMAL amount={amount} center={center:F2} radix={radix:F2}"));
+        if (label.IsEmpty || comma.IsEmpty || Math.Abs(center - 96) > 1 || Math.Abs(radix - 204) > 1)
+            throw new InvalidOperationException("The centered label or decimal separator missed its stop in the continuous editor.");
+    }
+
+    private async Task VerifyWordCellTabsAsync(WordEditor editor, DocumentSession session)
+    {
+        var document = (TextDocument)session.Snapshot.Document;
+        var source = document.Paragraphs[3];
+        var cell = new TextTableCell(Guid.NewGuid(), [TextParagraph.Create(source.Text) with
+            { Layout = source.Layout, Proofing = source.Proofing }]);
+        var table = new TextTable(Guid.NewGuid(), document.Paragraphs[^1].Id, [320], [new(Guid.NewGuid(), [cell])]);
+        var inserted = session.Execute(new ReplaceParagraphs(document.Paragraphs, [table]));
+        if (!inserted.Changed) throw new InvalidOperationException("The table tab fixture was not inserted.");
+
+        var body = WordTypographyPart<WordTextCanvas>(editor, "PART_Text");
+        for (int i = 0; i < 100 && body.LocateInlineCell(table.Id, cell.Id) is null; i++)
+            await Task.Delay(50);
+        await Jalium.UI.Threading.Dispatcher.Yield(DispatcherPriority.ContextIdle);
+        UpdateLayout();
+        var placement = body.LocateInlineCell(table.Id, cell.Id) ??
+            throw new InvalidOperationException("The paragraph tab fixture did not lay out its table cell.");
+        var bounds = placement.Bounds;
+        var target = body.TranslatePoint(new(bounds.Left + bounds.Width / 2, bounds.Top + bounds.Height / 2), this);
+        Console.WriteLine(FormattableString.Invariant($"WORD_TABS_CELL {Math.Round(target.X * DpiScale):F0} {Math.Round(target.Y * DpiScale):F0}"));
+        await AwaitWordTabGestureAsync("cell");
+        UpdateLayout();
+        var cellEditor = WordTypographyPart<WordTextCanvas>(editor, "PART_CellEditor");
+        if (!cellEditor.IsVisible || session.Snapshot.Revision != inserted.Revision)
+            throw new InvalidOperationException("The in-place cell editor did not open cleanly.");
+        VerifyAmountPositions(cellEditor.Document.Blocks.OfType<Paragraph>().Single(), "12,50");
+        Console.WriteLine("WORD_CONTINUOUS_CELL_TABS_OK");
     }
 
     private void SelectParagraph(WordEditor editor, int ordinal)
@@ -275,7 +376,8 @@ public partial class WorksWindow
         using var part = package.GetEntry("word/document.xml")!.Open();
         var paragraphs = XDocument.Load(part).Root!.Element(word + "body")!.Elements(word + "p").ToArray();
         int position = (int)Math.Round(stop.Position * 20, MidpointRounding.AwayFromZero);
-        if (paragraphs.Length != 3 || paragraphs[2].Element(word + "pPr")?.Element(word + "tabs") is not null)
+        if (paragraphs.Length != 5 || paragraphs[2].Element(word + "pPr")?.Element(word + "tabs") is not null ||
+            paragraphs.Skip(3).Any(paragraph => paragraph.Elements(word + "r").Elements(word + "tab").Count() != 2))
             throw new InvalidDataException("The saved document changed the other paragraph's tab settings.");
         foreach (var paragraph in paragraphs.Take(2))
         {

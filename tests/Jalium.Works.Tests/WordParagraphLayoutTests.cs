@@ -16,6 +16,41 @@ namespace Jalium.Works.Tests;
 public sealed class WordParagraphLayoutTests
 {
     [Fact]
+    public void TextTabsSkipDecorationsClearsAndListStopsAndResumeTheDocumentGrid()
+    {
+        var center = new TextTabStop(60, TextTabAlignment.Center);
+        var amount = new TextTabStop(120, TextTabAlignment.Decimal, TextTabLeader.Hyphen);
+        ImmutableArray<TextTabStop> stops = [amount, new(10, TextTabAlignment.Bar), new(20, TextTabAlignment.Clear),
+            new(30, TextTabAlignment.Number), center];
+        Assert.Equal(center, TextTabStop.Next(stops, 0, 30));
+        Assert.Equal(amount, TextTabStop.Next(stops, 59.99, 30));
+        Assert.Equal(new TextTabStop(150), TextTabStop.Next(stops, 119.99, 30));
+        Assert.Equal(new TextTabStop(180), TextTabStop.Next(stops, 150, 30));
+        Assert.Equal(18, center.FieldOffset(36, 14));
+        Assert.Equal(14, amount.FieldOffset(36, 14));
+        Assert.Equal(36, amount.FieldOffset(36, null));
+        Assert.Equal(36, new TextTabStop(60, TextTabAlignment.Right).FieldOffset(36, 14));
+        Assert.Equal(0, new TextTabStop(60).FieldOffset(36, 14));
+        Assert.Equal(",", TextTabStop.DecimalSymbol("de-DE"));
+        Assert.Equal(".", TextTabStop.DecimalSymbol(null));
+        Assert.Equal(".", TextTabStop.DecimalSymbol("invalid!"));
+    }
+
+    [Fact]
+    public void LeadersLeaveSpaceForTheAdjacentGlyphsEvenWhenTheFieldIsCrowded()
+    {
+        Assert.Empty(DocumentOutput.TabLeaderMarks(TextTabLeader.None, 11, 20, 40, 60));
+        foreach (var leader in Enum.GetValues<TextTabLeader>().Where(value => value != TextTabLeader.None))
+        {
+            Assert.Empty(DocumentOutput.TabLeaderMarks(leader, 11, 20, 1, 60));
+            var marks = DocumentOutput.TabLeaderMarks(leader, 11, 20, 40, 60).ToArray();
+            Assert.NotEmpty(marks);
+            Assert.All(marks, mark => Assert.True(mark.Left > 20 && mark.Right < 60 && mark.Width > 0 && mark.Height > 0));
+            Assert.True(marks.Zip(marks.Skip(1)).All(pair => pair.First.Right <= pair.Second.Left));
+        }
+    }
+
+    [Fact]
     public void TabDraftAddsMovesAndRemovesStopsWithoutChangingItsSource()
     {
         var inheritedStop = new TextTabStop(72, TextTabAlignment.Center, TextTabLeader.Dot);

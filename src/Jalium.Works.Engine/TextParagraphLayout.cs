@@ -1,4 +1,5 @@
 using System.Collections.Immutable;
+using System.Globalization;
 using System.Text.Json.Serialization;
 
 namespace Jalium.Works.Engine;
@@ -11,7 +12,33 @@ public enum TextTabLeader { None, Dot, Hyphen, Underline, Heavy, MiddleDot }
 public sealed record TextLineSpacing(TextLineSpacingRule Rule, double Value);
 
 /// <summary>A position in points from the column or cell edge. Clear removes an inherited stop at that position.</summary>
-public sealed record TextTabStop(double Position, TextTabAlignment Alignment = TextTabAlignment.Left, TextTabLeader Leader = TextTabLeader.None);
+public sealed record TextTabStop(double Position, TextTabAlignment Alignment = TextTabAlignment.Left, TextTabLeader Leader = TextTabLeader.None)
+{
+    internal static TextTabStop Next(ImmutableArray<TextTabStop> stops, double position, double interval)
+    {
+        TextTabStop? next = null;
+        foreach (var stop in stops)
+            if (stop.Position > position + .025 && stop.Alignment is not (TextTabAlignment.Clear or TextTabAlignment.Bar or TextTabAlignment.Number) &&
+                (next is null || stop.Position < next.Position))
+                next = stop;
+        return next ?? new((Math.Floor((position + .025) / interval) + 1) * interval);
+    }
+
+    internal double FieldOffset(double width, double? beforeDecimal) => Alignment switch
+    {
+        TextTabAlignment.Center => width / 2,
+        TextTabAlignment.Right => width,
+        TextTabAlignment.Decimal => beforeDecimal ?? width,
+        _ => 0
+    };
+
+    internal static string DecimalSymbol(string? language)
+    {
+        if (language is null) return ".";
+        try { return CultureInfo.GetCultureInfo(language).NumberFormat.NumberDecimalSeparator; }
+        catch (CultureNotFoundException) { return "."; }
+    }
+}
 
 /// <summary>Paragraph layout overrides in points. A negative first-line indent makes a hanging indent.</summary>
 public sealed record TextParagraphLayout(

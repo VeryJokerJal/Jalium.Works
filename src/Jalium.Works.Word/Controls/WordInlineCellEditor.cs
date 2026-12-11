@@ -48,6 +48,7 @@ public partial class WordEditor
             editor.TextChanged -= InlineCellEdited;
             editor.LostFocus -= InlineCellLostFocus;
             editor.SizeChanged -= InlineCellEditorResized;
+            editor.ClearParagraphTabs();
             editor.SetPictureAssets(null);
             editor.SetInlineTableDocument(null);
             editor.TableParagraphId = null;
@@ -187,7 +188,7 @@ public partial class WordEditor
             if (marker is { Text.Length: > 0 } or { PictureBullet: not null })
                 ProjectListMarker(paragraph, marker, layout, document, editor);
             flow.Blocks.Add(paragraph);
-            draft.Projected.Add(paragraph, new(model, [.. ReadInlines(paragraph.Inlines)]));
+            draft.Projected.Add(paragraph, new(model, [.. ReadInlines(paragraph.Inlines)], layout));
         }
         if (document.Tables.Any(child => child.ParentCellId == slot.Cell.Id))
         {
@@ -272,6 +273,11 @@ public partial class WordEditor
         editor.SetPictureAssets(draft.Assets, draft.Assets.Count == 0 && HasUncachedPictures(draft.Paragraphs));
         editor.SetEquationPresence(draft.Paragraphs.Any(paragraph => paragraph.Runs.Any(run => run.Equation is not null)));
         editor.SetControlPresence(draft.Paragraphs.Any(paragraph => paragraph.Runs.Any(run => run.ContentControl is not null)));
+        editor.ClearParagraphTabs();
+        if (draft.Session.Snapshot.Document is TextDocument document)
+            foreach (var (paragraph, projected) in draft.Projected)
+                if (projected.Layout is { } layout)
+                    editor.RegisterParagraphTabs(paragraph, layout, projected.Model, document);
         editor.Document = draft.Flow;
         AutomationProperties.SetName(editor, $"正文表格 · {draft.Cell.Address}");
         BindCellNestedTables(editor, draft);
@@ -382,7 +388,7 @@ public partial class WordEditor
 
     private void InlineCellEdited(object sender, TextChangedEventArgs args)
     {
-        if (_inlineCellDraft is not { } draft || _inlineCellEditor?.UpdatingInlineTableSpacing == true) return;
+        if (_inlineCellDraft is not { } draft || _inlineCellEditor is { UpdatingInlineTableSpacing: true } or { UpdatingTabSpacing: true }) return;
         var previous = draft.Paragraphs;
         ReadInlineCellDraft(draft);
         if (!previous.SequenceEqual(draft.Paragraphs)) RequestInlineCellReflow(draft);
@@ -422,7 +428,7 @@ public partial class WordEditor
             }
             else
                 next = new TextParagraph(Guid.NewGuid(), runs, Alignment: FromAlignment(paragraph.TextAlignment));
-            projected.Add(paragraph, new(next, runs));
+            projected.Add(paragraph, new(next, runs, previous?.Layout));
             current.Add(next);
         }
         draft.Projected = projected;
@@ -482,6 +488,7 @@ public partial class WordEditor
             editor.InlineTablePressed = null;
             editor.SetEquationPresence(false);
             editor.SetControlPresence(false);
+            editor.ClearParagraphTabs();
             editor.Document = new FlowDocument();
         }
         if (_editor is WordTextCanvas canvas && Session?.Snapshot.Document is TextDocument document)
@@ -506,7 +513,7 @@ public partial class WordEditor
         document is TextDocument text && text.Tables.FirstOrDefault(table => table.Id == cell.TableId) is { } table &&
         WordTableStructure.LocateCell(table, cell.CellId, cell.Address) is { } slot ? (table, slot) : null;
 
-    private sealed record InlineCellParagraph(TextParagraph Model, ImmutableArray<TextRun> Display);
+    private sealed record InlineCellParagraph(TextParagraph Model, ImmutableArray<TextRun> Display, TextParagraphLayout? Layout);
 
     private sealed class InlineCellDraft(DocumentSession session, WordInlineTableCell cell, TextTableCell original, FlowDocument flow,
         IReadOnlyDictionary<Guid, RasterAsset> assets, string previousStatus)
