@@ -1,7 +1,7 @@
-#if WORKS_JALIUM_UI && !WINDOWS
+#if !WINDOWS
 using System.Runtime.InteropServices;
 
-namespace Jalium.Works.Sdk.UI;
+namespace Jalium.Works.Sdk;
 
 internal static class LinuxPdfNative
 {
@@ -54,6 +54,8 @@ internal static class LinuxPdfNative
     internal static extern void Paint(nint context);
     [DllImport(Cairo, EntryPoint = "cairo_scale")]
     internal static extern void Scale(nint context, double x, double y);
+    [DllImport(Cairo, EntryPoint = "cairo_translate")]
+    internal static extern void Translate(nint context, double x, double y);
     [DllImport(Cairo, EntryPoint = "cairo_destroy")]
     internal static extern void DestroyContext(nint context);
 }

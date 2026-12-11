@@ -194,6 +194,19 @@ public sealed class PdfReadAccess : IDisposable
     }
 #endif
 
+    internal string? ReadPageRasterPassword(ImmutableArray<byte> bytes, long revision)
+    {
+        if (_bytes != bytes || _revision != revision)
+            throw new Jalium.Works.Engine.EditConflictException("授权与要导出的 PDF 修订不匹配。");
+        lock (_gate)
+        {
+            if (_password is null) throw PdfAccessException.RequiresPassword();
+            if (!Info.MayExtract)
+                throw new PdfAccessException(PdfAccessError.PermissionDenied, "当前 PDF 权限禁止导出页面图像。");
+            return Info.IsEncrypted ? new string(_password) : null;
+        }
+    }
+
     internal string? ReadPassword(bool forText = false)
     {
         lock (_gate)

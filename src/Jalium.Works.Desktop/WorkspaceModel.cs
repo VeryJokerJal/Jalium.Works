@@ -1065,6 +1065,16 @@ internal sealed partial class WorkspaceModel : Bindable, IDisposable
                 return;
             }
             var sourcePath = tab.Session.Path;
+            if (snapshot.Document is PdfDocument)
+            {
+                var sourcePreview = PrintPreviewWindow.ForSourcePdf(_window, tab.Title, snapshot, Inform,
+                    (owner, page, access, token) => ExportPreviewPngAsync(sourcePath, owner,
+                        cancellation => PdfSdk.PreflightSourcePagePngAsync(snapshot, new(page), access, cancellation),
+                        (output, plan, cancellation) => PdfSdk.ExportSourcePagePngWithPreflightAsync(snapshot, output,
+                            plan, overwrite: true, access, cancellation), token));
+                sourcePreview.Show();
+                return;
+            }
             var calculationTime = DateTimeOffset.Now;
             string cultureName = CultureInfo.CurrentCulture.Name;
             var pages = tab.PresentationPages;
@@ -1073,15 +1083,14 @@ internal sealed partial class WorkspaceModel : Bindable, IDisposable
             if (_closing || _lifetime.IsCancellationRequested || !Tabs.Contains(tab))
                 return;
             var preview = PrintPreviewWindow.ForPdf(_window, tab.Title, pdf.Bytes, Inform,
-                snapshot.Document.Kind == DocumentKind.Pdf ? null :
-                    (owner, page, token) => ExportPreviewPngAsync(sourcePath, owner,
-                        cancellation => DocumentOutput.PreflightPagePngAsync(snapshot, new(page, CalculationTime: calculationTime)
-                        {
-                            WorksheetSource = printSource,
-                            CultureName = cultureName
-                        }, pages, cancellation),
-                        (output, plan, cancellation) => DocumentOutput.ExportPagePngWithPreflightAsync(snapshot, output,
-                            plan, overwrite: true, pages, cancellation), token));
+                (owner, page, token) => ExportPreviewPngAsync(sourcePath, owner,
+                    cancellation => DocumentOutput.PreflightPagePngAsync(snapshot, new(page, CalculationTime: calculationTime)
+                    {
+                        WorksheetSource = printSource,
+                        CultureName = cultureName
+                    }, pages, cancellation),
+                    (output, plan, cancellation) => DocumentOutput.ExportPagePngWithPreflightAsync(snapshot, output,
+                        plan, overwrite: true, pages, cancellation), token));
             preview.Show();
         }
         finally { tab.Busy = false; }

@@ -72,6 +72,13 @@ public static partial class WorksSdk
             "输出需要确认兼容性损失。", "检查差异报告，再选择保留原件或允许转换。"), compatible, compatible.Preview.Notices),
         EditConflictException when location == "save" => Error("REVISION_CONFLICT", location, error.Message,
             "重新检查当前文档和保存目标，再确认保存。", true, error),
+        PdfAccessException pdf when location == "render-png" => pdf.Error switch
+        {
+            PdfAccessError.PasswordRequired => Error("PDF_PASSWORD_REQUIRED", location, pdf.Message, "授权读取 PDF 后重试。", true, error),
+            PdfAccessError.InvalidPassword => Error("PDF_PASSWORD_INCORRECT", location, pdf.Message, "核对 PDF 口令后重试。", true, error),
+            PdfAccessError.PermissionDenied => Error("PDF_PERMISSION_DENIED", location, pdf.Message, "使用有提取权限的授权或文档。", false, error),
+            _ => Error("PDF_ENCRYPTION_UNSUPPORTED", location, pdf.Message, "使用受支持的 PDF 加密配置。", false, error)
+        },
         EditConflictException when location == "render-png" => Error("REVISION_CONFLICT", location, error.Message,
             "重新预检指定页面，再导出 PNG。", true, error),
         EditConflictException => Error("REVISION_CONFLICT", location, "文档版本或编辑目标已变化。", "重新读取快照，再提交修改。", true, error),

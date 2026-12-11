@@ -38,4 +38,10 @@
     <Using Include="Jalium.Works.Sdk.UI" />
     <Content Include="Assets/**/*" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
+  <PropertyGroup Condition="'$(WorksVerifySourcePdfPng)' == 'true'">
+    <DefineConstants>$(DefineConstants);WORKS_VERIFY_SOURCE_PDF_PNG</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(WorksVerifySourcePdfPng)' == 'true'">
+    <Compile Include="../../samples/Jalium.Works.Sdk.Headless/SourcePdfPngExample.cs" Link="Verification/SourcePdfPngExample.cs" />
+  </ItemGroup>
 </Project>

@@ -83,7 +83,32 @@ try {
     if ($Target -eq 'Desktop') {
         $desktopProperties = @()
         if ($IsLinux) { $desktopProperties += '-p:WorksLinuxDesktop=true' }
+        $desktopProperties += '-p:WorksVerifySourcePdfPng=true'
         $desktop = Publish-NativeApplication 'src/Jalium.Works.Desktop' 'Jalium.Works' $desktopProperties
+        $probeOutput = Join-Path $work 'source-pdf-png.stdout'
+        $probeError = Join-Path $work 'source-pdf-png.stderr'
+        $probeArguments = @{
+            FilePath = $desktop
+            ArgumentList = '--source-pdf-png'
+            RedirectStandardOutput = $probeOutput
+            RedirectStandardError = $probeError
+            PassThru = $true
+        }
+        if ($IsWindows) { $probeArguments.WindowStyle = 'Hidden' }
+        $pngProbe = Start-Process @probeArguments
+        try {
+            if (!$pngProbe.WaitForExit(75000)) {
+                $pngProbe.Kill($true)
+                $pngProbe.WaitForExit()
+                throw 'The native Desktop source PDF PNG check timed out.'
+            }
+            $evidence = Get-Content -LiteralPath $probeOutput
+            $evidence | Out-Host
+            if ($pngProbe.ExitCode -ne 0 -or $evidence -notcontains 'WORKS_SOURCE_PDF_PNG_OK') {
+                Get-Content -LiteralPath $probeError | Out-Host
+                throw 'The native Desktop source PDF PNG check failed.'
+            }
+        } finally { $pngProbe.Dispose() }
         if ($IsLinux) {
             $profile = Join-Path $work 'desktop-profile'
             [void][IO.Directory]::CreateDirectory($profile)
@@ -170,6 +195,13 @@ python3 "$4" "$application" "$3" "$budget" "$neighbor"
     $sampleLock = if ($IsWindows) { 'packages.aot.lock.json' } else { 'packages.linux.aot.lock.json' }
     Set-LocalPackageHashes (Join-Path $sampleProject $sampleLock) $hashes $version
     $sample = Publish-NativeApplication $sampleProject 'Jalium.Works.Sdk.Headless'
+    if ($IsLinux) {
+        $evidence = & $sample '--source-pdf-png'
+        $evidence | Out-Host
+        if ($LASTEXITCODE -ne 0 -or $evidence -notcontains 'WORKS_SOURCE_PDF_PNG_OK') {
+            throw 'The native Linux SDK source PDF PNG check failed.'
+        }
+    }
     $pdf = Join-Path $work 'sdk-calculation.pdf'
     & $sample $pdf
     if ($LASTEXITCODE -ne 0 -or !(Test-Path -LiteralPath $pdf -PathType Leaf)) { throw 'The headless SDK verification failed.' }

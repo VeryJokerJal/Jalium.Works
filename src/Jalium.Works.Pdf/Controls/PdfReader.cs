@@ -198,7 +198,8 @@ public partial class PdfReader : DocumentPane
         PdfReadAccess? authorized = null;
         try
         {
-            authorized = await PdfReadAccess.OpenAsync(model.Bytes, password, request.Token, Session?.Snapshot.Revision ?? 0).ConfigureAwait(false);
+            long revision = PreviewSourceRevision ?? Session?.Snapshot.Revision ?? 0;
+            authorized = await PdfReadAccess.OpenAsync(model.Bytes, password, request.Token, revision).ConfigureAwait(false);
             loaded = await FixedPdfPages.OpenAsync(model.Bytes, authorized.ReadPassword(),
                 authorized.Info.IsEncrypted && !authorized.Info.MayPrintHighQuality, request.Token).ConfigureAwait(false);
             await UiState.PublishAsync(Dispatcher, request, () =>

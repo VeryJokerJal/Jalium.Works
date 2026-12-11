@@ -6,7 +6,7 @@ using Jalium.Works.Sdk;
 namespace Jalium.Works.Pdf;
 
 /// <summary>Opens and composes fixed-layout PDF documents.</summary>
-public static class PdfSdk
+public static partial class PdfSdk
 {
     public const string ThemeUri = "/Jalium.Works.Pdf;component/Themes/Pdf.jalxaml";
 
@@ -96,7 +96,7 @@ public static class PdfSdk
         ArgumentNullException.ThrowIfNull(session);
         var snapshot = session.GetSnapshot(revision);
         return snapshot.Document is PdfDocument ? snapshot
-            : throw WorksSdk.Error("DOCUMENT_KIND_MISMATCH", "snapshot", "当前会话不是 PDF 文档。", "使用 PDF 会话恢复文字。");
+            : throw WorksSdk.Error("DOCUMENT_KIND_MISMATCH", "snapshot", "当前会话不是 PDF 文档。", "使用 PDF 会话执行此操作。");
     }
 
     /// <summary>Creates an AES-encrypted copy of an unsigned, unprotected PDF.</summary>

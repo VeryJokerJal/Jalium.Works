@@ -20,6 +20,9 @@ public sealed record PngPageReceipt(long Revision, int PageNumber, double Dpi, i
     public string ColorSpace => "sRGB";
 }
 
+// A guarded rectangle in visible page points, with a row-major straight RGBA destination.
+internal readonly record struct PngRasterTile(double Left, double Top, double Dpi, int Width, int Height);
+
 internal static partial class PngPageWriter
 {
     private const int MaximumEdge = 32_768;
@@ -27,6 +30,8 @@ internal static partial class PngPageWriter
     private const int TileWidth = 1536;
     private const int TileHeight = 64;
     private const int Guard = 2;
+    private const int GuardedTileWidth = TileWidth + Guard * 2;
+    private const int GuardedTileHeight = TileHeight + Guard * 2;
     private static readonly byte[] Signature = [137, 80, 78, 71, 13, 10, 26, 10];
     private static readonly byte[] HeaderTag = "IHDR"u8.ToArray();
     private static readonly byte[] ColorTag = "sRGB"u8.ToArray();
@@ -89,9 +94,54 @@ internal static partial class PngPageWriter
         return output.ToArray();
     }
 
-    private static async Task WriteTilesAsync(Stream output, PngPageReceipt receipt,
-        Action<PngTile, byte[]> draw, CancellationToken token, IncrementalHash? pixelHash = null)
+    internal static void ValidateRasterGrid(PngPageReceipt receipt)
     {
+        ArgumentNullException.ThrowIfNull(receipt);
+        if (receipt.PixelWidth is < 1 or > MaximumEdge || receipt.PixelHeight is < 1 or > MaximumEdge ||
+            (long)receipt.PixelWidth * receipt.PixelHeight > MaximumPixels)
+            throw new InvalidDataException("PNG 超出单边 32,768 像素或总计 1.6 亿像素的输出预算。");
+        if (!double.IsFinite(receipt.Dpi) || receipt.Dpi is < 36 or > 600)
+            throw new ArgumentException("PNG 分辨率必须在 36 到 600 DPI 之间。", nameof(receipt));
+
+        ValidateAxis(DevicePixels(receipt.Region.X, receipt.Dpi), receipt.PixelWidth, TileWidth);
+        ValidateAxis(DevicePixels(receipt.Region.Y, receipt.Dpi), receipt.PixelHeight, TileHeight);
+
+        static void ValidateAxis(double origin, int length, int tileSize)
+        {
+            if (!double.IsFinite(origin) || origin < 0 || origin > int.MaxValue)
+                throw new InvalidDataException("PNG 裁剪位置超出图块坐标范围。");
+            long end = (long)Math.Floor(origin) + length;
+            long guardedEnd = ((end - 1) / tileSize + 1) * tileSize + Guard;
+            if (guardedEnd > int.MaxValue)
+                throw new InvalidDataException("PNG 裁剪位置超出图块坐标范围。");
+        }
+    }
+
+    // The buffer is cleared and reused. The renderer can hold it until its ValueTask completes.
+    internal static Task WriteRasterAsync(Stream output, PngPageReceipt receipt,
+        Func<PngRasterTile, Memory<byte>, CancellationToken, ValueTask> render, CancellationToken token)
+    {
+        ArgumentNullException.ThrowIfNull(render);
+        byte[]? tilePixels = null;
+        return WriteTilesAsync(output, receipt, async (tile, band, cancellation) =>
+        {
+            byte[] pixels = tilePixels ??= new byte[GuardedTileWidth * GuardedTileHeight * 4];
+            pixels.AsSpan().Clear();
+            double pointsPerPixel = 72 / receipt.Dpi;
+            var geometry = new PngRasterTile((tile.OriginX + tile.PhaseX) * pointsPerPixel,
+                (tile.OriginY + tile.PhaseY) * pointsPerPixel, receipt.Dpi, GuardedTileWidth, GuardedTileHeight);
+            await render(geometry, pixels, cancellation).ConfigureAwait(false);
+            cancellation.ThrowIfCancellationRequested();
+            CopyTileRows(tile, pixels, band.Span);
+        }, token);
+    }
+
+    private static async Task WriteTilesAsync(Stream output, PngPageReceipt receipt,
+        Func<PngTile, Memory<byte>, CancellationToken, ValueTask> draw, CancellationToken token, IncrementalHash? pixelHash = null)
+    {
+        ArgumentNullException.ThrowIfNull(output);
+        if (!output.CanWrite) throw new ArgumentException("输出流需要可写。", nameof(output));
+        ValidateRasterGrid(receipt);
         int width = receipt.PixelWidth, height = receipt.PixelHeight;
         int rowBytes = checked(width * 4);
         byte[] row = new byte[rowBytes + 1];
@@ -113,7 +163,7 @@ internal static partial class PngPageWriter
             foreach (var tile in Tiles(receipt))
             {
                 token.ThrowIfCancellationRequested();
-                draw(tile, band);
+                await draw(tile, band, token).ConfigureAwait(false);
                 if (tile.BandOffset + tile.RowBytes != rowBytes) continue;
                 for (int y = 0; y < tile.Rows; y++)
                 {
@@ -132,7 +182,7 @@ internal static partial class PngPageWriter
         double left = DevicePixels(receipt.Region.X, receipt.Dpi), top = DevicePixels(receipt.Region.Y, receipt.Dpi);
         int originX = (int)Math.Floor(left), originY = (int)Math.Floor(top);
         int endX = originX + receipt.PixelWidth, endY = originY + receipt.PixelHeight;
-        float scale = (float)(receipt.Dpi / 72), phaseX = (float)(left - originX), phaseY = (float)(top - originY);
+        double phaseX = left - originX, phaseY = top - originY;
         int stride = receipt.PixelWidth * 4;
         for (int tileY = originY / TileHeight * TileHeight; tileY < endY; tileY += TileHeight)
         {
@@ -141,14 +191,14 @@ internal static partial class PngPageWriter
             for (int tileX = originX / TileWidth * TileWidth; tileX < endX; tileX += TileWidth)
             {
                 int firstX = Math.Max(originX, tileX);
-                yield return new(tileX - Guard, tileY - Guard, scale, phaseX, phaseY,
+                yield return new(tileX - Guard, tileY - Guard, phaseX, phaseY,
                     firstX - tileX + Guard, firstY - tileY + Guard, (Math.Min(endX, tileX + TileWidth) - firstX) * 4,
                     rows, (firstX - originX) * 4, stride, firstY - originY);
             }
         }
     }
 
-    private readonly record struct PngTile(int OriginX, int OriginY, float Scale, float PhaseX, float PhaseY,
+    private readonly record struct PngTile(int OriginX, int OriginY, double PhaseX, double PhaseY,
         int SourceX, int SourceY, int RowBytes, int Rows, int BandOffset, int BandStride, int OutputY);
 
     private static byte[] Header(int width, int height)

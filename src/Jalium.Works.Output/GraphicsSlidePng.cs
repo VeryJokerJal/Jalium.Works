@@ -97,18 +97,22 @@ internal static partial class PngPageWriter
         Action<FixedRasterSurface, Matrix3x2, CancellationToken> draw, CancellationToken token, bool binary = false,
         IncrementalHash? pixelHash = null)
     {
-        var surface = new FixedRasterSurface(TileWidth + Guard * 2, TileHeight + Guard * 2);
+        var surface = new FixedRasterSurface(GuardedTileWidth, GuardedTileHeight);
         var pageToDevice = PageToDevice(receipt);
-        return WriteTilesAsync(output, receipt, (tile, band) =>
-            DrawManagedTile(surface, tile, band, pageToDevice, draw, token, binary), token, pixelHash);
+        return WriteTilesAsync(output, receipt, (tile, band, cancellation) =>
+        {
+            DrawManagedTile(surface, tile, band.Span, pageToDevice, draw, cancellation, binary);
+            return ValueTask.CompletedTask;
+        }, token, pixelHash);
     }
 
     internal static byte[] RenderManagedPixels(PngPageReceipt receipt,
         Action<FixedRasterSurface, Matrix3x2, CancellationToken> draw, CancellationToken token, bool binary = false)
     {
         token.ThrowIfCancellationRequested();
+        ValidateRasterGrid(receipt);
         var pixels = new byte[checked(receipt.PixelWidth * receipt.PixelHeight * 4)];
-        var surface = new FixedRasterSurface(TileWidth + Guard * 2, TileHeight + Guard * 2);
+        var surface = new FixedRasterSurface(GuardedTileWidth, GuardedTileHeight);
         var pageToDevice = PageToDevice(receipt);
         foreach (var tile in Tiles(receipt))
         {
@@ -123,11 +127,16 @@ internal static partial class PngPageWriter
     {
         surface.MoveTo(tile.OriginX, tile.OriginY);
         draw(surface, pageToDevice, token);
-        const int stride = (TileWidth + Guard * 2) * 4;
+        CopyTileRows(tile, surface.Pixels, band, binary);
+    }
+
+    private static void CopyTileRows(PngTile tile, ReadOnlySpan<byte> pixels, Span<byte> band, bool binary = false)
+    {
+        const int stride = GuardedTileWidth * 4;
         for (int y = 0; y < tile.Rows; y++)
         {
             var row = band.Slice(y * tile.BandStride + tile.BandOffset, tile.RowBytes);
-            surface.Pixels.Slice((tile.SourceY + y) * stride + tile.SourceX * 4, tile.RowBytes).CopyTo(row);
+            pixels.Slice((tile.SourceY + y) * stride + tile.SourceX * 4, tile.RowBytes).CopyTo(row);
             if (binary) PresentationPrintColorConversion.QuantizeRgba(row);
         }
     }
@@ -137,7 +146,7 @@ internal static partial class PngPageWriter
 
     internal static long EstimateManagedPathTileWork(FixedPathSegment[] path, Matrix3x2 transform, uint? fill,
         SlideSvgStroke? stroke, RasterClip clip) =>
-        FixedRasterSurface.EstimatePathTileWork(path, transform, fill, stroke, TileWidth + Guard * 2, TileHeight + Guard * 2, clip);
+        FixedRasterSurface.EstimatePathTileWork(path, transform, fill, stroke, GuardedTileWidth, GuardedTileHeight, clip);
 
     internal static long EstimatePathsTileWork(GraphicsSlidePath[] paths, Matrix3x2 transform, RasterClip clip, byte opacity, CancellationToken token)
     {
@@ -157,8 +166,8 @@ internal static partial class PngPageWriter
     {
         if (footprint.IsEmpty) return 0;
         var bounds = footprint.Bounds;
-        int rows = (int)Math.Min(TileHeight + Guard * 2, Math.Ceiling(bounds.Bottom - bounds.Top) + 2);
-        long area = (long)Math.Min(TileWidth + Guard * 2, Math.Ceiling(bounds.Right - bounds.Left) + 2) * rows;
+        int rows = (int)Math.Min(GuardedTileHeight, Math.Ceiling(bounds.Bottom - bounds.Top) + 2);
+        long area = (long)Math.Min(GuardedTileWidth, Math.Ceiling(bounds.Right - bounds.Left) + 2) * rows;
         return footprint.MaskEdges == 0 ? area : area * 5 + footprint.MaskWork(rows);
     }
 

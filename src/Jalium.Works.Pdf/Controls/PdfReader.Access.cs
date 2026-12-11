@@ -10,6 +10,9 @@ public partial class PdfReader
     private PdfReadAccess? _access;
     private PasswordBox? _passwordBox;
 
+    internal long? PreviewSourceRevision { get; init; }
+    internal PdfReadAccess? PageRasterAuthorization => _access;
+
     private bool IsProtected => _tools.PasswordRequired || _access?.Info.IsEncrypted == true;
     private bool MayExtract => _access?.Info.MayExtract == true;
 

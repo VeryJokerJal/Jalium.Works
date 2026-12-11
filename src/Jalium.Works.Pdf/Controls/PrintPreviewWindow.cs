@@ -33,6 +33,21 @@ internal sealed class PrintPreviewWindow : Window
             notify, savePng, savePdf, outputDetails);
     }
 
+    internal static PrintPreviewWindow ForSourcePdf(Window owner, string title, DocumentSnapshot source,
+        Action<string> notify, Func<Window, int, PdfReadAccess?, CancellationToken, Task> savePng)
+    {
+        var reader = new PdfReader
+        {
+            IsPageOrganizationEnabled = false,
+            IsPrintPreview = true,
+            Report = notify,
+            PreviewSourceRevision = source.Revision,
+            Session = DocumentSession.FromDocument(source.Document)
+        };
+        return new(owner, title, reader, () => reader.CurrentPageNumber, (_, _, token) => reader.PrintAsync(title, token),
+            notify, (window, page, token) => savePng(window, page, reader.PageRasterAuthorization, token));
+    }
+
     internal static PrintPreviewWindow ForPresentation(Window owner, string title, PresentationPrintJob job, Action<string> notify,
         Func<Window, int, CancellationToken, Task> print, Func<Window, int, CancellationToken, Task> savePng,
         Func<Window, CancellationToken, Task> savePdf, string details)

@@ -1482,7 +1482,28 @@ var png = await document.ExportPagePngWithPreflightAsync("detail.png", plan);
 
 输出为 sRGB RGBA，写入 DPI 元数据并返回修订号、区域和像素尺寸。分辨率支持 36 到 600 DPI，背景可使用文档颜色、白色或透明。大图按页面固定像素坐标分块，单边上限为 32,768 像素，总量上限为 1.6 亿像素。工作簿默认采用本地当前时间。用 `CalculationTime` 固定时间及偏移可复现含日期、时间公式的输出。同一版本、字体和渲染环境下，重复请求应得到相同像素。流写入被取消或遇到 I/O 错误时，调用方应舍弃未完成的内容。
 
-无窗口 PNG 接口当前覆盖文字、工作簿和演示。`DocumentOutput.RenderPagePngWithEnvironmentAsync` 在正常渲染时采集字体清单和像素摘要，返回 `PngPageRenderReport`。为 `render-png` 添加 `--report-environment` 可将同一报告写入命令结果。CLI 的文件输出使用原子替换。覆盖已有目标须显式添加 `--overwrite`。
+### 原始 PDF 页面 PNG
+
+Windows 的 `net10.0-windows10.0.19041.0` PDF SDK 使用系统 PDF 渲染器。Linux PDF SDK 使用发行版的 Poppler GLib 和 Cairo，支持 `net10.0` 无界面宿主。缺少所需平台渲染器时，预检返回能力诊断。通用 `DocumentOutput` 和 CLI 继续提供文字、工作簿和演示页面 PNG。
+
+```csharp
+using Jalium.Works.Output;
+using Jalium.Works.Pdf;
+
+await using var pdf = await PdfSdk.OpenAsync("source.pdf");
+var options = new PngPageOptions(PageNumber: 2, Dpi: 220,
+    Clip: new(36, 48, 320, 240), Background: PngBackground.Transparent);
+var approval = await PdfSdk.PreflightPagePngAsync(pdf, options);
+var image = await PdfSdk.ExportPagePngWithPreflightAsync(pdf, "source-page-2.png", approval);
+```
+
+裁剪以旋转后的可见页左上角为原点，使用每英寸 72 点的 PDF 坐标。预检返回实际页幅、像素尺寸和后端，输出复核同一文档修订并分块编码。默认文档背景为白纸，透明模式保留源页面内容的透明度。也可用 `RenderPagePngWithPreflightAsync` 写入调用方的流。桌面的 PDF 打印预览使用同一预检流程。
+
+加密 PDF 用 `PdfSdk.AuthorizeAsync` 取得所选修订的授权，并在预检、导出时都以 `authorization` 参数传入同一个存活对象。授权须允许提取。没有授权或权限时分别报告 `PDF_PASSWORD_REQUIRED`、`PDF_PERMISSION_DENIED`，复核发现修订或授权不一致时报告 `REVISION_CONFLICT`。导出文件使用原子替换，源 PDF 保留原始字节。
+
+### 图像环境报告
+
+`DocumentOutput.RenderPagePngWithEnvironmentAsync` 在正常渲染时采集字体清单和像素摘要，返回 `PngPageRenderReport`。为 `render-png` 添加 `--report-environment` 可将同一报告写入命令结果。CLI 的文件输出使用原子替换。覆盖已有目标须显式添加 `--overwrite`。
 
 工作表使用与 PDF 相同的分页和绘制顺序，按图块输出 PNG，支持透明背景和像素对齐的裁剪。Windows 上，普通 Word 与工作表的小字号在与坐标轴对齐时可使用系统 DirectWrite 的灰度字形。
 

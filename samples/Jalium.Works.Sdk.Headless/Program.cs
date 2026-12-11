@@ -64,6 +64,11 @@ if (args is ["--slide-vectors"])
     await SlideVectorExample.VerifyAsync(token);
     return 0;
 }
+if (args is ["--source-pdf-png"])
+{
+    await SourcePdfPngExample.VerifyAsync(token);
+    return 0;
+}
 if (args is ["--pdf-text-recovery-sample", var recoveryOutput])
     return await PdfTextRecoveryExample.VerifyAsync(recoveryOutput, token);
 if (args is ["--pdf-search-sample", var searchFixture])
