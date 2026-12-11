@@ -203,8 +203,11 @@ python3 "$4" "$application" "$3" "$budget" "$neighbor"
         }
     }
     $pdf = Join-Path $work 'sdk-calculation.pdf'
-    & $sample $pdf
-    if ($LASTEXITCODE -ne 0 -or !(Test-Path -LiteralPath $pdf -PathType Leaf)) { throw 'The headless SDK verification failed.' }
+    $sampleEvidence = & $sample $pdf
+    $sampleExitCode = $LASTEXITCODE
+    $sampleEvidence | Out-Host
+    if ($sampleExitCode -ne 0 -or !(Test-Path -LiteralPath $pdf -PathType Leaf) -or
+        $sampleEvidence -notcontains 'WORKS_EXCEL_PRINT_SCOPE_OK') { throw 'The headless SDK verification failed.' }
 
     if ($IsWindows) {
         $embeddedProject = Join-Path $consumer 'samples/Jalium.Works.Sdk.Embedded'

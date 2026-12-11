@@ -56,7 +56,7 @@ public static partial class DocumentOutput
 
     internal static WorksheetGridLayout CreateWorksheetGeometry(Worksheet sheet, WorkbookCalculation? calculation,
         WorksheetRowVisibility rows, WorksheetColumnVisibility columns, CancellationToken token = default,
-        FixedPageFontCollector? pngFonts = null)
+        FixedPageFontCollector? pngFonts = null, CultureInfo? culture = null)
     {
         // The shared digit-width cache stores the metric without its measuring fonts.
         if (!sheet.ColumnWidths.IsEmpty && calculation?.GridFont is not null)
@@ -67,7 +67,7 @@ public static partial class DocumentOutput
         var sheets = RowHeightCache.GetValue(calculation, _ => new());
         if (!sheets.TryGetValue(sheet.Id, out var heights))
         {
-            heights = CalculateRowHeights(sheet, calculation, raw, rows, columns, digitWidth, token, pngFonts);
+            heights = CalculateRowHeights(sheet, calculation, raw, rows, columns, digitWidth, token, pngFonts, culture ?? CultureInfo.CurrentCulture);
             sheets.TryAdd(sheet.Id, heights);
         }
         return heights.Count == 0 ? raw : new WorksheetGridLayout(sheet, rows, columns, heights, digitWidth);
@@ -117,12 +117,11 @@ public static partial class DocumentOutput
 
     private static IReadOnlyDictionary<int, double> CalculateRowHeights(Worksheet sheet, WorkbookCalculation calculation,
         WorksheetGridLayout layout, WorksheetRowVisibility rows, WorksheetColumnVisibility columns, int digitWidth, CancellationToken token,
-        FixedPageFontCollector? pngFonts)
+        FixedPageFontCollector? pngFonts, CultureInfo culture)
     {
         var heights = new Dictionary<int, double>();
         var merged = new List<(int Start, int End, double Height)>();
         double baseHeight = sheet.DefaultRowHeight ?? WorksheetGridLayout.DefaultRowHeightPoints;
-        var culture = CultureInfo.CurrentCulture;
         foreach (var (address, cell) in sheet.Cells)
         {
             token.ThrowIfCancellationRequested();

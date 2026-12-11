@@ -11,7 +11,7 @@ public static partial class DocumentOutput
         private const float PrintRowHeight = 19.25f, PrintCellWidth = 91.5f, PrintRowHeadingWidth = 34;
 
         private void RenderConfiguredWorksheet(WorksheetPageTarget target, Worksheet sheet, WorkbookCalculation calculator,
-            WorksheetRowVisibility visibility, WorksheetPrintSettings settings)
+            WorksheetRowVisibility visibility, WorksheetPrintSettings settings, bool selectionOnly)
         {
             var (pageWidth, pageHeight) = settings.PaperPoints();
             var margins = settings.Margins;
@@ -34,11 +34,13 @@ public static partial class DocumentOutput
                 var spills = CollectWorksheetPrintSpills(sheet, calculator, requested ?? PrintableExtent(sheet, visibility, calculator),
                     visibility, WorksheetColumnVisibility.All, column => (double)column * PrintCellWidth, settings, requested.HasValue);
                 var area = spills.Area;
+                var repeatRows = PrintTitles(settings.RepeatRows, area.Top, area.Bottom, selectionOnly);
+                var repeatColumns = PrintTitles(settings.RepeatColumns, area.Left, area.Right, selectionOnly);
                 var rows = new PrintAxis(visibility.CountBefore(area.Top), visibility.CountBefore(area.Bottom + 1),
-                    settings.RepeatRows is { } rowTitles ? visibility.CountBefore(rowTitles.First) : 0,
-                    settings.RepeatRows is { } lastRowTitle ? visibility.CountBefore(lastRowTitle.Last + 1) : 0);
-                var columns = new PrintAxis(area.Left, area.Right + 1, settings.RepeatColumns?.First ?? 0,
-                    (settings.RepeatColumns?.Last ?? -1) + 1);
+                    repeatRows is { } rowTitles ? visibility.CountBefore(rowTitles.First) : 0,
+                    repeatRows is { } lastRowTitle ? visibility.CountBefore(lastRowTitle.Last + 1) : 0);
+                var columns = new PrintAxis(area.Left, area.Right + 1, repeatColumns?.First ?? 0,
+                    (repeatColumns?.Last ?? -1) + 1);
                 double scale = settings.FitToPages ? 1 : settings.ScalePercent / 100.0;
                 if (settings.FitToPages && settings.FitWidth > 0)
                     scale = Math.Min(scale, usableWidth / columns.FitSpan(settings.FitWidth, PrintCellWidth, headingWidth));
@@ -80,7 +82,8 @@ public static partial class DocumentOutput
                     drawing.Save();
                     drawing.Translate((float)left, (float)top);
                     drawing.Scale((float)scale);
-                    DrawWorksheetPrintPage(drawing, sheet, calculator, settings, pageRows, pageColumns, headingWidth, headingHeight, spills);
+                    DrawWorksheetPrintPage(drawing, sheet, calculator, settings, pageRows, pageColumns, headingWidth, headingHeight, spills,
+                        selectionArea: selectionOnly ? requested : null);
                     drawing.Restore();
                     DrawWorksheetPageBands(drawing, sheet.Name, settings, _pageCount - firstPage, scale);
                     target.End();
@@ -89,10 +92,17 @@ public static partial class DocumentOutput
             }
         }
 
+        private static WorksheetPrintSpan? PrintTitles(WorksheetPrintSpan? titles, int first, int last, bool selectionOnly)
+        {
+            if (!selectionOnly || titles is not { } span) return titles;
+            int start = Math.Max(first, span.First), end = Math.Min(last, span.Last);
+            return start <= end ? new WorksheetPrintSpan(start, end) : null;
+        }
+
         private void DrawWorksheetPrintPage(WorksheetPageDrawing drawing, Worksheet sheet, WorkbookCalculation calculator,
             WorksheetPrintSettings settings, int[] rows, int[] columns, float headingWidth, float headingHeight,
             WorksheetPrintSpills spills, float[]? rowStops = null, float[]? columnStops = null,
-            WorksheetPrintMergeLayout? mergeLayout = null)
+            WorksheetPrintMergeLayout? mergeLayout = null, CellRange? selectionArea = null)
         {
             var line = settings.Monochrome ? FixedPageColor.Rgb(184, 184, 184) : FixedPageColor.Rgb(201, 212, 206);
             var headers = settings.Monochrome || settings.Draft ? FixedPageColor.White : FixedPageColor.Rgb(232, 241, 234);
@@ -143,7 +153,8 @@ public static partial class DocumentOutput
             foreach (var merge in sheet.Merges)
             {
                 int anchorRow = Array.IndexOf(rows, merge.Anchor.Row), anchorColumn = Array.IndexOf(columns, merge.Anchor.Column);
-                var appearance = calculator.GetCellAppearance(sheet.Id, merge.Anchor);
+                bool includeAnchor = selectionArea is not { } selected || selected.Contains(merge.Anchor);
+                var appearance = includeAnchor ? calculator.GetCellAppearance(sheet.Id, merge.Anchor) : default;
                 var style = appearance.Style;
                 foreach (var row in VisibleRuns(rows, merge.Range.Top, merge.Range.Bottom, rowRank))
                 foreach (var column in VisibleRuns(columns, merge.Range.Left, merge.Range.Right, columnRank))
@@ -152,6 +163,7 @@ public static partial class DocumentOutput
                     bool containsAnchor = anchorRow >= row.Start && anchorRow < row.Start + row.Length &&
                         anchorColumn >= column.Start && anchorColumn < column.Start + column.Length;
                     DrawSurface(style, bounds, diagonal: mergeLayout is null && containsAnchor);
+                    if (!includeAnchor) continue;
                     if (mergeLayout is not null)
                         DrawMergedFragment(merge, appearance, rows[row.Start], columns[column.Start], bounds, mergeLayout);
                     else if (containsAnchor)

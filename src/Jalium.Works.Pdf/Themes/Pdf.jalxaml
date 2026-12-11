@@ -1130,7 +1130,7 @@
                 <TextBlock Style="{StaticResource Works.SectionTitle}" Text="打印预览" FontSize="16" />
                 <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Title}" Margin="0,3,0,0" />
                 <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding OutputDetails}" Margin="0,3,0,0"
-                           Visibility="{Binding OutputDetailsVisibility}" TextTrimming="CharacterEllipsis" />
+                           Visibility="{Binding OutputDetailsVisibility}" TextTrimming="CharacterEllipsis" ToolTip="{Binding OutputDetails}" />
               </StackPanel>
             </DockPanel>
           </Border>

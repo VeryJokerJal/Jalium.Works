@@ -60,15 +60,22 @@ public partial class PdfReader : DocumentPane
     internal int CurrentPageNumber => _page + 1;
     private int DisplayPageCount => _printedPages?.Count ?? _pdf?.PageCount ?? 0;
 
-    internal void ShowPrintedPages(int count, Func<int, double, CancellationToken, Task<FixedPdfFrame>> render)
+    internal void ShowPrintedPages(int count, Func<int, double, CancellationToken, Task<FixedPdfFrame>> render,
+        Action<int>? pageChanged = null)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         ArgumentOutOfRangeException.ThrowIfLessThan(count, 1);
         ArgumentNullException.ThrowIfNull(render);
         ResetDocument();
-        _printedPages = new(count, render);
+        _printedPages = new(count, render, pageChanged);
         _ = RenderAsync(0);
     }
+
+    internal void ClearPrintedPages()
+    {
+        if (_printedPages is not null) ResetDocument();
+    }
+
     internal event Action<int>? ReviewPageChanged;
 
     public override void OnApplyTemplate()
@@ -346,6 +353,7 @@ public partial class PdfReader : DocumentPane
         _tools.NotifySearchGeometry();
         _tools.Requery();
         if (_pdf is not null) ReviewPageChanged?.Invoke(_page + 1);
+        _printedPages?.PageChanged?.Invoke(_page + 1);
     }
 
     public override void Find()
@@ -534,7 +542,8 @@ public partial class PdfReader : DocumentPane
         base.Dispose();
     }
 
-    private sealed record PrintedPages(int Count, Func<int, double, CancellationToken, Task<FixedPdfFrame>> Render);
+    private sealed record PrintedPages(int Count, Func<int, double, CancellationToken, Task<FixedPdfFrame>> Render,
+        Action<int>? PageChanged);
 
     private sealed partial class ReaderTools : Bindable
     {

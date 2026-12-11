@@ -6,6 +6,60 @@
   <ResourceDictionary.MergedDictionaries>
     <ResourceDictionary Source="/Jalium.Works.Sdk;component/Themes/Foundation.jalxaml" />
   </ResourceDictionary.MergedDictionaries>
+  <Style TargetType="{x:Type works:WorksheetPrintSetup}">
+    <Setter Property="Template">
+      <ControlTemplate TargetType="{x:Type works:WorksheetPrintSetup}">
+        <Border Background="{DynamicResource Works.Surface}" BorderBrush="{DynamicResource Works.Line}"
+                BorderThickness="0,0,0,1" Padding="18,12,18,11">
+          <Grid x:Name="PART_PrintFields">
+            <Grid.ColumnDefinitions>
+              <ColumnDefinition Width="*" />
+              <ColumnDefinition Width="136" />
+            </Grid.ColumnDefinitions>
+            <Grid.RowDefinitions>
+              <RowDefinition Height="Auto" />
+              <RowDefinition Height="Auto" />
+            </Grid.RowDefinitions>
+            <StackPanel Margin="0,0,18,0">
+              <TextBlock Style="{StaticResource Works.SectionTitle}" Text="打印范围" Margin="0,0,0,6" />
+              <UniformGrid Columns="3" HorizontalAlignment="Stretch">
+                <sdk:WorkButton Style="{StaticResource Works.Outline}" Height="33" Margin="0,0,5,0" Padding="8,0"
+                                Content="整个工作簿" IsCurrent="{Binding WorkbookSelected}" Command="{Binding ChooseWorkbook}" />
+                <sdk:WorkButton Style="{StaticResource Works.Outline}" Height="33" Margin="0,0,5,0" Padding="8,0"
+                                Content="{Binding WorksheetChoice}" IsCurrent="{Binding WorksheetsSelected}" Command="{Binding ChooseWorksheets}" />
+                <sdk:WorkButton Style="{StaticResource Works.Outline}" Height="33" Padding="8,0"
+                                Content="选定单元格" IsCurrent="{Binding SelectionSelected}" Command="{Binding ChooseSelection}" />
+              </UniformGrid>
+              <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding ScopeSummary}" ToolTip="{Binding ScopeSummary}"
+                         TextTrimming="CharacterEllipsis" Margin="1,7,0,1" />
+            </StackPanel>
+            <StackPanel Grid.Column="1">
+              <TextBlock Style="{StaticResource Works.SectionTitle}" Text="PNG 分辨率" Margin="0,0,0,6" />
+              <ComboBox Style="{StaticResource Works.ValidationSelect}" Height="33" SelectedIndex="{Binding DpiIndex, Mode=TwoWay}"
+                        automation:AutomationProperties.Name="PNG 分辨率">
+                <ComboBoxItem Style="{StaticResource Works.ValidationOption}" Content="96 DPI" />
+                <ComboBoxItem Style="{StaticResource Works.ValidationOption}" Content="144 DPI" />
+                <ComboBoxItem Style="{StaticResource Works.ValidationOption}" Content="300 DPI" />
+                <ComboBoxItem Style="{StaticResource Works.ValidationOption}" Content="600 DPI" />
+              </ComboBox>
+            </StackPanel>
+            <TextBlock Grid.Row="1" Grid.ColumnSpan="2" Text="{Binding Message}" TextWrapping="Wrap" Margin="1,6,0,0"
+                       Visibility="{Binding MessageVisibility}">
+              <TextBlock.Style>
+                <Style TargetType="TextBlock" BasedOn="{StaticResource Works.SecondaryText}">
+                  <Style.Triggers>
+                    <DataTrigger Binding="{Binding HasError}" Value="True">
+                      <Setter Property="Foreground" Value="{DynamicResource Works.Warn}" />
+                    </DataTrigger>
+                  </Style.Triggers>
+                </Style>
+              </TextBlock.Style>
+            </TextBlock>
+          </Grid>
+        </Border>
+      </ControlTemplate>
+    </Setter>
+  </Style>
   <SolidColorBrush x:Key="Works.NoteAccent" Color="#965142" />
   <SolidColorBrush x:Key="Works.NoteWash" Color="#F6EEE9" />
   <SolidColorBrush x:Key="Works.ThreadAccent" Color="#5D4B96" />

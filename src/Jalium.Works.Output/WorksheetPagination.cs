@@ -36,7 +36,7 @@ public static partial class DocumentOutput
             WorksheetInstant = calculationTime ?? DateTimeOffset.Now;
             var calculator = new WorkbookCalculation(workbook, new FixedClock(WorksheetInstant));
             RenderWorkbookPages(new WorksheetPageTarget(static (_, _, _) => null, static () => { }, Region: collect),
-                workbook, calculator, sheetId);
+                workbook, calculator, [sheetId]);
         }
 
         private readonly record struct PrintAxisBreak(int Index, int Rank);

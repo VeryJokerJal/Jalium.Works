@@ -15,13 +15,13 @@ public static partial class DocumentOutput
         };
 
         private void RenderAnchoredWorksheet(WorksheetPageTarget target, Worksheet sheet, WorkbookCalculation calculation,
-            WorksheetRowVisibility visibility, WorksheetColumnVisibility columnVisibility, WorksheetPrintSettings settings)
+            WorksheetRowVisibility visibility, WorksheetColumnVisibility columnVisibility, WorksheetPrintSettings settings, bool selectionOnly)
         {
             const double point = WorksheetGridLayout.PointsPerPixel;
             var layout = CreateWorksheetGeometry(sheet, calculation, visibility, columnVisibility, token,
-                TrackPngFontEvidence ? FontUsage : null);
+                TrackPngFontEvidence ? FontUsage : null, WorksheetLayoutCulture);
             var mergeLayout = sheet.Merges.IsEmpty ? null : new WorksheetPrintMergeLayout(layout);
-            var objects = settings.Draft ? [] : sheet.Charts.Where(chart => chart.PrintWithSheet)
+            var objects = settings.Draft || selectionOnly ? [] : sheet.Charts.Where(chart => chart.PrintWithSheet)
                 .Select(chart => new WorksheetPrintObject(chart.DrawingOrder, layout.ChartBounds(chart.Anchor), Chart: chart))
                 .Concat(sheet.Drawings.Where(drawing => drawing.PrintWithSheet)
                     .Select(drawing => new WorksheetPrintObject(drawing.DrawingOrder, layout.ChartBounds(drawing.Anchor), Drawing: drawing)))
@@ -50,13 +50,15 @@ public static partial class DocumentOutput
                 var spills = CollectWorksheetPrintSpills(sheet, calculation, cells, visibility, columnVisibility,
                     column => layout.ColumnPosition(column) * point, settings, requested.HasValue);
                 var area = requested ?? Extent(spills.Area);
+                var repeatRows = PrintTitles(settings.RepeatRows, area.Top, area.Bottom, selectionOnly);
+                var repeatColumns = PrintTitles(settings.RepeatColumns, area.Left, area.Right, selectionOnly);
                 var rows = new AnchoredPrintAxis(layout.RowRank(area.Top), layout.RowRank(area.Bottom + 1),
-                    settings.RepeatRows is { } rowTitles ? layout.RowRank(rowTitles.First) : 0,
-                    settings.RepeatRows is { } endRowTitles ? layout.RowRank(endRowTitles.Last + 1) : 0,
+                    repeatRows is { } rowTitles ? layout.RowRank(rowTitles.First) : 0,
+                    repeatRows is { } endRowTitles ? layout.RowRank(endRowTitles.Last + 1) : 0,
                     rank => layout.VisibleRowPosition(rank) * point);
                 var columns = new AnchoredPrintAxis(layout.ColumnRank(area.Left), layout.ColumnRank(area.Right + 1),
-                    settings.RepeatColumns is { } columnTitles ? layout.ColumnRank(columnTitles.First) : 0,
-                    settings.RepeatColumns is { } endColumnTitles ? layout.ColumnRank(endColumnTitles.Last + 1) : 0,
+                    repeatColumns is { } columnTitles ? layout.ColumnRank(columnTitles.First) : 0,
+                    repeatColumns is { } endColumnTitles ? layout.ColumnRank(endColumnTitles.Last + 1) : 0,
                     column => layout.VisibleColumnPosition(column) * point);
                 double scale = settings.FitToPages ? 1 : settings.ScalePercent / 100.0;
                 if (settings.FitToPages)
@@ -92,7 +94,8 @@ public static partial class DocumentOutput
                     drawing.Translate((float)left, (float)top);
                     drawing.Scale((float)scale);
                     DrawWorksheetPrintPage(drawing, sheet, calculation, settings, ranks.Select(visibility.RowAt).ToArray(),
-                        cols.Select(columnVisibility.ColumnAt).ToArray(), headingWidth, headingHeight, spills, rowStops, colStops, mergeLayout);
+                        cols.Select(columnVisibility.ColumnAt).ToArray(), headingWidth, headingHeight, spills, rowStops, colStops, mergeLayout,
+                        selectionArea: selectionOnly ? requested : null);
                     foreach (var y in rows.Runs(ranks, rowStops, headingHeight))
                     foreach (var x in columns.Runs(cols, colStops, headingWidth))
                     {

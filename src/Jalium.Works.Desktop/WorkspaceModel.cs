@@ -1,7 +1,6 @@
 using System.Collections.ObjectModel;
 using System.Diagnostics.CodeAnalysis;
 using System.Diagnostics;
-using System.Globalization;
 using Jalium.UI;
 using Jalium.UI.Controls;
 using Jalium.UI.Media;
@@ -1064,6 +1063,11 @@ internal sealed partial class WorkspaceModel : Bindable, IDisposable
                 await PreviewWordAsync(tab, snapshot);
                 return;
             }
+            if (snapshot.Document is WorkbookDocument workbook)
+            {
+                PreviewWorkbook(tab, snapshot, workbook);
+                return;
+            }
             var sourcePath = tab.Session.Path;
             if (snapshot.Document is PdfDocument)
             {
@@ -1075,23 +1079,7 @@ internal sealed partial class WorkspaceModel : Bindable, IDisposable
                 sourcePreview.Show();
                 return;
             }
-            var calculationTime = DateTimeOffset.Now;
-            string cultureName = CultureInfo.CurrentCulture.Name;
-            var pages = tab.PresentationPages;
-            var printSource = PrintSource(snapshot, sourcePath, tab.Title);
-            var pdf = await DocumentOutput.RenderPdfAsync(snapshot, tab.Title, calculationTime, pages, _lifetime.Token, printSource);
-            if (_closing || _lifetime.IsCancellationRequested || !Tabs.Contains(tab))
-                return;
-            var preview = PrintPreviewWindow.ForPdf(_window, tab.Title, pdf.Bytes, Inform,
-                (owner, page, token) => ExportPreviewPngAsync(sourcePath, owner,
-                    cancellation => DocumentOutput.PreflightPagePngAsync(snapshot, new(page, CalculationTime: calculationTime)
-                    {
-                        WorksheetSource = printSource,
-                        CultureName = cultureName
-                    }, pages, cancellation),
-                    (output, plan, cancellation) => DocumentOutput.ExportPagePngWithPreflightAsync(snapshot, output,
-                        plan, overwrite: true, pages, cancellation), token));
-            preview.Show();
+            throw new NotSupportedException("当前文档类型不支持打印预览。");
         }
         finally { tab.Busy = false; }
     }

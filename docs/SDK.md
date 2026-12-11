@@ -2427,6 +2427,30 @@ else
 
 `SetWorkbookTableFilter` 可以更新原生表格支持的值、比较、日期和排名等条件。保存同步更新表格筛选所隐藏的行以及当前可计算的汇总值。`PreviewSave` 返回 `XLS-PACKAGE-TABLE-SETTINGS` 时，相关表格定义、筛选格式或公式依赖需要通过兼容副本保存。
 
+### Excel 打印任务
+
+`ExcelSdk.PreparePrintAsync` 冻结工作簿修订、打印范围、计算时间、语言和页面纸幅。`WorksheetPrintJob.Pages` 按物理页序列出来源工作表和点单位纸幅。预览、PDF、PNG 和系统打印使用这些页面。整本范围包含可见工作表和图表页。指定工作表范围按工作簿标签顺序输出。隐藏工作表仍可参与公式计算。
+
+```csharp
+using Jalium.Works.Engine;
+using Jalium.Works.Excel;
+using Jalium.Works.Output;
+
+await using var workbook = await ExcelSdk.OpenAsync("budget.xlsx");
+var sheet = ExcelSdk.GetDocument(workbook).Sheets.First(sheet => sheet.IsVisible && !sheet.IsChartSheet);
+var print = await ExcelSdk.PreparePrintAsync(workbook, new WorksheetPrintOptions
+{
+    Scope = WorksheetPrintScope.Selection,
+    SheetIds = [sheet.Id],
+    Selection = [new CellRange(new(1, 1), new(22, 5))]
+});
+await print.ExportPdfAsync("预算选区", "budget-selection.pdf");
+var page = await print.PreflightPagePngAsync(new PngPageOptions(Dpi: 144));
+await print.ExportPagePngWithPreflightAsync("budget-first-page.png", page);
+```
+
+选定单元格可包含同一网格工作表上的多个区域。重叠单元格只输出一次，未选中的合并锚点文字、重复标题和悬浮图形排除在选区输出之外。纸张、方向、分页顺序与工作表设置一致。页眉页脚的总页数使用打印任务的范围。PDF 文字可搜索，文件采用原子替换。实体设备的自定义纸型与出纸仍需按驱动验证。
+
 ### Excel 打印区域
 
 `WorksheetPrintSettings.PrintAreas` 是按打印顺序排列的区域列表。空列表使用工作表使用区。单区域调用方也可用 `PrintArea`，给它赋值会替换整个列表。`TryParseAreas` 接受以逗号或换行分隔的单元格范围。可在工作簿的「页面设置」中填写这些范围，也可用「用选区」载入不连续选区。

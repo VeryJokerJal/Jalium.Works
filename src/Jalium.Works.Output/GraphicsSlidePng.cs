@@ -110,7 +110,7 @@ internal static partial class PngPageWriter
         Action<FixedRasterSurface, Matrix3x2, CancellationToken> draw, CancellationToken token, bool binary = false)
     {
         token.ThrowIfCancellationRequested();
-        ValidateRasterGrid(receipt);
+        ValidateRasterGrid(receipt, minimumDpi: double.Epsilon);
         var pixels = new byte[checked(receipt.PixelWidth * receipt.PixelHeight * 4)];
         var surface = new FixedRasterSurface(GuardedTileWidth, GuardedTileHeight);
         var pageToDevice = PageToDevice(receipt);

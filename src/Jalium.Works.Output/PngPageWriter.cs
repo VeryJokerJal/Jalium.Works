@@ -94,14 +94,14 @@ internal static partial class PngPageWriter
         return output.ToArray();
     }
 
-    internal static void ValidateRasterGrid(PngPageReceipt receipt)
+    internal static void ValidateRasterGrid(PngPageReceipt receipt, double minimumDpi = 36)
     {
         ArgumentNullException.ThrowIfNull(receipt);
         if (receipt.PixelWidth is < 1 or > MaximumEdge || receipt.PixelHeight is < 1 or > MaximumEdge ||
             (long)receipt.PixelWidth * receipt.PixelHeight > MaximumPixels)
             throw new InvalidDataException("PNG 超出单边 32,768 像素或总计 1.6 亿像素的输出预算。");
-        if (!double.IsFinite(receipt.Dpi) || receipt.Dpi is < 36 or > 600)
-            throw new ArgumentException("PNG 分辨率必须在 36 到 600 DPI 之间。", nameof(receipt));
+        if (!double.IsFinite(receipt.Dpi) || receipt.Dpi < minimumDpi || receipt.Dpi > 600)
+            throw new ArgumentException("页面渲染分辨率超出支持范围。", nameof(receipt));
 
         ValidateAxis(DevicePixels(receipt.Region.X, receipt.Dpi), receipt.PixelWidth, TileWidth);
         ValidateAxis(DevicePixels(receipt.Region.Y, receipt.Dpi), receipt.PixelHeight, TileHeight);

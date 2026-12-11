@@ -131,6 +131,25 @@ wait_for_tabs("Initial tabs were not recorded", [[budget, neighbor]])
 primary = document_window(neighbor)
 print("Opened workbook-budget.xlsx in the native Linux desktop.", flush=True)
 
+# Use the real workbook command and identify the native preview by its title.
+source_before_preview = neighbor_path.read_bytes()
+preview_title = rf"^{re.escape(neighbor)}(\.xlsx)? · 打印预览$"
+xdotool("windowactivate", "--sync", primary)
+xdotool("key", "ctrl+p")
+preview = wait_for(
+    "The workbook print command did not open a preview",
+    lambda: next(iter(windows(preview_title)), None),
+)
+if preview == primary:
+    raise RuntimeError("Workbook print preview did not open a separate window")
+xdotool("windowactivate", "--sync", preview)
+xdotool("key", "alt+F4")
+wait_for("The workbook print preview did not close", lambda: not windows(preview_title))
+wait_for_tabs("Print preview changed the workspace layout", [[budget, neighbor]])
+if neighbor_path.read_bytes() != source_before_preview:
+    raise RuntimeError("Opening print preview changed the workbook file")
+print("EXCEL_PRINT_PREVIEW_OK: opened and closed the native workbook preview.", flush=True)
+
 xdotool("windowsize", "--sync", primary, 1060, 710)
 xdotool("windowmove", primary, 32, 35)
 drag_tab(primary, primary, 580, TAB_LABEL_Y)

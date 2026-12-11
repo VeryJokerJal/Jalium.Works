@@ -113,6 +113,13 @@ public sealed partial class WorkbookCalculation(WorkbookDocument document)
         _evaluationTime = timeProvider.GetLocalNow().DateTime;
     }
 
+    internal WorkbookCalculation(WorkbookDocument document, TimeProvider timeProvider, CultureInfo dateCulture,
+        CancellationToken cancellationToken) : this(document, timeProvider)
+    {
+        _dateCulture = dateCulture;
+        _calculationCancellation = cancellationToken;
+    }
+
     internal WorkbookCalculation(WorkbookDocument document, CancellationToken cancellationToken) : this(document)
         => _calculationCancellation = cancellationToken;
 

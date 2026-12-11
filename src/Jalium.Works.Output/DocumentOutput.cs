@@ -1755,35 +1755,57 @@ public static partial class DocumentOutput
             return lines.ToImmutable();
         }
 
-        private void RenderWorkbook(PageTarget target, WorkbookDocument workbook) =>
-            RenderWorkbook(new WorksheetPageTarget((number, width, height) =>
-                target.Begin(number, width, height, FixedPageColor.White) is { } canvas ? new FixedWorksheetPageDrawing(this, canvas) : null,
-                target.End, target.LastPage), workbook);
-
-        private void RenderWorkbook(WorksheetPageTarget target, WorkbookDocument workbook)
+        private void RenderWorkbook(PageTarget target, WorkbookDocument workbook)
         {
-            bool hasBands = workbook.Sheets.Any(sheet => sheet.PrintSettings?.PageBands is not null);
+            var worksheetTarget = new WorksheetPageTarget((number, width, height) =>
+                target.Begin(number, width, height, FixedPageColor.White) is { } canvas ? new FixedWorksheetPageDrawing(this, canvas) : null,
+                target.End, target.LastPage);
+            if (WorksheetPrint is { } print)
+                RenderWorksheetPrint(worksheetTarget, workbook, print);
+            else
+                RenderWorkbook(worksheetTarget, workbook);
+        }
+
+        private CultureInfo? WorksheetLayoutCulture { get; set; }
+
+        private void RenderWorkbook(WorksheetPageTarget target, WorkbookDocument workbook, WorksheetPrintOptions? options = null,
+            int? plannedPageCount = null)
+        {
+            var sheetIds = options is { Scope: not WorksheetPrintScope.Workbook } ? options.SheetIds.ToHashSet() : null;
+            var selection = options is { Scope: WorksheetPrintScope.Selection } ? options.Selection : [];
+            bool fixedTime = options is not null || calculationTime.HasValue ||
+                workbook.Sheets.Any(sheet => sheet.PrintSettings?.PageBands is not null);
             WorksheetInstant = calculationTime ?? DateTimeOffset.Now;
-            var calculator = new WorkbookCalculation(workbook,
-                hasBands || calculationTime.HasValue ? new FixedClock(WorksheetInstant) : TimeProvider.System);
-            if (workbook.Sheets.Any(sheet => sheet.PrintSettings?.PageBands?.RequiresPageTotal == true))
+            var clock = fixedTime ? new FixedClock(WorksheetInstant) : TimeProvider.System;
+            WorksheetLayoutCulture = options is null ? null : culture ?? CultureInfo.CurrentCulture;
+            var calculator = WorksheetLayoutCulture is { } workbookCulture
+                ? new WorkbookCalculation(workbook, clock, workbookCulture, token)
+                : new WorkbookCalculation(workbook, clock);
+
+            WorksheetPageTotal = plannedPageCount ?? 0;
+            if (plannedPageCount is null && workbook.Sheets.Any(sheet =>
+                (sheetIds is null || sheetIds.Contains(sheet.Id)) && sheet.PrintSettings?.PageBands?.RequiresPageTotal == true))
             {
-                RenderWorkbookPages(new WorksheetPageTarget(static (_, _, _) => null, static () => { }), workbook, calculator);
+                RenderWorkbookPages(new WorksheetPageTarget(static (_, _, _) => null, static () => { }), workbook, calculator,
+                    sheetIds, selection);
                 WorksheetPageTotal = _pageCount;
                 _pageCount = 0;
             }
-            RenderWorkbookPages(target, workbook, calculator);
+            RenderWorkbookPages(target, workbook, calculator, sheetIds, selection);
         }
 
         private void RenderWorkbookPages(WorksheetPageTarget target, WorkbookDocument workbook, WorkbookCalculation calculator,
-            Guid? onlySheet = null)
+            HashSet<Guid>? sheetIds = null, ImmutableArray<CellRange> selection = default)
         {
             const int rowsPerPage = 24, columnsPerPage = 8;
             const double pageWidth = 841.89, pageHeight = 595.28;
             const float width = (float)pageWidth, x = 35, y = 77, rowHeight = 19.25f, cellWidth = 91.5f;
+            bool selectionOnly = !selection.IsDefaultOrEmpty;
             foreach (var sheet in workbook.Sheets)
             {
-                if (!sheet.IsVisible || onlySheet is { } selected && sheet.Id != selected) continue;
+                if (!sheet.IsVisible || sheetIds is not null && !sheetIds.Contains(sheet.Id)) continue;
+                token.ThrowIfCancellationRequested();
+                target.Sheet?.Invoke(sheet);
                 if (sheet.IsChartSheet)
                 {
                     RenderChartSheet(target, sheet, calculator);
@@ -1793,19 +1815,22 @@ public static partial class DocumentOutput
                 var visibility = calculator.GetRowVisibility(sheet.Id);
                 if (!visibility.IsComplete) throw new InvalidDataException($"工作表「{sheet.Name}」的筛选超出计算预算。");
                 var columns = calculator.GetColumnVisibility(sheet.Id);
+                var settings = sheet.PrintSettings;
+                if (selectionOnly)
+                    settings = (settings ?? DefaultObjectPrint) with { PrintAreas = selection };
                 if (!sheet.Charts.IsEmpty || !sheet.Drawings.IsEmpty || !sheet.RowHeights.IsEmpty || sheet.DefaultRowHeight.HasValue ||
                     sheet.AutomaticRowHeights is { Count: > 0 } || !sheet.ColumnWidths.IsEmpty || !columns.Hidden.IsEmpty ||
                     sheet.Merges.Any(merge => merge.Range.Top != merge.Range.Bottom) ||
                     sheet.Cells.Values.Any(cell => cell.RichText is not null || WorksheetCellTextLayout.UsesLayout(cell.Style) ||
                         cell.Style?.PatternFill is not null || cell.Style?.Borders is { IsEmpty: false }))
                 {
-                    RenderAnchoredWorksheet(target, sheet, calculator, visibility, columns, sheet.PrintSettings ?? DefaultObjectPrint);
+                    RenderAnchoredWorksheet(target, sheet, calculator, visibility, columns, settings ?? DefaultObjectPrint, selectionOnly);
                     if (target.LastPage == _pageCount) return;
                     continue;
                 }
-                if (sheet.PrintSettings is { } settings)
+                if (settings is not null)
                 {
-                    RenderConfiguredWorksheet(target, sheet, calculator, visibility, settings);
+                    RenderConfiguredWorksheet(target, sheet, calculator, visibility, settings, selectionOnly);
                     if (target.LastPage == _pageCount) return;
                     continue;
                 }
@@ -1839,7 +1864,7 @@ public static partial class DocumentOutput
                     drawing.DrawSingle(sheet.Name, x, 26, width - 70, new TextPiece("", null, 19, ink, true));
                     var origin = new CellAddress(firstRow, baseColumn);
                     string originLabel = calculator.ReferenceStyle == WorkbookReferenceStyle.R1C1 ? WorkbookReferences.AbsoluteR1C1(origin) : origin.ToString();
-                    string overview = $"{originLabel}    /    {visibleCellCount:N0}";
+                    string overview = originLabel + "    /    " + visibleCellCount.ToString("N0", WorksheetLayoutCulture);
                     drawing.DrawSingle(overview, x, 52, width - 70, new TextPiece("", null, 9, muted));
                     for (int row = -1; row < rowCount; row++)
                     {

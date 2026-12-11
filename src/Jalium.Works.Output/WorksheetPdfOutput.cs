@@ -55,7 +55,7 @@ public static partial class DocumentOutput
         }
 
         private sealed record WorksheetPageTarget(Func<int, double, double, WorksheetPageDrawing?> Begin, Action End,
-            int? LastPage = null, Action<WorksheetPrintRegion>? Region = null);
+            int? LastPage = null, Action<WorksheetPrintRegion>? Region = null, Action<Worksheet>? Sheet = null);
 
         private WorksheetPageDrawing? BeginWorksheet(WorksheetPageTarget target, double width, double height) =>
             target.Begin(NextPageNumber(), width, height);

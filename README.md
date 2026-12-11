@@ -301,6 +301,8 @@ Word 的列表、表格、脚注、数学公式、页面装饰及图片环绕使
 
 工作表可在「页面设置」中以毫米自定义纸张，使用不连续选区或填写多个打印区域。在「分页预览」可直接拖动行列分隔线，预览和导出共用纸张尺寸、分页、重复标题和连续页码。工作表输出保留图表和图片，幻灯片保留矢量图形、富文本、表格和图表。宿主指定本地 veraPDF 后，可校验并保存 PDF/A-2b 或 Word PDF/UA-1。Word 的带标签输出保留书签大纲，并把可读链接文字与实际页面上的点击区域关联起来。 [Excel 自定义纸张](docs/SDK.md#excel-自定义纸张) · [Excel 分页预览](docs/SDK.md#excel-分页预览) · [Excel 打印区域](docs/SDK.md#excel-打印区域) · [渲染与第三方依赖](docs/ThirdParty.md) · [归档与可访问性导出](docs/SDK.md#pdf-归档与合规验证)
 
+Excel 的「打印预览」可切换整本工作簿、当前或成组工作表，以及已选单元格。切换范围时按打开预览时的修订重新分页，显示当前页纸幅和总页数。可直接打印，或另存可搜索 PDF 和指定分辨率的单页 PNG。 [Excel 打印任务](docs/SDK.md#excel-打印任务)
+
 `Jalium.Works.Output` 和独立 CLI 的运行时没有第三方库依赖。Output 的 NuGet 包只依赖仓库内的 `Jalium.Works.Engine`，渲染使用 .NET 和操作系统 API。Output 自行完成固定版式绘制、图片解码和 PDF 写入，并解析 PDF 文字与字形位置，供复制、搜索、DOCX 文字恢复及页面报告使用。发布检查核对直接和传递 NuGet 依赖、包内动态库及程序集引用。 [PDF 支持范围](docs/ThirdParty.md)
 
 ## 从源码运行
