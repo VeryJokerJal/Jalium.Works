@@ -4,12 +4,13 @@ public sealed partial class WorkbookCalculation
 {
     private sealed partial record Function
     {
-        private bool IsStatisticsFunction => Name is "CORREL" or "PEARSON" or "RSQ" or "SLOPE" or "INTERCEPT"
+        private bool IsStatisticsFunction => IsInferenceFunction || Name is "CORREL" or "PEARSON" or "RSQ" or "SLOPE" or "INTERCEPT"
             or "FORECAST" or "FORECAST.LINEAR" or "COVAR" or "COVARIANCE.P" or "COVARIANCE.S"
             or "VAR" or "VARP" or "VAR.S" or "VAR.P" or "STDEV" or "STDEVP" or "STDEV.S" or "STDEV.P";
 
         private FormulaValue Statistics(Evaluation context) => Name switch
         {
+            _ when IsInferenceFunction => Inference(context),
             "VAR" or "VAR.S" => Dispersion(context, sample: true, standardDeviation: false),
             "VARP" or "VAR.P" => Dispersion(context, sample: false, standardDeviation: false),
             "STDEV" or "STDEV.S" => Dispersion(context, sample: true, standardDeviation: true),

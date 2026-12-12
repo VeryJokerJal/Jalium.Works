@@ -24,6 +24,7 @@ public partial class ExcelEditor
         {
             _owner = owner;
             Solver = new(owner, PreparePane);
+            Analysis = new(owner, PreparePane);
             Toggle = new(TogglePane, () => owner.ActiveSheet is not null);
             UseTarget = new(() => { if (owner._grid is { } grid) Target = grid.Anchor.ToString(); }, () => owner._grid is not null);
             UseInput = new(() => { if (owner._grid is { } grid) Input = grid.Anchor.ToString(); }, () => owner._grid is not null);
@@ -33,6 +34,7 @@ public partial class ExcelEditor
         }
 
         internal SolverTools Solver { get; }
+        internal AnalysisTools Analysis { get; }
         public WorksCommand Toggle { get; }
         public WorksCommand UseTarget { get; }
         public WorksCommand UseInput { get; }
@@ -58,6 +60,7 @@ public partial class ExcelEditor
         internal void Refresh(DocumentSnapshot snapshot)
         {
             Solver.Refresh(snapshot);
+            Analysis.Refresh(snapshot);
             if (_preview is { } preview && (preview.Snapshot.Revision != snapshot.Revision || preview.Snapshot.Document.Id != snapshot.Document.Id) ||
                 _runningRevision is { } running && running != snapshot.Revision)
                 Reset("工作表已更新，请重新试算。");
@@ -67,6 +70,7 @@ public partial class ExcelEditor
         internal void Requery()
         {
             Solver.Requery();
+            Analysis.Requery();
             Toggle.Requery();
             UseTarget.Requery();
             UseInput.Requery();
@@ -78,6 +82,7 @@ public partial class ExcelEditor
         internal void Close()
         {
             Solver.Close();
+            Analysis.Close();
             IsOpen = false;
             Reset();
         }
@@ -196,6 +201,7 @@ public partial class ExcelEditor
         public void Dispose()
         {
             Solver.Dispose();
+            Analysis.Dispose();
             _requests.Dispose();
         }
 

@@ -354,6 +354,48 @@ public partial class WorksWindow
                     }
                 }
 
+
+                double[,] yieldData = { { 6.9, 8.3, 8 }, { 5.4, 6.8, 10.5 }, { 5.8, 7.8, 8.1 }, { 4.6, 9.2, 6.9 }, { 4, 6.5, 9.3 } };
+                var samples = ImmutableDictionary.CreateBuilder<CellAddress, Cell?>();
+                for (int column = 0; column < 3; column++)
+                {
+                    samples[new(12, 3 + column)] = new($"批次 {column + 1}", CellValueKind.Text);
+                    for (int row = 0; row < 5; row++)
+                        samples[new(13 + row, 3 + column)] = WorkbookGoalSeek.CreateInput(yieldData[row, column], null);
+                }
+                workbook.Execute(new SetCells(sheet.Id, samples.ToImmutable()));
+                long analysisRevision = workbook.Snapshot.Revision;
+                await LifetimeIdleAsync();
+                address.Focus();
+                await Press("ctrl+a");
+                await X("type", "--delay", "25", "D13:F18");
+                await Press("Return");
+                await Until(() => address.Text == "D13:F18", "select analysis data");
+                await Show();
+                await Search("analysis tools", "数据分析");
+                await Press("Return");
+                var analysis = LifetimePart<WorkbookAnalysisPane>(excel, "PART_AnalysisPane") ?? throw new InvalidOperationException("Missing analysis pane.");
+                await Until(() => analysis.IsVisible && LifetimePart<TextBox>(analysis, "PART_AnalysisInput")?.Text == "D13:F18" &&
+                    LifetimePart<CheckBox>(analysis, "PART_AnalysisLabels")?.IsChecked == true, "infer analysis range and headers");
+                var method = LifetimePart<ComboBox>(analysis, "PART_AnalysisMethod") ?? throw new InvalidOperationException("Missing analysis method.");
+                method.SelectedIndex = 2;
+                await Until(() => LifetimePart<TextBlock>(analysis, "PART_AnalysisHint")?.Text == ExcelAnalysisTools.OneWayAnova.Hint, "select ANOVA");
+                await Click(analysis, button => button.AccessibleName == "预览分析结果", "preview one-way ANOVA");
+                await Until(() => LifetimePart<TextBlock>(analysis, "PART_AnalysisRow") is { IsVisible: true, Text: "组间" }, "read between-group results");
+                await Click(analysis, button => button.AccessibleName == "下一行分析结果", "inspect another ANOVA row");
+                await Until(() => LifetimePart<TextBlock>(analysis, "PART_AnalysisRow")?.Text == "组内", "read within-group results");
+                if (workbook.Snapshot.Revision != analysisRevision) throw new InvalidOperationException("Analysis preview edited the workbook.");
+                await Click(analysis, button => button.AccessibleName == "插入分析报告", "commit ANOVA report");
+                await Until(() => !analysis.IsVisible && ((WorkbookDocument)workbook.Snapshot.Document).Sheets.Length == beforeReport + 1, "select analysis report");
+                var statistics = ((WorkbookDocument)workbook.Snapshot.Document).Sheets[^1];
+                if (!statistics.Cells[new(1, 0)].Input.Contains("D13:F18", StringComparison.Ordinal) ||
+                    !double.TryParse(statistics.Cells[new(8, 5)].Input, NumberStyles.Float, CultureInfo.InvariantCulture, out var probability) ||
+                    Math.Abs(probability - .00324822260085931) > 1e-12)
+                    throw new InvalidOperationException("Unexpected NIST ANOVA result.");
+                await Press("ctrl+z");
+                await Until(() => ((WorkbookDocument)workbook.Snapshot.Document).Sheets.Length == beforeReport, "undo analysis report");
+                Console.WriteLine("EXCEL_ANALYSIS_OK");
+
                 await Show();
                 await Search("new powerpoint", "新建演示文稿");
                 await Press("Return");

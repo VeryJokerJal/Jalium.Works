@@ -260,6 +260,7 @@ JALIUM_WORKS_VERIFY_COMMANDS=restart "$1"
                 $commandEvidence -notcontains 'EXCEL_FORMULA_DIAGNOSTIC_OK' -or
                 $commandEvidence -notcontains 'EXCEL_REFERENCE_INTERSECTION_OK' -or
                 $commandEvidence -notcontains 'EXCEL_SOLVER_OK' -or
+                $commandEvidence -notcontains 'EXCEL_ANALYSIS_OK' -or
                 $commandEvidence -notcontains 'COMMAND_SEARCH_RESTART_OK') {
                 throw 'The native Linux command search, shortcut or Excel formula verification failed.'
             }

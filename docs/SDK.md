@@ -382,6 +382,47 @@ else
 
 [整数生产计划示例](../samples/Jalium.Works.Sdk.Headless/ExcelSolverExample.cs)检查整数最优值、报告保存、XLSX 重开和一次撤销。目标、可变格和约束的术语可参阅 [Microsoft Excel 规划求解说明](https://support.microsoft.com/en-us/excel/define-and-solve-a-problem-by-using-solver)。Works 使用自己的求解器。
 
+### Excel 数据分析
+
+把三批测量值分别放在 A、B、C 列，第一行填批次名称，下面五行填数值。选中 `A1:C6`，打开「数据 → 数据分析」，选择「单因素方差分析」，按列分组并勾选「每组首项为标签」。点击「预览分析结果」，切换结果表或使用左右箭头查看各行。点击「插入报告工作表」才会修改工作簿。报告保留方法、源区域、版本、分析选项和数值结果。源数据变化后需重新运行。
+
+[可运行示例](../samples/Jalium.Works.Sdk.Headless/ExcelAnalysisExample.cs)使用 [NIST 单因素方差分析样本](https://www.itl.nist.gov/div898/handbook/prc/section4/prc433.htm)。结果为 F ≈ 9.591107，右尾 p ≈ 0.00324822。给定打开的工作簿会话 `session` 和源表 `sheet`，无界面调用如下。
+
+```csharp
+var request = new ExcelAnalysisRequest(sheet.Id, new(new(0, 0), new(5, 2)),
+    ExcelAnalysisTools.OneWayAnova, new(Labels: true, Alpha: 0.05));
+var preview = await ExcelSdk.PreviewAnalysisAsync(session, request, cancellationToken: token);
+Console.WriteLine(preview.Report.Output.Summary);
+if (preview.CanApply)
+    ExcelSdk.ApplyAnalysis(session, preview);
+else
+    preview.Cancel();
+```
+
+预览在后台读取指定版本的快照，重新计算输入公式，不修改原表。可通过取消令牌停止计算。预览只能在原会话和原版本插入一次，可用一次撤销移除整张报告表。只读或结构受保护时可查看结果。报告内容可保存到 XLSX，原分析任务不会随文件自动重跑。
+
+| 工具 | 数据与参数 |
+| --- | --- |
+| 描述统计、直方图频数表 | 各组独立忽略空白。描述统计给出样本标准差、偏度、超额峰度和均值区间。等宽分箱取 1 至 256 箱，内部分界值归入左箱。 |
+| 相关系数、协方差 | 只用全部组都有数值的观测，分别计算 Pearson 相关和总体协方差。 |
+| 线性回归 | 首组是 Y，其余组是 X。完整观测参与含截距的最小二乘拟合，用中心化和缩放后的 Householder QR 分解求解。报告包括调整 R²、系数区间、方差分析及可选的逐项残差。系数无法唯一确定时停止。 |
+| 单因素、双因素方差分析 | 单因素允许不等样本量。双因素要求完整的平衡数据，每块连续观测数由 `RowsPerSample` 指定。值为 1 时不单独估计交互作用。 |
+| 配对、等方差、异方差 t 检验，双样本方差 F 检验 | 配对按位置排除不完整的观测对，独立样本各自排除空白。均值差取第一组减第二组，默认假设差为 0。Welch 保留小数自由度。检验报告列出双尾概率，默认 α 为 0.05。 |
+| 移动平均、指数平滑 | 要求完整序列。移动平均包含本期，窗口不足留空。指数平滑以首项为初值，`SmoothingFactor` 是本期权重，取值大于 0 且不超过 1。 |
+| 傅里叶、逆傅里叶分析 | 首组实部，第二组可选虚部，等间隔完整序列长度为 2 至 16,384 之间的 2 的幂。正变换使用负指数，逆变换除以长度。 |
+
+输入为一个可见工作表的连续区域，最多 100,000 格、32 组。`GroupByRows` 改为按行分组，`VisibleOnly` 先移除隐藏行列再按首项提取标签。原始行列索引保留在 `Observations`。非标签的非空文本、布尔值、错误单元格会提示具体位置。未定义的指标用空值表示。报告数据最多 250,000 格。
+
+**扩展分析方法**
+
+`ExcelAnalysisTool` 接收可信的进程内委托。输入是带标签的只读数值序列和选项，输出是摘要、参数、分表和每行的可空数值。每张表使用唯一标识，各行的数值个数必须与列标题数相同。宿主可直接把自定义工具放进请求，或在桌面端用 `editor.SetAnalysisTools(ExcelAnalysisTools.Default.Add(tool))` 注册到当前编辑器。传入空集合会关闭入口。内置模板由 `WorkbookAnalysisPane` 承载，可在主题中替换。这里没有加载 Excel 二进制插件，宿主需要信任注册的实现，并在长计算中检查取消令牌。
+
+**工作表公式**
+
+分析和公式共用 t、F 分布及检验计算。支持 `T.DIST`、`T.DIST.RT`、`T.DIST.2T`、`T.INV`、`T.INV.2T`、`T.TEST`、`F.DIST`、`F.DIST.RT`、`F.INV`、`F.INV.RT`、`F.TEST` 及 `TDIST`、`TINV`、`TTEST`、`FDIST`、`FINV`、`FTEST`。分布函数的自由度参数截去小数。概率计算使用[不完全贝塔函数连分式](https://dlmf.nist.gov/8.17)，逆函数在对数坐标上最多二分 72 次，未达到误差要求时返回 `#NUM!`。检验中样本不足或无法除以零时返回 `#DIV/0!`。
+
+[统计分析测试](../tests/Jalium.Works.Tests/ExcelAnalysisTests.cs)用 [NIST Longley](https://www.itl.nist.gov/div898/strd/lls/data/LINKS/v-Longley.shtml) 核对病态回归数据的系数、标准误和残差平方和。[公式测试](../tests/Jalium.Works.Tests/WorkbookInferenceTests.cs)覆盖 [T.TEST](https://support.microsoft.com/en-us/excel/functions/t-test-function)、[F.TEST](https://support.microsoft.com/en-us/excel/functions/f-test-function) 示例、极小尾概率、旧别名和 XLSX 重开。
+
 ### Excel 方案管理器
 
 `ExcelSdk.SetScenario` 保存工作表内的命名输入集。每个方案最多包含 32 个输入格，可使用数值、布尔值、文本、空白或错误值。添加备注后，方案可通过 `GetScenarios` 查询，也可重命名、编辑输入或删除。

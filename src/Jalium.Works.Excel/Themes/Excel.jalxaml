@@ -74,6 +74,153 @@
       </StackPanel>
     </Border>
   </DataTemplate>
+  <DataTemplate x:Key="Works.AnalysisMetric">
+    <Border BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,1,0,0" Padding="13,5">
+      <Grid>
+        <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+        <TextBlock Text="{Binding Label}" Style="{StaticResource Works.SecondaryText}" TextTrimming="CharacterEllipsis" ToolTip="{Binding Label}" VerticalAlignment="Center" />
+        <TextBlock Grid.Column="1" Text="{Binding Value}" Style="{StaticResource Works.BodyText}" FontWeight="SemiBold" HorizontalAlignment="Right"
+                   TextTrimming="CharacterEllipsis" ToolTip="{Binding Value}" />
+      </Grid>
+    </Border>
+  </DataTemplate>
+  <Style TargetType="{x:Type works:WorkbookAnalysisPane}">
+    <Setter Property="Template">
+      <ControlTemplate TargetType="{x:Type works:WorkbookAnalysisPane}">
+        <Border Background="{DynamicResource Works.Surface}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="1,0,0,0">
+          <DockPanel Margin="18,14,18,16" LastChildFill="True">
+            <DockPanel DockPanel.Dock="Top" LastChildFill="True" Margin="0,0,0,16">
+              <sdk:WorkButton DockPanel.Dock="Right" Style="{StaticResource Works.IconButton}" Width="32" Height="32" Icon="&#xE711;"
+                              Command="{Binding Analysis.Toggle}" AccessibleName="关闭数据分析" />
+              <Border DockPanel.Dock="Left" Width="4" Height="19" CornerRadius="2" Margin="0,0,9,0"
+                      Background="{DynamicResource Works.Accent}" VerticalAlignment="Center" />
+              <TextBlock Text="数据分析" FontSize="18" Style="{StaticResource Works.SectionTitle}" VerticalAlignment="Center" />
+            </DockPanel>
+            <StackPanel DockPanel.Dock="Bottom" Margin="0,12,0,0">
+              <TextBlock x:Name="PART_AnalysisStatus" Text="{Binding Analysis.Status}" TextWrapping="Wrap" Style="{StaticResource Works.SecondaryText}" Margin="1,0,0,9" />
+              <sdk:WorkButton Visibility="{Binding Analysis.FormVisibility}" Style="{StaticResource Works.Primary}" Height="38"
+                              Content="预览分析结果" Command="{Binding Analysis.Run}" AccessibleName="预览分析结果" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
+              <sdk:WorkButton Visibility="{Binding Analysis.BusyVisibility}" Style="{StaticResource Works.Outline}" Height="38"
+                              Content="停止分析" Command="{Binding Analysis.Back}" AccessibleName="停止数据分析" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
+              <Grid Visibility="{Binding Analysis.ReportVisibility}">
+                <Grid.ColumnDefinitions><ColumnDefinition Width="125" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                <sdk:WorkButton Style="{StaticResource Works.Outline}" Height="38" Margin="0,0,8,0" Content="调整参数" Command="{Binding Analysis.Back}"
+                                AccessibleName="返回分析参数" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
+                <sdk:WorkButton Grid.Column="1" Style="{StaticResource Works.Primary}" Height="38" Content="插入报告工作表" Command="{Binding Analysis.Insert}"
+                                AccessibleName="插入分析报告" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
+              </Grid>
+            </StackPanel>
+            <Grid>
+              <ScrollViewer Visibility="{Binding Analysis.FormVisibility}" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
+                <StackPanel Margin="0,0,3,0">
+                  <TextBlock Text="分析方法" Style="{StaticResource Works.GroupLabel}" Margin="0,0,0,7" />
+                  <ComboBox x:Name="PART_AnalysisMethod" Style="{StaticResource Works.ValidationSelect}" Height="36" MinWidth="0"
+                            ItemsSource="{Binding Analysis.Methods}" SelectedIndex="{Binding Analysis.Method, Mode=TwoWay}"
+                            automation:AutomationProperties.Name="分析方法" />
+                  <Border Background="{DynamicResource Works.GreenTint}" Padding="13,11" CornerRadius="8" Margin="0,9,0,0">
+                    <TextBlock x:Name="PART_AnalysisHint" Text="{Binding Analysis.Hint}" Style="{StaticResource Works.BodyText}"
+                               Foreground="{DynamicResource Works.Accent}" TextWrapping="Wrap" />
+                  </Border>
+                  <TextBlock Text="输入范围" Style="{StaticResource Works.GroupLabel}" Margin="0,21,0,7" />
+                  <DockPanel LastChildFill="True">
+                    <sdk:WorkButton DockPanel.Dock="Right" Style="{StaticResource Works.Outline}" Margin="8,0,0,0" Height="34" Content="使用选区"
+                                    Command="{Binding Analysis.UseSelection}" AccessibleName="用选区设置分析范围" />
+                    <TextBox x:Name="PART_AnalysisInput" Height="34" MaxLength="40" Style="{StaticResource Works.Field}" PlaceholderText="A1:C20"
+                             automation:AutomationProperties.Name="分析输入范围" Text="{Binding Analysis.Input, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
+                  </DockPanel>
+                  <Border Background="{DynamicResource Works.Paper}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="1" Padding="3" CornerRadius="8" Margin="0,10,0,9">
+                    <UniformGrid Columns="2" HorizontalAlignment="Stretch">
+                      <sdk:WorkButton Height="30" Content="按列分组" Command="{Binding Analysis.Group}" CommandParameter="Columns"
+                                      AccessibleName="分析按列分组" IsCurrent="{Binding Analysis.ByColumns}" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
+                      <sdk:WorkButton Height="30" Content="按行分组" Command="{Binding Analysis.Group}" CommandParameter="Rows"
+                                      AccessibleName="分析按行分组" IsCurrent="{Binding Analysis.ByRows}" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
+                    </UniformGrid>
+                  </Border>
+                  <CheckBox x:Name="PART_AnalysisLabels" Content="每组首项为标签" IsChecked="{Binding Analysis.Labels, Mode=TwoWay}"
+                            automation:AutomationProperties.Name="每组首项为标签" Margin="1,2,0,8" />
+                  <CheckBox Content="仅分析可见单元格" IsChecked="{Binding Analysis.VisibleOnly, Mode=TwoWay}"
+                            automation:AutomationProperties.Name="仅分析可见单元格" Margin="1,2,0,10" />
+                  <Grid Visibility="{Binding Analysis.AlphaVisibility}" Margin="0,12,0,0">
+                    <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="132" /></Grid.ColumnDefinitions>
+                    <TextBlock Text="显著性水平 α" Style="{StaticResource Works.GroupLabel}" VerticalAlignment="Center" />
+                    <TextBox x:Name="PART_AnalysisAlpha" Grid.Column="1" Style="{StaticResource Works.Field}" Height="34" MaxLength="32"
+                             automation:AutomationProperties.Name="显著性水平 α" Text="{Binding Analysis.Alpha, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
+                  </Grid>
+                  <Grid Visibility="{Binding Analysis.DifferenceVisibility}" Margin="0,12,0,0">
+                    <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="132" /></Grid.ColumnDefinitions>
+                    <TextBlock Text="假设均值差" Style="{StaticResource Works.GroupLabel}" VerticalAlignment="Center" />
+                    <TextBox x:Name="PART_AnalysisDifference" Grid.Column="1" Style="{StaticResource Works.Field}" Height="34" MaxLength="32"
+                             automation:AutomationProperties.Name="假设均值差" Text="{Binding Analysis.Difference, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
+                  </Grid>
+                  <Grid Visibility="{Binding Analysis.RepeatVisibility}" Margin="0,12,0,0">
+                    <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="132" /></Grid.ColumnDefinitions>
+                    <TextBlock Text="每块观测数" Style="{StaticResource Works.GroupLabel}" VerticalAlignment="Center" />
+                    <TextBox x:Name="PART_AnalysisRepeat" Grid.Column="1" Style="{StaticResource Works.Field}" Height="34" MaxLength="32"
+                             automation:AutomationProperties.Name="每块观测数" Text="{Binding Analysis.Repeat, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
+                  </Grid>
+                  <Grid Visibility="{Binding Analysis.WindowVisibility}" Margin="0,12,0,0">
+                    <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="132" /></Grid.ColumnDefinitions>
+                    <TextBlock Text="移动窗口" Style="{StaticResource Works.GroupLabel}" VerticalAlignment="Center" />
+                    <TextBox x:Name="PART_AnalysisWindow" Grid.Column="1" Style="{StaticResource Works.Field}" Height="34" MaxLength="32"
+                             automation:AutomationProperties.Name="移动窗口" Text="{Binding Analysis.Window, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
+                  </Grid>
+                  <Grid Visibility="{Binding Analysis.SmoothingVisibility}" Margin="0,12,0,0">
+                    <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="132" /></Grid.ColumnDefinitions>
+                    <TextBlock Text="平滑系数" Style="{StaticResource Works.GroupLabel}" VerticalAlignment="Center" />
+                    <TextBox x:Name="PART_AnalysisSmoothing" Grid.Column="1" Style="{StaticResource Works.Field}" Height="34" MaxLength="32"
+                             automation:AutomationProperties.Name="平滑系数" Text="{Binding Analysis.Smoothing, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
+                  </Grid>
+                  <Grid Visibility="{Binding Analysis.BinsVisibility}" Margin="0,12,0,0">
+                    <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="132" /></Grid.ColumnDefinitions>
+                    <TextBlock Text="分箱数" Style="{StaticResource Works.GroupLabel}" VerticalAlignment="Center" />
+                    <TextBox x:Name="PART_AnalysisBins" Grid.Column="1" Style="{StaticResource Works.Field}" Height="34" MaxLength="32"
+                             automation:AutomationProperties.Name="分箱数" Text="{Binding Analysis.Bins, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
+                  </Grid>
+                  <CheckBox Content="列出预测值和残差" Visibility="{Binding Analysis.ResidualsVisibility}" IsChecked="{Binding Analysis.Residuals, Mode=TwoWay}"
+                            automation:AutomationProperties.Name="列出预测值和残差" Margin="1,12,0,0" />
+                </StackPanel>
+              </ScrollViewer>
+              <ScrollViewer Visibility="{Binding Analysis.ReportVisibility}" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
+                <StackPanel Margin="0,0,3,0">
+                  <Border Background="{DynamicResource Works.GreenTint}" CornerRadius="10" Padding="13,11">
+                    <StackPanel>
+                      <Grid>
+                        <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                        <TextBlock Text="{Binding Analysis.MethodTitle}" Style="{StaticResource Works.BodyText}" FontWeight="SemiBold" Foreground="{DynamicResource Works.Accent}"
+                                   TextTrimming="CharacterEllipsis" ToolTip="{Binding Analysis.MethodTitle}" />
+                        <TextBlock Grid.Column="1" Text="{Binding Analysis.Source}" Style="{StaticResource Works.SecondaryText}" HorizontalAlignment="Right"
+                                   VerticalAlignment="Center" TextTrimming="CharacterEllipsis" ToolTip="{Binding Analysis.Source}" />
+                      </Grid>
+                      <TextBlock x:Name="PART_AnalysisSummary" Text="{Binding Analysis.Summary}" Style="{StaticResource Works.SectionTitle}" FontSize="15"
+                                 TextWrapping="Wrap" Margin="0,6,0,0" />
+                    </StackPanel>
+                  </Border>
+                  <TextBlock Text="{Binding Analysis.Parameters}" Style="{StaticResource Works.SecondaryText}" Margin="1,8,0,13" TextWrapping="Wrap" />
+                  <ComboBox x:Name="PART_AnalysisSection" Style="{StaticResource Works.ValidationSelect}" Height="35" MinWidth="0"
+                            ItemsSource="{Binding Analysis.Sections}" SelectedIndex="{Binding Analysis.Section, Mode=TwoWay}"
+                            automation:AutomationProperties.Name="分析结果表" />
+                  <Border Background="{DynamicResource Works.Paper}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="1" CornerRadius="9" Margin="0,10,0,0">
+                    <StackPanel>
+                      <DockPanel LastChildFill="True" Margin="13,4,7,4">
+                        <sdk:WorkButton DockPanel.Dock="Right" Style="{StaticResource Works.IconButton}" Width="29" Height="29" Icon="&#xE76C;"
+                                        Command="{Binding Analysis.Next}" AccessibleName="下一行分析结果" />
+                        <TextBlock DockPanel.Dock="Right" Text="{Binding Analysis.Position}" Style="{StaticResource Works.SecondaryText}" Margin="5,0" VerticalAlignment="Center" />
+                        <sdk:WorkButton DockPanel.Dock="Right" Style="{StaticResource Works.IconButton}" Width="29" Height="29" Icon="&#xE76B;"
+                                        Command="{Binding Analysis.Previous}" AccessibleName="上一行分析结果" />
+                        <TextBlock x:Name="PART_AnalysisRow" Text="{Binding Analysis.RowLabel}" Style="{StaticResource Works.BodyText}" FontWeight="SemiBold"
+                                   VerticalAlignment="Center" TextTrimming="CharacterEllipsis" ToolTip="{Binding Analysis.RowLabel}" />
+                      </DockPanel>
+                      <ItemsControl ItemsSource="{Binding Analysis.Metrics}" ItemTemplate="{StaticResource Works.AnalysisMetric}" />
+                    </StackPanel>
+                  </Border>
+                </StackPanel>
+              </ScrollViewer>
+            </Grid>
+          </DockPanel>
+        </Border>
+      </ControlTemplate>
+    </Setter>
+  </Style>
   <DataTemplate x:Key="Works.SolverRow">
     <Border Padding="10,8" BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,1,0,0">
       <Grid>
@@ -1739,6 +1886,8 @@
                                     Command="{Binding Scenarios.Toggle}" AccessibleName="打开方案管理器" />
                     <sdk:WorkButton Height="30" Padding="9,0" Content="规划求解" IsCurrent="{Binding Solver.IsOpen}"
                                     Command="{Binding Solver.Toggle}" AccessibleName="打开规划求解" />
+                    <sdk:WorkButton Height="30" Padding="9,0" Content="数据分析" IsCurrent="{Binding Analysis.IsOpen}"
+                                    Visibility="{Binding Analysis.CommandVisibility}" Command="{Binding Analysis.Toggle}" AccessibleName="打开数据分析" />
                   </StackPanel>
                 </WrapPanel>
                 <WrapPanel ItemHeight="34" Visibility="{Binding FormulaTools}">
@@ -4296,6 +4445,7 @@
               </DockPanel>
             </Border>
             <works:WorkbookSolverPane x:Name="PART_SolverPane" DockPanel.Dock="Right" Width="384" Visibility="{Binding Solver.Visibility}" />
+            <works:WorkbookAnalysisPane x:Name="PART_AnalysisPane" DockPanel.Dock="Right" Width="390" Visibility="{Binding Analysis.Visibility}" />
             <Border DockPanel.Dock="Right" Width="332" Visibility="{Binding GoalSeek.Visibility}"
                     Background="{DynamicResource Works.Surface}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="1,0,0,0">
               <DockPanel Margin="15,13,15,13" LastChildFill="True">
