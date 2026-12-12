@@ -16,6 +16,7 @@ internal sealed record HealthStatus(string Status);
 [JsonSerializable(typeof(InboxAccountState))]
 [JsonSerializable(typeof(PendingDocumentUpload))]
 [JsonSerializable(typeof(AuditLedger))]
+[JsonSerializable(typeof(TenantPolicyLedger))]
 [JsonSerializable(typeof(ServiceBackupManifest))]
 internal sealed partial class ServiceJson : JsonSerializerContext;
 

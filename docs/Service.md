@@ -34,7 +34,7 @@ dotnet run --project src/Jalium.Works.Server --no-build -- --urls http://127.0.0
 ./Jalium.Works.Server.exe restore --backup D:/works/backups/checkpoint.zip --data D:/works/restored
 ```
 
-备份保存文档、历史版本、权限、转换状态和制品、引用资源及审计链。备份与恢复均校验可达资源和摘要。恢复在相邻临时目录完成校验，再将目录发布到目标路径。管理员可以先用恢复目录运行隔离验证，再切换 `JALIUM_WORKS_SERVICE_DATA`。
+备份保存文档、历史版本、权限、转换状态和制品、引用资源、组织策略历史及审计链。备份与恢复均校验可达资源和摘要。恢复在相邻临时目录完成校验，再将目录发布到目标路径。管理员可以先用恢复目录运行隔离验证，再切换 `JALIUM_WORKS_SERVICE_DATA`。
 
 恢复后的待上传文件可使用原始上传计划从第一个分块重新发送。恢复前已提交的文档随版本档案一起恢复，可按原幂等键取回。
 
@@ -44,6 +44,35 @@ dotnet run --project src/Jalium.Works.Server --no-build -- --urls http://127.0.0
 ./eng/Verify-ServiceBackup.ps1 -ServerPath artifacts/server-win-x64-aot/Jalium.Works.Server.exe `
     -WorkerPath artifacts/cli-win-x64-aot/Jalium.Works.Cli.exe -OutputDirectory artifacts/backup-proof
 ```
+
+## 组织管理与服务控制台
+
+在服务端密钥清单中，为指定账户的条目添加 `"administrator": true`，然后重启服务。同一租户中同一账户的所有凭据条目必须指定相同角色。省略该字段时为普通成员。普通成员不能读写控制台，同一组织的文档所有者也须单独获得管理员角色。管理入口不会授予读取其他成员文档、下载制品或访问其他组织的权限。
+
+桌面端连接文件空间后，管理员可从左栏打开「服务控制台」。可见性由 `GET /v1/files` 返回的 `canAdministerService` 提示。两个管理接口各自重新校验登录身份。
+
+| 接口 | 作用 |
+| --- | --- |
+| `GET /v1/administration` | 返回当前组织的有效策略、部署上限、成员角色、最近 64 个策略版本、队列计数、最近 30 项作业及最多 50 项错误、断连或策略变更事件 |
+| `POST /v1/administration/policy` | 提交 `tenantId`、`requestId`、`baseRevision` 以及 `policy` 或 `restoreRevision` 其中一项，返回已发布的版本和审计追踪标识 |
+
+运行概览中的转换程序状态表示配置的工作进程文件是否存在。槽位数来自服务并行度配置。共享席位只统计启用容量控制的文档。作业存储包括输入、已生成输出和正在预留的空间。分块上传按已登记文件的总长度预留。各指标分别采样，刷新时会丢弃本地尚未提交的更改。
+
+| 策略字段 | 作用与上限 |
+| --- | --- |
+| `activeJobs` | 活跃作业上限，最少 1 个，受 `JALIUM_WORKS_JOB_TENANT_ACTIVE` 限制 |
+| `jobStorageMiB` | 作业空间，最少 1 MiB，受服务总量和 `JALIUM_WORKS_JOB_TENANT_MIB` 限制 |
+| `uploadStorageMiB` | 上传暂存，最少 1 MiB，受服务总量和 `JALIUM_WORKS_UPLOAD_TENANT_MIB` 限制 |
+| `jobsEnabled`、`uploadsEnabled` | 分别控制提交新作业和登记新的分块上传 |
+| `suspendedMembers` | 暂停上述两类提交的普通成员 ID 列表，不能包含管理员、重复 ID 或其他租户的账户 |
+
+策略不会中止在途任务、清理存档、撤销已有文档权限或阻止续传。新产生的作业，包括重放和手动重试，均受新策略约束。恢复历史版本按当前部署上限与成员清单重新验证。服务重启时若降低部署上限，当前有效值取新上限与原策略中较小的值，历史内容保持不变。
+
+每个组织用 `policies/<租户标识>.json` 同时保存当前策略与变更记录。服务先完成原子写入再公布版本。版本 0 代表首次变更前的配置。撤销通过创建新版本恢复历史配置，保留操作人、时间、来源版本与追踪标识。请求以 `ReadAdministration` 和 `ChangeTenantPolicy` 进入服务审计，包含拒绝结果。变更历史和通用审计各有保留窗口。
+
+未授权访问会返回 `ADMIN_REQUIRED`，提交被策略暂停时返回 `POLICY_DENIED`，旧版本写入返回 `REVISION_CONFLICT`。网络中断时可在保留窗口内用原请求标识及相同内容重试。切换组织或收到冲突后请先刷新并核对当前版本。
+
+该版本通过服务配置管理组织和管理员身份。控制台支持成员提交权限、作业与上传策略。单点登录、设备策略、连接器和模板管理尚未接入。
 
 ## v1 接口
 

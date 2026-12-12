@@ -42,6 +42,7 @@ internal sealed partial class DocumentArchive
             [.. files.OrderBy(file => file.Name, StringComparer.OrdinalIgnoreCase).ThenBy(file => file.DocumentId)])
         {
             TenantId = caller.TenantId,
+            CanAdministerService = _configuration.CanAdminister(caller),
             ReceivedLinkDelegations = [.. delegated.OrderBy(item => item.Name, StringComparer.OrdinalIgnoreCase).ThenBy(item => item.TargetId)]
         };
     }, token);

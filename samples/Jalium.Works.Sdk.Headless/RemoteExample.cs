@@ -122,6 +122,8 @@ internal static class RemoteExample
         if (Guid.TryParse(Environment.GetEnvironmentVariable("JALIUM_WORKS_SAMPLE_INBOX_RECIPIENT"), out var recipient) &&
             Environment.GetEnvironmentVariable("JALIUM_WORKS_SAMPLE_INBOX_TOKEN") is { Length: > 0 } receiverToken)
         {
+            if (Guid.TryParse(Environment.GetEnvironmentVariable("JALIUM_WORKS_TEST_ADMIN_TENANT"), out var tenant))
+                await AdministrationExample.VerifyAsync(client, jobs, endpoint, tenant, recipient, receiverToken, token);
             await VerifyInboxAsync(client, shared, new WorksApprovalClient(http, credentials), endpoint, recipient, receiverToken, token);
             if (Environment.GetEnvironmentVariable("JALIUM_WORKS_SAMPLE_SHARED_CAPACITY") == "1")
                 await VerifySharedCapacityAsync(client, shared, endpoint, receiverToken, token);

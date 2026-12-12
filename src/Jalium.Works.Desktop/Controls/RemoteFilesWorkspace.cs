@@ -128,6 +128,8 @@ internal sealed partial class RemoteFilesWorkspace : Control, IDisposable
             Approvals = new(() => _ = RunAsync(token => OpenApprovalsAsync(_selected!.DocumentId, token), useTimeout: false),
                 () => ActiveFile && _documents is not null && _operation is null);
             Inbox = new(() => _ = RunAsync(OpenInboxAsync, useTimeout: false), () => _http is not null && _operation is null);
+            Administration = new(() => _ = RunAsync(OpenAdministrationAsync, useTimeout: false),
+                () => _snapshot?.CanAdministerService == true && _documents is not null && _operation is null);
             ReviewTasks = new(() => _ = RunAsync(token => OpenReviewTasksAsync(token), useTimeout: false),
                 () => _http is not null && _operation is null);
             Favorite = Command(token => WithSelectedAsync((file, ct) => ChangeAsync(new SetRemoteFileFavorite(file.DocumentId, !file.Favorite), ct), token), () => ActiveFile);
@@ -173,6 +175,7 @@ internal sealed partial class RemoteFilesWorkspace : Control, IDisposable
         public WorksCommand History { get; }
         public WorksCommand Approvals { get; }
         public WorksCommand Inbox { get; }
+        public WorksCommand Administration { get; }
         public WorksCommand ReviewTasks { get; }
         public WorksCommand Favorite { get; }
         public WorksCommand Rename { get; }
@@ -219,6 +222,7 @@ internal sealed partial class RemoteFilesWorkspace : Control, IDisposable
         public Visibility LoginVisible => UiState.Visible(!_showOffline && _snapshot is null);
         public Visibility BrowserVisible => UiState.Visible(!_showOffline && _snapshot is not null);
         public Visibility TitleActions => BrowserVisible;
+        public Visibility AdministrationVisible => UiState.Visible(_snapshot?.CanAdministerService == true);
         public Visibility BusyVisible => UiState.Visible(_operation is not null);
         public Visibility EmptyList => UiState.Visible(Rows.Length == 0);
         public Visibility SelectionVisible => UiState.Visible(_selected is not null && !_organizing);
@@ -270,6 +274,62 @@ internal sealed partial class RemoteFilesWorkspace : Control, IDisposable
                 Status = "已连接文件空间。";
             }
             finally { if (!ReferenceEquals(candidate, _http)) candidate.Dispose(); }
+        }
+
+        private async Task OpenAdministrationAsync(CancellationToken token)
+        {
+            if (_documents is not { } client || _snapshot is not { CanAdministerService: true } account ||
+                Window.GetWindow(_owner) is not WorksWindow window) return;
+            using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(token);
+            var board = await ReadBoardAsync(lifetime.Token);
+            double width = Math.Min(870, Math.Max(430, window.ActualWidth - 52));
+            var panel = new WorksServiceConsole
+            {
+                Snapshot = board, Width = width - 54, Height = Math.Clamp(window.ActualHeight - 230, 300, 510)
+            };
+            var dialog = new ContentDialog
+            {
+                Title = "服务控制台", Content = panel, Width = width,
+                CloseButtonText = "关闭"
+            };
+            Task pending = Task.CompletedTask;
+            void Requested(object? sender, WorksAdministrationRequestEventArgs args) => pending = UpdateAsync(args.Change);
+            panel.Requested += Requested;
+            using var close = token.Register(() => _ = _owner.Dispatcher.BeginInvoke(dialog.Hide));
+            try { await window.ShowContentDialogAsync(dialog); }
+            finally
+            {
+                panel.Requested -= Requested;
+                lifetime.Cancel();
+                await pending;
+                panel.Snapshot = null;
+            }
+
+            async Task<RemoteAdministration> ReadBoardAsync(CancellationToken ct)
+            {
+                var result = await client.GetAdministrationAsync(ct);
+                if (result.TenantId != account.TenantId || result.SubjectId != account.SubjectId)
+                    throw new InvalidDataException("服务账户发生变化，请重新连接文件空间。");
+                return result;
+            }
+
+            async Task UpdateAsync(RemotePolicyChange? change)
+            {
+                var ct = lifetime.Token;
+                try
+                {
+                    if (change is not null) await client.ApplyPolicyAsync(change, ct);
+                    var next = await ReadBoardAsync(ct);
+                    if (!ct.IsCancellationRequested) panel.Snapshot = next;
+                }
+                catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
+                catch (Exception error) when (error is HttpRequestException or OperationCanceledException or WorksSdkException
+                    or IOException or InvalidDataException or InvalidOperationException or System.Text.Json.JsonException)
+                {
+                    if (!ct.IsCancellationRequested)
+                        panel.ReportFailure(error is WorksSdkException sdk ? sdk.Diagnostic.Message : "未能核实服务状态。");
+                }
+            }
         }
 
         private void DisconnectNow()
@@ -364,7 +424,7 @@ internal sealed partial class RemoteFilesWorkspace : Control, IDisposable
                 nameof(SelectedTitle), nameof(SelectedMeta), nameof(SelectedDate), nameof(SelectedId), nameof(FavoriteLabel), nameof(LoginVisible), nameof(BrowserVisible), nameof(TitleActions),
                 nameof(BusyVisible), nameof(EmptyList), nameof(SelectionVisible), nameof(EmptySelection), nameof(OrganizerVisible), nameof(MembersVisible),
                 nameof(FolderActionVisible), nameof(FolderSelected), nameof(ParentVisible), nameof(OpenVisible), nameof(OwnerControls), nameof(OwnerExport), nameof(RestoreVisible),
-                nameof(ReceivedDelegationsVisibility),
+                nameof(ReceivedDelegationsVisibility), nameof(AdministrationVisible),
                 nameof(DestinationVisible) }) Notify(name);
             Requery();
         }
@@ -585,6 +645,7 @@ internal sealed partial class RemoteFilesWorkspace : Control, IDisposable
                 ManageLinks, ManageFolderLinks, DelegateDocumentLinks, DelegateFolderLinks, ReceivedDelegations, OpenLink,
                 ToggleOffline, SaveOffline, SyncOffline }) action.Requery();
             Inbox.Requery();
+            Administration.Requery();
             ReviewTasks.Requery();
             Approvals.Requery();
             foreach (var item in Lists) item.Open.Requery();

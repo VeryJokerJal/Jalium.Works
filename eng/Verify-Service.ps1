@@ -39,9 +39,9 @@ $owner = [Guid]::NewGuid()
 $member = [Guid]::NewGuid()
 $settingsPath = Join-Path $run.FullName 'keys.json'
 @(
-    @{ tenantId = $tenant; subjectId = $owner; tokenSha256 = (Get-TokenHash $ownerKey) },
+    @{ tenantId = $tenant; subjectId = $owner; tokenSha256 = (Get-TokenHash $ownerKey); administrator = $true },
     @{ tenantId = $tenant; subjectId = $member; tokenSha256 = (Get-TokenHash $memberKey) },
-    @{ tenantId = [Guid]::NewGuid(); subjectId = [Guid]::NewGuid(); tokenSha256 = (Get-TokenHash $foreignKey) }
+    @{ tenantId = [Guid]::NewGuid(); subjectId = [Guid]::NewGuid(); tokenSha256 = (Get-TokenHash $foreignKey); administrator = $true }
 ) | ConvertTo-Json | Set-Content -LiteralPath $settingsPath -Encoding utf8
 $serviceEnvironment = @{
     JALIUM_WORKS_SERVICE_KEYS = $settingsPath
@@ -50,6 +50,7 @@ $serviceEnvironment = @{
     Logging__LogLevel__Default = 'Warning'
 }
 if ($sample) {
+    $serviceEnvironment.JALIUM_WORKS_JOB_TENANT_ACTIVE = '24'
     $serviceEnvironment.JALIUM_WORKS_SHARED_CAPACITY__Workbook__Editors = '1'
     $serviceEnvironment.JALIUM_WORKS_SHARED_CAPACITY__Workbook__Viewers = '1'
     $serviceEnvironment.JALIUM_WORKS_SHARED_CAPACITY__Workbook__WritesPerMinute = '2'
@@ -271,6 +272,14 @@ try {
 
     $documentUrl = Test-DocumentArchive
     if ($sample) {
+        $other = Invoke-RestMethod "$address/v1/administration" -Headers @{Authorization = 'Bearer ' + $foreignKey}
+        if ($other.tenantId -eq $tenant -or $other.members.Count -ne 1 -or $other.queue.recent.Count -ne 0 -or
+            $other.queue.reservedBytes -ne 0 -or $other.history.Count -ne 1) { throw 'Administration exposed data from another tenant.' }
+        $files = Invoke-RestMethod "$address/v1/files" -Headers @{Authorization = 'Bearer ' + $ownerKey}
+        $memberFiles = Invoke-RestMethod "$address/v1/files" -Headers @{Authorization = 'Bearer ' + $memberKey}
+        if (!$files.canAdministerService -or $memberFiles.PSObject.Properties['canAdministerService']?.Value) {
+            throw 'The workspace did not reflect the assigned service roles.'
+        }
         $sampleArguments = @{
             FilePath = $sample
             WorkingDirectory = (Split-Path $sample)
@@ -280,6 +289,7 @@ try {
                 JALIUM_WORKS_SAMPLE_INBOX_RECIPIENT = $member.ToString('D')
                 JALIUM_WORKS_SAMPLE_INBOX_TOKEN = $memberKey
                 JALIUM_WORKS_SAMPLE_SHARED_CAPACITY = '1'
+                JALIUM_WORKS_TEST_ADMIN_TENANT = $tenant.ToString('D')
             }
             RedirectStandardOutput = (Join-Path $run.FullName 'sdk.out.txt')
             RedirectStandardError = (Join-Path $run.FullName 'sdk.err.txt')
@@ -305,7 +315,8 @@ try {
             if ($client.ExitCode -ne 0) { throw "The packaged SDK sample exited with code $($client.ExitCode)." }
             $sampleOutput = Get-Content -LiteralPath $sampleArguments.RedirectStandardOutput
             foreach ($marker in 'WORKS_INBOX_SDK_OK','WORKS_REVIEW_TASKS_SDK_OK','WORKS_APPROVALS_SDK_OK','WORKS_SYNC_CONFLICT_INBOX_SDK_OK',
-                'WORKS_SHARED_CAPACITY_SDK_OK','WORKS_SDK_QUEUE_VALIDATION_OK','WORKS_SDK_QUEUE_PNG_REPLAY_OK','WORKS_SHARED_OBJECTS_OK') {
+                'WORKS_SHARED_CAPACITY_SDK_OK','WORKS_SDK_QUEUE_VALIDATION_OK','WORKS_SDK_QUEUE_PNG_REPLAY_OK','WORKS_SHARED_OBJECTS_OK',
+                'WORKS_ADMINISTRATION_SDK_OK','WORKS_ADMINISTRATION_CONCURRENCY_OK') {
                 if ($marker -cnotin $sampleOutput) { throw "The remote SDK sample did not report $marker." }
                 Write-Output $marker
             }
@@ -316,7 +327,48 @@ try {
 
     Stop-Process -Id $server.Id
     $server.WaitForExit(5000) | Out-Null
+    if ($sample) {
+        $sourceStore = $serviceEnvironment.JALIUM_WORKS_SERVICE_DATA
+        $bundle = Join-Path $run.FullName 'service-policy-backup.zip'
+        $restoredStore = Join-Path $run.FullName 'restored-policy-store'
+        & $binary backup --data $sourceStore --keys $settingsPath --output $bundle
+        if ($LASTEXITCODE -ne 0) { throw 'Unable to back up the policy test store.' }
+        & $binary restore --backup $bundle --data $restoredStore
+        if ($LASTEXITCODE -ne 0) { throw 'Unable to restore the policy test store.' }
+        foreach ($name in "policies/$($tenant.ToString('N')).json","audit/$($tenant.ToString('N')).json") {
+            $sourceHash = (Get-FileHash -LiteralPath (Join-Path $sourceStore $name) -Algorithm SHA256).Hash
+            $restoredHash = (Get-FileHash -LiteralPath (Join-Path $restoredStore $name) -Algorithm SHA256).Hash
+            if ($sourceHash -cne $restoredHash) { throw 'A policy or audit record changed during restore.' }
+        }
+        $serviceEnvironment.JALIUM_WORKS_SERVICE_DATA = $restoredStore
+        $serviceEnvironment.JALIUM_WORKS_SERVICE_KEYS = Join-Path $restoredStore 'configuration/principals.json'
+        $serviceEnvironment.JALIUM_WORKS_JOB_TENANT_ACTIVE = '7'
+        $server = Start-WorksTestService 'restored'
+        $admin = Invoke-RestMethod "$address/v1/administration" -Headers @{Authorization = 'Bearer ' + $ownerKey}
+        $other = Invoke-RestMethod "$address/v1/administration" -Headers @{Authorization = 'Bearer ' + $foreignKey}
+        if ($admin.history.Count -ne 6 -or $admin.history[0].revision -ne 5 -or $admin.history[0].restoredFrom -ne 0 -or
+            $admin.effectivePolicy.activeJobs -ne 7 -or $admin.history[0].policy.activeJobs -le 7 -or
+            $other.history.Count -ne 1 -or $other.queue.recent.Count -ne 0) { throw 'The service did not preserve isolated policy history.' }
+        Assert-ServiceStatus @{
+            Uri = "$address/v1/administration/policy"; Method = 'Post'; ContentType = 'application/json'
+            Headers = @{ Authorization = 'Bearer ' + $ownerKey }
+            Body = (@{ tenantId = $tenant; requestId = [Guid]::NewGuid(); baseRevision = 5; restoreRevision = 0 } | ConvertTo-Json)
+        } 400 'INVALID_ARGUMENT'
+        Stop-Process -Id $server.Id
+        if (!$server.WaitForExit(5000)) { throw 'The restored service failed to stop.' }
+        Write-Output 'WORKS_ADMINISTRATION_BACKUP_OK'
+        $serviceEnvironment.JALIUM_WORKS_SERVICE_DATA = $sourceStore
+        $serviceEnvironment.JALIUM_WORKS_SERVICE_KEYS = $settingsPath
+        $serviceEnvironment.JALIUM_WORKS_JOB_TENANT_ACTIVE = '24'
+    }
     $server = Start-WorksTestService 'restart'
+    if ($sample) {
+        $restarted = Invoke-RestMethod "$address/v1/administration" -Headers @{Authorization = 'Bearer ' + $ownerKey}
+        if ($restarted.effectivePolicy.activeJobs -ne 24 -or $restarted.history[0].traceId -ne $admin.history[0].traceId) {
+            throw 'The original service did not resume its effective policy and trace.'
+        }
+        Write-Output 'WORKS_ADMINISTRATION_RESTART_OK'
+    }
     $after = Invoke-RestMethod $jobUrl -Headers $headers
     if ($after.state -ne 'Succeeded' -or $after.sha256 -ne $state.sha256 -or (Invoke-RestMethod @submit).id -ne $job.id) {
         throw 'Restart lost the terminal state or idempotency record.'

@@ -22,6 +22,7 @@ var builder = WebApplication.CreateSlimBuilder(args);
 var configuration = ServiceConfiguration.Load(builder.Configuration);
 Directory.CreateDirectory(configuration.Root);
 using var storageLease = ServiceStorageLease.Acquire(configuration.Root);
+await configuration.Administration.LoadAsync(CancellationToken.None);
 builder.WebHost.UseKestrelHttpsConfiguration();
 builder.WebHost.ConfigureKestrel(options => options.Limits.MaxRequestBodySize = ConversionQueue.MaximumInputBytes);
 if (string.IsNullOrWhiteSpace(builder.Configuration["urls"]))
@@ -258,6 +259,7 @@ ReviewTaskRoutes.Map(app, Principal);
 ApprovalRoutes.Map(app, Principal);
 ServicePortabilityRoutes.Map(app, Principal);
 ServiceAuditRoutes.Map(app, Principal);
+AdministrationRoutes.Map(app, Principal);
 
 app.MapGet("/healthz", () => TypedResults.Ok(new HealthStatus("ready")));
 app.MapPost("/v1/render-jobs", async (HttpContext ctx, ConversionQueue queue, CancellationToken token) =>

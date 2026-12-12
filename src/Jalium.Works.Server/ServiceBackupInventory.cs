@@ -40,6 +40,17 @@ internal sealed class ServiceBackupInventory(string root)
                 throw InvalidData();
         }
         await ReadAuditAsync(token);
+        string policies = Path.Combine(root, "policies");
+        if (Directory.Exists(policies))
+        {
+            RejectLink(policies);
+            foreach (string file in Directory.EnumerateFiles(policies, "*.json"))
+            {
+                if (!CanonicalId(Path.GetFileNameWithoutExtension(file), out Guid tenant)) throw InvalidData();
+                var ledger = await ReadRecordAsync($"policies/{tenant:N}.json", ServiceJson.Default.TenantPolicyLedger, token);
+                if (!ledger.Valid(tenant)) throw InvalidData();
+            }
+        }
         if (keys is not null)
         {
             var file = Register(PrincipalsPath, keys);
@@ -186,6 +197,7 @@ internal sealed class ServiceBackupInventory(string root)
         {
             ["configuration", "principals.json"] or ["audit", "integrity.key"] => true,
             ["audit", var ledger] => ledger.EndsWith(".json", StringComparison.Ordinal) && CanonicalId(ledger[..^5], out _),
+            ["policies", var policy] => policy.EndsWith(".json", StringComparison.Ordinal) && CanonicalId(policy[..^5], out _),
             ["documents", var tenant, FileSpaceStore.Name] => CanonicalId(tenant, out _),
             ["documents", var tenant, InboxAccountStore.DirectoryName, var state] => CanonicalId(tenant, out _) &&
                 state.EndsWith(".json", StringComparison.Ordinal) && CanonicalId(state[..^5], out _),
@@ -219,6 +231,7 @@ internal sealed class ServiceBackupInventory(string root)
     {
         PrincipalsPath => 1024 * 1024,
         "audit/integrity.key" => 32,
+        _ when path.StartsWith("policies/", StringComparison.Ordinal) => TenantPolicyLedger.MaxBytes,
         _ when path.EndsWith("/" + FileSpaceStore.Name, StringComparison.Ordinal) => FileSpaceStore.MaximumBytes,
         _ when path.StartsWith("documents/", StringComparison.Ordinal) &&
             path.Contains("/" + InboxAccountStore.DirectoryName + "/", StringComparison.Ordinal) => InboxAccountStore.MaximumBytes,

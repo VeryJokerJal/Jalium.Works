@@ -394,6 +394,12 @@
                 <StackPanel Margin="10,14,10,14">
                   <TextBlock Style="{StaticResource Works.GroupLabel}" Text="导航" Margin="8,0,0,7" />
                   <sdk:WorkItemsControl ItemsSource="{Binding Lists}" ItemTemplate="{StaticResource RemoteFiles.Choice}" />
+                  <StackPanel Visibility="{Binding AdministrationVisible}" Margin="0,12,0,0">
+                    <Border Height="1" Background="{DynamicResource Works.Line}" Margin="7,0,7,12" />
+                    <TextBlock Style="{StaticResource Works.GroupLabel}" Text="组织管理" Margin="8,0,0,7" />
+                    <sdk:WorkButton Command="{Binding Administration}" Content="服务控制台" Icon="&#xE9D9;" Height="36"
+                                    HorizontalContentAlignment="Left" Padding="9,3" AccessibleName="打开服务控制台" />
+                  </StackPanel>
                 </StackPanel>
               </ScrollViewer>
             </Border>

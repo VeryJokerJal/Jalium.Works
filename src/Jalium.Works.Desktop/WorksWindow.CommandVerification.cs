@@ -7,6 +7,7 @@ using Jalium.UI.Controls;
 using Jalium.UI.Media;
 using Jalium.Works.Engine;
 using Jalium.Works.Excel;
+using Jalium.Works.Sdk;
 using Jalium.Works.Word;
 
 namespace Jalium.Works.Desktop;
@@ -466,11 +467,88 @@ public partial class WorksWindow
                 if (_model.ActiveTab != tab || tab.Session.Snapshot.Revision != saved.Revision || !tab.Session.IsDirty ||
                     !ReferenceEquals(tab.Session.Snapshot.Document, saved.Document))
                     throw new InvalidOperationException("Reordering changed the active document, revision or unsaved state.");
+                await CheckAdministration();
                 Console.WriteLine("COMMAND_SEARCH_RESTART_OK");
             }
             exitCode = 0;
 
             string Px(double x) => Math.Round(x * DpiScale).ToString(CultureInfo.InvariantCulture);
+
+            async Task CheckAdministration()
+            {
+                var tenant = Guid.NewGuid();
+                var admin = Guid.NewGuid();
+                var member = Guid.NewGuid();
+                var now = DateTimeOffset.UtcNow;
+                var ceiling = new RemoteTenantPolicy(24, 2048, 256, true, true, []);
+                var previous = new RemotePolicyRevision(0, DateTimeOffset.UnixEpoch, Guid.Empty, Guid.Empty, Guid.Empty, null, ceiling);
+                var current = new RemotePolicyRevision(1, now, admin, Guid.NewGuid(), Guid.NewGuid(), null, ceiling with { ActiveJobs = 12 });
+                var snapshot = new RemoteAdministration(tenant, admin, now, "0.1.0", true, 2, 4, 7, 2, 93L << 20,
+                    new(3, 2, 18, 1, 0, 1274L << 20,
+                        [new(Guid.NewGuid(), member, "Pdf", WorksJobState.Running, now, 1, null, false),
+                         new(Guid.NewGuid(), admin, "Png", WorksJobState.Succeeded, now.AddMinutes(-3), 1, null, false),
+                         new(Guid.NewGuid(), member, "Docx", WorksJobState.Failed, now.AddMinutes(-5), 2, "TASK_TIMEOUT", true)]),
+                    ceiling, current.Policy, [current, previous], [new(admin, "周岚", true), new(member, "陈林", false)],
+                    [new(now, admin, RemoteServiceOperation.ChangeTenantPolicy, RemoteAuditStage.Responded, 200, null, current.TraceId, 1),
+                     new(now.AddMinutes(-5), member, RemoteServiceOperation.ExecuteConversion, RemoteAuditStage.WorkerFailed, null, "TASK_TIMEOUT", Guid.NewGuid(), null)]);
+                var panel = new WorksServiceConsole { Snapshot = snapshot, Width = 816, Height = 510 };
+                var dialog = new ContentDialog { Title = "服务控制台", Content = panel, Width = 870, CloseButtonText = "关闭" };
+                int requests = 0;
+                RemotePolicyChange? submitted = null;
+                panel.Requested += (_, args) => { requests++; submitted = args.Change; };
+                bool opened = false;
+                dialog.Opened += (_, _) => opened = true;
+                var shown = ShowContentDialogAsync(dialog);
+                try
+                {
+                    async Task Hit(string name)
+                    {
+                        await Until(() => FindButton(panel, button => button.IsEnabled && button.AccessibleName == name) is not null, name);
+                        await Click(panel, button => button.AccessibleName == name, name);
+                    }
+                    string? Text(string name) => LifetimePart<TextBlock>(panel, name)?.Text;
+                    await Until(() => opened && panel.IsVisible && Text("PART_ConsoleActiveValue") == "5 / 12", "service overview");
+                    await Hit("服务配额与开关");
+                    await Until(() => LifetimePart<TextBox>(panel, "PART_ConsoleActive") is { IsVisible: true, Text: "12" }, "quota field");
+                    await LifetimeIdleAsync();
+                    var field = LifetimePart<TextBox>(panel, "PART_ConsoleActive")!;
+                    var point = field.TranslatePoint(new(15, 15), this);
+                    await X("mousemove", "--window", id, Px(point.X), Px(point.Y), "click", "1");
+                    await Press("ctrl+a");
+                    await Press("0");
+                    await Hit("核对策略修改");
+                    await Until(() => Text("PART_ConsoleStatus")?.Contains("整数") == true, "reject invalid limit");
+                    await X("mousemove", "--window", id, Px(point.X), Px(point.Y), "click", "1");
+                    await Press("ctrl+a");
+                    await Press("8");
+                    await Hit("切换新上传");
+                    await Hit("服务组织成员");
+                    await Hit("暂停提交 陈林");
+                    await Until(() => FindButton(panel, button => button.AccessibleName == "恢复提交 陈林") is not null, "suspend member");
+                    await Hit("核对策略修改");
+                    await Until(() => Text("PART_ConsoleComparison")?.Contains("3 项变更") == true &&
+                        LifetimePart<Grid>(panel, "PART_ConsoleSurface")?.ActualWidth > 800, "review changed fields");
+                    await Hit("取消策略确认");
+                    if (requests != 0) throw new InvalidOperationException("Preview or cancel sent a policy change.");
+                    await Hit("核对策略修改");
+                    await Hit("确认提交策略");
+                    await Until(() => requests == 1, "submit policy once");
+                    if (submitted is not { BaseRevision: 1, Policy: { ActiveJobs: 8, UploadsEnabled: false } policy } ||
+                        submitted.TenantId != tenant || policy.SuspendedMembers is not [var paused] || paused != member)
+                        throw new InvalidOperationException("The policy differs from the review.");
+                    panel.ReportFailure("策略已由其他管理员更新。");
+                    await Until(() => Text("PART_ConsoleStatus")?.Contains("请刷新") == true, "stale policy response");
+                    await Hit("刷新服务控制台");
+                    await Until(() => requests == 2 && submitted is null, "refresh after conflict");
+                    panel.Snapshot = snapshot with { SampledAt = now.AddMinutes(1) };
+                    await Hit("服务变更历史");
+                    await Hit("恢复策略版本 0");
+                    await Hit("确认提交策略");
+                    await Until(() => requests == 3 && submitted is { RestoreRevision: 0, BaseRevision: 1, Policy: null }, "restore policy");
+                    Console.WriteLine("WORKS_ADMINISTRATION_DESKTOP_OK");
+                }
+                finally { dialog.Hide(); await shown; }
+            }
 
             async Task Click(DependencyObject root, Predicate<WorkButton> match, string label)
             {

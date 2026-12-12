@@ -60,10 +60,11 @@ internal sealed class DocumentUploadStore : BackgroundService
 
             Directory.CreateDirectory(_root);
             var active = await SweepAsync(now, token);
+            long tenantLimit = (long)_configuration.Administration.RequireSubmission(caller, upload: true).UploadStorageMiB << 20;
             if (active.Count >= MaximumUploads ||
                 active.Count(item => item.Tenant == caller.TenantId && item.Owner == caller.SubjectId) >= MaximumAccountUploads ||
                 active.Sum(item => item.Source.Bytes) > _configuration.UploadStoreBytes - source.Bytes ||
-                active.Where(item => item.Tenant == caller.TenantId).Sum(item => item.Source.Bytes) > _configuration.UploadTenantBytes - source.Bytes)
+                active.Where(item => item.Tenant == caller.TenantId).Sum(item => item.Source.Bytes) > tenantLimit - source.Bytes)
                 throw Failure(507, "UPLOAD_QUOTA", "待上传文件已达到服务暂存配额。", "完成或放弃部分上传后再试。", retryable: true);
 
             var entry = new PendingDocumentUpload(id, caller.TenantId, caller.SubjectId, request.Key, Guid.NewGuid(), source, 0, now + Lifetime)
@@ -303,7 +304,13 @@ internal sealed class DocumentUploadStore : BackgroundService
         finally { ArrayPool<byte>.Shared.Return(buffer, clearArray: true); }
     }
 
-    private async Task<List<PendingDocumentUpload>> SweepAsync(DateTimeOffset now, CancellationToken token)
+    internal Task<(int Count, long Bytes)> ReservationsAsync(Guid tenant, CancellationToken token) => Locked(async () =>
+    {
+        var active = (await SweepAsync(DateTimeOffset.UtcNow, token, clean: false)).Where(item => item.Tenant == tenant).ToArray();
+        return (active.Length, active.Sum(item => item.Source.Bytes));
+    }, token);
+
+    private async Task<List<PendingDocumentUpload>> SweepAsync(DateTimeOffset now, CancellationToken token, bool clean = true)
     {
         var active = new List<PendingDocumentUpload>();
         if (!Directory.Exists(_root)) return active;
@@ -312,9 +319,10 @@ internal sealed class DocumentUploadStore : BackgroundService
             token.ThrowIfCancellationRequested();
             if (!Guid.TryParseExact(Path.GetFileNameWithoutExtension(path), "N", out var id) ||
                 await ReadAsync(id, token) is not { } entry) continue;
-            if (entry.ExpiresAt > now || _committing.Contains(id) || !TryRemove(id))
+            if (entry.ExpiresAt > now || _committing.Contains(id) || clean && !TryRemove(id))
                 active.Add(entry);
         }
+        if (!clean) return active;
         foreach (string path in Directory.EnumerateFiles(_root, ".jalium-*.tmp"))
         {
             token.ThrowIfCancellationRequested();

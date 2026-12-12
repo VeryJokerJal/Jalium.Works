@@ -62,4 +62,7 @@ namespace Jalium.Works.Sdk;
 [JsonSerializable(typeof(RemoteSearchNavigation))]
 [JsonSerializable(typeof(RemoteDocumentAuditPage))]
 [JsonSerializable(typeof(RemoteServiceDiagnostics))]
+[JsonSerializable(typeof(RemoteAdministration))]
+[JsonSerializable(typeof(RemotePolicyChange))]
+[JsonSerializable(typeof(RemotePolicyRevision))]
 internal sealed partial class WorksProtocolJson : JsonSerializerContext;

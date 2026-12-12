@@ -75,7 +75,8 @@ internal sealed class ServiceAuditScope(ServicePrincipal principal, RemoteServic
     internal static string? SafeCode(string? code) => code switch
     {
         null => null,
-        "APPROVAL_CLOSED" or "APPROVAL_CONFLICT" or "APPROVAL_EXISTS" or "APPROVAL_NOT_ALLOWED" or
+        "ADMIN_REQUIRED" or "POLICY_DENIED" or "POLICY_VERSION_EXPIRED" or "POLICY_UNAVAILABLE" or
+            "APPROVAL_CLOSED" or "APPROVAL_CONFLICT" or "APPROVAL_EXISTS" or "APPROVAL_NOT_ALLOWED" or
             "APPROVAL_NOT_FOUND" or "APPROVAL_RECIPIENT_UNAVAILABLE" or
             "ARTIFACT_MISSING" or "ARTIFACT_NOT_READY" or "AUDIT_CURSOR_EXPIRED" or "AUDIT_INTEGRITY_FAILED" or
             "AUDIT_UNAVAILABLE" or "CELL_VALIDATION_FAILED" or "DOCUMENTS_BUSY" or "DOCUMENT_CORRUPT" or

@@ -444,6 +444,14 @@ dotnet run --project samples/Jalium.Works.Sdk.Headless --no-restore -- artifacts
 
 无窗口示例展示工作簿计算、文件往返、PDF 输出和远程会话，还提供 Word 图表、Excel 图表及通讯录专项入口。嵌入示例在宿主窗口中使用 Excel 产品包，可交互验证修改单元格、公式重算和撤销。 [无窗口示例](samples/Jalium.Works.Sdk.Headless/Program.cs) · [嵌入示例](samples/Jalium.Works.Sdk.Embedded/SampleWindow.jalxaml) · [SDK 指南](docs/SDK.md)
 
+## 服务控制台
+
+用组织管理员账户连接「文件空间」，在左侧「组织管理」打开「服务控制台」。运行概览显示活跃作业、已预留的作业存储与上传暂存、共享席位、最近作业、错误和策略事件。服务地址和登录凭据沿用当前文件空间的连接。
+
+可调整配额，暂停或恢复新作业、分块上传，也可单独暂停某位普通成员提交新请求。点「核对修改」先看差异，确认后生成新版本。「变更历史」支持恢复旧策略。已提交的作业和已登记的分块上传继续保留。每次提交都由服务端检查组织、角色、版本和部署上限。
+
+[配置管理员和部署上限](docs/Service.md#组织管理与服务控制台) · [嵌入控制台或调用管理接口](docs/SDK.md#组织管理与服务控制台)
+
 ## 转换服务
 
 `Jalium.Works.Server` 提供独立 HTTP API。`WorksJobClient` 提交转换任务、查询进度并下载带摘要的制品。`WorksDocumentClient` 管理文档、提交带基线修订的编辑、查询历史版本和恢复旧版本。服务按租户及调用方校验权限，记录所有者可查询的文档审计，并支持调用方预览和下载自己的脱敏诊断。当前部署采用单节点持久队列和独立 CLI 工作进程。管理员可以停机创建备份，并恢复到新的数据目录。 [服务配置与 API](docs/Service.md)

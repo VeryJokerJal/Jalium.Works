@@ -17,6 +17,8 @@ public sealed record RemoteFileSpaceSnapshot(long Revision, Guid SubjectId, Immu
 {
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public Guid TenantId { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool CanAdministerService { get; init; }
     public ImmutableArray<RemoteDelegatedLinkTarget> ReceivedLinkDelegations { get; init; } = [];
 }
 

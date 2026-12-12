@@ -1,3 +1,4 @@
+using System.Collections.Immutable;
 using System.Globalization;
 using System.Net.Http.Headers;
 using System.Security.Cryptography;
@@ -5,6 +6,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Jalium.Works.Engine;
+using Jalium.Works.Sdk;
 
 namespace Jalium.Works.Server;
 
@@ -15,6 +17,14 @@ internal sealed class ServiceConfiguration
 {
     private readonly Dictionary<string, ServicePrincipal> _principals;
     private readonly Dictionary<(Guid Tenant, Guid Subject), string?> _subjects;
+    private HashSet<(Guid Tenant, Guid Subject)> Administrators { get; init; } = [];
+    private ServiceAdministration? _administration;
+    internal ServiceAdministration Administration => LazyInitializer.EnsureInitialized(ref _administration, () => new ServiceAdministration(this));
+    internal bool CanAdminister(ServicePrincipal principal) => Administrators.Contains((principal.TenantId, principal.SubjectId));
+    internal ImmutableArray<RemoteServiceMember> Members(Guid tenant) =>
+        [.. _subjects.Where(x => x.Key.Tenant == tenant)
+            .Select(x => new RemoteServiceMember(x.Key.Subject, x.Value, Administrators.Contains(x.Key)))
+            .OrderByDescending(x => x.Administrator).ThenBy(x => x.DisplayName, StringComparer.Ordinal).ThenBy(x => x.Id)];
     private readonly Dictionary<DocumentKind, SharedCapacityPolicy> _sharedCapacity;
     public string Root { get; }
     public string Worker { get; }
@@ -73,6 +83,7 @@ internal sealed class ServiceConfiguration
             Mebibytes("JALIUM_WORKS_UPLOAD_STORE_MIB", 768), Mebibytes("JALIUM_WORKS_UPLOAD_TENANT_MIB", 256),
             ReadSharedCapacity(values))
         {
+            Administrators = entries.Where(entry => entry.Administrator).Select(entry => (entry.TenantId, entry.SubjectId)).ToHashSet(),
             JobStoreBytes = jobStoreBytes,
             JobTenantBytes = Math.Min(jobStoreBytes, JobLimit("JALIUM_WORKS_JOB_TENANT_MIB", 2048, 1, 65_536) * mib),
             JobOutputBytes = JobLimit("JALIUM_WORKS_JOB_OUTPUT_KIB", 98_304, 1, 98_304) * 1024L,
@@ -129,11 +140,16 @@ internal sealed class ServiceConfiguration
             throw new InvalidOperationException("服务密钥清单为空或超过数量预算。");
         var digests = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var names = new Dictionary<(Guid Tenant, Guid Subject), string>();
+        var roles = new Dictionary<(Guid Tenant, Guid Subject), bool>();
         foreach (var entry in entries)
         {
             if (entry is null || entry.TenantId == Guid.Empty || entry.SubjectId == Guid.Empty || entry.TokenSha256 is not { Length: 64 } hex
                 || !hex.All(Uri.IsHexDigit) || !digests.Add(hex))
                 throw new InvalidOperationException("服务密钥清单包含无效或重复的条目。");
+            var identity = (entry.TenantId, entry.SubjectId);
+            if (roles.TryGetValue(identity, out bool role) && role != entry.Administrator)
+                throw new InvalidOperationException("同一账户的管理员角色配置不一致。");
+            roles[identity] = entry.Administrator;
             if (entry.DisplayName is { } name)
             {
                 var subject = (entry.TenantId, entry.SubjectId);
@@ -161,5 +177,5 @@ internal sealed class ServiceConfiguration
     internal string? DisplayName(Guid tenant, Guid subject) => _subjects.GetValueOrDefault((tenant, subject));
 
     [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
-    internal sealed record KeyEntry(Guid TenantId, Guid SubjectId, string TokenSha256, string? DisplayName = null);
+    internal sealed record KeyEntry(Guid TenantId, Guid SubjectId, string TokenSha256, string? DisplayName = null, bool Administrator = false);
 }

@@ -95,7 +95,7 @@ internal sealed partial class ConversionQueue
         catch (Exception error) when (error is IOException or UnauthorizedAccessException) { return false; }
     }
 
-    private sealed class JobPayloadQuota(long storeLimit, long tenantLimit)
+    private sealed class JobPayloadQuota(long storeLimit, ServiceAdministration administration)
     {
         private const int MaximumTenantUploads = 4;
         private readonly object _sync = new();
@@ -124,11 +124,17 @@ internal sealed partial class ConversionQueue
             }
         }
 
+        internal long Usage(Guid tenant)
+        {
+            lock (_sync) return _tenants.GetValueOrDefault(tenant);
+        }
+
         internal void Reserve(Guid tenant, long amount)
         {
             lock (_sync)
             {
                 long tenantBytes = _tenants.GetValueOrDefault(tenant);
+                long tenantLimit = (long)administration.Effective(tenant).JobStorageMiB << 20;
                 if (amount > tenantLimit - tenantBytes)
                     throw Failure(429, "JOB_TENANT_STORAGE_LIMIT", "该租户的作业存储已达到容量限制。", "取消待处理作业或请管理员归档已结束作业。", true);
                 if (amount > storeLimit - _total)

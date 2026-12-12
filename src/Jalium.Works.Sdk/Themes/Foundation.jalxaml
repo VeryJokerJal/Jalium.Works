@@ -423,4 +423,258 @@
       </ControlTemplate>
     </Setter>
   </Style>
+
+  <Style x:Key="Works.ConsoleBadge" TargetType="Border">
+    <Setter Property="Background" Value="{DynamicResource Works.Rail}" />
+    <Style.Triggers>
+      <DataTrigger Binding="{Binding Warning}" Value="True">
+        <Setter Property="Background" Value="{DynamicResource Works.WarnTint}" />
+      </DataTrigger>
+      <DataTrigger Binding="{Binding Good}" Value="True">
+        <Setter Property="Background" Value="{DynamicResource Works.GreenTint}" />
+      </DataTrigger>
+    </Style.Triggers>
+  </Style>
+  <Style x:Key="Works.ConsoleLabel" TargetType="TextBlock" BasedOn="{StaticResource Works.GroupLabel}">
+    <Style.Triggers>
+      <DataTrigger Binding="{Binding Warning}" Value="True">
+        <Setter Property="Foreground" Value="{DynamicResource Works.Warn}" />
+      </DataTrigger>
+      <DataTrigger Binding="{Binding Good}" Value="True">
+        <Setter Property="Foreground" Value="{DynamicResource Works.Green}" />
+      </DataTrigger>
+    </Style.Triggers>
+  </Style>
+  <DataTemplate x:Key="Works.ConsoleRow">
+    <Border BorderThickness="0,0,0,1" BorderBrush="{DynamicResource Works.Line}" Padding="1,9" ToolTip="{Binding ToolTip}">
+      <DockPanel>
+        <works:WorkButton DockPanel.Dock="Right" Command="{Binding Action}" Content="{Binding Label}" Height="31"
+                          IsCurrent="{Binding Highlight}" Visibility="{Binding ButtonVisible}" AccessibleName="{Binding AccessibleName}"
+                          VerticalAlignment="Center" Style="{StaticResource Works.Outline}" Margin="8,0,0,0" />
+        <Border DockPanel.Dock="Right" CornerRadius="6" Padding="8,4" Margin="7,0,0,0" MaxWidth="172" VerticalAlignment="Center"
+                Visibility="{Binding TextVisible}" Style="{StaticResource Works.ConsoleBadge}">
+          <TextBlock Text="{Binding Label}" Style="{StaticResource Works.ConsoleLabel}" TextTrimming="CharacterEllipsis" />
+        </Border>
+        <StackPanel VerticalAlignment="Center">
+          <TextBlock Text="{Binding Title}" Style="{StaticResource Works.BodyText}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+          <TextBlock Text="{Binding Detail}" Style="{StaticResource Works.SecondaryText}" TextTrimming="CharacterEllipsis" Margin="0,3,0,0" />
+        </StackPanel>
+      </DockPanel>
+    </Border>
+  </DataTemplate>
+
+  <DataTemplate x:Key="Works.ConsoleDifference">
+    <Border BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,0,0,1" Padding="12,7">
+      <Grid>
+        <Grid.ColumnDefinitions>
+          <ColumnDefinition Width="2*" /><ColumnDefinition Width="*" /><ColumnDefinition Width="36" /><ColumnDefinition Width="*" />
+        </Grid.ColumnDefinitions>
+        <TextBlock Text="{Binding Name}" Style="{StaticResource Works.BodyText}" FontWeight="SemiBold" VerticalAlignment="Center"
+                   TextTrimming="CharacterEllipsis" Margin="0,0,9,0" ToolTip="{Binding Name}" />
+        <TextBlock Grid.Column="1" Text="{Binding Before}" Style="{StaticResource Works.BodyText}" VerticalAlignment="Center"
+                   Foreground="{DynamicResource Works.Secondary}" />
+        <TextBlock Grid.Column="2" Text="→" FontSize="16" Foreground="{DynamicResource Works.Muted}"
+                   HorizontalAlignment="Center" VerticalAlignment="Center" />
+        <Border Grid.Column="3" CornerRadius="7" Background="{DynamicResource Works.GreenTint}" Padding="10,7">
+          <TextBlock Text="{Binding After}" Style="{StaticResource Works.BodyText}" FontWeight="SemiBold"
+                     Foreground="{DynamicResource Works.Accent}" TextWrapping="Wrap" />
+        </Border>
+      </Grid>
+    </Border>
+  </DataTemplate>
+
+  <Style TargetType="{x:Type works:WorksServiceConsole}">
+    <Setter Property="Template">
+      <ControlTemplate TargetType="{x:Type works:WorksServiceConsole}">
+        <Grid x:Name="PART_ConsoleSurface">
+          <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" /><RowDefinition Height="Auto" /><RowDefinition Height="*" /><RowDefinition Height="Auto" />
+          </Grid.RowDefinitions>
+          <DockPanel Margin="1,0,1,14">
+            <works:WorkButton DockPanel.Dock="Right" Icon="&#xE72C;" Command="{Binding Refresh}" Height="36" Width="36"
+                              Style="{StaticResource Works.IconButton}" ToolTip="刷新并放弃未提交的设置" AccessibleName="刷新服务控制台" />
+            <Border DockPanel.Dock="Right" VerticalAlignment="Center" Margin="6,0,8,0" Padding="10,6"
+                    Background="{DynamicResource Works.Rail}" CornerRadius="14">
+              <TextBlock Text="{Binding Availability}" Style="{StaticResource Works.GroupLabel}" />
+            </Border>
+            <StackPanel ToolTip="{Binding Identity}" VerticalAlignment="Center">
+              <TextBlock x:Name="PART_ConsoleIdentity" Text="{Binding Organization}" Style="{StaticResource Works.SectionTitle}"
+                         FontSize="16" TextTrimming="CharacterEllipsis" />
+              <TextBlock Text="{Binding Service}" Margin="0,4,0,0" Style="{StaticResource Works.SecondaryText}" TextTrimming="CharacterEllipsis" />
+            </StackPanel>
+          </DockPanel>
+          <Border Grid.Row="1" Background="{DynamicResource Works.Paper}" CornerRadius="10" Padding="4" Margin="0,0,0,14">
+            <UniformGrid Columns="4">
+              <works:WorkButton Content="运行概览" IsCurrent="{Binding ShowOverview}" Command="{Binding Overview}" Height="33"
+                                Padding="4,0" AccessibleName="服务运行概览" />
+              <works:WorkButton Content="配额与开关" IsCurrent="{Binding ShowQuotas}" Command="{Binding Quotas}" Height="33"
+                                Padding="4,0" AccessibleName="服务配额与开关" />
+              <works:WorkButton Content="组织成员" IsCurrent="{Binding ShowAccounts}" Command="{Binding Accounts}" Height="33"
+                                Padding="4,0" AccessibleName="服务组织成员" />
+              <works:WorkButton Content="变更历史" IsCurrent="{Binding ShowHistory}" Command="{Binding History}" Height="33"
+                                Padding="4,0" AccessibleName="服务变更历史" />
+            </UniformGrid>
+          </Border>
+          <Grid Grid.Row="2">
+            <Grid Visibility="{Binding OverviewVisible}">
+              <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /><RowDefinition Height="*" /></Grid.RowDefinitions>
+              <UniformGrid Columns="3">
+                <Border Margin="0,0,6,0" Background="{DynamicResource Works.Surface}" BorderBrush="{DynamicResource Works.Line}"
+                        BorderThickness="1" CornerRadius="10" Padding="13,11">
+                  <StackPanel>
+                    <TextBlock Text="活跃作业" Style="{StaticResource Works.GroupLabel}" />
+                    <TextBlock x:Name="PART_ConsoleActiveValue" Text="{Binding ActiveValue}" Style="{StaticResource Works.SectionTitle}"
+                               FontSize="19" Margin="0,4,0,0" TextTrimming="CharacterEllipsis" />
+                    <ProgressBar Value="{Binding ActivePercent}" Maximum="100" Height="5" Margin="0,9,0,7"
+                                 Foreground="{DynamicResource Works.Accent}" Background="{DynamicResource Works.Rail}"
+                                 automation:AutomationProperties.Name="活跃作业使用比例" />
+                    <TextBlock Text="{Binding QueueDetail}" Style="{StaticResource Works.SecondaryText}" TextTrimming="CharacterEllipsis" />
+                  </StackPanel>
+                </Border>
+                <Border Margin="3,0,3,0" Background="{DynamicResource Works.Surface}" BorderBrush="{DynamicResource Works.Line}"
+                        BorderThickness="1" CornerRadius="10" Padding="13,11">
+                  <StackPanel>
+                    <TextBlock Text="作业存储" Style="{StaticResource Works.GroupLabel}" />
+                    <TextBlock x:Name="PART_ConsoleJobsValue" Text="{Binding JobsValue}" Style="{StaticResource Works.SectionTitle}"
+                               FontSize="19" Margin="0,4,0,0" TextTrimming="CharacterEllipsis" />
+                    <ProgressBar Value="{Binding JobsPercent}" Maximum="100" Height="5" Margin="0,9,0,7"
+                                 Foreground="{DynamicResource Works.Blue}" Background="{DynamicResource Works.Rail}"
+                                 automation:AutomationProperties.Name="作业存储使用比例" />
+                    <TextBlock Text="{Binding JobsDetail}" Style="{StaticResource Works.SecondaryText}" TextTrimming="CharacterEllipsis" />
+                  </StackPanel>
+                </Border>
+                <Border Margin="6,0,0,0" Background="{DynamicResource Works.Surface}" BorderBrush="{DynamicResource Works.Line}"
+                        BorderThickness="1" CornerRadius="10" Padding="13,11">
+                  <StackPanel>
+                    <TextBlock Text="上传暂存" Style="{StaticResource Works.GroupLabel}" />
+                    <TextBlock x:Name="PART_ConsoleUploadsValue" Text="{Binding UploadsValue}" Style="{StaticResource Works.SectionTitle}"
+                               FontSize="19" Margin="0,4,0,0" TextTrimming="CharacterEllipsis" />
+                    <ProgressBar Value="{Binding UploadsPercent}" Maximum="100" Height="5" Margin="0,9,0,7"
+                                 Foreground="{DynamicResource Works.Orange}" Background="{DynamicResource Works.Rail}"
+                                 automation:AutomationProperties.Name="上传暂存使用比例" />
+                    <TextBlock Text="{Binding UploadsDetail}" Style="{StaticResource Works.SecondaryText}" TextTrimming="CharacterEllipsis" />
+                  </StackPanel>
+                </Border>
+              </UniformGrid>
+              <TextBlock Grid.Row="1" Text="{Binding Shared}" Style="{StaticResource Works.SecondaryText}" Margin="1,10,0,14" TextWrapping="Wrap" />
+              <Grid Grid.Row="2">
+                <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="18" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                <DockPanel Grid.Column="0">
+                  <TextBlock DockPanel.Dock="Top" Text="最近作业" FontSize="15" Style="{StaticResource Works.SectionTitle}" Margin="0,0,0,2" />
+                  <TextBlock DockPanel.Dock="Top" Text="还没有提交作业。" Visibility="{Binding JobEmpty}" Margin="0,8,0,0"
+                             Style="{StaticResource Works.SecondaryText}" TextWrapping="Wrap" />
+                  <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                    <works:WorkItemsControl ItemsSource="{Binding RecentJobs}" ItemTemplate="{StaticResource Works.ConsoleRow}"
+                                            automation:AutomationProperties.Name="最近作业" />
+                  </ScrollViewer>
+                </DockPanel>
+                <DockPanel Grid.Column="2">
+                  <TextBlock DockPanel.Dock="Top" Text="错误与策略变更" FontSize="15" Style="{StaticResource Works.SectionTitle}" Margin="0,0,0,2" />
+                  <TextBlock DockPanel.Dock="Top" Text="保留期内没有错误或变更。" Visibility="{Binding ActivityEmpty}" Margin="0,8,0,0"
+                             Style="{StaticResource Works.SecondaryText}" TextWrapping="Wrap" />
+                  <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                    <works:WorkItemsControl ItemsSource="{Binding Events}" ItemTemplate="{StaticResource Works.ConsoleRow}"
+                                            automation:AutomationProperties.Name="错误与策略变更" />
+                  </ScrollViewer>
+                </DockPanel>
+              </Grid>
+            </Grid>
+            <ScrollViewer Visibility="{Binding QuotasVisible}" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+              <StackPanel IsEnabled="{Binding Editable}">
+                <TextBlock Style="{StaticResource Works.SectionTitle}" Text="新请求的资源配额" FontSize="16" />
+                <TextBlock Style="{StaticResource Works.SecondaryText}" Text="降低配额后，超出容量时将暂停接收新请求。已接受的作业和上传仍会保留。"
+                           TextWrapping="Wrap" Margin="0,6,0,16" />
+                <UniformGrid Columns="3">
+                  <StackPanel Margin="0,0,9,0">
+                    <TextBlock Text="活跃作业数" Style="{StaticResource Works.GroupLabel}" />
+                    <TextBox x:Name="PART_ConsoleActive" Style="{StaticResource Works.Field}" Margin="0,6,0,4" Height="37" MaxLength="6"
+                             Text="{Binding Active, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" automation:AutomationProperties.Name="活跃作业数" />
+                    <TextBlock Text="{Binding ActiveLimit}" Style="{StaticResource Works.SecondaryText}" />
+                  </StackPanel>
+                  <StackPanel Margin="4,0,4,0">
+                    <TextBlock Text="作业存储 (MiB)" Style="{StaticResource Works.GroupLabel}" />
+                    <TextBox x:Name="PART_ConsoleJobs" Style="{StaticResource Works.Field}" Margin="0,6,0,4" Height="37" MaxLength="6"
+                             Text="{Binding Jobs, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" automation:AutomationProperties.Name="作业存储 (MiB)" />
+                    <TextBlock Text="{Binding JobsLimit}" Style="{StaticResource Works.SecondaryText}" />
+                  </StackPanel>
+                  <StackPanel Margin="9,0,0,0">
+                    <TextBlock Text="上传暂存 (MiB)" Style="{StaticResource Works.GroupLabel}" />
+                    <TextBox x:Name="PART_ConsoleUploads" Style="{StaticResource Works.Field}" Margin="0,6,0,4" Height="37" MaxLength="6"
+                             Text="{Binding Uploads, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" automation:AutomationProperties.Name="上传暂存 (MiB)" />
+                    <TextBlock Text="{Binding UploadsLimit}" Style="{StaticResource Works.SecondaryText}" />
+                  </StackPanel>
+                </UniformGrid>
+                <Border Height="1" Background="{DynamicResource Works.Line}" Margin="0,18,0,15" />
+                <DockPanel Margin="0,0,0,15">
+                  <works:WorkButton DockPanel.Dock="Right" Content="{Binding JobsLabel}" Command="{Binding JobsSwitch}"
+                                    IsCurrent="{Binding JobsEnabled}" Width="137" AccessibleName="切换新作业" Style="{StaticResource Works.Outline}" />
+                  <StackPanel>
+                    <TextBlock Style="{StaticResource Works.BodyText}" FontWeight="SemiBold" Text="转换与文档验证" />
+                    <TextBlock Style="{StaticResource Works.SecondaryText}" Margin="0,4,6,0" TextWrapping="Wrap" Text="包括转换、校验、重放及重试。" />
+                  </StackPanel>
+                </DockPanel>
+                <DockPanel Margin="0,0,0,15">
+                  <works:WorkButton DockPanel.Dock="Right" Content="{Binding UploadsLabel}" Command="{Binding UploadsSwitch}"
+                                    IsCurrent="{Binding UploadsEnabled}" Width="137" AccessibleName="切换新上传" Style="{StaticResource Works.Outline}" />
+                  <StackPanel>
+                    <TextBlock Style="{StaticResource Works.BodyText}" FontWeight="SemiBold" Text="分块上传" />
+                    <TextBlock Style="{StaticResource Works.SecondaryText}" Margin="0,4,6,0" TextWrapping="Wrap" Text="暂停后仍可续传已经登记的文件。" />
+                  </StackPanel>
+                </DockPanel>
+              </StackPanel>
+            </ScrollViewer>
+            <DockPanel Visibility="{Binding AccountsVisible}">
+              <TextBlock DockPanel.Dock="Top" Text="{Binding AccountSummary}" Style="{StaticResource Works.SectionTitle}" FontSize="16" />
+              <TextBlock DockPanel.Dock="Top" Style="{StaticResource Works.SecondaryText}" Margin="0,6,0,8" TextWrapping="Wrap"
+                         Text="可暂停成员提交新作业和分块上传。管理员角色由服务配置指定。" />
+              <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                <works:WorkItemsControl ItemsSource="{Binding Members}" ItemTemplate="{StaticResource Works.ConsoleRow}"
+                                        automation:AutomationProperties.Name="组织成员列表" />
+              </ScrollViewer>
+            </DockPanel>
+            <DockPanel Visibility="{Binding HistoryVisible}">
+              <TextBlock DockPanel.Dock="Top" Style="{StaticResource Works.SecondaryText}" TextWrapping="Wrap" Margin="0,0,0,5"
+                         Text="保留最近 64 个版本。恢复会创建新版本，并重新检查部署上限和成员权限。" />
+              <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                <works:WorkItemsControl ItemsSource="{Binding Versions}" ItemTemplate="{StaticResource Works.ConsoleRow}"
+                                        automation:AutomationProperties.Name="服务策略历史" />
+              </ScrollViewer>
+            </DockPanel>
+            <DockPanel Visibility="{Binding ReviewVisible}">
+              <TextBlock DockPanel.Dock="Top" Text="{Binding ReviewTitle}" Style="{StaticResource Works.SectionTitle}" FontSize="17" />
+              <TextBlock DockPanel.Dock="Top" x:Name="PART_ConsoleComparison" Text="{Binding Comparison}" Margin="0,5,0,14"
+                         Style="{StaticResource Works.SecondaryText}" TextWrapping="Wrap" />
+              <Border DockPanel.Dock="Top" Background="{DynamicResource Works.Rail}" CornerRadius="8" Padding="12,8">
+                <Grid>
+                  <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="2*" /><ColumnDefinition Width="*" /><ColumnDefinition Width="36" /><ColumnDefinition Width="*" />
+                  </Grid.ColumnDefinitions>
+                  <TextBlock Text="策略或成员" Style="{StaticResource Works.GroupLabel}" />
+                  <TextBlock Grid.Column="1" Text="当前" Style="{StaticResource Works.GroupLabel}" />
+                  <TextBlock Grid.Column="3" Text="提交后" Margin="10,0,0,0" Style="{StaticResource Works.GroupLabel}" />
+                </Grid>
+              </Border>
+              <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                <works:WorkItemsControl ItemsSource="{Binding Differences}" ItemTemplate="{StaticResource Works.ConsoleDifference}"
+                                        automation:AutomationProperties.Name="提交前后策略对照" />
+              </ScrollViewer>
+            </DockPanel>
+          </Grid>
+          <Border Grid.Row="3" Margin="0,12,0,0" Padding="0,11,0,0" BorderThickness="0,1,0,0" BorderBrush="{DynamicResource Works.Line}">
+            <DockPanel>
+              <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Visibility="{Binding ReviewVisible}">
+                <works:WorkButton Content="返回" Command="{Binding Cancel}" Style="{StaticResource Works.Outline}" Margin="8,0,7,0"
+                                  AccessibleName="取消策略确认" />
+                <works:WorkButton Content="确认提交" Command="{Binding Confirm}" Style="{StaticResource Works.Primary}" AccessibleName="确认提交策略" />
+              </StackPanel>
+              <works:WorkButton DockPanel.Dock="Right" Visibility="{Binding EditVisible}" Content="核对修改" Margin="10,0,0,0"
+                                Command="{Binding Review}" Style="{StaticResource Works.Primary}" AccessibleName="核对策略修改" />
+              <TextBlock x:Name="PART_ConsoleStatus" Text="{Binding Status}" TextWrapping="Wrap" VerticalAlignment="Center"
+                         Style="{StaticResource Works.SecondaryText}" automation:AutomationProperties.LiveSetting="Polite" />
+            </DockPanel>
+          </Border>
+        </Grid>
+      </ControlTemplate>
+    </Setter>
+  </Style>
 </ResourceDictionary>

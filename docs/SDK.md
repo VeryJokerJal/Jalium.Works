@@ -1928,6 +1928,41 @@ Linux 上，符合条件的 Word、Excel 和 PowerPoint 页面可在 9 至 24 �
 Jalium.Works.Cli render-png brief.docx detail.png --page 1 --dpi 144 --crop "48,48,320,210" --background transparent
 ```
 
+## 组织管理与服务控制台
+
+用拥有本组织管理员角色的 `WorksDocumentClient` 读取服务状态。下面的示例先提交新策略，待用户第二次确认后，再从原版本恢复。只对专用测试组织调用该示例。
+
+```csharp
+using Jalium.Works.Sdk;
+
+static async Task ReviewLimitsAsync(WorksDocumentClient client, CancellationToken token)
+{
+    var board = await client.GetAdministrationAsync(token);
+    Console.WriteLine($"组织 {board.TenantId}，当前版本 {board.Revision}");
+    Console.WriteLine($"排队 {board.Queue.Waiting}，执行中 {board.Queue.Running}");
+    if (board.EffectivePolicy.ActiveJobs < 2) return;
+
+    var next = board.EffectivePolicy with { ActiveJobs = board.EffectivePolicy.ActiveJobs - 1 };
+    var request = board.PrepareChange(next, Guid.NewGuid());
+    Console.WriteLine($"输入 y 把活跃作业上限改为 {next.ActiveJobs}");
+    if (Console.ReadLine() != "y") return;
+    var saved = await client.ApplyPolicyAsync(request, token);
+    Console.WriteLine($"已保存为版本 {saved.Revision}，审计追踪 {saved.TraceId}");
+
+    var current = await client.GetAdministrationAsync(token);
+    if (current.TenantId != board.TenantId || current.Revision != saved.Revision) return;
+    Console.WriteLine($"输入 y 恢复版本 {board.Revision} 中的策略");
+    if (Console.ReadLine() == "y")
+        await client.ApplyPolicyAsync(current.PrepareRestore(board.Revision, Guid.NewGuid()), token);
+}
+```
+
+`PrepareChange` 和 `PrepareRestore` 只在本地校验参数并绑定组织与当前版本。服务在写入前再次检查权限、版本和上限。通信中断时可以复用原请求并检查返回的版本。版本冲突后重新读取并请用户核对，避免覆盖其他管理员的更新。
+
+图形宿主可以将 `RemoteAdministration` 赋给 `Jalium.Works.Sdk.UI.WorksServiceConsole.Snapshot`。模板的 `PART_ConsoleSurface` 提供运行概览、配额、成员与历史页面。用户点击刷新时，`Requested` 事件中的 `Change` 为空。确认提交时，宿主将 `Change` 传给 `ApplyPolicyAsync`，再拉取并设置新快照。失败时调用 `ReportFailure` 提示刷新。凭据、取消令牌及 HTTP 连接由宿主管理。
+
+[管理员配置与配额](Service.md#组织管理与服务控制台) · [独立测试组织中的 SDK 调用](../samples/Jalium.Works.Sdk.Headless/AdministrationExample.cs)
+
 ## 远程转换
 
 将指向服务地址的 `HttpClient` 传给 `WorksJobClient`。调用 `SubmitAsync` 上传文件，`GetAsync` 查询状态，`CancelAsync` 请求取消，成功后调用 `DownloadAsync` 写入宿主提供的流。每次调用都可独立取消。宿主继续拥有 `HttpClient` 和输入输出流，并负责调度轮询。 [转换服务](Service.md)

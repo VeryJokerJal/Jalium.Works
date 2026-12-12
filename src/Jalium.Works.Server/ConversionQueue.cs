@@ -132,7 +132,7 @@ internal sealed partial class ConversionQueue : BackgroundService
         _configuration = configuration;
         _logger = logger;
         _audit = audit;
-        _payloadQuota = new(configuration.JobStoreBytes, configuration.JobTenantBytes);
+        _payloadQuota = new(configuration.JobStoreBytes, configuration.Administration);
     }
 
     public override async Task StartAsync(CancellationToken cancellationToken)
@@ -242,6 +242,7 @@ internal sealed partial class ConversionQueue : BackgroundService
             }
             else
             {
+                _configuration.Administration.RequireSubmission(principal, upload: false);
                 var tenantDirectory = Path.Combine(_configuration.Root, tenant.ToString("N"));
                 Directory.CreateDirectory(tenantDirectory);
                 temporary = Path.Combine(tenantDirectory, $".upload-{Guid.NewGuid():N}");
@@ -271,12 +272,13 @@ internal sealed partial class ConversionQueue : BackgroundService
                         throw Failure(409, "IDEMPOTENCY_CONFLICT", "幂等键已用于不同的上传。", "使用新键提交新任务。");
                     return prior.Status;
                 }
+                var policy = _configuration.Administration.RequireSubmission(principal, upload: false);
                 if (_jobs.Count >= MaximumRecords)
                     throw Failure(507, "STORAGE_QUOTA", "作业存储已达到记录预算。", "请管理员归档已结束作业。");
                 if (_jobs.Values.Count(IsActive) >= MaximumActive ||
                     _jobs.Values.Count(job => job.IsOwnedBy(principal) && IsActive(job)) >= MaximumPerPrincipal)
                     throw Failure(429, "QUEUE_FULL", "待处理作业已达到队列预算。", "等候当前作业或取消不需要的作业。", true);
-                if (_jobs.Values.Count(job => job.TenantId == tenant && IsActive(job)) >= _configuration.JobTenantActive)
+                if (_jobs.Values.Count(job => job.TenantId == tenant && IsActive(job)) >= policy.ActiveJobs)
                     throw Failure(429, "JOB_TENANT_QUEUE_LIMIT", "该租户的待处理作业已达到上限。", "等候当前作业或取消不需要的作业。", true);
                 var time = DateTimeOffset.UtcNow;
                 string format = outputFormat?.ToString() ?? (pngOptions is null ? "Validation" : "Png");
