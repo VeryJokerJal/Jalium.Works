@@ -48,6 +48,9 @@ internal sealed class WorksDisplayRecovery
         RetryRequested = false;
         if (target <= 0 || backend == WorksDisplayBackend.Unavailable)
         {
+            // A user may explicitly request one more paint after automatic retries stop.
+            // Do not restart the outage clock or emit a second outage notification.
+            RetryRequested = refresh;
             if (unavailable) return null;
             long duration = now - (missingSince ??= now);
             // The UI framework owns the swap chain. Nudge it twice, never spin or dispose it from the host.

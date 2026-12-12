@@ -27,15 +27,14 @@ internal sealed record WorksDisplayProfile
 
     internal WorksDisplayProfile Record(WorksDisplayIncident change, DisplayLaunch launch)
     {
+        // The first working target can arrive after the unavailable timeout.
+        bool consumed = SoftwareOnce && launch == DisplayLaunch.SoftwareOnce &&
+            change.After == WorksDisplayBackend.Software;
         if (change.Change == WorksDisplayChange.Started)
-        {
-            // Consume a one-shot fallback only once the replacement process has a working software target.
-            return SoftwareOnce && launch == DisplayLaunch.SoftwareOnce && change.After == WorksDisplayBackend.Software
-                ? this with { SoftwareOnce = false } : this;
-        }
+            return consumed ? this with { SoftwareOnce = false } : this;
         return this with
         {
-            SoftwareOnce = SoftwareOnce || change.Change == WorksDisplayChange.Unavailable &&
+            SoftwareOnce = SoftwareOnce && !consumed || change.Change == WorksDisplayChange.Unavailable &&
                 launch == DisplayLaunch.Automatic && !PreferSoftware && change.Before != WorksDisplayBackend.Software,
             History = [change, .. History.Take(MaxEntries - 1)]
         };

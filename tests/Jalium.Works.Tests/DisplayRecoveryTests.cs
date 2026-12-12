@@ -70,6 +70,10 @@ public sealed class DisplayRecoveryTests
         Assert.Equal(2, retries);
         Assert.Equal(WorksDisplayChange.Unavailable, Assert.Single(events).Change);
         Assert.Equal(None, state.Backend);
+        Assert.Null(state.Observe(0, None, 1, 89_800, Now, refresh: true));
+        Assert.True(state.RetryRequested);
+        Assert.Null(state.Observe(0, None, 1, 89_900, Now));
+        Assert.False(state.RetryRequested);
         Assert.Equal(WorksDisplayChange.Restored, state.Observe(10, Vk, 1, 90_000, Now)!.Change);
         Assert.Equal(Vk, state.Backend);
     }
@@ -87,6 +91,11 @@ public sealed class DisplayRecoveryTests
         Assert.Same(profile, profile.Record(started with { After = Vk }, DisplayLaunch.SoftwareOnce));
         var consumed = profile.Record(started, DisplayLaunch.SoftwareOnce);
         Assert.Equal(DisplayLaunch.Automatic, consumed.ChooseLaunch(null));
+        var late = profile.Record(outage, DisplayLaunch.SoftwareOnce);
+        Assert.True(late.SoftwareOnce);
+        late = late.Record(started with { Change = WorksDisplayChange.Restored }, DisplayLaunch.SoftwareOnce);
+        Assert.False(late.SoftwareOnce);
+        Assert.Equal(WorksDisplayChange.Restored, late.History[0].Change);
         Assert.False(defaults.Record(outage with { Before = Sw }, DisplayLaunch.Automatic).SoftwareOnce);
         Assert.False(defaults.Record(outage, DisplayLaunch.Environment).SoftwareOnce);
         var manual = profile.WithSoftware(true);
