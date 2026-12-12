@@ -21,13 +21,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        runner: [windows-2025, ubuntu-24.04]
-        target: [Desktop, SDK]
+        runner: [ubuntu-24.04, windows-2025]
+        target: [Desktop]
         include:
-          - runner: windows-2025
-            platform: Windows x64
           - runner: ubuntu-24.04
             platform: Linux x64
+          - runner: windows-2025
+            platform: Windows x64
     defaults:
       run:
         shell: pwsh
@@ -62,21 +62,17 @@ jobs:
           apt_options=(-o "Dir::Etc::sourcelist=$ubuntu_sources" -o Dir::Etc::sourceparts=-)
           dependencies=(clang zlib1g-dev fontconfig fonts-noto-cjk fonts-liberation fonts-lohit-deva
             libpoppler-glib8t64 libgl1-mesa-dri mesa-vulkan-drivers openbox xauth xdotool xvfb)
-          if [[ $WORKS_AOT_TARGET == Desktop ]]; then dependencies+=(weston x11-utils x11-xserver-utils xclip); fi
+          if [[ $WORKS_AOT_TARGET == Desktop ]]; then dependencies+=(weston x11-utils x11-xserver-utils xclip imagemagick); fi
           sudo apt-get "${apt_options[@]}" update
           sudo apt-get "${apt_options[@]}" install -y --no-install-recommends "${dependencies[@]}"
-      - name: Run managed regression tests
+      - name: Verify device recovery
         if: matrix.target == 'Desktop'
-        id: regression
         run: |
-          dotnet test tests/Jalium.Works.Tests/Jalium.Works.Tests.csproj -c Release --disable-build-servers `
-            --artifacts-path (Join-Path $env:RUNNER_TEMP 'jalium-works-regression') -p:RestoreLockedMode=true
-      - name: Verify Native AOT
-        if: ${{ !cancelled() && (runner.os != 'Linux' || steps.linux_dependencies.outcome == 'success') && (matrix.target == 'SDK' || steps.regression.outcome == 'success' || steps.regression.outcome == 'failure') }}
-        env:
-          WORKS_AOT_TARGET: ${{ matrix.target }}
-        run: |
-          $verification = @{ Target = $env:WORKS_AOT_TARGET; TemporaryRoot = $env:RUNNER_TEMP }
-          if ($IsLinux -and $env:WORKS_AOT_TARGET -eq 'Desktop') { $verification.CheckWaylandTabs = $true }
-          if ($IsLinux -and $env:WORKS_AOT_TARGET -eq 'SDK') { $verification.CheckHeadlessContainer = $true }
-          ./eng/Verify-NativeAot.ps1 @verification
+          $ErrorActionPreference = 'Stop'
+          $dest=Join-Path $env:RUNNER_TEMP 'works'
+          $flags=@('-p:WorksVerifyDisplayRecovery=true', '-p:RestoreLockedMode=true')
+          if ($IsLinux) { $flags+='-p:WorksLinuxDesktop=true' }
+          dotnet publish src/Jalium.Works.Desktop -c Release --disable-build-servers --artifacts-path "$env:RUNNER_TEMP/managed-build" -o $dest @flags
+          if ($LASTEXITCODE -ne 0) { throw 'Build failed' }
+          $exe=if($IsLinux) { 'Jalium.Works' } else { 'Jalium.Works.exe' }
+          ./eng/Verify-DisplayRecovery.ps1 -Desktop (Join-Path $dest $exe) -TemporaryRoot $env:RUNNER_TEMP

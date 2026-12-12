@@ -81,6 +81,13 @@ public partial class WorksWindow : Window
     {
         Shown -= InitializeWorkspace;
         await _model.Run(_model.InitializeAsync);
+#if WORKS_VERIFY_DISPLAY_RECOVERY
+        if (Environment.GetEnvironmentVariable("JALIUM_WORKS_VERIFY_DISPLAY") is "reset" or "software")
+        {
+            await VerifyDisplayRecoveryAsync();
+            return;
+        }
+#endif
 #if WORKS_VERIFY_WORD_TYPOGRAPHY
         if (Environment.GetEnvironmentVariable("JALIUM_WORKS_VERIFY_WORD_TYPOGRAPHY") == "1")
             await VerifyWordTypographyAsync();
