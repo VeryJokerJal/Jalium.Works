@@ -9,6 +9,7 @@
         <ResourceDictionary Source="/Jalium.Works.PowerPoint;component/Themes/PowerPoint.jalxaml" />
         <ResourceDictionary Source="/Jalium.Works.Pdf;component/Themes/Pdf.jalxaml" />
         <ResourceDictionary Source="/Jalium.Works.Notes;component/Themes/Notes.jalxaml" />
+        <ResourceDictionary Source="/Jalium.Works.Project;component/Themes/Project.jalxaml" />
         <ResourceDictionary Source="/Jalium.Works.Mail;component/Themes/Mail.jalxaml" />
         <ResourceDictionary Source="/Jalium.Works.Mail;component/Themes/Calendar.jalxaml" />
         <ResourceDictionary Source="/Jalium.Works.Mail;component/Themes/Contacts.jalxaml" />

@@ -17,6 +17,9 @@ if ($ReleaseVersion -ge [version]'0.34.0') {
     $products['Notes'] = 'NotesWorkspace'
     $products['Mail'] = 'MailWorkspace'
 }
+if ($ReleaseVersion -ge [version]'0.39.0') {
+    $products['Project'] = 'ProjectWorkspace'
+}
 $shared = 'Jalium.Works.Sdk'
 $portable = 'net10.0'
 $windows = 'net10.0-windows10.0.19041'

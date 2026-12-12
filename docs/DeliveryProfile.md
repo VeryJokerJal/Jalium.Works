@@ -4,7 +4,9 @@
 
 桌面目标为 Windows x64 和 Linux x64，使用 Jalium.UI 26.11.1 与 .NET 10。Windows SDK 无窗口和原生嵌入示例以独立 NuGet 消费者验证。Ubuntu 24.04 WSL 的 X11 会话验证 DOCX、XLSX、PPTX 的交互编辑与保存，以及 PDF 的渲染与文字复制。使用 Excel 16.0.20625.20108 x64 生成并计算的两份工作簿，Works 在 16 个查找与引用用例和 9 个命名公式用例上的结果一致。跨应用参考版本、字体、输入法、打印设备和大容量基准仍待冻结。
 
-0.38.0 的 Word、Excel、PowerPoint、PDF、Notes 和 Mail SDK 分别发布。Windows 图形 NuGet 和 Linux 图形源码构建均内嵌本产品的 Lookless Controls、默认主题和已编译主题资源。宿主可通过各产品的 `CreateTheme()` 或 JALXAML 字典加载主题、替换控件模板，并为编辑器绑定自己的数据。Native AOT 配置覆盖 Windows 和 Linux x64 的桌面、转换 CLI、文档 API 和 SDK 宿主。 [Native AOT 构建与验收](Aot.md)
+0.39.0 的 Word、Excel、PowerPoint、PDF、Notes、Mail 和 Project SDK 分别发布。Windows 图形 NuGet 和 Linux 图形源码构建均内嵌本产品的 Lookless Controls、默认主题和已编译主题资源。宿主可通过各产品的 `CreateTheme()` 或 JALXAML 字典加载主题、替换控件模板，并为编辑器绑定自己的数据。Native AOT 配置覆盖 Windows 和 Linux x64 的桌面、转换 CLI、文档 API 和 SDK 宿主。 [Native AOT 构建与验收](Aot.md)
+
+Project 使用本地 `.jplan` 计划，支持按日排程、分层任务、四种依赖、状态日期、关键路径、基线、资源超配和整项调平。桌面工作区共享甘特图、依赖表与负荷明细。跨时区排程、拆分任务、项目组合和外部计划迁移仍待实现。[排程规则和范围](SDK.md#项目计划与资源排程)
 
 Linux 桌面使用系统 Poppler GLib 和 Cairo 渲染 PDF 页面。PDF 扫描识别使用 Windows 的系统 OCR。文件空间在 Windows 使用凭据管理器，在 Linux 将访问令牌保留于当前连接。 [Linux 桌面部署](Aot.md#linux-x64-桌面)
 

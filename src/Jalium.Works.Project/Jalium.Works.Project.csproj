@@ -1,0 +1,9 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <Import Project="../Works.JaliumSdk.props" />
+  <PropertyGroup>
+    <Description>Project plans, calendar-aware critical path scheduling, resource loads, baselines and a themeable Jalium ProjectWorkspace.</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Jalium.Works.Sdk/Jalium.Works.Sdk.csproj" />
+  </ItemGroup>
+</Project>

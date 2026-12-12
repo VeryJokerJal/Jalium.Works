@@ -219,7 +219,7 @@
       "jalium.works.excel": {
         "type": "Project",
         "dependencies": {
-          "Jalium.Works.Sdk": "[0.38.0, )"
+          "Jalium.Works.Sdk": "[0.39.0, )"
         }
       },
       "jalium.works.mail": {
@@ -232,19 +232,25 @@
       "jalium.works.notes": {
         "type": "Project",
         "dependencies": {
-          "Jalium.Works.Sdk": "[0.38.0, )"
+          "Jalium.Works.Sdk": "[0.39.0, )"
+        }
+      },
+      "jalium.works.project": {
+        "type": "Project",
+        "dependencies": {
+          "Jalium.Works.Sdk": "[0.39.0, )"
         }
       },
       "jalium.works.output": {
         "type": "Project",
         "dependencies": {
-          "Jalium.Works.Engine": "[0.38.0, )"
+          "Jalium.Works.Engine": "[0.39.0, )"
         }
       },
       "jalium.works.pdf": {
         "type": "Project",
         "dependencies": {
-          "Jalium.Works.Sdk": "[0.38.0, )",
+          "Jalium.Works.Sdk": "[0.39.0, )",
           "PDFsharp": "[6.2.4, 6.2.4]",
           "PdfPig": "[0.1.16, )",
           "SkiaSharp": "[3.119.4, 3.119.4]",
@@ -255,21 +261,21 @@
       "jalium.works.powerpoint": {
         "type": "Project",
         "dependencies": {
-          "Jalium.Works.Sdk": "[0.38.0, )"
+          "Jalium.Works.Sdk": "[0.39.0, )"
         }
       },
       "jalium.works.sdk": {
         "type": "Project",
         "dependencies": {
-          "Jalium.Works.Engine": "[0.38.0, )",
-          "Jalium.Works.Output": "[0.38.0, )",
+          "Jalium.Works.Engine": "[0.39.0, )",
+          "Jalium.Works.Output": "[0.39.0, )",
           "PdfPig": "[0.1.16, )"
         }
       },
       "jalium.works.word": {
         "type": "Project",
         "dependencies": {
-          "Jalium.Works.Sdk": "[0.38.0, )"
+          "Jalium.Works.Sdk": "[0.39.0, )"
         }
       }
     }

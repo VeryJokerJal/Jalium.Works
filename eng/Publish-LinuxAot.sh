@@ -77,6 +77,9 @@ if [[ $(printf '%s\n' 0.38.0 "$version" | sort -V | head -n 1) == 0.38.0 ]]; the
     env -u DISPLAY -u WAYLAND_DISPLAY "$sample" --excel-external-link-sample "$proof/external-link" > "$proof/external-link.txt"
     grep -Fxq EXCEL_EXTERNAL_LINK_OK "$proof/external-link.txt"
 fi
+if [[ $(printf '%s\n' 0.39.0 "$version" | sort -V | head -n 1) == 0.39.0 ]]; then
+    env -u DISPLAY -u WAYLAND_DISPLAY "$sample" --verify-project-schedule | grep -Fxq WORKS_PROJECT_SCHEDULE_OK
+fi
 if [[ -n "${JALIUM_WORKS_VERAPDF_JAR:-}" ]]; then
     "$sample" --pdf-tagged-sample "$proof/pdf-tagged" > "$proof/pdf-tagged.txt"
     grep -Fxq PDF_TAGGED_OK "$proof/pdf-tagged.txt"

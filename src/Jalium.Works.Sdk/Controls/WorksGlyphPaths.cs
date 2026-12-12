@@ -102,6 +102,7 @@ internal static class WorksGlyphPaths
         ['\uE921'] = Outline("M5 15 H19"), // Minimize
         ['\uE922'] = Outline("M6 6 H18 V18 H6 Z"), // Maximize
         ['\uE923'] = Outline("M6 9 H15 V18 H6 Z M9 9 V6 H18 V15 H15"), // Restore
+        ['\uE9D2'] = Outline("M3 3 V21 H21 M6 5 H13 V8 H6 Z M10 11 H18 V14 H10 Z M15 17 H21"), // Gantt
         ['\uE9D5'] = Outline("M3 6 L4.5 7.5 L7 4.8 M3 12 L4.5 13.5 L7 10.8 M3 18 L4.5 19.5 L7 16.8 M10 6 H21 M10 12 H21 M10 18 H21"), // Checklist
         ['\uE9D9'] = Outline("M2.5 12 H7 L9.5 6 L13 18 L16 10 L18 12 H21.5"), // Diagnostics
         ['\uE9FA'] = Outline("M3 20 H21 M6 16 V12 M12 16 V8 M18 16 V4"), // Column chart

@@ -115,4 +115,6 @@ dotnet publish samples/Jalium.Works.Sdk.Headless -c Release -p:WorksNativeAot=tr
 
 0.37.0 增加 `--contacts-workspace-sample <目录>`、`--word-chart-sample <目录>` 和 `--excel-chart-format-sample <目录>`。样例分别重开 vCard、带内嵌数据工作簿的 DOCX，以及保存轴和分析设置的 XLSX。远程样例验证所有者可以查询审计，调用者可以预览并下载脱敏诊断。`eng/Verify-ServiceAudit.ps1` 验证真实 HTTP 调用、后台追踪、持久性与审计完整性。
 
+0.39.0 的 `--verify-project-schedule` 在无窗口原生样例中创建含日历例外、分配与里程碑的计划，校验基线偏差并撤销、重开，成功输出 `WORKS_PROJECT_SCHEDULE_OK`。Linux X11 原生命令验证在 `ProjectWorkspace` 中载入示例、保存基线、键入任务名称、撤销并检查调平结果，输出 `WORKS_PROJECT_SCHEDULE_DESKTOP_OK`。项目包布局检查覆盖两个目标的程序集引用、主题、模板和控件归属。
+
 0.38.0 增加 `--tasks-workspace-sample <目录>` 与 `--excel-external-link-sample <目录>`。样例分别验证邮件与待办共享完成状态、跨夏令时推进和重启后提醒去重，以及 XLSX 外链离线结果、显式刷新、版本保留和断开撤销。`eng/Verify-ServiceBackup.ps1` 用已发布的服务和工作进程执行停机备份与恢复，然后通过 HTTP 比对历史版本、共享权限、文件制品和审计记录。

@@ -250,5 +250,5 @@ public partial class WorksWindow : Window
 
     private static bool IsWorkspaceFile(string path) => !string.IsNullOrWhiteSpace(path) && System.IO.Path.IsPathFullyQualified(path) &&
         (DocumentStore.FindFormatForPath(path) is not null ||
-            System.IO.Path.GetExtension(path).ToLowerInvariant() is ".jnotes" or ".eml" or ".ics" or ".vcf");
+            System.IO.Path.GetExtension(path).ToLowerInvariant() is ".jnotes" or ".jplan" or ".eml" or ".ics" or ".vcf");
 }

@@ -357,6 +357,8 @@
                                     Command="{Binding ContactsCommand}" IsCurrent="{Binding ContactsCurrent}" />
                   <widgets:WorkButton Style="{StaticResource Works.Nav}" Content="待办" Icon="&#xE9D5;" Accent="{DynamicResource Works.Green}"
                                     Command="{Binding TasksCommand}" IsCurrent="{Binding TasksCurrent}" />
+                  <widgets:WorkButton Style="{StaticResource Works.Nav}" Content="项目计划" Icon="&#xE9D2;" Accent="{DynamicResource Works.Accent}"
+                                    Command="{Binding ProjectCommand}" IsCurrent="{Binding ProjectCurrent}" />
                   <widgets:WorkButton Style="{StaticResource Works.Nav}" Content="文件空间" Icon="&#xE753;" Accent="{DynamicResource Works.Blue}"
                                     Command="{Binding RemoteFilesCommand}" IsCurrent="{Binding RemoteFilesCurrent}" />
                 </StackPanel>
@@ -386,6 +388,9 @@
                   <widgets:WorkButton Style="{StaticResource Works.Nav}" Height="43" Width="43" Margin="0,3,0,0" Padding="0"
                                       HorizontalContentAlignment="Center" Icon="&#xE9D5;" Accent="{DynamicResource Works.Green}"
                                       Command="{Binding TasksCommand}" IsCurrent="{Binding TasksCurrent}" AccessibleName="待办" ToolTip="待办" />
+                  <widgets:WorkButton Style="{StaticResource Works.Nav}" Height="43" Width="43" Margin="0,3,0,0" Padding="0"
+                                      HorizontalContentAlignment="Center" Icon="&#xE9D2;" Accent="{DynamicResource Works.Accent}"
+                                      Command="{Binding ProjectCommand}" IsCurrent="{Binding ProjectCurrent}" AccessibleName="项目计划" ToolTip="项目计划" />
                   <widgets:WorkButton Style="{StaticResource Works.Nav}" Height="43" Width="43" Margin="0,3,0,0" Padding="0"
                                       HorizontalContentAlignment="Center" Icon="&#xE753;" Accent="{DynamicResource Works.Blue}"
                                       Command="{Binding RemoteFilesCommand}" IsCurrent="{Binding RemoteFilesCurrent}" AccessibleName="文件空间" ToolTip="文件空间" />

@@ -9,7 +9,10 @@ Jalium Works SDK provides product-specific document editing, revision snapshots,
 | Jalium.Works.PowerPoint | `PowerPointSdk` | `PowerPointEditor` |
 | Jalium.Works.Pdf | `PdfSdk` | `PdfReader` |
 | Jalium.Works.Notes | `NotesSdk` | `NotesWorkspace` |
-| Jalium.Works.Mail | `MailSdk`, `CalendarSdk`, `ContactsSdk` | `MailWorkspace`, `CalendarWorkspace`, `ContactsWorkspace` |
+| Jalium.Works.Project | `ProjectSdk` | `ProjectWorkspace` |
+| Jalium.Works.Mail | `MailSdk`, `CalendarSdk`, `ContactsSdk`, `TasksSdk` | `MailWorkspace`, `CalendarWorkspace`, `ContactsWorkspace`, `TasksWorkspace` |
+
+Use `ProjectSdk.Schedule` to calculate a work breakdown structure, critical tasks, daily resource usage and costs. `ProjectSdk.OpenOrCreateAsync` opens a revisioned local `.jplan` file. In a Jalium host, merge `ProjectSdk.CreateTheme()` and bind `ProjectWorkspace.StoragePath`. The scheduler uses project-local dates and supports whole-task leveling.
 
 Word, Excel, PowerPoint, and PDF expose `OpenAsync` and a typed `GetDocument` method. Use the session's `GetSnapshot` and `ApplyCommands` to work with revisions. Use `SaveCopyAsync` to write to a host-owned stream. `NotesSdk.OpenOrCreateAsync` opens a local `.jnotes` store. `MailSdk.OpenWorkspaceAsync` opens a local mailbox directory for EML and drafts.
 

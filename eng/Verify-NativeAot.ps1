@@ -252,7 +252,7 @@ export NO_AT_BRIDGE=1 XDG_SESSION_TYPE=x11 JALIUM_WINDOW_SYSTEM=x11 JALIUM_WORKS
 JALIUM_WORKS_VERIFY_COMMANDS=configure "$1"
 JALIUM_WORKS_VERIFY_COMMANDS=restart "$1"
 '
-            $commandEvidence = & timeout --kill-after=8s 100s xvfb-run --auto-servernum '--server-args=-screen 0 1920x1080x24 -noreset -dpi 96' bash -c $commandProbe command-search $desktop $commandProfile
+            $commandEvidence = & timeout --kill-after=8s 135s xvfb-run --auto-servernum '--server-args=-screen 0 1920x1080x24 -noreset -dpi 96' bash -c $commandProbe command-search $desktop $commandProfile
             $commandExitCode = $LASTEXITCODE
             $commandEvidence | Out-Host
             if ($commandExitCode -ne 0 -or $commandEvidence -notcontains 'COMMAND_SEARCH_CONFIGURE_OK' -or
@@ -265,6 +265,7 @@ JALIUM_WORKS_VERIFY_COMMANDS=restart "$1"
                 $commandEvidence -notcontains 'WORKS_OBJECT_REVIEW_OK' -or
                 $commandEvidence -notcontains 'WORKS_ADMINISTRATION_DESKTOP_OK' -or
                 $commandEvidence -notcontains 'WORKS_PRESENTATION_PROTECTION_DESKTOP_OK' -or
+                $commandEvidence -notcontains 'WORKS_PROJECT_SCHEDULE_DESKTOP_OK' -or
                 $commandEvidence -notcontains 'WORKS_ACTIVE_TAB_RESIZE_OK' -or
                 $commandEvidence -notcontains 'WORKS_READONLY_SLIDESHOW_EXIT_OK' -or
                 $commandEvidence -notcontains 'COMMAND_SEARCH_RESTART_OK') {
@@ -334,7 +335,7 @@ JALIUM_WORKS_VERIFY_COMMANDS=restart "$1"
     }
     $version = [string]([xml](Get-Content -LiteralPath Directory.Build.props -Raw)).Project.PropertyGroup[0].Version
     $hashes = @{}
-    foreach ($product in 'Engine', 'Output', 'Sdk', 'Word', 'Excel', 'PowerPoint', 'Pdf', 'Notes', 'Mail') {
+    foreach ($product in 'Engine', 'Output', 'Sdk', 'Word', 'Excel', 'PowerPoint', 'Pdf', 'Notes', 'Mail', 'Project') {
         $id = "Jalium.Works.$product"
         Invoke-CheckedDotNet @('pack', "src/$id", '-c', 'Release', '--disable-build-servers', '-o', $feed,
             '-p:RestoreLockedMode=true', '-p:ContinuousIntegrationBuild=true', "-p:ArtifactsPath=$work/build/pack")
@@ -377,6 +378,12 @@ JALIUM_WORKS_VERIFY_COMMANDS=restart "$1"
         $sampleEvidence -notcontains 'WORKS_SHEET_TO_SLIDE_TABLE_OK' -or
         $sampleEvidence -notcontains 'WORKS_SLIDE_NATIVE_TABLE_PASTE_OK') { throw 'The headless SDK verification failed.' }
 
+    $projectEvidence = & $sample '--verify-project-schedule'
+    $projectExitCode = $LASTEXITCODE
+    $projectEvidence | Out-Host
+    if ($projectExitCode -ne 0 -or $projectEvidence -notcontains 'WORKS_PROJECT_SCHEDULE_OK') {
+        throw 'The native Project schedule verification failed.'
+    }
     $showEvidence = & $sample '--verify-presentation-protection'
     $showExitCode = $LASTEXITCODE
     $showEvidence | Out-Host

@@ -67,6 +67,11 @@ internal sealed partial class WorkspaceModel
 
     private async Task FlushPersonalWorkspacesAsync()
     {
+        if (_project is { HasUnappliedChanges: true } or { IsSaving: true })
+        {
+            Navigate(WorkspacePage.Project);
+            throw new InvalidOperationException("项目计划正在保存或有未应用的编辑，请先完成或取消编辑。");
+        }
         if (_notes is not null) await _notes.FlushAsync(_lifetime.Token);
         if (_mail is not null) await _mail.FlushAsync(_lifetime.Token);
     }

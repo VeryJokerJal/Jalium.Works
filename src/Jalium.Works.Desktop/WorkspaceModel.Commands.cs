@@ -115,6 +115,7 @@ internal sealed partial class WorkspaceModel
         yield return Action("workspace.mail", "打开邮件", "工作区", "\uE715", "mail", MailCommand);
         yield return Action("workspace.calendar", "打开日历", "工作区", "\uE787", "calendar", CalendarCommand);
         yield return Action("workspace.tasks", "打开待办", "工作区", "\uE9D5", "tasks", TasksCommand);
+        yield return Action("workspace.project", "打开项目计划", "工作区", "\uE9D2", "project gantt 甘特图 排程", ProjectCommand);
         yield return Action("workspace.contacts", "打开联系人", "工作区", "\uE716", "contacts", ContactsCommand);
         yield return Action("workspace.remote", "打开文件空间", "工作区", "\uE753", "共享云端 remote files", RemoteFilesCommand);
 

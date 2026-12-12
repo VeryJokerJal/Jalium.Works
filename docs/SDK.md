@@ -9,11 +9,12 @@
 | `Jalium.Works.PowerPoint` | `PowerPointSdk` | `PowerPointEditor` | `Themes/PowerPoint.jalxaml` |
 | `Jalium.Works.Pdf` | `PdfSdk` | `PdfReader` | `Themes/Pdf.jalxaml` |
 | `Jalium.Works.Notes` | `NotesSdk` | `NotesWorkspace` | `Themes/Notes.jalxaml` |
+| `Jalium.Works.Project` | `ProjectSdk` | `ProjectWorkspace` | `Themes/Project.jalxaml` |
 | `Jalium.Works.Mail` | `MailSdk`、`CalendarSdk`、`ContactsSdk`、`TasksSdk` | `MailWorkspace`、`CalendarWorkspace`、`CalendarReminderCenter`、`ContactsWorkspace`、`TasksWorkspace`、`TaskReminderCenter` | `Themes/Mail.jalxaml`、`Themes/Calendar.jalxaml`、`Themes/Contacts.jalxaml`、`Themes/Tasks.jalxaml` |
 
 各产品包都提供 `net10.0` 和 `net10.0-windows10.0.19041.0` 目标。Windows 目标内嵌该产品的 Jalium 控件和默认模板。宿主按需添加单个产品包，NuGet 解析所选目标用到的依赖。`Jalium.Works.Sdk`、`Jalium.Works.Engine` 和 `Jalium.Works.Output` 分别提供会话和通用宿主基础设施、办公文档模型及输出。Word 表格和 Excel 共用网格基元。跨格式工具可直接使用 `WorksSdk`。
 
-SDK 包版本为 `0.38.0`，文档接口契约号为 `WorksSdk.ProtocolVersion == 1`。桌面控件使用 Jalium.UI `26.11.1`。Word、Excel、PowerPoint 和 PDF 的会话入口检查对应的文档类型，类型不匹配时返回 `DOCUMENT_KIND_MISMATCH`。
+SDK 包版本为 `0.39.0`，文档接口契约号为 `WorksSdk.ProtocolVersion == 1`。桌面控件使用 Jalium.UI `26.11.1`。Word、Excel、PowerPoint 和 PDF 的会话入口检查对应的文档类型，类型不匹配时返回 `DOCUMENT_KIND_MISMATCH`。
 
 ## Native AOT 宿主
 
@@ -57,6 +58,61 @@ Word 默认模板通过 `PART_TextScroll` 恢复正文滚动位置，`PART_PageV
 `PdfReader.ZoomMode` 接受 `Manual`、`FitWidth` 和 `FitPage`。适宽使用 `PART_PdfScroll` 的可见宽度，整页同时计入可见高度。模板可通过 `PART_PdfPaper` 边框预留页边距。读取 `DisplayedZoom` 或订阅 `DisplayedZoomChanged` 可显示实际倍率，`Zoom` 保留手动倍率。恢复 `PdfViewState` 时会结合 `PageViewZoom` 在新视口定位，旧版视图数据按手动倍率恢复。阅读倍率仅作用于阅读位图，打印和导出使用 PDF 的实际裁剪尺寸。
 
 宿主可将 `PdfReader.ReadingTheme` 设置为 `PdfReadingTheme.Original`、`Dark` 或 `HighContrast`。`PdfViewState.ReadingTheme` 与页码和视图位置一并恢复，旧版状态按原色读取。暗色调整预览的亮度并保留彩色内容的色相，高对比增强页面灰阶的明暗差异。打印、打印预览与导出沿用 PDF 原色，主题切换也保留会话修订和原始 PDF 数据。
+
+## 项目计划与资源排程
+
+`Jalium.Works.Project` 提供可独立使用的排程模型和本地 `.jplan` 会话。Windows 图形包和 Linux 图形源码构建还提供 `ProjectWorkspace`。合并 `ProjectSdk.CreateTheme()` 后可直接设置控件的 `StoragePath`。默认模板的 `PART_EditorSurface` 接收控件内部的 `TemplateState`，`PART_TimeAxis` 提供日期轴宽度。宿主可以替换整个模板并保留外部数据上下文。
+
+```csharp
+using Jalium.Works.Project;
+
+var engineer = new ProjectResource(Guid.NewGuid(), "工程组", Capacity: 1, Rate: 150);
+var test = new ProjectTask(Guid.NewGuid(), "验收", 2, Progress: 50)
+    { Assignments = [new(engineer.Id)] };
+var ship = new ProjectTask(Guid.NewGuid(), "发布", 0);
+var plan = ProjectSdk.Create("交付", new DateOnly(2026, 11, 2)) with
+{
+    Tasks = [test, ship],
+    Resources = [engineer],
+    Links = [new(test.Id, ship.Id, LinkType.FinishStart)]
+};
+var schedule = ProjectSdk.Schedule(plan);
+var signed = ProjectSdk.CaptureBaseline(schedule, "批准计划");
+await ProjectSdk.SaveCopyAsync(signed, "delivery.jplan");
+var session = await ProjectSdk.OpenAsync("delivery.jplan");
+var current = session.Current.Plan;
+var edited = await session.ApplyAsync(current with
+{
+    Links = [new(test.Id, ship.Id, LinkType.FinishStart, Lag: 1)]
+});
+Console.WriteLine(edited.Rows[1].FinishVariance); // 1
+await session.UndoAsync(edited.Plan.Revision);
+```
+
+### 日期、依赖与时差
+
+默认工作周为周一至周五，每天 8 小时。`WorkCalendar.Exceptions` 中的日期覆盖该日历的工作周，可将假日设为 0，或为周末增加工时。排程取项目、任务和所有已分配资源的共同可用日期及最短日工时。正工时日占一个工期日。当前以项目本地日期为单位，尚不换算时区、夜班和小时级依赖。
+
+每个任务都有稳定的 ID。界面中的层级编号由 `ParentId` 和同级顺序生成。摘要由下级任务的最早开始边界和最晚结束边界推导，成本和工时仅累计一次。请在叶子任务间建立依赖。工期为零的里程碑不消耗工作日。界面显示包含最后工作日的完成日期。排程计算使用最后工作日之后的边界，所以 FS 的零延迟后续任务从下个可用工作日开始。
+
+| 关系 | 排程下界 |
+| --- | --- |
+| FS | 后项开始不早于前项结束加延迟 |
+| SS | 后项开始不早于前项开始加延迟 |
+| FF | 后项结束不早于前项结束加延迟 |
+| SF | 后项结束不早于前项开始加延迟 |
+
+`Lag` 为有符号的项目工作日数。正向排程校验固定开始和固定完成约束，存在环路时返回任务链。反向排程分别从后项最迟和实际边界计算总时差和自由时差。总时差为零的叶子任务标为关键。截止日期是软约束，超期通过 `MissedDeadline` 标明。可保存 11 个具名基线，`Schedule(plan, baseline)` 可指定比较对象，默认选最新基线。起止偏差单位为自然日，成本偏差等于当前预算减基线预算。
+
+### 分配、调平与挣值
+
+人员和设备按分配单位、共同日工时和小时费率计费。材料按每日用量和单价计费。`WorkProfile` 支持均匀、前重和后重分配。界面输入 `设计组@0.5, 工程组` 分别表示半个和一个单位。新资源默认容量 1、费率 0。在“资源负荷”中点选一行可编辑类型、容量和费率。任务面板可调整优先级及分配曲线，资源独立日历通过 SDK 配置。`Usage` 保留每日明细，`Conflicts` 列出用量超过容量的资源和相关任务。
+
+`SuggestLeveling` 尝试按优先级从低到高推迟尚未开始的整项任务。遇到固定日期或会加重的延期就跳过。建议使用“开始不早于”保存，可能保留部分冲突。调用方应检查重排后的冲突、完工日和成本，再调用 `ApplyAsync` 提交。桌面按钮直接应用可撤销的结果。
+
+计划值按状态日期当天及此前的分配成本和按工期分摊的固定成本计算。挣值为各任务当前预算乘填报完成比例之和。实际成本和工时优先读取填报值，缺省按完成比例估算。剩余工期按未完成比例向上取整。进度绩效指数为挣值除以计划值，成本绩效指数为挣值除以实际成本，分母为零时返回空值。
+
+`OpenOrCreateAsync` 在首次提交时创建文件。`SaveCopyAsync` 只写入新路径。会话检查项目 ID、修订号和磁盘内容摘要，同目录暂存校验通过后原子替换。撤销和重做最多保存 50 次会话内操作，重新打开文件后从最新修订继续。单计划限制为 16 MiB、3,000 个任务、32 层、1,000 项资源、15,000 条依赖和 25 万个任务或分配工作日。当前不读取 MPP、Project XML 和 Planner。
 
 ## 本地笔记和邮件
 

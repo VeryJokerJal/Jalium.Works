@@ -34,6 +34,7 @@
     <ProjectReference Include="../Jalium.Works.PowerPoint/Jalium.Works.PowerPoint.csproj" />
     <ProjectReference Include="../Jalium.Works.Pdf/Jalium.Works.Pdf.csproj" />
     <ProjectReference Include="../Jalium.Works.Notes/Jalium.Works.Notes.csproj" />
+    <ProjectReference Include="../Jalium.Works.Project/Jalium.Works.Project.csproj" />
     <ProjectReference Include="../Jalium.Works.Mail/Jalium.Works.Mail.csproj" />
     <Using Include="Jalium.Works.Sdk.UI" />
     <Content Include="Assets/**/*" CopyToOutputDirectory="PreserveNewest" />

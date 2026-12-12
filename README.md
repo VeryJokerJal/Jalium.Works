@@ -1,6 +1,6 @@
 # Jalium Works
 
-Jalium Works 是基于 **Jalium.UI 跨平台框架**的原生办公工作区，也是可嵌入其他 .NET 10 应用的办公 SDK。桌面工作区汇集文字、表格、演示、PDF、笔记、邮件、日历、通讯录和待办。开发者可以单独嵌入一个编辑器，也可以直接用 SDK 在后台读取、编辑、计算和转换文档。
+Jalium Works 是基于 **Jalium.UI 跨平台框架**的原生办公工作区，也是可嵌入其他 .NET 10 应用的办公 SDK。桌面工作区汇集文字、表格、演示、PDF、笔记、邮件、日历、通讯录、待办和项目计划。开发者可以单独嵌入一个编辑器，也可以直接用 SDK 在后台读取、编辑、计算和转换文档。
 
 [平台支持](#平台支持) · [功能](#办公工作区) · [从源码运行](#从源码运行) · [SDK 接入](#jalium-works-sdk) · [发布与验证](#发布与验证)
 
@@ -8,7 +8,7 @@ Jalium Works 是基于 **Jalium.UI 跨平台框架**的原生办公工作区，�
 
 **Jalium.UI 26.11.1** 为 Windows、macOS、Linux 和 Android 提供原生应用宿主。Windows 使用 Win32 与 Direct3D 12，macOS 使用 AppKit 与 Metal，Linux 可运行于 X11 或 Wayland，Android 通过原生 Activity 接入，Linux 和 Android 都提供 Vulkan 与软件渲染路径。依赖属性、数据绑定、命令、资源字典和 JALXAML 模板可在采用对应平台宿主的项目中使用。上游也提供 iOS、iPadOS 和 tvOS 的开发宿主，以及 visionOS 的原生构建路径。各平台和运行时标识的验收范围见上游说明。 [Jalium.UI 平台状态](https://github.com/VeryJokerJal/Jalium.UI/blob/v26.11.1/README.zh-CN.md#平台与项目状态) · [Linux 验证矩阵](https://github.com/VeryJokerJal/Jalium.UI/blob/v26.11.1/docs/linux-parity-status.md)
 
-**Jalium Works 0.38.0** 的发布验证覆盖以下组件。
+**Jalium Works 0.39.0** 的发布验证覆盖以下组件。
 
 | Works 组件 | 已验证平台 | 用途 |
 | --- | --- | --- |
@@ -31,6 +31,17 @@ Linux x64 在 Ubuntu 24.04 WSL 验证。X11 桌面实测保存 DOCX 正文、XLS
 未保存的修改和撤销记录随文档移动。移入另一窗口前会先提交目标窗口的待处理编辑，开启自动恢复时会为移动后的未保存文档写入恢复副本。拖动中按 `Esc` 取消。也可聚焦标签后按 `Alt+Shift+←/→` 排序，或从更多菜单将当前标签移到新窗口。
 
 从「更多文档操作」选择「退出工作区」，或按 `Ctrl+Shift+Q`，可一次关闭所有窗口。重启时会恢复窗口布局和可恢复的文档标签。单独关闭窗口会把它从下次恢复的布局中移除。
+
+### 项目计划
+
+从侧栏进入 **项目计划**，也可以拖入本地 `.jplan` 文件。首次打开是空白计划。选择“载入示例计划”可体验从确认范围到发布的协作排程。修改右侧字段后点“应用”，工作区会在保存前重新校验依赖和日期。保存成功后可以撤销或重做。
+
+1. 在“计划设置”中指定开始日、状态日期和休息日。添加任务，填入工期与进度。工期为 0 表示里程碑。在“所属摘要”中输入另一项任务的编号，便可建立层级。
+2. 在“前置任务”中填写 `1.2FS+1`，表示任务 1.2 完成后间隔一个工作日再开始。甘特图标出关键任务、完成比例和状态日期。切到“依赖关系”可按任务查看上下游。
+3. 给并行任务分配同一资源，切到“资源负荷”检查每天的用量和超配任务。点击一行可修改人员、设备或材料的容量与费率。“资源调平”会尝试延后低优先级任务，保留固定日期和已填报的进度。可以直接撤销这次调整。
+4. 选择“保存基线”记录当前起止日期和成本。再次修改工期后，甘特图用细线显示最近的基线。任务详情显示完成日期偏差。
+
+当前按项目本地日期排程。跨时区班次、任务拆分、项目组合、MPP 和 Project XML 迁移尚未支持。参见 [Project SDK 接入及计算规则](docs/SDK.md#项目计划与资源排程)。
 
 ### 搜索命令和自定义快捷键
 
@@ -397,6 +408,7 @@ CLI 也提供 `convert`、`cell`、`find-pdf`、`render-png` 和 `validate-pdf`�
 | `Jalium.Works.PowerPoint` | `PowerPointSdk` | `PowerPointEditor` |
 | `Jalium.Works.Pdf` | `PdfSdk` | `PdfReader` |
 | `Jalium.Works.Notes` | `NotesSdk` | `NotesWorkspace` |
+| `Jalium.Works.Project` | `ProjectSdk` | `ProjectWorkspace` |
 | `Jalium.Works.Mail` | `MailSdk`、`CalendarSdk`、`ContactsSdk`、`TasksSdk` | `MailWorkspace`、`CalendarWorkspace`、`CalendarReminderCenter`、`ContactsWorkspace`、`TasksWorkspace`、`TaskReminderCenter` |
 
 各产品包的 `net10.0` 目标提供无窗口 API，Windows 目标内嵌该产品的控件和默认主题。Linux 图形宿主可以从源码引用所需产品项目，启用 `WorksLinuxDesktop=true` 后编译同一套控件与模板。`Jalium.Works.Sdk` 提供会话、命令、修订快照和远程客户端，`Jalium.Works.Engine` 提供文档模型与事务编辑，`Jalium.Works.Output` 负责固定版式、转换和导出。应用可以使用同一会话读取指定修订、提交命令、计算结果和生成制品。 [Linux 图形宿主接入](docs/SDK.md#嵌入与换肤)

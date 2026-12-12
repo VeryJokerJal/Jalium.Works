@@ -4,18 +4,18 @@
     "net10.0": {
       "Jalium.Works.Excel": {
         "type": "Direct",
-        "requested": "[0.38.0, 0.38.0]",
-        "resolved": "0.38.0",
-        "contentHash": "OqEnxvFuYV0wsMoRAwrSy6WoWi1o1/UqbXbWCsPZ35m7FA54sm8nIgfcC5cC1zDai3LRRr5BlVdnChW7njSJPQ==",
+        "requested": "[0.39.0, 0.39.0]",
+        "resolved": "0.39.0",
+        "contentHash": "iUapNe4UUBl0Su6d0CkluuAa5OOM4NZC5MZtpzftg+wb0AtqJZRR5d3oHqIFJ5efiiUkAn7K+guBtIZ082DsnQ==",
         "dependencies": {
-          "Jalium.Works.Sdk": "0.38.0"
+          "Jalium.Works.Sdk": "0.39.0"
         }
       },
       "Jalium.Works.Mail": {
         "type": "Direct",
-        "requested": "[0.38.0, 0.38.0]",
-        "resolved": "0.38.0",
-        "contentHash": "rPUw+BvblWgVxA9/6zTKbN7EP3Sjg6wr7+6s5541Cfq+jIWJc5mUh6d6+6tiuiP430AQxh4TANV/ia7jFCRKGg==",
+        "requested": "[0.39.0, 0.39.0]",
+        "resolved": "0.39.0",
+        "contentHash": "rLWL9lM8WIzTts4Zqi5gKMCAYPEC93S281fsUFDXbbfh40EVM5SAYFH/7kWaZRtFK2ca6qZ+9KDcTSoEDk9Z4g==",
         "dependencies": {
           "MailKitLite": "[4.18.1]",
           "MimeKitLite": "[4.18.1]"
@@ -23,20 +23,29 @@
       },
       "Jalium.Works.Notes": {
         "type": "Direct",
-        "requested": "[0.38.0, 0.38.0]",
-        "resolved": "0.38.0",
-        "contentHash": "MpIsgm2/hwqgC4OQimy0m29v5j7nv6GSSFHDPZCHtvl+CD1W358xXWBjccieRHgXpWN9XjYBZwwTRP5XkmvSPA==",
+        "requested": "[0.39.0, 0.39.0]",
+        "resolved": "0.39.0",
+        "contentHash": "Uo0CPPO83Z/en2OfcQRDmKpLZYQSlW5OAerEBd9h2YRzufyX5zqOMcWkvg3drj2w3LYIB37BH2nKgm5Hjal9XA==",
         "dependencies": {
-          "Jalium.Works.Sdk": "0.38.0"
+          "Jalium.Works.Sdk": "0.39.0"
+        }
+      },
+      "Jalium.Works.Project": {
+        "type": "Direct",
+        "requested": "[0.39.0, 0.39.0]",
+        "resolved": "0.39.0",
+        "contentHash": "JDj86SXtfBcCrFuVyA/BygDi8xeStDmyn5u0bTbVPqId8A5G0mmEPnOcupE3GSbf/eGPbubozxr/Ag+QzYigZA==",
+        "dependencies": {
+          "Jalium.Works.Sdk": "0.39.0"
         }
       },
       "Jalium.Works.Pdf": {
         "type": "Direct",
-        "requested": "[0.38.0, 0.38.0]",
-        "resolved": "0.38.0",
-        "contentHash": "bjjszkkKZzf07r2wX0S1VUj+qtQS37Wgy3E0BonjWIcpd1RfXSSH0bgKYm8sQl5zefCT+2MqAEe0tfyoxflakA==",
+        "requested": "[0.39.0, 0.39.0]",
+        "resolved": "0.39.0",
+        "contentHash": "H1llmwUZAtZRm+NQvLTgvAU6/QejH+piHmf3dkrXIrhWvnaiWgUjD9myUv6TvgW92QggWQsZiljKHt51a6qFMg==",
         "dependencies": {
-          "Jalium.Works.Sdk": "0.38.0",
+          "Jalium.Works.Sdk": "0.39.0",
           "PDFsharp": "[6.2.4]",
           "PdfPig": "0.1.16",
           "SkiaSharp": "[3.119.4]",
@@ -46,20 +55,20 @@
       },
       "Jalium.Works.PowerPoint": {
         "type": "Direct",
-        "requested": "[0.38.0, 0.38.0]",
-        "resolved": "0.38.0",
-        "contentHash": "Sdsm0KwhtIe4aRlXl9GEx5ygk0IXwhc6tedW8+DDp3m5UdcFXPiAcoP7JOfmVkUh6j+YW2nVaotj9pzyrQBYtg==",
+        "requested": "[0.39.0, 0.39.0]",
+        "resolved": "0.39.0",
+        "contentHash": "3ULrPHYmfePOg/B97MBOIe4rbS7SLoza8xiNHgoUzbB7hMzAmBzox6r+nWx9p9iLgGphy/gzxRb1nMh5U4S2UQ==",
         "dependencies": {
-          "Jalium.Works.Sdk": "0.38.0"
+          "Jalium.Works.Sdk": "0.39.0"
         }
       },
       "Jalium.Works.Word": {
         "type": "Direct",
-        "requested": "[0.38.0, 0.38.0]",
-        "resolved": "0.38.0",
-        "contentHash": "tfWtGN+hshR6VDp1fQyf6B0q4CXG3lPp/aCGMaScSf4hQGPzhkfFPyzTcs2xIaw5ldVyA19GOYtCPqpc/NId5A==",
+        "requested": "[0.39.0, 0.39.0]",
+        "resolved": "0.39.0",
+        "contentHash": "gAGk5TQEfccbaMv3SKGa1MCWkauU9vuhq3s8YVXFPIPnNeFJvWbmI0eKlUCTOPBzGXBv1aCRFCBLRNMIhQZgTg==",
         "dependencies": {
-          "Jalium.Works.Sdk": "0.38.0"
+          "Jalium.Works.Sdk": "0.39.0"
         }
       },
       "Microsoft.DotNet.ILCompiler": {
@@ -92,24 +101,24 @@
       },
       "Jalium.Works.Engine": {
         "type": "Transitive",
-        "resolved": "0.38.0",
-        "contentHash": "KdbcA5pT8vKFPMWaGwRahsNHld7SyhzyANMVXB6+hlCTC0rHw/S6CGpfbc3ZDoJ/f8te2xkbuCUbcDnxxr9Txw=="
+        "resolved": "0.39.0",
+        "contentHash": "/MrgULK6glWmuq4uzsyPkGvorB0El3/j3A+1yYywS9as4zIc+O4yI4Sl9n1fClpMwxMacgawiUdZMTFcuOqdXg=="
       },
       "Jalium.Works.Output": {
         "type": "Transitive",
-        "resolved": "0.38.0",
-        "contentHash": "U93LdpnB2Gm7ZW4Jercpofqk9I8UPN7XYl+SCfDDeDkNnSUFMpjZ/2aGg1aFO1/QiKKe3vsKgYNMVbAWBVP5SA==",
+        "resolved": "0.39.0",
+        "contentHash": "yhxS+Ypx2G3b0nsiInZ+uTNHojrKxBRSEt33yUOsFn3mQ2OeRtdYnc/LU/E1q1Vfu23hwL02tN3fvMUCNKYzRA==",
         "dependencies": {
-          "Jalium.Works.Engine": "0.38.0"
+          "Jalium.Works.Engine": "0.39.0"
         }
       },
       "Jalium.Works.Sdk": {
         "type": "Transitive",
-        "resolved": "0.38.0",
-        "contentHash": "DW8MpDLgLiHctNQQ+47zP0v+ZrsOwllZqsELm6dtbCz5LjOKzItA1SxlxkJ+izasjUaVtY+ymSNxtVVFx1ZB9Q==",
+        "resolved": "0.39.0",
+        "contentHash": "wnlAkh6vkLAFr74kOoWRXshvjUVoJ4bY9Av1Li2bGctdmS49lRJGKKVdp3uqV5azU5cadKK8Jo82xsuEefjR1A==",
         "dependencies": {
-          "Jalium.Works.Engine": "0.38.0",
-          "Jalium.Works.Output": "0.38.0",
+          "Jalium.Works.Engine": "0.39.0",
+          "Jalium.Works.Output": "0.39.0",
           "PdfPig": "0.1.16"
         }
       },

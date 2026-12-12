@@ -10,12 +10,12 @@
       },
       "Jalium.Works.Excel": {
         "type": "Direct",
-        "requested": "[0.38.0, 0.38.0]",
-        "resolved": "0.38.0",
-        "contentHash": "OqEnxvFuYV0wsMoRAwrSy6WoWi1o1/UqbXbWCsPZ35m7FA54sm8nIgfcC5cC1zDai3LRRr5BlVdnChW7njSJPQ==",
+        "requested": "[0.39.0, 0.39.0]",
+        "resolved": "0.39.0",
+        "contentHash": "iUapNe4UUBl0Su6d0CkluuAa5OOM4NZC5MZtpzftg+wb0AtqJZRR5d3oHqIFJ5efiiUkAn7K+guBtIZ082DsnQ==",
         "dependencies": {
           "Jalium.UI.Desktop": "[26.11.1]",
-          "Jalium.Works.Sdk": "0.38.0"
+          "Jalium.Works.Sdk": "0.39.0"
         }
       },
       "Microsoft.DotNet.ILCompiler": {
@@ -149,25 +149,25 @@
       },
       "Jalium.Works.Engine": {
         "type": "Transitive",
-        "resolved": "0.38.0",
-        "contentHash": "KdbcA5pT8vKFPMWaGwRahsNHld7SyhzyANMVXB6+hlCTC0rHw/S6CGpfbc3ZDoJ/f8te2xkbuCUbcDnxxr9Txw=="
+        "resolved": "0.39.0",
+        "contentHash": "/MrgULK6glWmuq4uzsyPkGvorB0El3/j3A+1yYywS9as4zIc+O4yI4Sl9n1fClpMwxMacgawiUdZMTFcuOqdXg=="
       },
       "Jalium.Works.Output": {
         "type": "Transitive",
-        "resolved": "0.38.0",
-        "contentHash": "U93LdpnB2Gm7ZW4Jercpofqk9I8UPN7XYl+SCfDDeDkNnSUFMpjZ/2aGg1aFO1/QiKKe3vsKgYNMVbAWBVP5SA==",
+        "resolved": "0.39.0",
+        "contentHash": "yhxS+Ypx2G3b0nsiInZ+uTNHojrKxBRSEt33yUOsFn3mQ2OeRtdYnc/LU/E1q1Vfu23hwL02tN3fvMUCNKYzRA==",
         "dependencies": {
-          "Jalium.Works.Engine": "0.38.0"
+          "Jalium.Works.Engine": "0.39.0"
         }
       },
       "Jalium.Works.Sdk": {
         "type": "Transitive",
-        "resolved": "0.38.0",
-        "contentHash": "DW8MpDLgLiHctNQQ+47zP0v+ZrsOwllZqsELm6dtbCz5LjOKzItA1SxlxkJ+izasjUaVtY+ymSNxtVVFx1ZB9Q==",
+        "resolved": "0.39.0",
+        "contentHash": "wnlAkh6vkLAFr74kOoWRXshvjUVoJ4bY9Av1Li2bGctdmS49lRJGKKVdp3uqV5azU5cadKK8Jo82xsuEefjR1A==",
         "dependencies": {
           "Jalium.UI.Desktop": "[26.11.1]",
-          "Jalium.Works.Engine": "0.38.0",
-          "Jalium.Works.Output": "0.38.0",
+          "Jalium.Works.Engine": "0.39.0",
+          "Jalium.Works.Output": "0.39.0",
           "PdfPig": "0.1.16"
         }
       },

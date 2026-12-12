@@ -4,13 +4,13 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <Deterministic>true</Deterministic>
-    <Version>0.38.0</Version>
+    <Version>0.39.0</Version>
     <Product>Jalium Works</Product>
     <Authors>Jalium Works</Authors>
     <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
     <ArtifactsPath Condition="'$(WorksLinuxDesktop)' == 'true' and '$(ArtifactsPath)' == ''">$(MSBuildThisFileDirectory)artifacts/linux-desktop</ArtifactsPath>
   </PropertyGroup>
-  <PropertyGroup Condition="'$(MSBuildProjectName)' == 'Jalium.Works.Engine' Or '$(MSBuildProjectName)' == 'Jalium.Works.Output' Or '$(MSBuildProjectName)' == 'Jalium.Works.Sdk' Or '$(MSBuildProjectName)' == 'Jalium.Works.Word' Or '$(MSBuildProjectName)' == 'Jalium.Works.Excel' Or '$(MSBuildProjectName)' == 'Jalium.Works.PowerPoint' Or '$(MSBuildProjectName)' == 'Jalium.Works.Pdf' Or '$(MSBuildProjectName)' == 'Jalium.Works.Notes' Or '$(MSBuildProjectName)' == 'Jalium.Works.Mail'">
+  <PropertyGroup Condition="'$(MSBuildProjectName)' == 'Jalium.Works.Engine' Or '$(MSBuildProjectName)' == 'Jalium.Works.Output' Or '$(MSBuildProjectName)' == 'Jalium.Works.Sdk' Or '$(MSBuildProjectName)' == 'Jalium.Works.Word' Or '$(MSBuildProjectName)' == 'Jalium.Works.Excel' Or '$(MSBuildProjectName)' == 'Jalium.Works.PowerPoint' Or '$(MSBuildProjectName)' == 'Jalium.Works.Pdf' Or '$(MSBuildProjectName)' == 'Jalium.Works.Notes' Or '$(MSBuildProjectName)' == 'Jalium.Works.Project' Or '$(MSBuildProjectName)' == 'Jalium.Works.Mail'">
     <PackageReadmeFile>README.md</PackageReadmeFile>
     <PackageLicenseExpression>Apache-2.0</PackageLicenseExpression>
     <NuGetLockFilePath Condition="'$(OS)' != 'Windows_NT'">packages.linux.lock.json</NuGetLockFilePath>

@@ -8,6 +8,7 @@ using Jalium.UI.Media;
 using Jalium.Works.Engine;
 using Jalium.Works.Excel;
 using Jalium.Works.PowerPoint;
+using Jalium.Works.Project;
 using Jalium.Works.Sdk;
 using Jalium.Works.Word;
 
@@ -470,11 +471,61 @@ public partial class WorksWindow
                     !ReferenceEquals(tab.Session.Snapshot.Document, saved.Document))
                     throw new InvalidOperationException("Reordering changed the active document, revision or unsaved state.");
                 await CheckAdministration();
+                await CheckProject();
                 Console.WriteLine("COMMAND_SEARCH_RESTART_OK");
             }
             exitCode = 0;
 
             string Px(double x) => Math.Round(x * DpiScale).ToString(CultureInfo.InvariantCulture);
+
+            async Task CheckProject()
+            {
+                _model.ProjectCommand.Execute(null);
+                await Until(() => _model.CurrentContent is ProjectWorkspace { Session: not null }, "open project");
+                var project = (ProjectWorkspace)_model.CurrentContent;
+                async Task Hit(string name) => await Click(project, button => button.AccessibleName == name, name);
+                await Hit("载入示例计划");
+                await Until(() => project.Session!.Current.Rows.Length == 7 && !project.IsSaving, "project schedule");
+                var session = project.Session!;
+                await Hit("保存基线");
+                await Until(() => session.Current.Plan.Baselines.Length == 1 && !project.IsSaving, "project baseline");
+                var title = LifetimePart<TextBox>(project, "PART_ProjectTaskName") ?? throw new InvalidOperationException("Missing task field");
+                var point = title.TranslatePoint(new(title.ActualWidth / 2, title.ActualHeight / 2), this);
+                await X("mousemove", "--window", id, Px(point.X), Px(point.Y), "click", "1");
+                await Until(() => title.IsKeyboardFocusWithin, "project field focus");
+                await Press("ctrl+a");
+                await X("type", "--delay", "30", "Design");
+                await Until(() => title.Text == "Design" && project.HasUnappliedChanges, "edit project task");
+                await Hit("应用计划修改");
+                await Until(() => session.Current.Rows[2].Task.Name == "Design" && !project.IsSaving, "project task saved");
+                await Hit("撤销计划修改");
+                await Until(() => session.Current.Rows[2].Task.Name == "交互与视觉" && !project.IsSaving, "project undo");
+                await Hit("项目依赖关系");
+                await Until(() => FindButton(project, b => b.AccessibleName == "项目依赖关系" && b.IsCurrent) is not null, "project links");
+                await Hit("项目资源负荷");
+                await Until(() => FindButton(project, b => b.AccessibleName == "项目资源负荷" && b.IsCurrent) is not null, "project resources");
+                await Click(project, b => b.AccessibleName.StartsWith("编辑资源 设计组 ", StringComparison.Ordinal), "inspect resource");
+                var capacity = LifetimePart<TextBox>(project, "PART_ProjectCapacity") ?? throw new InvalidOperationException("Missing resource capacity");
+                await Until(() => capacity.IsVisible && capacity.Text == "1", "resource editor");
+                point = capacity.TranslatePoint(new(capacity.ActualWidth / 2, capacity.ActualHeight / 2), this);
+                await X("mousemove", "--window", id, Px(point.X), Px(point.Y), "click", "1");
+                await Until(() => capacity.IsKeyboardFocusWithin, "resource capacity focus");
+                await Press("ctrl+a");
+                await X("type", "--delay", "30", "2");
+                await Until(() => capacity.Text == "2" && project.HasUnappliedChanges, "edit project capacity");
+                await Hit("应用计划修改");
+                await Until(() => !session.Current.Conflicts.Any() && !project.IsSaving, "capacity resolves allocation");
+                await Hit("撤销计划修改");
+                await Until(() => session.Current.Conflicts.Any() && !project.IsSaving, "undo capacity change");
+                await Hit("资源调平");
+                await Until(() => !session.Current.Conflicts.Any() && !project.IsSaving, "project leveling");
+                await Hit("项目甘特图");
+                var reopened = await ProjectSdk.OpenAsync(session.StoragePath!);
+                if (reopened.Current.Plan.Revision != 7 || reopened.Current.Conflicts.Any() ||
+                    !reopened.Current.Rows.Any(row => row.FinishVariance > 0))
+                    throw new InvalidDataException("Project changes did not survive reopening.");
+                Console.WriteLine("WORKS_PROJECT_SCHEDULE_DESKTOP_OK");
+            }
 
             async Task CheckProtection(DocumentSession deck)
             {

@@ -14,6 +14,8 @@ if (args is ["--verify-render-caches"])
     return await RenderCacheExample.VerifyAsync(token);
 if (args is ["--verify-presentation-protection"])
     return await PresentationProtectionSample.VerifyAsync(token);
+if (args is ["--verify-project-schedule"])
+    return await ProjectScheduleSample.VerifyAsync(token);
 if (args is ["--word-columns-sample", var columnsOutput])
     return await WordColumnsExample.RunAsync(columnsOutput, token);
 if (args is ["--word-page-typography-sample", var wordTypographyOutput])

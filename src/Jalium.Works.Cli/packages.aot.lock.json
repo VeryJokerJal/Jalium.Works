@@ -20,7 +20,7 @@
       "jalium.works.output": {
         "type": "Project",
         "dependencies": {
-          "Jalium.Works.Engine": "[0.38.0, )"
+          "Jalium.Works.Engine": "[0.39.0, )"
         }
       }
     },

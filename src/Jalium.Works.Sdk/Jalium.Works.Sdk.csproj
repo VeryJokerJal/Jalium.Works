@@ -18,6 +18,7 @@
     <InternalsVisibleTo Include="Jalium.Works.PowerPoint" />
     <InternalsVisibleTo Include="Jalium.Works.Pdf" />
     <InternalsVisibleTo Include="Jalium.Works.Notes" />
+    <InternalsVisibleTo Include="Jalium.Works.Project" />
     <InternalsVisibleTo Include="Jalium.Works.Mail" />
     <InternalsVisibleTo Include="Jalium.Works" />
     <InternalsVisibleTo Include="Jalium.Works.Tests" />
