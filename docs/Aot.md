@@ -4,6 +4,10 @@ Jalium Works 使用 .NET 10 Native AOT 构建 Windows x64 和 Linux x64 的桌�
 
 ## 持续验证
 
+桌面验证专用构建开启 `WorksVerifyDisplayRecovery=true`。脚本 `eng/Verify-DisplayRecovery.ps1` 用独立的临时配置启动两次。第一次在文档中写入并选中中英文混排文字，通过 Jalium 调试入口移除当前绘制设备。检查旧目标失效、资源代次前进、诊断记录、恢复副本、选区、撤销重做和 DOCX 重新打开。Linux X11 还从私有窗口读取第一行像素，检查字形、选区高亮和纸面。第二次使用上次保存的软件绘制偏好启动，分离标签并核对两份独立草稿。
+
+日志用 `DISPLAY_RESET` 标明绘制方式和资源代次，用 `DISPLAY_LINE` 记录 X11 像素统计。两次启动完成时分别输出 `WORKS_DISPLAY_RECOVERY_OK`、`WORKS_DISPLAY_SOFTWARE_OK`。草稿验证对应 `WORKS_DISPLAY_CHECKPOINT_OK` 和 `WORKS_DISPLAY_WINDOWS_OK`。普通产品构建不编译设备移除入口。该验证在虚拟运行器上执行，物理显卡、热插拔和混合 DPI 仍需单独验收。
+
 Linux 桌面验证用 X11 键盘和鼠标操作命令面板。在临时配置目录中，通过搜索新建 Word 文档，输入并选中文字，对比工具栏、命令面板、默认键、自定义键和 SDK 产生的文字格式，再逐次撤销。第二次启动沿用相同目录，检查快捷键生效和移除，验证 Excel 冻结首行、PowerPoint 复制幻灯片和分别撤销，再切回 Word 并移动标签。另一个嵌入测试将同一 Word 编辑器依次绑定到不同会话，在四种编辑器上检查旧命令失效。日志中的 `COMMAND_SEARCH_CONFIGURE_OK`、`COMMAND_SEARCH_RESTART_OK` 和 `WORKS_EDITOR_COMMAND_SDK_OK` 分别记录这些检查。
 
 GitHub Actions 在 Windows x64 和 Ubuntu 24.04 x64 使用 `global.json` 指定的 SDK 和锁定的依赖执行回归测试及原生发布。Linux 桌面通过 X11 打开示例工作簿。独立 SDK 示例从本次构建的产品 NuGet 包还原，验证无窗口文档往返和服务调用。Windows 同时发布仅引用 Excel SDK 的嵌入示例。编译与验收文件写入运行器的临时目录，运行结束时清理。 [Native AOT 验证记录](https://github.com/VeryJokerJal/Jalium.Works/actions/workflows/native-aot.yml)

@@ -86,9 +86,16 @@ public sealed class OfficeSaveFormatPicker : Control
     public int SelectedIndex { get => (int)GetValue(SelectedIndexProperty)!; set => SetValue(SelectedIndexProperty, value); }
 }
 
+[TemplatePart(Name = "PART_RefreshDisplay", Type = typeof(WorkButton))]
 public class PreferencesControl : Control
 {
     static PreferencesControl() => DefaultStyleKeyProperty.OverrideMetadata(typeof(PreferencesControl), new FrameworkPropertyMetadata(typeof(PreferencesControl)));
+
+    internal void FocusDisplay()
+    {
+        ApplyTemplate();
+        (GetTemplateChild("PART_RefreshDisplay") as WorkButton)?.Focus();
+    }
 
     internal void FocusAppearance()
     {

@@ -1,4 +1,5 @@
 using Jalium.UI;
+using Jalium.Works.Sdk;
 
 namespace Jalium.Works.Desktop;
 
@@ -14,6 +15,22 @@ internal sealed class WorkspaceGroup
     private long _viewVersion, _savedViewVersion;
 
     internal WorkspaceStorage Storage { get; } = new();
+    internal WorksDisplayProfile Display { get; private set; } = Program.DisplayProfile;
+    private readonly SemaphoreSlim _displayWrites = new(1, 1);
+
+    internal async Task UpdateDisplayAsync(Func<WorksDisplayProfile, WorksDisplayProfile> update)
+    {
+        await _displayWrites.WaitAsync();
+        try
+        {
+            var next = update(Display);
+            if (ReferenceEquals(next, Display)) return;
+            await next.WriteAsync(Storage.DisplayPath);
+            Display = next;
+            foreach (var workspace in _workspaces.ToArray()) workspace.DisplaySettingsChanged();
+        }
+        finally { _displayWrites.Release(); }
+    }
     internal SemaphoreSlim CloseGate { get; } = new(1, 1);
     internal SemaphoreSlim RecoveryGate { get; } = new(1, 1);
     internal HashSet<string> PendingPaths { get; } = new(WorkspaceModel.PathComparer);

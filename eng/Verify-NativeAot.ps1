@@ -121,7 +121,7 @@ try {
     if ($Target -eq 'Desktop') {
         $desktopProperties = @()
         if ($IsLinux) { $desktopProperties += '-p:WorksLinuxDesktop=true', '-p:WorksVerifyWordTypography=true', '-p:WorksVerifyEditorLifetime=true' }
-        $desktopProperties += '-p:WorksVerifySourcePdfPng=true'
+        $desktopProperties += '-p:WorksVerifySourcePdfPng=true', '-p:WorksVerifyDisplayRecovery=true'
         $desktop = Publish-NativeApplication 'src/Jalium.Works.Desktop' 'Jalium.Works' $desktopProperties
         $probeOutput = Join-Path $work 'source-pdf-png.stdout'
         $probeError = Join-Path $work 'source-pdf-png.stderr'
@@ -147,6 +147,7 @@ try {
                 throw 'The native Desktop source PDF PNG check failed.'
             }
         } finally { $pngProbe.Dispose() }
+        & (Join-Path $PSScriptRoot 'Verify-DisplayRecovery.ps1') -Desktop $desktop -TemporaryRoot $work
         if ($IsLinux) {
             $profile = Join-Path $work 'desktop-profile'
             [void][IO.Directory]::CreateDirectory($profile)

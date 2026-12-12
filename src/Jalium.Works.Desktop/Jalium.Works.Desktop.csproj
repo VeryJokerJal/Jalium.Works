@@ -51,4 +51,7 @@
   <PropertyGroup Condition="'$(WorksLinuxDesktop)' == 'true' and '$(WorksVerifyEditorLifetime)' == 'true'">
     <DefineConstants>$(DefineConstants);WORKS_VERIFY_EDITOR_LIFETIME</DefineConstants>
   </PropertyGroup>
+  <PropertyGroup Condition="'$(WorksVerifyDisplayRecovery)' == 'true'">
+    <DefineConstants>$(DefineConstants);WORKS_VERIFY_DISPLAY_RECOVERY</DefineConstants>
+  </PropertyGroup>
 </Project>

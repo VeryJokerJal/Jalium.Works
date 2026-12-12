@@ -59,6 +59,37 @@ Word 默认模板通过 `PART_TextScroll` 恢复正文滚动位置，`PART_PageV
 
 宿主可将 `PdfReader.ReadingTheme` 设置为 `PdfReadingTheme.Original`、`Dark` 或 `HighContrast`。`PdfViewState.ReadingTheme` 与页码和视图位置一并恢复，旧版状态按原色读取。暗色调整预览的亮度并保留彩色内容的色相，高对比增强页面灰阶的明暗差异。打印、打印预览与导出沿用 PDF 原色，主题切换也保留会话修订和原始 PDF 数据。
 
+## 窗口绘制与恢复
+
+图形版 `Jalium.Works.Sdk` 提供 `Jalium.Works.Sdk.UI.WorksDisplayMonitor`。在窗口所属的 UI 线程上为每个窗口创建一个实例。窗口关闭时它自动解除订阅。如果提前移除宿主内容，调用 `Dispose()`。无窗口版可使用事件数据类型 `WorksDisplayIncident`。
+
+```csharp
+using Jalium.UI;
+using Jalium.Works.Sdk;
+using Jalium.Works.Sdk.UI;
+
+static WorksDisplayMonitor Watch(Window window, Action queueDraftSave)
+{
+    var monitor = new WorksDisplayMonitor(window);
+    monitor.Changed += change =>
+    {
+        if (change.NeedsCheckpoint) queueDraftSave();
+    };
+    return monitor;
+}
+```
+
+从 `Backend`、`Scale` 读取当前状态，调用 `Refresh()` 请求重新布局和绘制。事件在窗口线程上送达。宿主可以将该窗口的草稿保存请求放进自己的异步队列，执行时复核文档归属、只读状态和保存策略。保留原有会话与控件实例，原生绘制资源的释放与重建由 Jalium 负责。
+
+| 事件 | 建议处理 |
+| --- | --- |
+| `Started`、`ScaleChanged`、`ManualRefresh` | 更新缩放和绘制方式。保持文档逻辑尺寸。 |
+| `TargetRecreated`、`BackendChanged` | 刷新宿主缓存，请求保存草稿。仅凭绘制目标变化无法确定故障原因。 |
+| `DeviceRecovered`、`SoftwareFallback` | 显示重建或降级提示，读取 `Before` 和 `After` 确认绘制方式。用 `DeviceLossReported` 区分框架明确报告的设备丢失。 |
+| `Unavailable`、`Restored` | 在持续不可用时记录故障和保存草稿，恢复时重新绘制。 |
+
+窗口最小化时暂停检查。显示恢复记录由桌面宿主保管，嵌入应用自行决定保留策略。事件中只有时间、状态、绘制方式、缩放和设备丢失标志。
+
 ## 项目计划与资源排程
 
 `Jalium.Works.Project` 提供可独立使用的排程模型和本地 `.jplan` 会话。Windows 图形包和 Linux 图形源码构建还提供 `ProjectWorkspace`。合并 `ProjectSdk.CreateTheme()` 后可直接设置控件的 `StoragePath`。默认模板的 `PART_EditorSurface` 接收控件内部的 `TemplateState`，`PART_TimeAxis` 提供日期轴宽度。宿主可以替换整个模板并保留外部数据上下文。

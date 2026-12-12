@@ -677,6 +677,17 @@
     </Setter>
   </Style>
 
+  <DataTemplate x:Key="Works.DisplayEvent">
+    <Border BorderThickness="0,1,0,0" BorderBrush="{DynamicResource Works.Line}" Padding="0,11">
+      <DockPanel>
+        <TextBlock DockPanel.Dock="Left" Text="{Binding Time}" Width="132" Margin="0,2,10,0" Style="{StaticResource Works.SecondaryText}" />
+        <StackPanel>
+          <TextBlock Text="{Binding Title}" Style="{StaticResource Works.BodyText}" TextWrapping="Wrap" />
+          <TextBlock Text="{Binding Detail}" Style="{StaticResource Works.SecondaryText}" Margin="0,4,0,0" TextWrapping="Wrap" />
+        </StackPanel>
+      </DockPanel>
+    </Border>
+  </DataTemplate>
   <Style TargetType="{x:Type works:PreferencesControl}">
     <Setter Property="Template">
       <ControlTemplate TargetType="{x:Type works:PreferencesControl}">
@@ -698,6 +709,57 @@
               <Border Background="{DynamicResource Works.Line}" Height="1" Margin="0,17,0,12" />
               <CheckBox Content="减少动态效果" Foreground="{DynamicResource Works.Ink}" HorizontalAlignment="Left"
                         IsChecked="{Binding ReduceMotion, Mode=TwoWay}" />
+            </StackPanel>
+          </Border>
+          <Border Background="{DynamicResource Works.Surface}" BorderBrush="{DynamicResource Works.Line}"
+                  BorderThickness="1" CornerRadius="9" Margin="0,12,0,0" Padding="20,18,20,14">
+            <StackPanel>
+              <DockPanel>
+                <widgets:WorkButton x:Name="PART_RefreshDisplay" DockPanel.Dock="Right" Style="{StaticResource Works.Outline}"
+                                    AccessibleName="重新绘制当前窗口" Command="{Binding RefreshDisplayCommand}" Margin="12,0,0,0">
+                  <StackPanel Orientation="Horizontal">
+                    <widgets:WorkGlyph Text="&#xE72C;" FontSize="14" Foreground="{DynamicResource Works.Ink}" VerticalAlignment="Center" />
+                    <TextBlock Text="重新绘制" Style="{StaticResource Works.BodyText}" Margin="7,0,0,0" VerticalAlignment="Center" />
+                  </StackPanel>
+                </widgets:WorkButton>
+                <Border DockPanel.Dock="Left" Background="{DynamicResource Works.Selection}" Width="43" Height="43"
+                        CornerRadius="11" Margin="0,0,13,0">
+                  <widgets:WorkGlyph Text="&#xE7F4;" FontSize="21" Foreground="{DynamicResource Works.Accent}"
+                                     HorizontalAlignment="Center" VerticalAlignment="Center" />
+                </Border>
+                <StackPanel VerticalAlignment="Center">
+                  <TextBlock Style="{StaticResource Works.SectionTitle}" Text="显示设备与恢复" />
+                  <StackPanel Orientation="Horizontal" Margin="0,5,0,0">
+                    <TextBlock Text="{Binding DisplayBackend}" FontWeight="SemiBold" Style="{StaticResource Works.BodyText}"
+                               Foreground="{DynamicResource Works.Accent}" VerticalAlignment="Center" />
+                    <Border Width="1" Margin="11,3" Background="{DynamicResource Works.Line}" />
+                    <TextBlock Text="{Binding DisplayScale}" Style="{StaticResource Works.SecondaryText}" VerticalAlignment="Center" />
+                  </StackPanel>
+                </StackPanel>
+              </DockPanel>
+              <TextBlock Style="{StaticResource Works.SecondaryText}" Margin="0,12,0,14" Text="{Binding DisplayState}" TextWrapping="Wrap" />
+              <Border Background="{DynamicResource Works.Paper}" CornerRadius="8" Padding="14,12">
+                <DockPanel>
+                  <widgets:WorkButton DockPanel.Dock="Right" Style="{StaticResource Works.Outline}" Margin="16,0,0,0"
+                                      Command="{Binding ToggleSoftwareCommand}" Content="{Binding DisplayChoice}" AccessibleName="{Binding DisplayChoice}" />
+                  <StackPanel VerticalAlignment="Center">
+                    <TextBlock Style="{StaticResource Works.BodyText}" Text="{Binding DisplayNext}" FontWeight="SemiBold" TextWrapping="Wrap" />
+                    <TextBlock Style="{StaticResource Works.SecondaryText}" Text="如果屏幕持续闪烁或出现空白，可改用软件绘制。较大的文档可能会显示得慢一些。"
+                               Margin="0,5,0,0" TextWrapping="Wrap" />
+                  </StackPanel>
+                </DockPanel>
+              </Border>
+              <DockPanel Margin="0,9,0,0">
+                <widgets:WorkButton DockPanel.Dock="Left" Content="{Binding DisplayHistoryLabel}" Command="{Binding ToggleDisplayHistoryCommand}"
+                                    AccessibleName="{Binding DisplayHistoryLabel}" Style="{StaticResource Works.Outline}" />
+                <TextBlock Style="{StaticResource Works.SecondaryText}" Text="仅保留此设备最近 12 条记录" Margin="12,0,0,0" TextWrapping="Wrap" VerticalAlignment="Center" />
+              </DockPanel>
+              <StackPanel Visibility="{Binding DisplayHistoryPanel}" Margin="0,11,0,0">
+                <TextBlock Text="暂无显示记录" Style="{StaticResource Works.SecondaryText}" Visibility="{Binding DisplayHistoryEmpty}" Margin="0,3" />
+                <widgets:WorkItemsControl ItemsSource="{Binding DisplayHistory}" ItemTemplate="{StaticResource Works.DisplayEvent}" />
+                <widgets:WorkButton Style="{StaticResource Works.Outline}" Content="清除记录" AccessibleName="清除显示记录"
+                                    Command="{Binding ClearDisplayHistoryCommand}" HorizontalAlignment="Left" Visibility="{Binding ClearHistoryPanel}" />
+              </StackPanel>
             </StackPanel>
           </Border>
           <Border Background="{DynamicResource Works.Surface}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="1" CornerRadius="9" Margin="0,12,0,0" Padding="20">

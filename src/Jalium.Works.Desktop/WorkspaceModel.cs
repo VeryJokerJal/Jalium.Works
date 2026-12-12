@@ -58,10 +58,13 @@ internal sealed partial class WorkspaceModel : Bindable, IDisposable
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(FileRow))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(TemplateRow))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(PromptModel))]
+    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(DisplayHistoryItem))]
     internal WorkspaceModel(WorksWindow window, WorkspaceGroup group)
     {
         _window = window;
         _group = group;
+        _display = new(window);
+        _display.Changed += DisplayChanged;
         CommandSearch = new(this);
         var brandPath = Path.Combine(AppContext.BaseDirectory, "Assets", "folio.png");
         if (File.Exists(brandPath))
@@ -1248,12 +1251,16 @@ internal sealed partial class WorkspaceModel : Bindable, IDisposable
         finally { _checkpointRunning = false; }
     }
 
-    private async Task WriteRecoveryAsync()
+    private Task WriteRecoveryAsync() => WriteRecoveryAsync(waitForWriter: false);
+
+    private async Task WriteRecoveryAsync(bool waitForWriter)
     {
-        if (!_initialized || !Preferences.RecoveryEnabled || _closing || !await _group.RecoveryGate.WaitAsync(0))
-            return;
+        if (!_initialized || !Preferences.RecoveryEnabled || _closing || _group.IsChangingWindows) return;
+        if (waitForWriter) await _group.RecoveryGate.WaitAsync(_lifetime.Token);
+        else if (!await _group.RecoveryGate.WaitAsync(0)) return;
         try
         {
+            if (_group.IsChangingWindows) return;
             foreach (var tab in Tabs.ToArray())
                 if (ReferenceEquals(tab.Workspace, this) && Tabs.Contains(tab) && CanCheckpoint(tab))
                     await WriteTabRecoveryAsync(tab);
@@ -1387,6 +1394,8 @@ internal sealed partial class WorkspaceModel : Bindable, IDisposable
 
     public void Dispose()
     {
+        _display.Changed -= DisplayChanged;
+        _display.Dispose();
         CommandSearch.Close(restoreFocus: false);
         _recoveryTimer.Stop();
         _lifetime.Cancel();

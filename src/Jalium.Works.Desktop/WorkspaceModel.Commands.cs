@@ -110,6 +110,8 @@ internal sealed partial class WorkspaceModel
         yield return Action("workspace.templates", "从模板新建", "工作区", "\uE8A9", "templates", TemplatesCommand);
         yield return Action("workspace.home", "返回主页", "工作区", "\uE80F", "工作区 home", HomeCommand);
         yield return Action("workspace.settings", "设置与外观", "工作区", "\uE713", "主题 配色 settings appearance", SettingsCommand);
+        yield return Action("workspace.display", "显示设备与恢复", "工作区", "\uE7F4", "显卡 软件绘制 DPI GPU rendering", DisplaySettingsCommand);
+        yield return Action("workspace.refreshDisplay", "重新绘制当前窗口", "工作区", "\uE72C", "刷新 显示 重绘 repaint", RefreshDisplayCommand);
         yield return Action("workspace.files", "所有文件", "工作区", "\uE8B7", "最近 files", FilesCommand);
         yield return Action("workspace.notes", "打开笔记", "工作区", "\uE70B", "notes", NotesCommand);
         yield return Action("workspace.mail", "打开邮件", "工作区", "\uE715", "mail", MailCommand);
