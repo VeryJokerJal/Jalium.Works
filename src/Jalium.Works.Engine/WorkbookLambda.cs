@@ -92,14 +92,14 @@ public sealed partial class WorkbookCalculation
     private sealed partial record Function
     {
         internal bool IsNamedCall => !IsArrayFunction && !IsFinancialFunction && !IsExtendedDateFunction && !IsStatisticsFunction && !IsNormalDistributionFunction &&
-            !IsInformationFunction && !IsTextExtractionFunction && Name is not
+            !IsInformationFunction && !IsTextExtractionFunction && !IsCharacterFunction && Name is not
             ("LAMBDA" or "LET" or "ISOMITTED" or "REDUCE" or "SUMPRODUCT" or "IF" or "IFERROR" or
              "MATCH" or "XMATCH" or "XLOOKUP" or "VLOOKUP" or "HLOOKUP" or "LOOKUP" or "INDEX" or "OFFSET" or "INDIRECT" or
              "AREAS" or "ISREF" or "ROW" or "ROWS" or "COLUMN" or "COLUMNS" or
              "SUM" or "AVERAGE" or "MIN" or "MAX" or "COUNT" or "COUNTA" or "PRODUCT" or "SUBTOTAL" or
              "SUMIF" or "SUMIFS" or "COUNTIF" or "COUNTIFS" or "AVERAGEIF" or "AVERAGEIFS" or "AND" or "OR" or "CONCAT" or "CONCATENATE" or "TEXTJOIN" or
              "DATE" or "TIME" or "TODAY" or "NOW" or "YEAR" or "MONTH" or "DAY" or "HOUR" or "MINUTE" or "SECOND" or
-             "NOT" or "ABS" or "INT" or "SQRT" or "LEN" or "TRIM" or "LOWER" or "UPPER" or "VALUE" or
+             "NOT" or "ABS" or "INT" or "SQRT" or "VALUE" or
              "ROUND" or "MOD" or "POWER" or "TRUE" or "FALSE" or "NA");
 
         private ArrayResult CreateLambda(Evaluation context)

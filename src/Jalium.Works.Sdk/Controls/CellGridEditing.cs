@@ -8,7 +8,8 @@ namespace Jalium.Works.Sdk.UI;
 internal readonly record struct GridEditText(string Text, int SelectionStart, int SelectionLength, int CaretIndex)
 {
     internal static GridEditText AtEnd(string text) => new(text, text.Length, 0, text.Length);
-    internal static GridEditText From(TextBox field) => new(field.Text, field.SelectionStart, field.SelectionLength, field.CaretIndex);
+    internal static GridEditText From(TextBox field) => new(field.Text,
+        field.SelectionLength == 0 ? field.CaretIndex : field.SelectionStart, field.SelectionLength, field.CaretIndex);
 
     internal void SelectIn(TextBox field)
     {
@@ -44,6 +45,7 @@ public partial class CellGrid
         if (_input is null) return;
         _inputComposition = new(_input);
         _inputComposition.Accepted += EditAccepted;
+        _inputComposition.CaretMoved += EditCaretMoved;
         _input.PreviewKeyDown += EditKey;
         _input.LostFocus += EditFocusLost;
         _input.TextChanged += EditTextChanged;
@@ -57,6 +59,7 @@ public partial class CellGrid
         if (_inputComposition is not null)
         {
             _inputComposition.Accepted -= EditAccepted;
+            _inputComposition.CaretMoved -= EditCaretMoved;
             _inputComposition.Dispose();
             _inputComposition = null;
         }
@@ -137,6 +140,8 @@ public partial class CellGrid
     }
 
     private void EditAccepted(object? sender, EventArgs e) => PublishEditText(resize: true);
+
+    private void EditCaretMoved(object? sender, EventArgs e) => PublishEditText(resize: false);
 
     private void PublishEditText(bool resize)
     {

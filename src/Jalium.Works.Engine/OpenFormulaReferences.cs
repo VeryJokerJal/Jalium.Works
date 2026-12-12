@@ -14,11 +14,11 @@ public static partial class WorkbookReferences
         "FIND", "HLOOKUP", "HOUR", "IF", "IFERROR", "IFNA", "INDEX", "INT", "ISBLANK", "ISERR", "ISERROR",
         "ISEVEN", "ISLOGICAL", "ISNA", "ISNONTEXT", "ISNUMBER", "ISODD", "ISTEXT", "LARGE", "LEFT", "LEN", "LN",
         "LOG", "LOG10", "LOWER", "MATCH", "MAX", "MEDIAN", "MID", "MIN", "MINUTE", "MOD", "MONTH", "N", "NA",
-        "NETWORKDAYS", "NOT", "NOW", "OR", "PI", "PMT", "POWER", "PRODUCT", "PROPER", "RAND", "RANDBETWEEN",
+        "NETWORKDAYS", "NOT", "NOW", "NUMBERVALUE", "OR", "PI", "PMT", "POWER", "PRODUCT", "PROPER", "RAND", "RANDBETWEEN",
         "RANK", "REPLACE", "REPT", "RIGHT", "ROUND", "ROUNDDOWN", "ROUNDUP", "ROW", "ROWS", "SEARCH", "SECOND",
         "SIGN", "SIN", "SMALL", "SQRT", "STDEV", "STDEVP", "SUBSTITUTE", "SUBTOTAL", "SUM", "SUMIF", "SUMIFS",
         "SUMPRODUCT", "T", "TAN", "TEXT", "TIME", "TIMEVALUE", "TODAY", "TRANSPOSE", "TRIM", "TRUE", "TRUNC",
-        "UPPER", "VALUE", "VAR", "VARP", "VLOOKUP", "WEEKDAY", "WEEKNUM", "WORKDAY", "YEAR", "YEARFRAC"
+        "UNICHAR", "UNICODE", "UPPER", "VALUE", "VAR", "VARP", "VLOOKUP", "WEEKDAY", "WEEKNUM", "WORKDAY", "YEAR", "YEARFRAC"
     };
     private static readonly HashSet<string> ExcelFormulaFunctions = new(StringComparer.OrdinalIgnoreCase)
     {

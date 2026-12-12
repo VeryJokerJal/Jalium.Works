@@ -1061,6 +1061,33 @@ var latest = report.ForTarget(ExcelFunctionVersion.Microsoft365);
 
 #### Excel 文本公式
 
+在公式栏或单元格中键入 `=MID(A1,`，编辑器会显示第二个参数「起始位置」。按 F2 可以带着光标和选区切换编辑位置。编辑过程中只读取光标所在的函数调用，提交后才重算。参数提示可识别嵌套调用、字符串内的逗号、带引号的表名、表格列、数组常量以及德语公式的分号。
+
+```csharp
+const string draft = "=MID(A1,";
+var hint = ExcelSdk.GetFormulaHint(session, sheetId, draft, draft.Length);
+if (hint is not null)
+    Console.WriteLine($"{hint.DisplayName} · {hint.ArgumentIndex + 1} · {hint.Parameter}");
+```
+
+`ArgumentIndex` 从 0 开始。光标偏移、`NameStart` 和 `NameLength` 使用 UTF-16 代码单元，并保留开头的等号。可选参数通过 `IsOptional` 标记。遇到无法确定的可变参数，`Parameter` 可能为空。若没有活动调用、名称未登记，或同名局部函数遮蔽了内置函数，方法返回 `null`。调用不会执行草稿，也不会更改文档的修订号。
+
+| 任务 | 示例 | 结果 |
+| --- | --- | --- |
+| 保留前导零 | `=RIGHT("订单007",3)` | 文本 007 |
+| 按字符提取 | `=MID("甲🧭乙",2,1)` | 🧭 |
+| 忽略大小写和匹配任意一个字符 | `=SEARCH("A?B","甲a🧭b")` | 2 |
+| 替换指定的匹配项 | `=SUBSTITUTE("甲-乙-丙","-","/",2)` | 甲-乙/丙 |
+| 使用工作簿日期系统 | `=TEXT(DATE(2026,3,8),"yyyy-mm-dd")` | 文本 2026-03-08 |
+| 读取指定分隔符的数值 | `=NUMBERVALUE("2.500,27",",",".")` | 数值 2500.27 |
+| 读取双字节文本 | `=MIDB("京A",3,1)` | A |
+
+字符函数支持标量、区域和动态数组。输入 `=MID(A1:A3,3,3)` 时，三个结果占用同一列中的三行。目标位置有内容时，锚点返回 `#SPILL!`。以下是与外部文件交换时需要核对的细节。
+
+- `LEN`、`LEFT`、`RIGHT`、`MID`、`REPLACE`、`FIND` 和 `SEARCH` 按 Unicode 码点计数，位置从 1 开始。一个代理对占一个位置，组合符、变体选择符和连接符各占一个位置。编辑器移动和删除则按字素簇处理。查找时 `FIND` 区分大小写并按字面匹配，`SEARCH` 支持 `*`、`?` 和 `~` 转义。 [Microsoft 兼容性版本](https://support.microsoft.com/en-gb/excel/compatibility-versions) · [SEARCH](https://support.microsoft.com/en-us/excel/functions/search-function)
+- `LENB`、`LEFTB`、`RIGHTB`、`MIDB`、`REPLACEB`、`FINDB`、`SEARCHB` 以及 `CHAR`、`CODE` 使用 Windows 简体中文代码页 936。双字节截取在半个字符处用空格补位，遇到该代码页无法表示的文本会返回 `#VALUE!`。其他语言环境的结果可能不同。需要交换完整 Unicode 字符时，优先用 `UNICHAR` 和 `UNICODE`。 [MIDB 语言行为](https://learn.microsoft.com/zh-hk/openspecs/office_standards/ms-oe376/d8a4dbca-7634-4282-90d9-59b04c5b00cf) · [XLS 函数表](https://learn.microsoft.com/en-us/openspecs/office_file_formats/ms-xls/00b5dd7d-51ca-4938-b7b7-483fe0e5933b)
+- `TEXT` 使用 Works 已支持的单元格格式代码和工作簿的 1900 或 1904 日期系统。`NUMBERVALUE` 省略分隔符时固定使用小数点和逗号分组。跨区域交换建议显式传入两个分隔符。另支持 `PROPER`、`EXACT`、`CLEAN`、`T` 和 `REPT`。结果长度上限为 32,767 个 UTF-16 代码单元。 [NUMBERVALUE](https://support.microsoft.com/en-us/excel/functions/numbervalue-function) · [可运行的 Native AOT 示例](../samples/Jalium.Works.Sdk.Headless/WorksheetCharactersExample.cs)
+
 可在公式栏输入文本公式，也可通过 SetCells 提交。TEXTBEFORE 和 TEXTAFTER 支持按指定出现次数从头或从尾查找、区分大小写、将文本边界作为分隔符、指定未匹配时的返回值。TEXTJOIN 按行遍历范围或数组，可保留或跳过空值，结果上限为 32,767 个字符。 [TEXTBEFORE](https://support.microsoft.com/en-us/excel/functions/textbefore-function) · [TEXTAFTER](https://support.microsoft.com/en-us/excel/functions/textafter-function) · [TEXTJOIN](https://support.microsoft.com/en-gb/office/textjoin-function-357b449a-ec91-49d0-80c3-0e8fc845691c)
 
 例如 A1 为「北,西;南,东」时，在 E1 输入 =TEXTSPLIT(A1,",",";")，结果覆盖 E1:F2。在 H1 使用 =TEXTJOIN("/",TRUE,E1#) 可得到「北/西/南/东」。TEXTSPLIT 支持多个分隔符、忽略空项、匹配大小写和对不齐行的填充值，默认填 #N/A。用 CalculateAsync 读取重算结果，或用 ExcelSdk.GetSpill 查询溢出范围和阻挡位置。 [Native AOT 示例](../samples/Jalium.Works.Sdk.Headless/ExcelTextFormulasExample.cs) · [TEXTSPLIT](https://support.microsoft.com/en-us/excel/functions/textsplit-function)

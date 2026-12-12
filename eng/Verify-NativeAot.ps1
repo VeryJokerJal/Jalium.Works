@@ -256,6 +256,7 @@ JALIUM_WORKS_VERIFY_COMMANDS=restart "$1"
             $commandEvidence | Out-Host
             if ($commandExitCode -ne 0 -or $commandEvidence -notcontains 'COMMAND_SEARCH_CONFIGURE_OK' -or
                 $commandEvidence -notcontains 'EXCEL_FUNCTION_COMPATIBILITY_OK' -or
+                $commandEvidence -notcontains 'EXCEL_FORMULA_PARAMETER_HINT_OK' -or
                 $commandEvidence -notcontains 'COMMAND_SEARCH_RESTART_OK') {
                 throw 'The native Linux command search, shortcut or Excel function compatibility check failed.'
             }

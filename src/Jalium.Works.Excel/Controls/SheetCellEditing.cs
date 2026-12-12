@@ -27,6 +27,7 @@ public partial class ExcelEditor
         field.AcceptsReturn = true;
         _formulaComposition = new(field);
         _formulaComposition.Accepted += FormulaCompositionAccepted;
+        _formulaComposition.CaretMoved += FormulaCaretMoved;
         field.PreviewKeyDown += FormulaKey;
         field.TextChanged += FormulaChanged;
         field.SelectionChanged += FormulaSelectionChanged;
@@ -41,6 +42,7 @@ public partial class ExcelEditor
         if (_formulaComposition is not null)
         {
             _formulaComposition.Accepted -= FormulaCompositionAccepted;
+            _formulaComposition.CaretMoved -= FormulaCaretMoved;
             _formulaComposition.Dispose();
             _formulaComposition = null;
         }
@@ -85,6 +87,7 @@ public partial class ExcelEditor
                 field.SetCurrentValue(TextBox.TextProperty, text);
         }
         finally { _presentingFormula = false; }
+        UpdateFormulaHint();
     }
 
     private void UpdateCellDraft(CellEditTarget target, GridEditText text)
@@ -109,6 +112,11 @@ public partial class ExcelEditor
     }
 
     private void FormulaCompositionAccepted(object? sender, EventArgs e) => CaptureFormulaDraft();
+
+    private void FormulaCaretMoved(object? sender, EventArgs e)
+    {
+        if (_cellDraft is not null) CaptureFormulaDraft();
+    }
 
     private void CaptureFormulaDraft()
     {
@@ -156,6 +164,7 @@ public partial class ExcelEditor
         _grid?.CancelEditor();
         _formulaComposition?.Cancel();
         _cellDraft = null;
+        _tools.FormulaHint.Update(null);
     }
 
     public override bool HasPendingInput => _cellDraft is not null || HasComposition || _tools.RichCells.Dirty ||

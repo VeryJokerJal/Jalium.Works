@@ -146,6 +146,7 @@ public partial class WorksWindow
                 var excel = (ExcelEditor)_model.ActiveTab!.Editor;
                 var sheet = ((WorkbookDocument)workbook.Snapshot.Document).Sheets[0];
                 workbook.Execute(new SetCells(sheet.Id, ImmutableDictionary<CellAddress, Cell?>.Empty
+                    .Add(new(0, 0), new("订单007"))
                     .Add(new(2, 1), new("=TRANSLATE(\"annual report\",\"en\",\"zh\")"))
                     .Add(new(3, 1), new("=REGEXEXTRACT(\"Q4-035\",\"[0-9]+\",1)"))
                     .Add(new(4, 1), new("=GROUPBY(A1:A3,C1:C3,SUM)"))
@@ -171,6 +172,40 @@ public partial class WorksWindow
                 await Until(() => LifetimePart<Border>(excel, "PART_FunctionCompatibility")?.IsVisible == false, "close version report");
                 if (workbook.Snapshot.Revision != revision) throw new InvalidOperationException("Inspecting functions changed workbook content.");
                 Console.WriteLine("EXCEL_FUNCTION_COMPATIBILITY_OK");
+                var field = LifetimePart<TextBox>(excel, "PART_Formula") ?? throw new InvalidOperationException("Missing formula bar");
+                string? Argument() => LifetimePart<TextBlock>(excel, "PART_FormulaHintArgument")?.Text;
+                string? Formula() => ((WorkbookDocument)workbook.Snapshot.Document).Sheets[0].Cells.GetValueOrDefault(new(2, 1))?.Input;
+                string? original = Formula();
+                field.Focus();
+                await Until(() => field.IsKeyboardFocused, "focus formula bar");
+                await Press("ctrl+a");
+                await X("type", "--delay", "45", "=MID(A1,");
+                await Until(() => Argument() == "参数 2 · 起始位置" &&
+                    LifetimePart<Border>(excel, "PART_FormulaHint")?.IsVisible == true, "formula parameter at caret");
+                await Press("Left");
+                await Until(() => Argument() == "参数 1 · 文本", "formula bar caret update");
+                await Press("Right");
+                await Until(() => Argument() == "参数 2 · 起始位置", "formula bar restore caret");
+                await Press("F2");
+                await Until(() => !field.IsKeyboardFocused, "move draft to cell");
+                await X("type", "--delay", "45", "3,");
+                await Until(() => Argument() == "参数 3 · 字符数", "inline parameter");
+                await Press("Left");
+                await Until(() => Argument() == "参数 2 · 起始位置", "inline caret update");
+                if (workbook.Snapshot.Revision != revision || Formula() != original)
+                    throw new InvalidOperationException("Parameter help committed the draft.");
+                await Press("End");
+                await Until(() => Argument() == "参数 3 · 字符数", "inline restore caret");
+                await X("type", "--delay", "45", "3)");
+                await Press("Return");
+                await Until(() => Formula() == "=MID(A1,3,3)" &&
+                    LifetimePart<Border>(excel, "PART_FormulaHint")?.IsVisible == false, "commit formula");
+                var current = (WorkbookDocument)workbook.Snapshot.Document;
+                if (new WorkbookCalculation(current).Value(sheet.Id, new(2, 1)) != FormulaValue.String("007"))
+                    throw new InvalidOperationException("Text calculation lost leading zeroes.");
+                await Press("ctrl+z");
+                await Until(() => Formula() == original, "undo one shared draft");
+                Console.WriteLine("EXCEL_FORMULA_PARAMETER_HINT_OK");
                 await Show();
                 await Search("new powerpoint", "新建演示文稿");
                 await Press("Return");

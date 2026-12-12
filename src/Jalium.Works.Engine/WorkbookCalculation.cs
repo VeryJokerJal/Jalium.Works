@@ -684,6 +684,7 @@ public sealed partial class WorkbookCalculation(WorkbookDocument document)
             if (IsFinancialFunction) return Financial(context);
             if (IsExtendedDateFunction) return ExtendedDates(context, arrays: false).First;
             if (IsTextExtractionFunction) return ExtractText(context, arrays: false).First;
+            if (IsCharacterFunction) return Characters(context, arrays: false).First;
             if (IsStatisticsFunction) return Statistics(context);
             if (IsNormalDistributionFunction) return NormalDistribution(context);
             if (IsInformationFunction) return Information(context);
@@ -710,14 +711,14 @@ public sealed partial class WorkbookCalculation(WorkbookDocument document)
                 "TEXTJOIN" => JoinText(context),
                 "DATE" or "TIME" or "TODAY" or "NOW" or "YEAR" or "MONTH" or "DAY" or "HOUR" or "MINUTE" or "SECOND"
                     => DateCalculation(context),
-                "NOT" or "ABS" or "INT" or "SQRT" or "LEN" or "TRIM" or "LOWER" or "UPPER" or "VALUE"
+                "NOT" or "ABS" or "INT" or "SQRT" or "VALUE"
                     when Arguments.Count == 1 => Single(context),
                 "ROUND" or "MOD" or "POWER" when Arguments.Count == 2 => NumericPair(context),
                 "TRUE" when Arguments.Count == 0 => FormulaValue.Boolean(true),
                 "FALSE" when Arguments.Count == 0 => FormulaValue.Boolean(false),
                 "NA" when Arguments.Count == 0 => FormulaValue.Error("#N/A"),
                 "RAND" when Arguments.Count == 0 => FormulaValue.Numeric(context.CreateRandom(NameStart).NextDouble()),
-                "NOT" or "ABS" or "INT" or "SQRT" or "LEN" or "TRIM" or "LOWER" or "UPPER" or "VALUE"
+                "NOT" or "ABS" or "INT" or "SQRT" or "VALUE"
                     or "ROUND" or "MOD" or "POWER" or "TRUE" or "FALSE" or "NA" or "RAND" => FormulaValue.Error("#VALUE!"),
                 _ => InvokeNamed(context).First
             };
@@ -916,14 +917,6 @@ public sealed partial class WorkbookCalculation(WorkbookDocument document)
             var value = Arguments[0].Evaluate(context);
             if (value.Kind == FormulaValueKind.Error)
                 return value;
-            string text = value.Display(culture: CultureInfo.InvariantCulture);
-            switch (Name)
-            {
-                case "LEN": return FormulaValue.Numeric(text.EnumerateRunes().Count());
-                case "TRIM": return FormulaValue.String(string.Join(' ', text.Split(' ', StringSplitOptions.RemoveEmptyEntries)));
-                case "LOWER": return FormulaValue.String(text.ToLowerInvariant());
-                case "UPPER": return FormulaValue.String(text.ToUpperInvariant());
-            }
             if (!value.TryNumber(out double number))
                 return FormulaValue.Error("#VALUE!");
             return Name switch

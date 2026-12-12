@@ -9,7 +9,7 @@ public sealed partial class WorkbookCalculation
 
         internal override bool MayReturnArray => IsRegexFunction ? RegexMaySpill :
             IsArrayFunction || IsNamedCall || HasCalendarArrayArguments || IndexMayReturnArray ||
-            LookupMayReturnArray || HasTextExtractionArrayArguments ||
+            LookupMayReturnArray || HasTextExtractionArrayArguments || HasCharacterArrays ||
             Name is "LET" or "REDUCE" ||
             IsInformationFunction && Arguments.Count == 1 && (Arguments[0].MayReturnArray || Arguments[0] is RangeExpression or StructuredTableReference) ||
             Name is "IF" or "IFERROR" && Arguments.Any(argument => argument.MayReturnArray);
@@ -24,6 +24,7 @@ public sealed partial class WorkbookCalculation
             if (IsArrayFunction) return DynamicFunction(context);
             if (IsExtendedDateFunction) return ExtendedDates(context, arrays: true);
             if (IsTextExtractionFunction) return ExtractText(context, arrays: true);
+            if (IsCharacterFunction) return Characters(context, arrays: true);
             if (IsLookupFunction) return EvaluateLookup(context, arrays: true).Materialize(context);
             if (Name == "INDEX") return EvaluateIndex(context, allowSpill: true).Materialize(context);
             if (!MayReturnArray && !context.FixedArray) return base.EvaluateArray(context);

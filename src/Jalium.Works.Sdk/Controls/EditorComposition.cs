@@ -10,7 +10,7 @@ internal sealed class EditorComposition : IDisposable
 {
     private readonly FrameworkElement _field;
     private GridEditText _draft;
-    private bool _subscribed, _active, _restoring, _placementPending;
+    private bool _subscribed, _active, _restoring, _placementPending, _caretPending;
     private Placement? _placement;
     private Window? _window;
 
@@ -24,12 +24,16 @@ internal sealed class EditorComposition : IDisposable
             Remember();
             textBox.TextChanged += TextChanged;
             textBox.SelectionChanged += SelectionChanged;
+            textBox.PreviewKeyDown += PreviewNavigation;
+            textBox.PreviewMouseDown += PreviewPointer;
+            textBox.PreviewMouseUp += PreviewPointer;
         }
         if (field.IsLoaded) Subscribe();
     }
 
     internal event EventHandler<CompositionResultEventArgs>? Accepted;
     internal event EventHandler? ActivityChanged;
+    internal event EventHandler? CaretMoved;
     internal bool IsComposing => _active || InputMethod.IsComposing && ReferenceEquals(InputMethod.CurrentTarget, _field);
     internal bool IsProvisional => IsComposing || _restoring;
 
@@ -68,6 +72,31 @@ internal sealed class EditorComposition : IDisposable
 
     private void TextChanged(object sender, TextChangedEventArgs e) => Remember();
     private void SelectionChanged(object sender, RoutedEventArgs e) => Remember();
+
+    private void PreviewNavigation(object sender, KeyEventArgs e)
+    {
+        if (e.Key is Key.Left or Key.Right or Key.Home or Key.End or Key.Up or Key.Down or Key.PageUp or Key.PageDown)
+            QueueCaretRead();
+    }
+
+    private void PreviewPointer(object sender, MouseButtonEventArgs e) => QueueCaretRead();
+
+    // A collapsed caret can move without raising SelectionChanged. Read after TextBox has
+    // handled navigation, keeping the final position for draft transfers and IME cancellation.
+    private void QueueCaretRead()
+    {
+        if (_caretPending || IsProvisional || CaretMoved is null) return;
+        _caretPending = true;
+        _ = _field.Dispatcher.BeginInvoke(() =>
+        {
+            _caretPending = false;
+            if (!_subscribed || IsProvisional || _field is not TextBox { IsKeyboardFocused: true } field) return;
+            var current = GridEditText.From(field);
+            if (_draft == current) return;
+            _draft = current;
+            CaretMoved?.Invoke(this, EventArgs.Empty);
+        }, DispatcherPriority.Loaded);
+    }
 
     private void Remember()
     {
@@ -169,6 +198,9 @@ internal sealed class EditorComposition : IDisposable
         {
             textBox.TextChanged -= TextChanged;
             textBox.SelectionChanged -= SelectionChanged;
+            textBox.PreviewKeyDown -= PreviewNavigation;
+            textBox.PreviewMouseDown -= PreviewPointer;
+            textBox.PreviewMouseUp -= PreviewPointer;
         }
     }
 

@@ -22,7 +22,8 @@ public sealed class WorksheetSpillEditException(CellAddress address, WorksheetSp
 
 public sealed partial class WorkbookCalculation
 {
-    private static readonly Regex ArraySyntax = new(@"[#\{]|\b(?:FILTER|SORT|SORTBY|UNIQUE|SEQUENCE|RANDARRAY|TAKE|DROP|HSTACK|VSTACK|TOROW|TOCOL|ANCHORARRAY|LET|LAMBDA|MAP|REDUCE|SCAN|TRANSPOSE|MMULT|XLOOKUP|XMATCH|VLOOKUP|HLOOKUP|LOOKUP|MATCH|TEXTBEFORE|TEXTAFTER|TEXTSPLIT|REGEXTEST|REGEXEXTRACT|REGEXREPLACE)\s*\(",
+    private static readonly Regex ArraySyntax = new(@"[#\{]|\b(?:FILTER|SORT|SORTBY|UNIQUE|SEQUENCE|RANDARRAY|TAKE|DROP|HSTACK|VSTACK|TOROW|TOCOL|ANCHORARRAY|LET|LAMBDA|MAP|REDUCE|SCAN|TRANSPOSE|MMULT|XLOOKUP|XMATCH|VLOOKUP|HLOOKUP|LOOKUP|MATCH|TEXTBEFORE|TEXTAFTER|TEXTSPLIT|REGEXTEST|REGEXEXTRACT|REGEXREPLACE|" +
+        @"LENB?|TRIM|CLEAN|LOWER|UPPER|PROPER|T|UNICHAR|UNICODE|CHAR|CODE|LEFTB?|RIGHTB?|NUMBERVALUE|REPT|EXACT|TEXT|FINDB?|SEARCHB?|MIDB?|SUBSTITUTE|REPLACEB?)\s*\(",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
     private static readonly ConditionalWeakTable<WorkbookDocument, SpillCandidate[]> SpillCandidateIndex = new();
     private SpillPlan? _spillPlan;

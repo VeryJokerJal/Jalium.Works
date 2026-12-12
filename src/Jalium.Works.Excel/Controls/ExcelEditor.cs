@@ -38,6 +38,7 @@ public partial class ExcelEditor : DocumentPane, ICellGridEditHost
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(DataModelTools))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(ModelVisualRow))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(SheetTools))]
+    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(FormulaHintView))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(SortTools))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(SortTools.SortKeyRow))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(SortTools.SortFieldChoice))]

@@ -1637,6 +1637,23 @@
             </DockPanel>
           </Border>
           <StackPanel Grid.Row="2">
+            <Border x:Name="PART_FormulaHint" Margin="13,3,13,4" Padding="10,5" CornerRadius="7"
+                    BorderBrush="{DynamicResource Works.Line}" BorderThickness="1" Background="{DynamicResource Works.Surface}"
+                    Visibility="{Binding FormulaHint.Visibility}" ToolTip="{Binding FormulaHint.Description}"
+                    automation:AutomationProperties.Name="{Binding FormulaHint.Description}">
+              <DockPanel LastChildFill="True">
+                <Border DockPanel.Dock="Left" CornerRadius="5" Padding="9,4" Margin="0,0,12,0"
+                        Background="{DynamicResource Works.Selection}" MaxWidth="242">
+                  <TextBlock x:Name="PART_FormulaHintArgument" Style="{StaticResource Works.SecondaryText}"
+                             Foreground="{DynamicResource Works.Accent}" Text="{Binding FormulaHint.Argument}"
+                             FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                </Border>
+                <TextBlock DockPanel.Dock="Right" Style="{StaticResource Works.SecondaryText}" Margin="12,0,2,0"
+                           MaxWidth="252" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Text="{Binding FormulaHint.Detail}" />
+                <TextBlock x:Name="PART_FormulaHintSignature" Style="{StaticResource Works.BodyText}" FontFamily="Consolas, Segoe UI"
+                           VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Text="{Binding FormulaHint.Signature}" />
+              </DockPanel>
+            </Border>
             <Border Margin="13,7,13,4" Padding="10,6" CornerRadius="7" BorderThickness="1"
                     Background="{DynamicResource Works.Paper}" BorderBrush="{DynamicResource Works.Line}" Visibility="{Binding Navigation.Visibility}">
               <DockPanel LastChildFill="True">
