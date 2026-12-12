@@ -40,7 +40,24 @@ def write_fixture(path):
     <w:tab w:val="left" w:pos="1440"/><w:tab w:val="left" w:pos="1460"/>
   </w:tabs><w:ind w:left="720" w:hanging="360"/></w:pPr>
   <w:r><w:t>A</w:t><w:tab/><w:tab/><w:t>B</w:t></w:r></w:p>
-  <w:sectPr><w:pgSz w:w="12240" w:h="15840"/></w:sectPr>
+  <w:p><w:pPr><w:tabs>
+    <w:tab w:val="right" w:pos="960" w:leader="dot"/><w:tab w:val="decimal" w:pos="8200"/>
+  </w:tabs></w:pPr>
+  <w:r><w:t>Due</w:t><w:tab/><w:t>Wide text Wide text Wide text Wide text Wide text Wide text Wide text Wide text Wide text Wide text Wide text Wide text due</w:t><w:tab/><w:t>42.75</w:t></w:r></w:p>
+  <w:p><w:pPr><w:tabs>
+    <w:tab w:val="center" w:pos="2100"/><w:tab w:val="decimal" w:pos="5000" w:leader="hyphen"/>
+  </w:tabs></w:pPr>
+  <w:r><w:t>Name</w:t><w:tab/><w:t>שלום</w:t><w:tab/><w:t xml:space="preserve">ערך </w:t></w:r>
+  <w:r><w:rPr><w:b/></w:rPr><w:t>12.30</w:t></w:r></w:p>
+  <w:p><w:pPr><w:tabs>
+    <w:tab w:val="left" w:pos="4600"/><w:tab w:val="decimal" w:pos="8400"/>
+  </w:tabs></w:pPr>
+  <w:r><w:t>Key</w:t><w:tab/><w:t>Wide text Wide text Wide text Wide text Wide text Wide text due</w:t><w:tab/><w:t>5.60</w:t></w:r></w:p>
+  <w:p><w:pPr><w:tabs><w:tab w:val="right" w:pos="3680"/></w:tabs></w:pPr>
+  <w:r><w:t>Tax</w:t><w:tab/><w:t>سعر 345.60</w:t></w:r></w:p>
+  <w:sectPr><w:pgSz w:w="12240" w:h="15840"/>
+    <w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="720" w:footer="720" w:gutter="0"/>
+  </w:sectPr>
 </w:body></w:document>""".strip())
 
 
@@ -51,13 +68,13 @@ def xdotool(*arguments, optional=False):
     return result.stdout.split()
 
 
-def open_window(application):
+def open_window(application, scale):
     deadline = time.monotonic() + 20
     while time.monotonic() < deadline and application.poll() is None:
         windows = xdotool("search", "--onlyvisible", "--name", r"^word-paragraph-tabs.*Jalium Works$", optional=True)
         if len(windows) == 1:
             window = windows[0]
-            xdotool("windowsize", "--sync", window, 1320, 940)
+            xdotool("windowsize", "--sync", window, round(1320 * scale), round(940 * scale))
             xdotool("windowmove", window, 70, 60)
             xdotool("windowactivate", "--sync", window)
             return window
@@ -135,7 +152,59 @@ def enter_position(window, x, y, store_x, store_y, value):
     time.sleep(.15)
 
 
-def verify(desktop, temporary_root):
+def expect_clipboard(expected):
+    deadline = time.monotonic() + 5
+    actual = None
+    while time.monotonic() < deadline:
+        try:
+            result = subprocess.run(["xclip", "-selection", "clipboard", "-out", "-target", "UTF8_STRING"],
+                                    capture_output=True, timeout=1)
+        except subprocess.TimeoutExpired:
+            continue
+        if result.returncode == 0:
+            actual = result.stdout.decode("utf-8")
+            if actual == expected:
+                return
+        time.sleep(.08)
+    raise RuntimeError(f"Expected the logical field text {expected!r}, got {actual!r}")
+
+
+def verify_field_clipboard(application, output):
+    for row, keys, expected in (
+        ("6", ["shift+End"], "Name\tשלום\tערך 12.30"),
+        ("8", ["shift+Home"], "Tax\tسعر 345.60"),
+        ("7", [], "Key\t" + "Wide text " * 6 + "due\t5.60"),
+    ):
+        if read_phase(output, "WORD_FIELD_COPY") != [row]:
+            raise RuntimeError("Unexpected field clipboard fixture")
+        xdotool("key", "--clearmodifiers", *keys, "ctrl+c")
+        expect_clipboard(expected)
+        signal_phase(application, "copied")
+    read_phase(output, "WORD_FIELD_CLIPBOARD_OK")
+
+
+def verify_page_caret(application, output, window):
+    x, y = read_phase(output, "WORD_FIELD_CARET")
+    xdotool("mousemove", "--window", window, x, y, "click", 1)
+    time.sleep(.15)
+    signal_phase(application, "caret")
+    read_phase(output, "WORD_FIELD_SELECT")
+    xdotool("key", "--clearmodifiers", "shift+Left", "ctrl+c")
+    expect_clipboard("ع")
+    signal_phase(application, "selected")
+    read_phase(output, "WORD_FIELD_RETURN")
+    xdotool("key", "--clearmodifiers", "shift+Right")
+    time.sleep(.15)
+    signal_phase(application, "returned")
+    for direction in ("Left", "Right"):
+        read_phase(output, f"WORD_FIELD_COLLAPSE_{direction.upper()}")
+        xdotool("key", "--clearmodifiers", f"shift+{direction}", direction)
+        time.sleep(.15)
+        signal_phase(application, direction.lower())
+    read_phase(output, "WORD_FIELD_CARET_OK")
+
+
+def verify(desktop, temporary_root, expected_dpi):
     env = dict(os.environ)
     for name in ("WAYLAND_DISPLAY", "WAYLAND_SOCKET", "DBUS_SESSION_BUS_ADDRESS"):
         env.pop(name, None)
@@ -155,8 +224,14 @@ def verify(desktop, temporary_root):
             )
             processes.append(application)
             output = desktop_lines(application)
-            read_phase(output, "WORD_TABS_OPEN", timeout=25)
-            window = open_window(application)
+            try:
+                scale, = read_phase(output, "WORD_TABS_OPEN", timeout=25)
+            except RuntimeError as error:
+                raise RuntimeError(f"Word did not start at {expected_dpi} DPI, exit code {application.poll()}") from error
+            scale = float(scale)
+            if abs(scale * 96 - expected_dpi) > 1:
+                raise RuntimeError(f"Expected {expected_dpi} DPI, Jalium reported scale {scale}")
+            window = open_window(application, scale)
             signal_phase(application, "window-ready")
 
             x, y, distance = map(int, read_phase(output, "WORD_TABS_DRAG"))
@@ -166,17 +241,21 @@ def verify(desktop, temporary_root):
             enter_position(window, int(x), int(y), int(store_x), int(store_y), position)
             signal_phase(application, "typed")
 
+            read_phase(output, "WORD_FIELD_LAYOUT_OK")
+            read_phase(output, "WORD_FIELD_REFLOW_OK")
             read_phase(output, "WORD_CONTINUOUS_TAB_EDIT_OK")
+            verify_field_clipboard(application, output)
             x, y = read_phase(output, "WORD_TABS_CELL")
             xdotool("mousemove", "--window", window, x, y, "click", 1)
             xdotool("key", "--clearmodifiers", "F2")
             time.sleep(.2)
             signal_phase(application, "cell")
             read_phase(output, "WORD_CONTINUOUS_CELL_TABS_OK")
+            verify_page_caret(application, output, window)
             read_phase(output, "WORD_TABS_NATIVE_VERIFIED")
             if application.wait(timeout=5) != 0:
                 raise RuntimeError("The desktop reported failure after the Word ruler verification")
-            print("WORD_PARAGRAPH_TABS_X11_OK: checked live alignment, editing, undo and the reopened page layout.", flush=True)
+            print(f"WORD_PARAGRAPH_TABS_X11_OK {expected_dpi} DPI, scale {scale}: alignment, undo, copy and caret movement.", flush=True)
         finally:
             for process in reversed(processes):
                 if process.poll() is None:
@@ -195,4 +274,5 @@ if __name__ == "__main__":
         raise SystemExit(f"Word ruler verification interrupted by signal {signum}")
 
     signal.signal(signal.SIGTERM, stop)
-    verify(*(Path(argument).resolve(strict=True) for argument in sys.argv[1:3]))
+    verify(Path(sys.argv[1]).resolve(strict=True), Path(sys.argv[2]).resolve(strict=True),
+           int(sys.argv[3]) if len(sys.argv) > 3 else 96)

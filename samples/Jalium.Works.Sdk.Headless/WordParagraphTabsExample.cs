@@ -11,7 +11,15 @@ internal static class WordParagraphTabsExample
             Layout = new() { Tabs = [new(48, TextTabAlignment.Right, TextTabLeader.Dot)] }
         };
         var second = TextParagraph.Create(first.Text);
-        await using var session = WordSdk.FromDocument(new TextDocument(Guid.NewGuid(), [first, second], new()));
+        var mixed = TextParagraph.Create("Total\tערך 12.50") with
+        {
+            Layout = new() { Tabs = [new(156, TextTabAlignment.Decimal, TextTabLeader.Hyphen)] }
+        };
+        var wrapped = TextParagraph.Create("Due\t" + string.Concat(Enumerable.Repeat("Wide text ", 18)) + "end") with
+        {
+            Layout = new() { Tabs = [new(96, TextTabAlignment.Right)] }
+        };
+        await using var session = WordSdk.FromDocument(new TextDocument(Guid.NewGuid(), [first, second, mixed, wrapped], new()));
         var initial = await WordSdk.GetPageTextLayoutAsync(session, 1, cancellationToken: token);
         var start = initial.GetSelectionBounds(new(first.Id, 6), new(first.Id, 8)).Single();
 
@@ -30,8 +38,11 @@ internal static class WordParagraphTabsExample
             stream.Position = 0;
             await using var reopened = await WordSdk.OpenAsync(stream,
                 new WorksOpenOptions("ruler-proof" + DocumentStore.Extension(format)), token);
-            var paragraphs = WordSdk.GetDocument(reopened).Paragraphs;
-            if (paragraphs.Length != 2 || paragraphs.Any(paragraph => paragraph.Layout?.Tabs.SequenceEqual([stop]) != true))
+            var document = WordSdk.GetDocument(reopened);
+            var paragraphs = document.Paragraphs;
+            if (paragraphs.Length != 4 || paragraphs.Take(2).Any(paragraph => paragraph.Layout?.Tabs.SequenceEqual([stop]) != true) ||
+                paragraphs[2].Layout?.Tabs.SequenceEqual(mixed.Layout.Tabs) != true ||
+                paragraphs[3].Layout?.Tabs.SequenceEqual(wrapped.Layout.Tabs) != true)
                 throw new InvalidDataException("Reopening changed the tab stop or its leader.");
 
             var page = await WordSdk.GetPageTextLayoutAsync(reopened, 1, cancellationToken: token);
@@ -40,6 +51,24 @@ internal static class WordParagraphTabsExample
             if (left.X <= start.X + 5 || Math.Abs(left.X - right.X) > .05 ||
                 Math.Abs(left.Width - right.Width) > .05 || left.Y >= right.Y)
                 throw new InvalidDataException("Equal tab stops did not produce equal horizontal positions on the page.");
+
+            var amount = paragraphs[2].Id;
+            int point = mixed.Text.IndexOf('.');
+            var separator = page.GetSelectionBounds(new(amount, point), new(amount, point + 1)).Single();
+            if (Math.Abs(separator.X - document.Page.Left - 156) > .1 ||
+                page.GetSelectionText(new(amount, 0), new(amount, mixed.Text.Length)) != mixed.Text)
+                throw new InvalidDataException("The decimal separator or the logical order changed in the mixed-direction field.");
+            var caret = page.GetCaret(new(amount, 7));
+            if (caret is null || page.MoveCaret(caret, WordCaretMovement.Left) is not { } moved ||
+                moved.Bounds.X >= caret.Bounds.X || page.GetSelectionText(caret.Position, moved.Position) != "ר" ||
+                page.MoveCaret(moved, WordCaretMovement.Right)?.Position != caret.Position)
+                throw new InvalidDataException("The visual movement in the right-to-left field lost the logical caret.");
+
+            var longRow = paragraphs[3].Id;
+            var gap = page.GetSelectionBounds(new(longRow, 3), new(longRow, 4)).Single();
+            if (gap.Width > .15 || page.GetSelectionBounds(new(longRow, 0), new(longRow, wrapped.Text.Length)).Length < 2 ||
+                page.GetSelectionText(new(longRow, 0), new(longRow, wrapped.Text.Length)) != wrapped.Text)
+                throw new InvalidDataException("Wrapping changed a tab or the contents of its field.");
         }
 
         Console.WriteLine("WORKS_WORD_PARAGRAPH_TABS_OK");

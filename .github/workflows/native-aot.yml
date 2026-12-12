@@ -62,7 +62,7 @@ jobs:
           apt_options=(-o "Dir::Etc::sourcelist=$ubuntu_sources" -o Dir::Etc::sourceparts=-)
           dependencies=(clang zlib1g-dev fontconfig fonts-noto-cjk fonts-liberation fonts-lohit-deva
             libpoppler-glib8t64 libgl1-mesa-dri mesa-vulkan-drivers openbox xauth xdotool xvfb)
-          if [[ $WORKS_AOT_TARGET == Desktop ]]; then dependencies+=(weston x11-utils xclip); fi
+          if [[ $WORKS_AOT_TARGET == Desktop ]]; then dependencies+=(weston x11-utils x11-xserver-utils xclip); fi
           sudo apt-get "${apt_options[@]}" update
           sudo apt-get "${apt_options[@]}" install -y --no-install-recommends "${dependencies[@]}"
       - name: Run managed regression tests

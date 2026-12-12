@@ -358,7 +358,10 @@ public sealed partial class WordPageView
             key is Key.Left or Key.Right)
         {
             var (start, end) = order.InDocumentOrder(anchor, point);
-            MoveEditCaret(forward ? end : start, extend: false);
+            if (order.SingleLineSelectionEdge(start, end, right: forward) is { } edge)
+                MoveEditCaret(edge, extend: false, keepX: false);
+            else
+                MoveEditCaret(forward ? end : start, extend: false);
             return;
         }
 
@@ -366,8 +369,17 @@ public sealed partial class WordPageView
         if (vertical && visual is not null) _preferredX ??= visual.Bounds.X;
         if (visual is not null && _textLayout is { } layout)
         {
-            var moved = key is Key.Home or Key.End ? layout.LineEdge(visual, forward) :
-                vertical ? layout.MoveVertical(visual, forward, _preferredX!.Value) : layout.MoveHorizontal(visual, forward);
+            var movement = key switch
+            {
+                Key.Home => WordCaretMovement.LineStart,
+                Key.End => WordCaretMovement.LineEnd,
+                Key.Up => WordCaretMovement.Up,
+                Key.Down => WordCaretMovement.Down,
+                Key.Left => WordCaretMovement.Left,
+                Key.Right => WordCaretMovement.Right,
+                _ => throw new ArgumentOutOfRangeException(nameof(key))
+            };
+            var moved = layout.MoveCaret(visual, movement, _preferredX);
             if (moved is { } caret)
             {
                 MoveEditCaret(caret, extend, vertical);

@@ -4,6 +4,9 @@ using Jalium.Works.Sdk;
 
 namespace Jalium.Works.Word;
 
+/// <summary>A visual movement within a laid-out Word page.</summary>
+public enum WordCaretMovement { Left, Right, Up, Down, LineStart, LineEnd }
+
 public sealed partial class WordPageTextLayout
 {
     /// <summary>Resolves a logical caret on this page using its preferred side of a wrap or direction boundary.</summary>
@@ -33,6 +36,25 @@ public sealed partial class WordPageTextLayout
         return alternative;
     }
 
+    /// <summary>
+    /// Moves a caret using the glyph positions on this page. Vertical moves can retain a preferred
+    /// horizontal coordinate in points. Returns null when the source or destination is off the page
+    /// or a horizontal move would leave the paragraph.
+    /// </summary>
+    public WordPageCaret? MoveCaret(WordPageCaret from, WordCaretMovement movement, double? preferredX = null)
+    {
+        ArgumentNullException.ThrowIfNull(from);
+        if (!Enum.IsDefined(movement)) throw new ArgumentOutOfRangeException(nameof(movement));
+        if (preferredX.HasValue && !double.IsFinite(preferredX.Value)) throw new ArgumentOutOfRangeException(nameof(preferredX));
+        if (GetCaret(from.Position, from.Affinity) is not { } caret) return null;
+        return movement switch
+        {
+            WordCaretMovement.Left or WordCaretMovement.Right => MoveHorizontal(caret, movement == WordCaretMovement.Right),
+            WordCaretMovement.Up or WordCaretMovement.Down => MoveVertical(caret, movement == WordCaretMovement.Down, preferredX ?? caret.Bounds.X),
+            _ => LineEdge(caret, movement == WordCaretMovement.LineEnd)
+        };
+    }
+
     internal WordPageCaret? PageEdge(bool trailing, double? x = null)
     {
         if (_lines.IsEmpty) return null;
@@ -40,54 +62,78 @@ public sealed partial class WordPageTextLayout
         return x is { } desired ? NearestOnLine(line, desired) : Edge(line, trailing);
     }
 
-    internal WordPageCaret? LineEdge(WordPageCaret from, bool trailing)
+    private WordPageCaret? LineEdge(WordPageCaret from, bool trailing)
     {
         foreach (var line in _lines)
             if (SameLine(line, from)) return Edge(line, trailing);
         return null;
     }
 
-    internal WordPageCaret? MoveHorizontal(WordPageCaret from, bool right)
+    internal WordPageCaret? SingleLineSelectionEdge(TextRangePoint start, TextRangePoint end, bool right)
     {
-        WordPageCaret? nearest = null;
-        double distance = double.PositiveInfinity;
+        if (start.ParagraphId != end.ParagraphId || start.Offset >= end.Offset) return null;
         foreach (var line in _lines)
         {
-            if (Math.Abs(line.Top - from.Bounds.Y) > .25 ||
-                !line.Clusters.Any(cluster => from.Bounds.X >= cluster.Left - .25 && from.Bounds.X <= cluster.Right + .25))
-                continue;
+            if (line.ParagraphId != start.ParagraphId) continue;
+            // A logical range may paint several disjoint spans. Collapse to the
+            // outermost selected glyph and keep the affinity of its own run.
+            WordTextCluster? edge = null;
+            bool hasStart = false, hasEnd = false;
             foreach (var cluster in line.Clusters)
             {
-                Check(Boundary(line, cluster, true));
-                Check(Boundary(line, cluster, false));
+                if (cluster.End <= start.Offset || cluster.Start >= end.Offset || cluster.Start == cluster.End) continue;
+                hasStart |= cluster.Start == start.Offset;
+                hasEnd |= cluster.End == end.Offset;
+                if (edge is null || right) edge = cluster;
             }
+            if (hasStart && hasEnd && edge is { } glyph)
+                return Boundary(line, glyph, glyph.RightToLeft == right);
         }
-        return nearest;
-
-        void Check(WordPageCaret candidate)
-        {
-            double delta = candidate.Bounds.X - from.Bounds.X;
-            if (!right) delta = -delta;
-            if (candidate.Position == from.Position || delta <= .01 || delta >= distance) return;
-            nearest = candidate;
-            distance = delta;
-        }
+        return null;
     }
 
-    internal WordPageCaret? MoveVertical(WordPageCaret from, bool down, double x)
+    private WordPageCaret? MoveHorizontal(WordPageCaret from, bool right)
+    {
+        for (int index = 0; index < _lines.Length; index++)
+        {
+            var line = _lines[index];
+            if (!SameLine(line, from)) continue;
+            // Clusters are in paint order. At a direction boundary two source
+            // positions can share an edge. Keep the side of the glyph crossed.
+            for (int visual = 0; visual < line.Clusters.Length; visual++)
+            {
+                var cluster = line.Clusters[right ? visual : line.Clusters.Length - 1 - visual];
+                if (right ? cluster.Right > from.Bounds.X + .01 : cluster.Left < from.Bounds.X - .01)
+                    return Boundary(line, cluster, right == cluster.RightToLeft);
+            }
+
+            // At a soft wrap both lines share a logical position. Switch
+            // affinity before consuming any of the text on the other line.
+            var edge = Edge(line, right);
+            int adjacent = index + (edge.Affinity == WordCaretAffinity.Upstream ? 1 : -1);
+            if ((uint)adjacent >= (uint)_lines.Length || _lines[adjacent].ParagraphId != line.ParagraphId) return null;
+            var continuation = Edge(_lines[adjacent], !right);
+            return continuation.Position == edge.Position && continuation.Affinity != edge.Affinity ? continuation : null;
+        }
+        return null;
+    }
+
+    private WordPageCaret? MoveVertical(WordPageCaret from, bool down, double x)
     {
         WordPageCaret? nearest = null;
-        double distance = double.PositiveInfinity;
+        double distance = double.PositiveInfinity, horizontal = double.PositiveInfinity;
         foreach (var line in _lines)
         {
             double dy = line.Top - from.Bounds.Y;
             if (!down) dy = -dy;
-            if (dy <= .5) continue;
+            if (dy <= .5 || dy > distance + .5) continue;
             var candidate = NearestOnLine(line, x);
             double dx = Math.Abs(candidate.Bounds.X - x);
-            double score = dy * dy + dx * dx;
-            if (score >= distance) continue;
-            distance = score;
+            // The closest row wins even when it is much shorter. Horizontal
+            // distance resolves ties between cells on that row.
+            if (dy >= distance - .5 && dx >= horizontal) continue;
+            distance = Math.Min(distance, dy);
+            horizontal = dx;
             nearest = candidate;
         }
         return nearest;

@@ -74,7 +74,7 @@ public static partial class DocumentOutput
                         if (tabs is not null && cluster.Span.Text == "\t")
                             clusters[end] = cluster = cluster with
                             {
-                                Span = SetWordTab(cluster.Span, tabs, clusters, spacing, end, advance + gap, width, pictureHeight)
+                                Span = SetWordTab(cluster.Span, tabs, clusters, spacing, bidi, end, advance + gap, width, pictureHeight)
                             };
                         advance += cluster.Span.Advance(0) + gap;
                         if (end > start && advance > width) break;

@@ -489,7 +489,7 @@ else
 
 例如，给 `Fee\tMay\t12,50` 所在段落设置 96 磅的居中制表位和 204 磅的小数制表位。段落语言为 `de-DE` 时，`May` 的中心位于 96 磅，把 `12,50` 改成 `7284,50` 后，逗号仍位于 204 磅。段落未指定语言时使用文档默认语言，数字没有小数分隔符时按右侧对齐。引导符只用于显示，复制和保存时保留原始制表字符。
 
-连续编辑按当前行实际字形宽度对齐。若字段跨行或混排从右向左的文字，请在页面视图中核对打印位置。
+使用右对齐、居中或小数点制表位时，如果字段过长，按原位置对齐会与前文重叠，编辑器会让它紧接前文并按需换行。后续制表符根据所在行的实际位置重新选择对齐点。包含希伯来文或阿拉伯文的金额按小数分隔符在屏幕上的位置对齐。自动换行只改变显示，复制时保留原文顺序和原始制表符。整段从右到左的书写方向和不同字体环境下的折行仍需分别核对。
 
 `WordSdk.SetParagraphLayout` 可对正文或表格段落提交可撤销的缩进、间距、行距、对齐和制表位。缩进、间距及制表位置使用磅，负的首行缩进形成悬挂缩进。行距支持自然行高的倍数、最小值和固定值。`GetEffectiveParagraphLayout` 解析命名样式、表格样式、编号级别和段落覆盖。`SetDefaultTabWidth` 设置文档的自动制表间距。
 
@@ -581,6 +581,26 @@ var caret = frame.TextLayout.HitTest(new LayoutPoint(72, 90));
 ```
 
 `WordSdk.GetPageTextLayoutAsync` 取得指定修订和实体页的正文与表格文字位置。页码从 1 开始，坐标以纸张左上角为原点，单位为磅。`HitTest` 返回源段落标识、UTF-16 位置和亲和性。组合字符保持完整。多个字素共用一个整形字形时，在该字形的排版宽度内定位字素边界。`GetSelectionBounds` 计算逻辑范围在当前页的可见矩形，`GetSelectionText` 按正文及嵌套表格的源顺序读取跨页文字。
+
+`WordPageTextLayout.MoveCaret` 和桌面的分页编辑使用同一套移动规则。左右方向按字形的显示顺序移动。`LineStart` 和 `LineEnd` 分别定位到当前行的左端和右端。自动换行处的行尾和下一行行首可共享同一个字符位置，`Affinity` 区分这两个落点。连续上下移动时，传入第一次移动前的横坐标 `preferredX`，经过短行后可回到原列。页内没有目标位置或水平移动需要离开当前段落时返回 `null`。
+
+```csharp
+if (caret is not null)
+{
+    var layout = frame.TextLayout;
+    var left = layout.MoveCaret(caret, WordCaretMovement.Left);
+    if (left is not null)
+        Console.WriteLine(layout.GetSelectionText(caret.Position, left.Position));
+
+    double column = caret.Bounds.X;
+    var next = layout.MoveCaret(caret, WordCaretMovement.Down, preferredX: column);
+    if (next is not null)
+    {
+        var after = layout.MoveCaret(next, WordCaretMovement.Down, preferredX: column);
+        Console.WriteLine((after ?? next).Position);
+    }
+}
+```
 
 `SelectRectangle` 取指定纸张矩形内的字素范围，按视觉行保留分段。可用 `SelectText` 组合同一修订的 `WordTextRange`，重叠位置只保留一次。`GetSelectionBounds` 可在同一修订的每一页绘制结果，`GetSelectionText` 按源顺序复制，各段选区之间用换行分隔。
 

@@ -255,6 +255,60 @@ public sealed class WordParagraphLayoutTests
             Enumerable.Range(255, 3).Any(x => pixels.GetPixel(x, y).Red < 225));
     }
 
+    [Theory]
+    [InlineData("ערך ")]
+    [InlineData("سعر ")]
+    public async Task DecimalStopsMeasureTheVisualPrefixButRetainLogicalSelectionAndCaretAffinity(string label)
+    {
+        var paragraph = new TextParagraph(Guid.NewGuid(), [new TextRun("Line\t" + label), new TextRun("12.50", new TextFormat(Bold: true))])
+        {
+            Layout = new() { Tabs = [new(156, TextTabAlignment.Decimal, TextTabLeader.Dot)] }
+        };
+        await using var session = WordSdk.FromDocument(Document(paragraph));
+        var page = await WordSdk.GetPageTextLayoutAsync(session, 1);
+        int point = paragraph.Text.IndexOf('.');
+        var separator = Assert.Single(page.GetSelectionBounds(new(paragraph.Id, point), new(paragraph.Id, point + 1)));
+        var rtl = Assert.Single(page.GetSelectionBounds(new(paragraph.Id, 5), new(paragraph.Id, 6)));
+        Assert.InRange(separator.X, 191.9, 192.1);
+        Assert.True(rtl.X > separator.Right);
+        var hit = page.HitTest(new(rtl.X + rtl.Width * .25, rtl.Y + rtl.Height / 2));
+        Assert.Equal(new TextRangePoint(paragraph.Id, 6), hit?.Position);
+        Assert.Equal(WordCaretAffinity.Upstream, hit?.Affinity);
+        var interior = Assert.IsType<WordPageCaret>(page.GetCaret(new(paragraph.Id, 6)));
+        var moved = Assert.IsType<WordPageCaret>(page.MoveCaret(interior, WordCaretMovement.Left));
+        Assert.Equal(new TextRangePoint(paragraph.Id, 7), moved.Position);
+        Assert.True(moved.Bounds.X < interior.Bounds.X);
+        Assert.Equal(interior.Position, page.MoveCaret(moved, WordCaretMovement.Right)?.Position);
+        Assert.Equal(label[1..2], page.GetSelectionText(moved.Position, interior.Position));
+        Assert.Equal(paragraph.Text, page.GetSelectionText(new(paragraph.Id, paragraph.Text.Length), new(paragraph.Id, 0)));
+
+        var output = await DocumentOutput.RenderPdfAsync(session.GetSnapshot(), "Mixed-direction tab stop");
+        using var pdf = PdfDocument.Open(output.Bytes);
+        var dot = Assert.Single(pdf.GetPage(1).Letters, glyph => glyph.Value == ".");
+        Assert.InRange(dot.StartBaseLine.X, 191.5, 192.5);
+    }
+
+    [Theory]
+    [InlineData(TextTabAlignment.Right)]
+    [InlineData(TextTabAlignment.Center)]
+    [InlineData(TextTabAlignment.Decimal)]
+    public async Task WrappedFieldDoesNotPushTheFirstWordOrLoseItsTabs(TextTabAlignment alignment)
+    {
+        string value = "Due\t" + string.Concat(Enumerable.Repeat("Wide text ", 12)) + "end";
+        var paragraph = TextParagraph.Create(value) with
+        {
+            Layout = new() { Tabs = [new(96, alignment, TextTabLeader.Hyphen)] }
+        };
+        await using var session = WordSdk.FromDocument(Document(paragraph));
+        var page = await WordSdk.GetPageTextLayoutAsync(session, 1);
+        var tab = Assert.Single(page.GetSelectionBounds(new(paragraph.Id, 3), new(paragraph.Id, 4)));
+        var word = Assert.Single(page.GetSelectionBounds(new(paragraph.Id, 4), new(paragraph.Id, 8)));
+        Assert.InRange(tab.Width, .001, .15);
+        Assert.InRange(Math.Abs(word.X - tab.Right), 0, .1);
+        Assert.True(page.GetSelectionBounds(new(paragraph.Id, 0), new(paragraph.Id, value.Length)).Length > 1);
+        Assert.Equal(value, page.GetSelectionText(new(paragraph.Id, 0), new(paragraph.Id, value.Length)));
+    }
+
     private static TextDocument Document(params TextParagraph[] paragraphs) => new(Guid.NewGuid(),
         [.. paragraphs], new(360, 280, 36, 36, 36, 36));
 }

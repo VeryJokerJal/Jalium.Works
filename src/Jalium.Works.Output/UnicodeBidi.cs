@@ -58,6 +58,15 @@ internal sealed partial class UnicodeBidi
 
     internal byte[] Levels { get; }
 
+    internal static UnicodeBidi? OpenIfBidirectional(string text)
+    {
+        foreach (var rune in text.EnumerateRunes())
+            if (rune.Value >= 0x590 && ClassForScalar(rune.Value) is BidiClass.R or BidiClass.AL or BidiClass.AN
+                or BidiClass.RLE or BidiClass.RLO or BidiClass.RLI)
+                return Open(text);
+        return null;
+    }
+
     internal static UnicodeBidi? Open(string text, byte paragraphLevel = AutomaticParagraphLevel)
     {
         if (paragraphLevel > AutomaticParagraphLevel) throw new ArgumentOutOfRangeException(nameof(paragraphLevel));

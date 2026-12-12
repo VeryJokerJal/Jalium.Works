@@ -41,6 +41,48 @@ public sealed class WordPageTextLayoutTests
         var nearLead = right.HitTest(new(beta.Left + .5, page.Height - (beta.Top + beta.Bottom) / 2));
         Assert.Equal(new(second.Id, 0), nearLead?.Position);
         Assert.Equal(WordCaretAffinity.Downstream, nearLead?.Affinity);
+        Assert.Null(left.MoveCaret(nearLead!, WordCaretMovement.Right));
+    }
+
+    [Fact]
+    public async Task HorizontalMovementChangesAffinityAtASoftWrapBeforeConsumingTheNextGrapheme()
+    {
+        var text = TextParagraph.Create(new string('W', 72));
+        await using var word = WordSdk.FromDocument(new TextDocument(Guid.NewGuid(), [text], new(186, 360, 20, 20, 20, 20)));
+        var page = await WordSdk.GetPageTextLayoutAsync(word, 1);
+        var first = Assert.IsType<WordPageCaret>(page.GetCaret(new(text.Id, 0)));
+        var end = Assert.IsType<WordPageCaret>(page.MoveCaret(first, WordCaretMovement.LineEnd));
+        var start = Assert.IsType<WordPageCaret>(page.MoveCaret(end, WordCaretMovement.Right));
+        Assert.Equal(end.Position, start.Position);
+        Assert.Equal(WordCaretAffinity.Upstream, end.Affinity);
+        Assert.Equal(WordCaretAffinity.Downstream, start.Affinity);
+        Assert.True(start.Bounds.Y > end.Bounds.Y && start.Bounds.X < end.Bounds.X);
+        Assert.Equal(end, page.MoveCaret(start, WordCaretMovement.Left));
+        var next = Assert.IsType<WordPageCaret>(page.MoveCaret(start, WordCaretMovement.Right));
+        Assert.Equal("W", page.GetSelectionText(start.Position, next.Position));
+        Assert.Null(page.SingleLineSelectionEdge(first.Position, next.Position, right: true));
+        Assert.Equal(end, page.SingleLineSelectionEdge(first.Position, end.Position, right: true));
+        Assert.Equal(start, page.MoveCaret(next, WordCaretMovement.LineStart));
+        Assert.Null(page.MoveCaret(first, WordCaretMovement.Left));
+        Assert.Throws<ArgumentOutOfRangeException>(() => page.MoveCaret(first, (WordCaretMovement)100));
+        Assert.Throws<ArgumentOutOfRangeException>(() => page.MoveCaret(first, WordCaretMovement.Down, double.NaN));
+    }
+
+    [Fact]
+    public async Task VerticalMovementStopsAtShortLinesAndCanResumeAtThePreferredHorizontalPosition()
+    {
+        var text = TextParagraph.Create("0123456789\nA\n0123456789");
+        await using var word = WordSdk.FromDocument(new TextDocument(Guid.NewGuid(), [text], new()));
+        var page = await WordSdk.GetPageTextLayoutAsync(word, 1);
+        var first = Assert.IsType<WordPageCaret>(page.GetCaret(new(text.Id, 8)));
+        var middle = Assert.IsType<WordPageCaret>(page.MoveCaret(first, WordCaretMovement.Down));
+        var last = Assert.IsType<WordPageCaret>(page.MoveCaret(middle, WordCaretMovement.Down, first.Bounds.X));
+        Assert.Equal(12, middle.Position.Offset);
+        Assert.Equal(21, last.Position.Offset);
+        Assert.Equal(first.Bounds.X, last.Bounds.X, 2);
+        Assert.Equal(middle.Position, page.MoveCaret(last, WordCaretMovement.Up)?.Position);
+        Assert.Null(page.MoveCaret(last, WordCaretMovement.Down));
+        Assert.Null(page.MoveCaret(first, WordCaretMovement.Up));
     }
 
     [Fact]
@@ -61,6 +103,10 @@ public sealed class WordPageTextLayoutTests
         }
         Assert.Equal("e\u0301", page.GetSelectionText(new(text.Id, 2), new(text.Id, 4)));
         Assert.Equal("\U0001F600", page.GetSelectionText(new(text.Id, 5), new(text.Id, 7)));
+        var combining = Assert.IsType<WordPageCaret>(page.GetCaret(new(text.Id, 2)));
+        var emoji = Assert.IsType<WordPageCaret>(page.GetCaret(new(text.Id, 7)));
+        Assert.Equal(4, page.MoveCaret(combining, WordCaretMovement.Right)?.Position.Offset);
+        Assert.Equal(5, page.MoveCaret(emoji, WordCaretMovement.Left)?.Position.Offset);
     }
 
     [Fact]
@@ -81,6 +127,14 @@ public sealed class WordPageTextLayoutTests
         Assert.Equal(new(paragraph.Id, 4), right?.Position);
         Assert.Equal(WordCaretAffinity.Downstream, right?.Affinity);
         Assert.True(left!.Bounds.X < right!.Bounds.X);
+        Assert.Equal(left, page.SingleLineSelectionEdge(right.Position, left.Position, right: false));
+        Assert.Equal(right, page.SingleLineSelectionEdge(right.Position, left.Position, right: true));
+
+        // The logical span "C א" has two distinct visual fragments around the digits.
+        var start = new TextRangePoint(paragraph.Id, 2);
+        Assert.Equal(2, page.GetSelectionBounds(start, left.Position).Length);
+        Assert.Equal(page.GetCaret(start), page.SingleLineSelectionEdge(start, left.Position, right: false));
+        Assert.Equal(right, page.SingleLineSelectionEdge(start, left.Position, right: true));
     }
 
     [Fact]

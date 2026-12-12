@@ -203,11 +203,23 @@ exec "$1" "$3"
                 throw 'The native Linux Word typography template check failed.'
             }
             $wordTabsProbe = Join-Path $PSScriptRoot 'Verify-LinuxWordParagraphTabs.py'
-            $wordTabsEvidence = & timeout --kill-after=8s 75s xvfb-run --auto-servernum '--server-args=-screen 0 1920x1080x24 -dpi 96' python3 $wordTabsProbe $desktop $work
-            $wordTabsExitCode = $LASTEXITCODE
-            $wordTabsEvidence | Out-Host
-            if ($wordTabsExitCode -ne 0 -or !($wordTabsEvidence -like 'WORD_PARAGRAPH_TABS_X11_OK*')) {
-                throw 'The native Linux Word tab ruler and numeric equivalence check failed.'
+            # The synthetic RandR monitor defaults to 96 DPI even when Xvfb's
+            # screen is scaled. Give the private display its real size in mm.
+            $wordTabsDisplay = '
+set -eu
+if [ "$4" = 144 ]; then
+    xrandr --setmonitor Works 2880/508x1620/286+0+0 screen
+fi
+exec python3 "$@"
+'
+            foreach ($dpi in 96, 144) {
+                $screen = if ($dpi -eq 96) { '1920x1080x24' } else { '2880x1620x24 -noreset' }
+                $wordTabsEvidence = & timeout --kill-after=8s 75s xvfb-run --auto-servernum "--server-args=-screen 0 $screen -dpi $dpi" bash -c $wordTabsDisplay word-tabs $wordTabsProbe $desktop $work $dpi
+                $wordTabsExitCode = $LASTEXITCODE
+                $wordTabsEvidence | Out-Host
+                if ($wordTabsExitCode -ne 0 -or !($wordTabsEvidence -like "WORD_PARAGRAPH_TABS_X11_OK $dpi DPI,*")) {
+                    throw "The native Linux Word tab ruler and page caret check failed at $dpi DPI."
+                }
             }
             $lifetimeProfile = Join-Path $work 'editor-lifetime'
             [void][IO.Directory]::CreateDirectory($lifetimeProfile)

@@ -76,24 +76,37 @@ public sealed partial class WordTextCanvas
             if (!IsLoaded || _tabParagraphs.Count == 0) return;
             UpdateLayout();
             var changes = new List<(Run Run, double Step)>();
-            foreach (var (paragraph, tabs) in _tabParagraphs)
-            {
-                if (!paragraph.ContentStart.IsInSameDocument(Document.ContentStart))
-                {
-                    _tabParagraphs.Remove(paragraph);
-                    continue;
-                }
-                MeasureTabs(paragraph, tabs, changes);
-            }
+            HashSet<Paragraph>? pending = null;
             UpdatingTabSpacing = true;
             try
             {
-                foreach (var (run, step) in changes)
-                    Css.SetStyle(run, step > 0 ? FormattableString.Invariant($"tab-size: {step:0.########}px") : "tab-size: inherit");
-                if (changes.Count != 0)
+                // A changed advance can move a later tab to another line. Only
+                // revisit affected paragraphs, and bound reflow at wrap thresholds.
+                for (int pass = 0; pass < 4; pass++)
                 {
+                    changes.Clear();
+                    HashSet<Paragraph>? next = null;
+                    foreach (var (paragraph, tabs) in _tabParagraphs)
+                    {
+                        if (pending is not null && !pending.Contains(paragraph)) continue;
+                        if (!paragraph.ContentStart.IsInSameDocument(Document.ContentStart))
+                        {
+                            _tabParagraphs.Remove(paragraph);
+                            continue;
+                        }
+                        int before = changes.Count;
+                        MeasureTabs(paragraph, tabs, changes);
+                        if (changes.Count != before && tabs.Sizes.Count > 1)
+                            (next ??= []).Add(paragraph);
+                    }
+                    if (changes.Count == 0) break;
+                    foreach (var (run, step) in changes)
+                        Css.SetStyle(run, step > 0 ? FormattableString.Invariant($"tab-size: {step:0.########}px") : "tab-size: inherit");
                     _needsDocumentMeasure = true;
                     InvalidateMeasure();
+                    if (next is null) break;
+                    pending = next;
+                    UpdateLayout();
                 }
                 InvalidateVisual();
             }
@@ -124,6 +137,61 @@ public sealed partial class WordTextCanvas
             : targetFromEdge;
     }
 
+    private static int TabLineEnd(Paragraph paragraph, int start, int end, Rect first)
+    {
+        // Character rectangles follow the rendered line even when the host
+        // has no native line records. Query them without disturbing selection.
+        int low = start + 1, high = end;
+        while (low < high)
+        {
+            int middle = low + (high - low) / 2;
+            if (SameTabLine(first, TabCharacter(paragraph, middle))) low = middle + 1;
+            else high = middle;
+        }
+        return low;
+    }
+
+    private static (double Width, double? BeforeDecimal) MeasureTabField(Paragraph paragraph, UnicodeBidi? bidi,
+        int start, int end, int point, double limit)
+    {
+        double width = 0;
+        while (start < end && width < limit)
+        {
+            var first = TabCharacter(paragraph, start);
+            var last = TabCharacter(paragraph, end, LogicalDirection.Backward);
+            if (first.IsEmpty || last.IsEmpty) break;
+            int lineEnd = end;
+            if (!SameTabLine(first, last))
+            {
+                lineEnd = TabLineEnd(paragraph, start, end, first);
+                last = TabCharacter(paragraph, lineEnd, LogicalDirection.Backward);
+            }
+
+            // The logical endpoints can both lie inside the visual field.
+            // Include both ends of each directional run on this line.
+            double left = Math.Min(first.Left, last.Left), right = Math.Max(first.Right, last.Right);
+            if (bidi is not null)
+                foreach (var part in bidi.LineRuns(start, lineEnd))
+                {
+                    Include(part.Start, LogicalDirection.Forward);
+                    Include(part.Start + part.Length, LogicalDirection.Backward);
+                }
+            if (point >= start && point < lineEnd && TabCharacter(paragraph, point) is { IsEmpty: false } separator)
+                return (width + right - left, width + Math.Max(0, separator.Left - left));
+            width += Math.Max(0, right - left);
+            start = lineEnd;
+
+            void Include(int offset, LogicalDirection direction)
+            {
+                var bounds = TabCharacter(paragraph, offset, direction);
+                if (!SameTabLine(first, bounds)) return;
+                left = Math.Min(left, bounds.Left);
+                right = Math.Max(right, bounds.Right);
+            }
+        }
+        return (width, null);
+    }
+
     private static void MeasureTabs(Paragraph paragraph, ParagraphTabs tabs, List<(Run Run, double Step)> changes)
     {
         tabs.Leaders.Clear();
@@ -134,6 +202,7 @@ public sealed partial class WordTextCanvas
         if (first.IsEmpty) return;
         double origin = first.Left - tabs.FirstIndent * DipsPerPoint;
         string text = new TextRange(start, paragraph.ContentEnd).Text;
+        var bidi = UnicodeBidi.OpenIfBidirectional(text);
         var current = new Dictionary<Run, double>();
         double shift = 0;
         Rect previous = Rect.Empty;
@@ -156,20 +225,24 @@ public sealed partial class WordTextCanvas
                 end = end < 0 ? text.Length : offset + 1 + end;
                 if (end > offset + 1)
                 {
-                    var from = TabCharacter(paragraph, offset + 1);
-                    var to = TabCharacter(paragraph, end, LogicalDirection.Backward);
-                    if (SameTabLine(from, to)) field = Math.Max(0, to.Right - from.Left);
-                    int point = text.IndexOf(tabs.Radix, offset + 1, end - offset - 1, StringComparison.Ordinal);
-                    if (point >= 0 && TabCharacter(paragraph, point) is { } at && SameTabLine(from, at))
-                        radix = Math.Max(0, at.Left - from.Left);
+                    int point = stop.Alignment == TextTabAlignment.Decimal
+                        ? text.IndexOf(tabs.Radix, offset + 1, end - offset - 1, StringComparison.Ordinal) : -1;
+                    // Stop measuring when no positive gap can remain. A long
+                    // wrapped field cannot move the tab behind the current pen.
+                    double limit = (stop.Position * DipsPerPoint - cursor) * (stop.Alignment == TextTabAlignment.Center ? 2 : 1);
+                    (field, radix) = MeasureTabField(paragraph, bidi, offset + 1, end, point, limit);
                 }
             }
             // Jalium aligns a preserved tab to a multiple of the run's tab-size
             // from the paragraph content edge. Word stops are relative to the column.
             double target = stop.Position * DipsPerPoint - stop.FieldOffset(field, radix);
-            current[run] = TabStep(run, target - cursor, target - paragraph.Margin.Left);
+            double step = TabStep(run, target - cursor, target - paragraph.Margin.Left);
+            current[run] = step;
             if (stop.Leader != TextTabLeader.None) tabs.Leaders.Add((offset, run, stop.Leader));
-            shift = Math.Max(cursor, target) + origin - box.Right;
+            // A settled tab already has the correct glyph positions. In particular
+            // its hit-test rectangle may be wider than its actual advance.
+            if (shift != 0 || !tabs.Sizes.TryGetValue(run, out var prior) || Math.Abs(prior - step) > .000001)
+                shift = Math.Max(cursor, target) + origin - box.Right;
             previous = box;
         }
         foreach (var run in tabs.Sizes.Keys)
