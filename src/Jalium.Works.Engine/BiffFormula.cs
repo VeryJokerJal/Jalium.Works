@@ -209,7 +209,7 @@ internal static class BiffFormula
     {
         3 => ("+", 4), 4 => ("-", 4), 5 => ("*", 5), 6 => ("/", 5), 7 => ("^", 6), 8 => ("&", 3),
         9 => ("<", 2), 10 => ("<=", 2), 11 => ("=", 2), 12 => (">=", 2), 13 => (">", 2), 14 => ("<>", 2),
-        15 => (" ", 9), 16 => (",", 1), _ => (":", 9)
+        15 => (" ", 9), 16 => (",", 1), _ => (":", 10)
     };
 
     internal static int BinaryCode(string operation) => operation switch
@@ -229,7 +229,7 @@ internal static class BiffFormula
 
     private static Fragment Pop(Stack<Fragment> stack) => stack.TryPop(out var value) ? value : throw Invalid("公式栈");
 
-    private static void Add(Stack<Fragment> stack, string value, int precedence = 10)
+    private static void Add(Stack<Fragment> stack, string value, int precedence = 11)
     {
         if (value.Length > 8192 || stack.Count >= 256) throw Invalid("公式容量");
         stack.Push(new(value, precedence));

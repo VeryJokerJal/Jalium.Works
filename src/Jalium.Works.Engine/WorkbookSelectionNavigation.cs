@@ -89,15 +89,19 @@ public sealed partial class WorkbookCalculation
             var target = destination ?? active;
             string term = entry;
             int bang = term.LastIndexOf('!');
-            if (bang >= 0)
+            if (bang >= 0 && term.IndexOf('!') == bang && !term.Contains('('))
             {
                 string qualifier = term[..bang].Trim();
                 if (qualifier.Length >= 2 && qualifier[0] == '\'' && qualifier[^1] == '\'')
                     qualifier = qualifier[1..^1].Replace("''", "'", StringComparison.Ordinal);
                 if (qualifier != WorkbookNames.WorkbookQualifier)
                 {
-                    if (!_names.TryGetValue(qualifier, out target!)) throw new ArgumentException($"找不到工作表「{qualifier}」。", nameof(address));
-                    term = term[(bang + 1)..].Trim();
+                    if (_names.TryGetValue(qualifier, out var namedSheet))
+                    {
+                        target = namedSheet;
+                        term = term[(bang + 1)..].Trim();
+                    }
+                    else if (!qualifier.Contains(' ')) throw new ArgumentException($"找不到工作表「{qualifier}」。", nameof(address));
                 }
             }
             if (TrySelectionRange(term, out var range))
@@ -106,6 +110,8 @@ public sealed partial class WorkbookCalculation
                 continue;
             }
             var reference = ResolveSelectionName(destination ?? active, entry, anchor);
+            if (reference is { AreaCount: 0, Value.Text: "#NULL!" })
+                throw new ArgumentException("这些区域没有交集。请检查工作表和行列范围。", nameof(address));
             if (reference.AreaCount == 0)
                 throw new ArgumentException("请输入单元格、行列范围或引用区域的名称。", nameof(address));
             foreach (var resolved in reference.Areas())
@@ -198,6 +204,7 @@ public sealed partial class WorkbookCalculation
     {
         lock (_gate)
         {
+            if (name.Contains('#')) EnsureSpillPlan();
             _remaining = EvaluationBudget;
             try
             {
@@ -209,20 +216,25 @@ public sealed partial class WorkbookCalculation
 
     private static IEnumerable<string> SplitSelectionAddress(string input)
     {
-        int start = 0, bracket = 0;
-        bool quoted = false;
+        int start = 0, bracket = 0, parentheses = 0;
+        bool quoted = false, literal = false;
         for (int index = 0; index <= input.Length; index++)
         {
             if (index < input.Length)
             {
                 char c = input[index];
-                if (c == '\'' && bracket == 0) quoted = !quoted;
-                if (!quoted && c == '[') bracket++;
-                if (!quoted && c == ']') bracket--;
-                if (quoted || bracket != 0 || c is not (',' or ';')) continue;
+                if (c == '\'' && bracket == 0 && !literal) quoted = !quoted;
+                if (c == '"' && bracket == 0 && !quoted) literal = !literal;
+                if (quoted || literal) continue;
+                if (c == '[') bracket++;
+                if (c == ']') bracket--;
+                if (bracket != 0) continue;
+                if (c == '(') parentheses++;
+                if (c == ')') parentheses--;
+                if (parentheses != 0 || c is not (',' or ';')) continue;
             }
             string piece = input[start..index].Trim();
-            if (piece.Length == 0 || quoted || bracket != 0)
+            if (piece.Length == 0 || quoted || literal || bracket != 0 || parentheses != 0)
                 throw new ArgumentException("名称框中包含无法识别的区域。", nameof(input));
             yield return piece;
             start = index + 1;

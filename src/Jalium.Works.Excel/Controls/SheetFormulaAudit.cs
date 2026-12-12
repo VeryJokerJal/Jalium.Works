@@ -42,6 +42,7 @@ public partial class ExcelEditor
         private WorksheetFormulaCell? _target;
         private WorkbookCalculation? _requestedCalculation;
         private WorksheetFormulaAudit? _audit;
+        private WorksheetLocation? _intersection;
         private ImmutableArray<FormulaAuditRow> _watchRows = [];
         private ImmutableArray<FormulaAuditRow> _rows = [], _issues = [];
         private bool _open, _navigating, _loading;
@@ -55,16 +56,23 @@ public partial class ExcelEditor
             Toggle = new(TogglePanel, () => CanInspect);
             InspectSelection = new(() =>
             {
-                _owner.CommitPendingInput();
-                RefreshSelection(force: true);
+                if (_owner.TryCommitPendingInput()) RefreshSelection(force: true);
             }, () => CanInspect);
+            SelectIntersection = new(() =>
+            {
+                if (_intersection is { } location) GoTo(location);
+            });
             ToggleFormulaDisplay = new(() => _owner.ShowFormulas = !_owner.ShowFormulas, () => CanInspect);
             Inputs = new(() => SwitchView(AuditView.Inputs));
             Outputs = new(() => SwitchView(AuditView.Outputs));
             Evaluation = new(() => SwitchView(AuditView.Evaluation));
             Watches = new(() => SwitchView(AuditView.Watches));
             AddWatch = new(WatchSelection, CanWatchSelection);
-            Navigate = new(row => { if (row is FormulaAuditRow location) GoTo(location); });
+            Navigate = new(row =>
+            {
+                if (row is FormulaAuditRow location)
+                    GoTo(new(location.SheetId, WorksheetSelection.Single(location.Range)));
+            });
             Remove = new(row =>
             {
                 if (row is FormulaAuditRow location &&
@@ -76,6 +84,7 @@ public partial class ExcelEditor
         public FunctionCompatibilityTools Functions { get; }
         public WorksCommand Toggle { get; }
         public WorksCommand InspectSelection { get; }
+        public WorksCommand SelectIntersection { get; }
         public WorksCommand ToggleFormulaDisplay { get; }
         public WorksCommand Inputs { get; }
         public WorksCommand Outputs { get; }
@@ -98,6 +107,10 @@ public partial class ExcelEditor
         public bool WatchSelected => _view == AuditView.Watches;
         public Visibility WatchActionVisibility => UiState.Visible(WatchSelected);
         public Visibility FormulaVisibility => UiState.Visible(!WatchSelected);
+        public Visibility IntersectionVisibility => UiState.Visible(IntersectionSummary.Length != 0);
+        public Visibility SelectIntersectionVisibility => UiState.Visible(_intersection is not null);
+        public string IntersectionSummary { get; private set; } = "";
+        public string IntersectionDetail { get; private set; } = "";
         public string Caption { get => _caption; private set => Set(ref _caption, value); }
         public string Formula { get => _formula; private set => Set(ref _formula, value); }
         public string Result { get => _result; private set => Set(ref _result, value); }
@@ -111,6 +124,40 @@ public partial class ExcelEditor
 
         private bool CanInspect => _owner.Session is not null && _owner.ActiveSheet is not null && _owner._grid is not null;
 
+        private void UpdateIntersections()
+        {
+            _intersection = null;
+            IntersectionSummary = "";
+            IntersectionDetail = "";
+            if (_audit is { Intersections.IsEmpty: false } audit)
+            {
+                var areas = audit.Intersections;
+                var sheet = areas[0].SheetId;
+                if (areas.All(area => area.SheetId == sheet))
+                {
+                    var selection = WorksheetSelection.Create(areas.Select(area => area.Range));
+                    _intersection = new(sheet, selection);
+                    IntersectionSummary = $"区域交集 · {selection.CellCount:N0} 个单元格";
+                    IntersectionDetail = string.Join("、", selection.Areas.Take(3).Select(_owner.DisplayRangeAddress)) +
+                        (selection.Areas.Length > 3 ? $" 等 {selection.Areas.Length} 个区域" : "");
+                }
+                else
+                {
+                    IntersectionSummary = $"跨表交集 · {areas.Length} 个区域";
+                    IntersectionDetail = "在来源中选择要查看的区域";
+                }
+            }
+            else if (_audit is { HasEmptyIntersection: true, Value.Text: "#NULL!" })
+            {
+                IntersectionSummary = "区域没有交集";
+                IntersectionDetail = "检查空格两侧的引用是否重叠";
+            }
+            Notify(nameof(IntersectionSummary));
+            Notify(nameof(IntersectionDetail));
+            Notify(nameof(IntersectionVisibility));
+            Notify(nameof(SelectIntersectionVisibility));
+        }
+
         internal void NotifyFormulaDisplayChanged() => Notify(nameof(FormulasShown));
 
         internal void Close()
@@ -121,6 +168,7 @@ public partial class ExcelEditor
             _loading = false;
             _requestedCalculation = null;
             _audit = null;
+            UpdateIntersections();
             _watchRows = [];
             Rows = [];
             Issues = [];
@@ -145,6 +193,7 @@ public partial class ExcelEditor
         private void TogglePanel()
         {
             if (IsOpen) { Close(); _owner.Activate(); return; }
+            if (!_owner.TryCommitPendingInput()) return;
             PreparePanel();
             IsOpen = true;
             RefreshSelection(force: true);
@@ -194,6 +243,7 @@ public partial class ExcelEditor
             RefreshCommands();
             _loading = true;
             _audit = null;
+            UpdateIntersections();
             _watchRows = [];
             var targetSheet = workbook.Sheets.First(item => item.Id == target.SheetId);
             Caption = $"{targetSheet.Name} · {target.Address}";
@@ -232,6 +282,7 @@ public partial class ExcelEditor
                 await UiState.PublishAsync(_owner.Dispatcher, request, () =>
                 {
                     _audit = data.Audit;
+                    UpdateIntersections();
                     Formula = _audit.FormulaHidden ? "受保护的公式" : _audit.Formula ?? "当前单元格没有公式";
                     Result = DisplayValue(_audit.Value, workbook, target);
                     _watchRows = [.. data.Watches.Select(watch => Row(workbook, watch.Cell,
@@ -299,8 +350,12 @@ public partial class ExcelEditor
                 return;
             }
             var references = InputSelected ? audit.Precedents : audit.Dependents;
-            Rows = [.. references.Select(reference => Row(workbook, new(reference.SheetId, reference.Range.Start),
-                reference.Depth == 1 ? "直接引用" : $"第 {reference.Depth} 层", reference.Depth == 1 ? "直接" : "间接", range: reference.Range))];
+            var overlaps = InputSelected ? audit.Intersections : [];
+            Rows = [.. overlaps.Select(area => Row(workbook, new(area.SheetId, area.Range.Start),
+                    "公式引用的重叠区域", "交集", range: area.Range)),
+                .. references.Where(reference => reference.Depth != 1 || !overlaps.Contains(new(reference.SheetId, reference.Range)))
+                    .Select(reference => Row(workbook, new(reference.SheetId, reference.Range.Start),
+                        reference.Depth == 1 ? "直接引用" : $"第 {reference.Depth} 层", reference.Depth == 1 ? "直接" : "间接", range: reference.Range))];
             Status = audit.ReferenceSearchLimited ? "引用过多，当前列表已达搜索上限。" : Rows.IsEmpty
                 ? InputSelected ? "没有可追踪的引用来源。" : "没有公式引用此单元格。"
                 : $"共 {Rows.Length} 个位置 · 选择一项定位";
@@ -335,17 +390,13 @@ public partial class ExcelEditor
             RefreshSelection(force: true, keepTarget: true);
         }
 
-        private void GoTo(FormulaAuditRow row)
+        private void GoTo(WorksheetLocation location)
         {
+            if (!_owner.TryCommitPendingInput()) return;
             _navigating = true;
             try
             {
-                _owner.CommitPendingInput();
-                _owner.SelectSheet(row.SheetId);
-                if (_owner.ActiveSheet?.Id != row.SheetId || _owner._grid is not { } grid) return;
-                grid.Select(row.Range.Start, row.Range.Start, scroll: true);
-                if (row.Range.Count > 1) grid.Select(row.Range.Start, row.Range.End, scroll: false);
-                _owner.Activate();
+                _owner.GoToLocation(location);
             }
             finally
             {

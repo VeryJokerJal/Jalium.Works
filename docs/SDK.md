@@ -1059,6 +1059,24 @@ var latest = report.ForTarget(ExcelFunctionVersion.Microsoft365);
 
 本机采用 .NET 非回溯正则引擎，支持 Excel 所用 PCRE2 语法的一部分。模式和选项须为标量，输入区域支持测试、替换与逐格提取首个匹配。环视、模式内反向引用、无效参数返回 `#VALUE!`。模式最多 1,024 个 UTF-16 代码单元，单格文本最多 32,767 个。超出计算预算、输出长度或匹配超时时返回 `#LIMIT!`。 [可运行的 Native AOT 示例](../samples/Jalium.Works.Sdk.Headless/WorksheetFunctionExample.cs)
 
+#### 区域交集与联合
+
+在 D1 到 D3 中填入 100、12、18，在 F1 到 F3 中填入 200、40、35。在 H2 输入 `=SUM((D1:D3,F1:F3) 2:3)`，结果为 **105**。括号内的逗号把两列组成一组引用。后面的空格只保留这组引用与第 2 至 3 行重叠的单元格。直接输入 `=SUM(D1:D3,F1:F3)` 则会把第一行也加进来。
+
+- 在命令搜索中输入「公式审计」，点击交集卡片上的「选中」，即可同时选中 D2:D3 和 F2:F3。也可在名称框中输入 `(D1:D3,F1:F3) 2:3`。
+- 输入 `=SUM(D:D F:F)` 时两列没有共同单元格，结果为 [#NULL!](https://support.microsoft.com/en-gb/excel/correct-a-null-error)。可用 `IFERROR` 提供备用结果。
+- [引用运算符](https://support.microsoft.com/en-us/excel/calculation-operators-and-precedence-in-excel)按冒号、交集空格、联合逗号的顺序结合。公式中的缩进、参数分隔符两侧的空格和字符串内的空格仍按各自语法处理。
+
+```csharp
+var audit = await ExcelSdk.AuditFormulaAsync(session, sheetId, new CellAddress(1, 7));
+foreach (var area in audit.Intersections)
+    Console.WriteLine($"{area.SheetId} · {area.Range}");
+```
+
+`Intersections` 列出在目标公式求值时得到的本地可见交集区域，相同区域只显示一次。`HasEmptyIntersection` 记录求值时是否遇到空交集，即使外层函数处理了错误也能查询。联合中的重复区域仍参与计算。隐藏公式不返回交集详情，未执行的条件分支不产生交集记录。多区域结果可用于 SUM、AREAS 和 INDEX 等接受区域引用的函数。单个矩形结果可溢出到相邻单元格。
+
+[可运行示例](../samples/Jalium.Works.Sdk.Headless/WorksheetIntersectionExample.cs) 在内存中写入并重开 XLSX、ODS 和 XLS。ODS 在 [OpenFormula](https://docs.oasis-open.org/office/v1.2/csprd03/OpenDocument-v1.2-csprd03-part2.pdf#page=61) 中分别用 `!` 和 `~` 表示交集和联合。XLS 使用 [BIFF 引用运算符](https://learn.microsoft.com/en-us/openspecs/office_file_formats/ms-xls/9310c3bb-d73f-4db0-8342-28e1e0fcb68f)。导出仍受目标文件的行列上限、函数支持范围和格式兼容性检查约束。
+
 #### 公式错误定位
 
 在公式栏或单元格里输入 `=SUM(1+*2)`，按 Enter。公式栏下方会提示第 8 个字符需要值或引用，单元格仍保留原值。点击「定位错误」即可选中 `*`。在公式栏中也可按 Ctrl+F2。若缺少末尾的右括号，光标会停在需要补齐的位置。修正后按 Enter 提交，按 Esc 可放弃草稿。

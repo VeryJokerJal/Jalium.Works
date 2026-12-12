@@ -31,12 +31,13 @@ public sealed partial class WorkbookCalculation
 
     private sealed partial record Function
     {
-        internal bool ReturnsReference => Name is "INDEX" or "OFFSET" or "INDIRECT" or "XLOOKUP";
+        internal static bool IsReferenceFunction(string name) => name is "INDEX" or "OFFSET" or "INDIRECT" or "XLOOKUP";
+        internal bool ReturnsReference => IsReferenceFunction(Name);
 
         private bool IndexMayReturnArray => Name == "INDEX" && Arguments.Count is 2 or 3 &&
-            (IndexUsesArrayInput || Arguments[0] is ComputedRange or Function { Name: "XLOOKUP" });
+            (IndexUsesArrayInput || Arguments[0] is ComputedRange or ReferenceIntersection or Function { Name: "XLOOKUP" });
 
-        private bool IndexUsesArrayInput => Arguments[0] is not (Reference or RangeExpression or ComputedRange or
+        private bool IndexUsesArrayInput => Arguments[0] is not (Reference or RangeExpression or ComputedRange or ReferenceIntersection or
             StructuredTableReference or NameReference or ReferenceUnion or SheetSpanReference or SpillReference or
             Function { ReturnsReference: true });
 
@@ -156,7 +157,7 @@ public sealed partial class WorkbookCalculation
 
         internal static AreaResult ResolveArea(Expression expression, Evaluation context)
         {
-            if (expression is SpillReference spill) return spill.ArrayArea(context);
+            if (expression is SpillReference or ReferenceIntersection) return expression.ArrayArea(context);
             if (expression is StructuredTableReference table)
                 return table.Resolve(context);
             if (expression is ComputedRange computed)

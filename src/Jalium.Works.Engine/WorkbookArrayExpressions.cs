@@ -36,6 +36,10 @@ public sealed partial class WorkbookCalculation
                     return WithChildren(binary, [(binary.Left, Rewrite(binary.Left, names)), (binary.Right, Rewrite(binary.Right, names))]);
                 case ComputedRange range:
                     return WithChildren(range, [(range.First, Rewrite(range.First, names)), (range.Last, Rewrite(range.Last, names))]);
+                case ReferenceIntersection overlap:
+                    return WithChildren(overlap, [(overlap.Left, Rewrite(overlap.Left, names)), (overlap.Right, Rewrite(overlap.Right, names))]);
+                case ReferenceUnion union:
+                    return WithChildren(union, union.Parts.Select(part => (part, Rewrite(part, names))));
                 case Unary unary:
                     return WithChildren(unary, [(unary.Operand, Rewrite(unary.Operand, names))]);
                 default:

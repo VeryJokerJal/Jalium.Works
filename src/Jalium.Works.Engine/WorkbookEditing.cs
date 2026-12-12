@@ -121,7 +121,7 @@ public static partial class WorkbookReferences
         for (int index = 0; index + 1 < tokens.Count; index++)
         {
             var token = tokens[index];
-            if (token.Kind != ReferenceTokenKind.Word || tokens[index + 1].Text != "(" ||
+            if (token.Kind != ReferenceTokenKind.Word || !StartsFunctionCall(tokens, index) ||
                 index > 0 && (tokens[index - 1].Text == "!" || tokens[index - 1].Kind == ReferenceTokenKind.Bracket) ||
                 bindings?.Any(binding => binding.Shadows(token.Text, index)) == true)
                 continue;
@@ -292,12 +292,25 @@ public static partial class WorkbookReferences
         return FormattableString.Invariant($"{CellAddress.ColumnLabel(leftColumn)}${topRow + 1}:{CellAddress.ColumnLabel(rightColumn)}${CellAddress.RowCount}");
     }
 
+    // A parenthesized reference after a space may intersect an address, e.g. B2 (A1:C3).
+    // Keep registered functions such as LOG10 callable even though their names look like A1 addresses.
+    private static bool StartsFunctionCall(List<ReferenceToken> tokens, int index)
+    {
+        if (index + 1 >= tokens.Count || tokens[index + 1].Text != "(") return false;
+        var token = tokens[index];
+        return token.End == tokens[index + 1].Start || token.Kind != ReferenceTokenKind.R1C1 &&
+            (!CellAddress.TryParse(token.Text, out _) || WorkbookFunctionCatalog.Find(token.Text) is not null);
+    }
+
     private static bool IsAddress(List<ReferenceToken> tokens, int index, out CellAddress address)
     {
         address = default;
         var token = tokens[index];
-        if (token.Kind != ReferenceTokenKind.Word || index + 1 < tokens.Count && (tokens[index + 1].Text is "!" or "(" || tokens[index + 1].Text.StartsWith('['))
-            || index > 0 && (tokens[index - 1].Kind == ReferenceTokenKind.Bracket || tokens[index - 1].Text is "[" or "]"))
+        if (token.Kind != ReferenceTokenKind.Word || StartsFunctionCall(tokens, index) ||
+            index + 1 < tokens.Count && (tokens[index + 1].Text == "!" ||
+                tokens[index + 1].Text.StartsWith('[') && token.End == tokens[index + 1].Start) ||
+            index > 0 && tokens[index - 1].End == token.Start &&
+                (tokens[index - 1].Kind == ReferenceTokenKind.Bracket || tokens[index - 1].Text is "[" or "]"))
             return false;
         // A worksheet at the start of a 3-D qualifier can also look like a cell address.
         if (index + 3 < tokens.Count && tokens[index + 1].Text == ":" && tokens[index + 3].Text == "!" &&

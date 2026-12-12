@@ -190,6 +190,10 @@ public sealed partial class WorkbookCalculation
                     Visit(range.First, scope);
                     Visit(range.Last, scope);
                     break;
+                case ReferenceIntersection overlap:
+                    Visit(overlap.Left, scope);
+                    Visit(overlap.Right, scope);
+                    break;
                 case ImplicitIntersection intersection:
                     Visit(intersection.Operand, scope);
                     break;

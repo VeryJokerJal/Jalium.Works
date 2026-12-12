@@ -54,7 +54,7 @@ public sealed class WorkbookFormulaDiagnosticTests
     [InlineData("=R[-1]C[3]+RC+|*|5", WorksheetFormulaIssue.ExpectedOperand)]
     [InlineData("=SUM(R1C1,C[-1],RC[1]||", WorksheetFormulaIssue.ExpectedParenthesis)]
     [InlineData("=SUM(R[1]:R[4])+|*|25", WorksheetFormulaIssue.ExpectedOperand)]
-    [InlineData("=R1C1 |RC[-1]|", WorksheetFormulaIssue.UnexpectedToken)]
+    [InlineData("=R1C1% |RC[-1]|", WorksheetFormulaIssue.UnexpectedToken)]
     [InlineData("=RC+|A2|", WorksheetFormulaIssue.InvalidReferenceStyle)]
     [InlineData("=R1:|C2|", WorksheetFormulaIssue.InvalidReferenceStyle)]
     [InlineData("=RC+|R[1048576]C|", WorksheetFormulaIssue.InvalidReferenceStyle)]

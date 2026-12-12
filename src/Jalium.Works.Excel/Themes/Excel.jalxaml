@@ -4534,7 +4534,7 @@
                 </ScrollViewer>
               </DockPanel>
             </Border>
-            <Border DockPanel.Dock="Right" Width="346" Visibility="{Binding Audit.Visibility}"
+            <Border x:Name="PART_FormulaAudit" DockPanel.Dock="Right" Width="346" Visibility="{Binding Audit.Visibility}"
                     Background="{DynamicResource Works.Surface}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="1,0,0,0">
               <DockPanel Margin="16,14,16,12" LastChildFill="True">
                 <StackPanel DockPanel.Dock="Top">
@@ -4559,6 +4559,23 @@
                       <TextBlock Style="{StaticResource Works.BodyText}" Text="{Binding Audit.Result}" FontWeight="SemiBold"
                                  Foreground="{DynamicResource Works.Accent}" Margin="0,5,0,0" TextTrimming="CharacterEllipsis"
                                  automation:AutomationProperties.Name="计算结果" />
+                      <Border x:Name="PART_FormulaIntersection" Margin="0,10,0,1" Padding="10,8" CornerRadius="7"
+                              Background="{DynamicResource Works.Selection}" Visibility="{Binding Audit.IntersectionVisibility}">
+                        <DockPanel LastChildFill="True">
+                          <sdk:WorkButton DockPanel.Dock="Right" Content="选中" Height="29" Padding="11,0" Margin="8,0,0,0"
+                                          Style="{StaticResource Works.Primary}" VerticalAlignment="Center"
+                                          Command="{Binding Audit.SelectIntersection}" AccessibleName="选中公式交集"
+                                          ToolTip="在工作表中选中交集区域" Visibility="{Binding Audit.SelectIntersectionVisibility}" />
+                          <StackPanel VerticalAlignment="Center">
+                            <TextBlock x:Name="PART_IntersectionSummary" Text="{Binding Audit.IntersectionSummary}"
+                                       Style="{StaticResource Works.BodyText}" FontWeight="SemiBold"
+                                       Foreground="{DynamicResource Works.Accent}" TextTrimming="CharacterEllipsis" />
+                            <TextBlock x:Name="PART_IntersectionDetail" Text="{Binding Audit.IntersectionDetail}"
+                                       Style="{StaticResource Works.SecondaryText}" Margin="0,3,0,0"
+                                       ToolTip="{Binding Audit.IntersectionDetail}" TextTrimming="CharacterEllipsis" />
+                          </StackPanel>
+                        </DockPanel>
+                      </Border>
                     </StackPanel>
                   </Border>
                   <Border Background="{DynamicResource Works.Paper}" CornerRadius="7" Padding="3" Margin="0,0,0,8">

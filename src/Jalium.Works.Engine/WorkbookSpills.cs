@@ -83,22 +83,24 @@ public sealed partial class WorkbookCalculation
         return names;
     }
 
-    private static Expression? ReadSpillExpression(string formula, IReadOnlySet<string> names)
+    private static Expression? ReadSpillExpression(string formula, IReadOnlySet<string> names, bool legacyIntersection = false)
     {
         bool arraySyntax = ArraySyntax.IsMatch(formula);
-        if (!arraySyntax && (names.Count == 0 || !formula.Contains('('))) return null;
+        if (!arraySyntax && (legacyIntersection || !formula.Contains(' ')) && (names.Count == 0 || !formula.Contains('('))) return null;
         if (ReadAuditExpression(formula) is not { MayReturnArray: true } expression) return null;
-        return arraySyntax || ContainsCall(expression) ? expression : null;
+        if (legacyIntersection && expression is ReferenceIntersection) return null;
+        return arraySyntax || HasSpillSource(expression) ? expression : null;
 
-        bool ContainsCall(Expression item) => item switch
+        bool HasSpillSource(Expression item) => item switch
         {
+            ReferenceIntersection => !legacyIntersection,
             Function function => function.IsNamedCall && names.Contains(function.Name) ||
-                function.Arguments.Any(ContainsCall),
+                function.Arguments.Any(HasSpillSource),
             LambdaCall call => call.Target is NameReference name && names.Contains(name.Name) ||
-                ContainsCall(call.Target) || call.Arguments.Any(ContainsCall),
-            Binary binary => ContainsCall(binary.Left) || ContainsCall(binary.Right),
-            ComputedRange range => ContainsCall(range.First) || ContainsCall(range.Last),
-            Unary unary => ContainsCall(unary.Operand),
+                HasSpillSource(call.Target) || call.Arguments.Any(HasSpillSource),
+            Binary binary => HasSpillSource(binary.Left) || HasSpillSource(binary.Right),
+            ComputedRange range => HasSpillSource(range.First) || HasSpillSource(range.Last),
+            Unary unary => HasSpillSource(unary.Operand),
             _ => false
         };
     }
@@ -129,7 +131,7 @@ public sealed partial class WorkbookCalculation
         {
             var anchors = sheet.ArrayFormulas.Select(array => array.Anchor).ToHashSet();
             return sheet.Cells.Where(pair => pair.Value.IsFormula && !anchors.Contains(pair.Key))
-                .Select(pair => ReadSpillExpression(pair.Value.Input, names) is { } expression
+                .Select(pair => ReadSpillExpression(pair.Value.Input, names, source.LegacyImplicitIntersection) is { } expression
                     ? new SpillCandidate(sheet.Id, pair.Key, pair.Value.Input, expression) : null)
                 .OfType<SpillCandidate>().OrderBy(candidate => candidate.Address);
         })];

@@ -95,10 +95,32 @@ public sealed class OpenDocumentSpreadsheetTests
     }
 
     [Fact]
+    public async Task WholeRowsAndColumnsStayEditableInOpenFormulaWithoutLossConfirmation()
+    {
+        var sheet = Worksheet.Create("Summary");
+        sheet = sheet with { Cells = sheet.Cells.Add(new(0, 0), new("5")).Add(new(1, 0), new("3"))
+            .Add(new(0, 1), new("=SUM(A:A)")).Add(new(0, 2), new("=SUM(2:2)")) };
+        await using var original = ExcelSdk.FromDocument(new WorkbookDocument(Guid.NewGuid(), [sheet]));
+        Assert.DoesNotContain(original.PreviewSave(Format.Ods).Notices, item => item.Code == "EXPORT-ODS-FORMULA");
+        using var output = new MemoryStream();
+        await original.SaveCopyAsync(output, Format.Ods);
+        output.Position = 0;
+        await using var converted = await ExcelSdk.OpenAsync(output, new WorksOpenOptions("Summary.ods"));
+        var document = ExcelSdk.GetDocument(converted);
+        var stored = document.Sheets.Single();
+        Assert.True(stored.Cells[new(0, 1)].IsFormula);
+        Assert.True(stored.Cells[new(0, 2)].IsFormula);
+        var updated = stored with { Cells = stored.Cells.SetItem(new(1, 0), new("7")) };
+        var engine = new WorkbookCalculation(document with { Sheets = [updated] });
+        Assert.Equal(FormulaValue.Numeric(12), engine.Value(stored.Id, new(0, 1)));
+        Assert.Equal(FormulaValue.Numeric(7), engine.Value(stored.Id, new(0, 2)));
+    }
+
+    [Fact]
     public async Task ReportsUnmappedFormulaWithCellLocationAndExportsItsCalculatedValueToConfirmedCopy()
     {
         var sheet = Worksheet.Create("Summary");
-        sheet = sheet with { Cells = sheet.Cells.Add(new(0, 0), new("5")).Add(new(0, 1), new("=SUM(A:A)")) };
+        sheet = sheet with { Cells = sheet.Cells.Add(new(0, 0), new("5")).Add(new(0, 1), new("=@A1")) };
         await using var original = ExcelSdk.FromDocument(new WorkbookDocument(Guid.NewGuid(), [sheet]));
         var preview = original.PreviewSave(Format.Ods);
         Assert.Contains(preview.Notices, item => item.Code == "EXPORT-ODS-FORMULA" && item.Location == "Summary!B1");

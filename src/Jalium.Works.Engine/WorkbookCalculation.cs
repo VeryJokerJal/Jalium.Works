@@ -438,6 +438,8 @@ public sealed partial class WorkbookCalculation(WorkbookDocument document)
                     return new(computed.Area, computed.Error);
                 case ReferenceUnion union:
                     return union.Resolve(this);
+                case ReferenceIntersection intersection:
+                    return intersection.Resolve(this, trace: false);
                 case SheetSpanReference span:
                     return span.Resolve(this);
                 case StructuredTableReference table:
@@ -788,14 +790,18 @@ public sealed partial class WorkbookCalculation(WorkbookDocument document)
             for (int index = start; index < Arguments.Count; index++)
             {
                 var argument = Arguments[index];
-                if (argument is ComputedRange || argument is Function { ReturnsReference: true } function && !context.TryBinding(function.Name, out _))
+                if (argument is ComputedRange or ReferenceIntersection or ReferenceUnion or SheetSpanReference or NameReference ||
+                    argument is Function { ReturnsReference: true } function && !context.TryBinding(function.Name, out _))
                 {
                     var selected = ResolveReferences(argument, context);
-                    if (selected.Area is { } area)
+                    if (selected.AreaCount != 0)
                     {
-                        context.TraceArea(argument, area);
-                        foreach (var value in context.Range(area.Range, area.Sheet, retainBlanks))
-                            yield return (value, true);
+                        foreach (var area in selected.Areas())
+                        {
+                            context.TraceArea(argument, area);
+                            foreach (var value in context.Range(area.Range, area.Sheet, retainBlanks))
+                                yield return (value, true);
+                        }
                     }
                     else if (selected.Result?.Values is { } values)
                     {
@@ -830,24 +836,6 @@ public sealed partial class WorkbookCalculation(WorkbookDocument document)
                             yield return (value, true);
                     }
                     else yield return (reference.Error, true);
-                }
-                else if (argument is NameReference or ReferenceUnion or SheetSpanReference)
-                {
-                    var reference = ResolveReferences(argument, context);
-                    if (reference.AreaCount != 0)
-                    {
-                        foreach (var area in reference.Areas())
-                        {
-                            context.TraceArea(argument, area);
-                            foreach (var value in context.Range(area.Range, area.Sheet, retainBlanks))
-                                yield return (value, true);
-                        }
-                    }
-                    else if (reference.Result?.Values is { } values)
-                    {
-                        foreach (var value in values) yield return (value, true);
-                    }
-                    else yield return (reference.Value, false);
                 }
                 else
                     yield return (argument.Evaluate(context), argument is Reference);
@@ -971,7 +959,12 @@ public sealed partial class WorkbookCalculation(WorkbookDocument document)
 
     private sealed class FormulaParser
     {
+        private const int IntersectionRank = 9;
+        private const int UnionRank = 8;
         private readonly FormulaLexer _lexer;
+        private readonly bool _german;
+        private readonly HashSet<int>? _referenceOperators;
+        private readonly List<ReferenceUnion>? _openUnions;
         private readonly bool _definedName;
         private readonly Func<PivotFormulaOperand, int>? _pivotOperand;
         private readonly bool _pivotItems;
@@ -979,9 +972,13 @@ public sealed partial class WorkbookCalculation(WorkbookDocument document)
         private Token _current;
 
         internal FormulaParser(string source, bool german = false, bool definedName = false,
-            Func<PivotFormulaOperand, int>? pivotOperand = null, bool pivotItems = false)
+            Func<PivotFormulaOperand, int>? pivotOperand = null, bool pivotItems = false,
+            HashSet<int>? referenceOperators = null, List<ReferenceUnion>? openUnions = null)
         {
             _lexer = new FormulaLexer(source, german, pivotItems);
+            _german = german;
+            _referenceOperators = referenceOperators;
+            _openUnions = openUnions;
             _definedName = definedName;
             _pivotOperand = pivotOperand;
             _pivotItems = pivotItems;
@@ -1001,16 +998,38 @@ public sealed partial class WorkbookCalculation(WorkbookDocument document)
             int start = _lexer.TokenStart;
             Expression value;
             if (Take("@"))
-                value = new ImplicitIntersection(ParseExpression(8, depth + 1));
+                value = new ImplicitIntersection(ParseExpression(7, depth + 1));
             else if (Is("+") || Is("-"))
-                value = new Unary(Consume().Text, ParseExpression(8, depth + 1));
+                value = new Unary(Consume().Text, ParseExpression(7, depth + 1));
             else
                 value = Primary(depth);
             SetSpan(value, start);
 
             while (true)
             {
-                if (precedence < 11 && Take("("))
+                if (_openUnions is not null && Is("~") && precedence < UnionRank)
+                {
+                    var union = ReadUnion(value, "~", UnionRank, depth);
+                    _openUnions.Add(union);
+                    value = union;
+                    continue;
+                }
+                // A space is an operator only between reference operands. A colon binds more tightly.
+                if (_pivotOperand is null && _lexer.HasSpaceAfter(_consumedEnd) && CanBeReference(value) &&
+                    (_current.Kind is TokenKind.Word or TokenKind.SheetName or TokenKind.TableSpecifier ||
+                     _current.Kind == TokenKind.Number && _lexer.FollowedByColon || Is("(") || IsReferenceError(_current)))
+                {
+                    if (precedence >= IntersectionRank) break;
+                    int rightStart = _lexer.TokenStart;
+                    var right = ParseExpression(IntersectionRank, depth + 1);
+                    if (!CanBeReference(right))
+                        throw new FormulaSyntaxException(WorksheetFormulaIssue.UnexpectedToken, rightStart, _consumedEnd);
+                    _referenceOperators?.Add(rightStart + 1);
+                    value = new ReferenceIntersection(value, right);
+                    SetSpan(value, start);
+                    continue;
+                }
+                if (precedence < 12 && Take("("))
                 {
                     value = new LambdaCall(value, ReadArguments(depth));
                     SetSpan(value, start);
@@ -1034,6 +1053,18 @@ public sealed partial class WorkbookCalculation(WorkbookDocument document)
             }
             return value;
         }
+
+        private static bool IsReferenceError(Token token) => token is { Kind: TokenKind.Error, Text: "#REF!" };
+
+        private bool CanBeReference(Expression expression) => expression switch
+        {
+            Reference or RangeExpression or NameReference or ComputedRange or ReferenceIntersection or ReferenceUnion or
+                StructuredTableReference or SpillReference or SheetSpanReference => true,
+            Function function => function.ReturnsReference || _german && CanonicalFunctions.TryGetValue(function.Name, out string? name)
+                && Function.IsReferenceFunction(name),
+            Literal { Value: { Kind: FormulaValueKind.Error, Text: "#REF!" } } => true,
+            _ => false
+        };
 
         private void SetSpan(Expression expression, int start)
         {
@@ -1082,8 +1113,12 @@ public sealed partial class WorkbookCalculation(WorkbookDocument document)
             }
             if (token.Kind == TokenKind.Symbol && token.Text == "{")
                 return ReadArrayLiteral(depth);
-            if (token.Kind == TokenKind.Word && Take("("))
+            if (token.Kind == TokenKind.Word && Is("(") &&
+                (!_lexer.HasSpaceAfter(_consumedEnd) || !CellAddress.TryParse(token.Text, out _) || WorkbookFunctionCatalog.Find(token.Text) is not null))
+            {
+                Consume();
                 return ReadFunction(token.Text, nameStart, depth);
+            }
             if (_pivotOperand is not null)
             {
                 if (token.Kind is not (TokenKind.Word or TokenKind.SheetName) || Is("!") || Is(":"))
@@ -1098,7 +1133,7 @@ public sealed partial class WorkbookCalculation(WorkbookDocument document)
                     return new Literal(FormulaValue.Boolean(boolean)) { TokenStart = nameStart };
                 return new PivotOperand(_pivotOperand(new(token.Text, member, nameStart + 1, _consumedEnd - nameStart)));
             }
-            if (token.Kind == TokenKind.Word && _current.Kind == TokenKind.TableSpecifier)
+            if (token.Kind == TokenKind.Word && _current.Kind == TokenKind.TableSpecifier && !_lexer.HasSpaceAfter(_consumedEnd))
             {
                 int bracket = _lexer.TokenStart;
                 return TableReference(token.Text, Consume(), bracket);
@@ -1201,14 +1236,20 @@ public sealed partial class WorkbookCalculation(WorkbookDocument document)
         private Expression ParseUnion(int depth)
         {
             var first = ParseExpression(0, depth);
-            if (!Take(",")) return first;
+            return Is(",") ? ReadUnion(first, ",", 0, depth) : first;
+        }
+
+        private ReferenceUnion ReadUnion(Expression first, string separator, int precedence, int depth)
+        {
             var parts = ImmutableArray.CreateBuilder<Expression>();
             parts.Add(first);
             do
             {
                 if (parts.Count >= MaximumReferenceAreas) throw _lexer.Error(WorksheetFormulaIssue.ComplexityLimit);
-                parts.Add(ParseExpression(0, depth));
-            } while (Take(","));
+                _referenceOperators?.Add(_lexer.TokenStart + 1);
+                Consume();
+                parts.Add(ParseExpression(precedence, depth));
+            } while (Is(separator));
             var union = new ReferenceUnion(parts.ToImmutable());
             SetSpan(union, first.Start);
             return union;
@@ -1305,7 +1346,7 @@ public sealed partial class WorkbookCalculation(WorkbookDocument document)
         private static int Rank(Token token) => token.Kind != TokenKind.Symbol ? 0 : token.Text switch
         {
             "=" or "<>" or "<" or ">" or "<=" or ">=" => 1,
-            "&" => 2, "+" or "-" => 3, "*" or "/" => 4, "^" => 5, "%" => 6, ":" => 9, "#" => 10, _ => 0
+            "&" => 2, "+" or "-" => 3, "*" or "/" => 4, "^" => 5, "%" => 6, ":" => 10, "#" => 11, _ => 0
         };
     }
 }

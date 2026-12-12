@@ -12,21 +12,27 @@ public sealed partial class WorkbookCalculation
 
         internal int TokenStart { get; private set; }
         internal int Cursor => _cursor;
+        internal bool HasSpaceAfter(int end) => TokenStart > end && _source.AsSpan(end, TokenStart - end).Contains(' ');
+        internal bool FollowedByColon => _source.AsSpan(_cursor).TrimStart().StartsWith(":");
         internal FormulaSyntaxException Error(WorksheetFormulaIssue code) => new(code, TokenStart, _cursor);
 
-        internal bool HasSheetEndpoint() => ReadEndpoint((endpoint, following) =>
+        internal bool HasSheetEndpoint() => ReadEndpoint((endpoint, following, _) =>
             endpoint.Kind is TokenKind.Word or TokenKind.SheetName or TokenKind.Number &&
             following is { Kind: TokenKind.Symbol, Text: "!" });
 
-        internal bool HasDirectEndpoint(Func<Token, bool> accepts) => ReadEndpoint((endpoint, following) =>
-            accepts(endpoint) && following is not { Kind: TokenKind.Symbol, Text: "!" or "(" or "#" });
+        internal bool HasDirectEndpoint(Func<Token, bool> accepts) => ReadEndpoint((endpoint, following, space) =>
+            accepts(endpoint) && following is not { Kind: TokenKind.Symbol, Text: "!" or "#" } &&
+            (following is not { Kind: TokenKind.Symbol, Text: "(" } || space));
 
-        private bool ReadEndpoint(Func<Token, Token, bool> accepts)
+        private bool ReadEndpoint(Func<Token, Token, bool, bool> accepts)
         {
             int cursor = _cursor, tokens = _tokens, arrayDepth = _arrayDepth, start = TokenStart;
             try
             {
-                return accepts(Next(), Next());
+                var endpoint = Next();
+                int end = _cursor;
+                var following = Next();
+                return accepts(endpoint, following, HasSpaceAfter(end));
             }
             finally
             {

@@ -178,7 +178,7 @@ public static partial class WorkbookReferences
     }
 
     private static bool IsReferenceQualifier(List<ReferenceToken> tokens, int index) =>
-        index + 1 < tokens.Count && tokens[index + 1].Text is "!" or "(" ||
+        index + 1 < tokens.Count && tokens[index + 1].Text == "!" || StartsFunctionCall(tokens, index) ||
         index + 3 < tokens.Count && tokens[index + 1].Text == ":" && tokens[index + 3].Text == "!" &&
         (index == 0 || tokens[index - 1].Text != "!");
 

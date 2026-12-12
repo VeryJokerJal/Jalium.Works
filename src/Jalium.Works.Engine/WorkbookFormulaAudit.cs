@@ -22,6 +22,9 @@ public sealed record WorksheetFormulaAudit(WorksheetFormulaCell Target, string? 
     public ImmutableArray<WorkbookExternalLinkEvidence> ExternalSources { get; init; } = [];
     /// <summary>Syntax issue in the target's visible canonical formula. Errors inherited from other cells have no local range.</summary>
     public WorksheetFormulaDiagnostic? SyntaxDiagnostic { get; init; }
+    /// <summary>Distinct visible worksheet areas selected by intersection operators in the evaluated target.</summary>
+    public ImmutableArray<WorksheetRangeAddress> Intersections { get; init; } = [];
+    public bool HasEmptyIntersection { get; init; }
 }
 
 public sealed partial class WorkbookCalculation
@@ -62,6 +65,8 @@ public sealed partial class WorkbookCalculation
             hidden ? [] : recorder.Cycle, index.IsLimited || search.IsLimited, recorder.StepsLimited)
         {
             ExternalSources = inspection.ExternalSources,
+            Intersections = hidden ? [] : [.. recorder.Intersections],
+            HasEmptyIntersection = !hidden && recorder.HasEmptyIntersection,
             SyntaxDiagnostic = formula is not null && value is { Kind: FormulaValueKind.Error, Text: "#PARSE!" }
                 ? DiagnoseFormula(formula) : null
         };
@@ -156,6 +161,15 @@ public sealed partial class WorkbookCalculation
                     dynamic = true;
                     Push(range.Last);
                     Push(range.First);
+                    break;
+                case ReferenceIntersection overlap:
+                    // Whole operand ranges would incorrectly make unrelated rows and columns precedents.
+                    if (overlap.Left is Reference or RangeExpression && overlap.Right is Reference or RangeExpression)
+                    {
+                        if (overlap.Resolve(new Evaluation(this, scope, location.Address)).Area is { } common)
+                            Add(scope, common);
+                    }
+                    else dynamic = true;
                     break;
                 case ReferenceUnion union:
                     foreach (var part in union.Parts) Push(part);
@@ -350,6 +364,12 @@ public sealed partial class WorkbookCalculation
         }
     }
 
+    private sealed partial class Evaluation
+    {
+        internal void TraceIntersection(NameResolution resolution) =>
+            book._auditRecorder?.RecordIntersection(book, resolution);
+    }
+
     private sealed class FormulaAuditRecorder(CancellationToken cancellationToken, bool collectSteps)
     {
         private const int MaximumSteps = 256;
@@ -359,8 +379,28 @@ public sealed partial class WorkbookCalculation
         private readonly List<int> _expressionErrors = [];
         internal Dictionary<WorksheetFormulaCell, HashSet<AuditArea>> References { get; } = [];
         internal List<WorksheetFormulaStep> Steps { get; } = [];
+        internal List<WorksheetRangeAddress> Intersections { get; } = [];
+        internal bool HasEmptyIntersection { get; private set; }
         internal ImmutableArray<WorksheetFormulaCell> Cycle { get; private set; } = [];
         internal bool StepsLimited { get; private set; }
+
+        internal void RecordIntersection(WorkbookCalculation book, NameResolution resolution)
+        {
+            if (!collectSteps || _stack is not [{ Visible: true }]) return;
+            if (resolution.AreaCount == 0)
+            {
+                if (resolution.Value.Text == "#NULL!") HasEmptyIntersection = true;
+                return;
+            }
+            foreach (var area in resolution.Areas())
+            {
+                if (area.Sheet is null || !book._names.TryGetValue(area.Sheet, out var target) || !target.IsVisible) continue;
+                var address = new WorksheetRangeAddress(target.Id, Normalize(area.Range));
+                if (Intersections.Contains(address)) continue;
+                if (Intersections.Count >= MaximumAuditLinks) { StepsLimited = true; break; }
+                Intersections.Add(address);
+            }
+        }
 
         internal void BeforeRead(Guid sheetId, CellAddress address, bool track)
         {

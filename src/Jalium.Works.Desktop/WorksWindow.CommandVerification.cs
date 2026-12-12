@@ -265,6 +265,30 @@ public partial class WorksWindow
                 await Press("ctrl+z");
                 await Until(() => SelectedInput() == previous && !DiagnosticVisible(), "undo unparsed input");
                 Console.WriteLine("EXCEL_FORMULA_DIAGNOSTIC_OK");
+                const string intersect = "=SUM((D1:D3,F1:F3) 2:3)";
+                workbook.Execute(new SetCells(sheet.Id, ImmutableDictionary<CellAddress, Cell?>.Empty
+                    .Add(new(0, 3), new("100")).Add(new(1, 3), new("12")).Add(new(2, 3), new("18"))
+                    .Add(new(0, 5), new("200")).Add(new(1, 5), new("40")).Add(new(2, 5), new("35"))
+                    .Add(new(1, 7), new(intersect))));
+                var beforeAudit = workbook.Snapshot.Revision;
+                await LifetimeIdleAsync();
+                address.Focus();
+                await Press("ctrl+a");
+                await X("type", "--delay", "35", "H2");
+                await Press("Return");
+                await Until(() => field.Text == intersect && !DiagnosticVisible(), "open reference intersection");
+                await Show();
+                await Search("formula audit", "公式审计");
+                await Press("Return");
+                await Until(() => LifetimePart<Border>(excel, "PART_FormulaIntersection")?.IsVisible == true &&
+                    LifetimePart<TextBlock>(excel, "PART_IntersectionSummary")?.Text == "区域交集 · 4 个单元格" &&
+                    LifetimePart<TextBlock>(excel, "PART_IntersectionDetail")?.Text == "D2:D3、F2:F3", "inspect exact overlapping ranges");
+                await Click(excel, button => button.AccessibleName == "选中公式交集", "select both common areas");
+                await Until(() => address.Text == "D2:D3,F2:F3", "select intersection without source headers");
+                await Click(excel, button => button.AccessibleName == "关闭公式审计", "close reference audit");
+                await Until(() => LifetimePart<Border>(excel, "PART_FormulaAudit")?.IsVisible == false, "close formula audit");
+                if (workbook.Snapshot.Revision != beforeAudit) throw new InvalidOperationException("Inspecting the intersection edited the sheet.");
+                Console.WriteLine("EXCEL_REFERENCE_INTERSECTION_OK");
                 await Show();
                 await Search("new powerpoint", "新建演示文稿");
                 await Press("Return");

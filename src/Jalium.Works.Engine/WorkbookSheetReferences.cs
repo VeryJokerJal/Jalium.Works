@@ -33,7 +33,8 @@ public static partial class WorkbookReferences
             }
 
             string bookPrefix = "";
-            if (firstIndex > 0 && tokens[firstIndex - 1].Kind == ReferenceTokenKind.Bracket)
+            if (firstIndex > 0 && tokens[firstIndex - 1].Kind == ReferenceTokenKind.Bracket &&
+                tokens[firstIndex - 1].End == tokens[firstIndex].Start)
             {
                 bookPrefix = tokens[--firstIndex].Text;
                 if (!IsLocalBook(bookPrefix)) continue;
@@ -117,7 +118,7 @@ public static partial class WorkbookReferences
             (last + 3 == tokens.Count || tokens[last + 3].Text != "!"))
             return last + 2;
         // A sheet-scoped LAMBDA can have consecutive calls.
-        while (last + 1 < tokens.Count && tokens[last + 1].Text == "(")
+        while (StartsFunctionCall(tokens, last))
         {
             int depth = 1, end = last + 2;
             while (end < tokens.Count && depth != 0)

@@ -3,12 +3,48 @@ using System.Text;
 
 namespace Jalium.Works.Engine;
 
+public sealed partial class WorkbookCalculation
+{
+    // Mark the actual reference operators before the export scanner discards whitespace.
+    // Offsets include the leading '=' and target the comma or the first token after a space.
+    internal static HashSet<int>? ReferenceOperatorPositions(string formula)
+    {
+        var positions = new HashSet<int>();
+        try { _ = new FormulaParser(formula[1..], definedName: true, referenceOperators: positions).Parse(); }
+        catch (FormulaSyntaxException) { return null; }
+        return positions;
+    }
+
+    internal static string? NormalizeOpenReferences(string formula)
+    {
+        var operators = new HashSet<int>();
+        var unions = new List<ReferenceUnion>();
+        try { _ = new FormulaParser(formula[1..], referenceOperators: operators, openUnions: unions).Parse(); }
+        catch (FormulaSyntaxException) { return null; }
+        if (unions.Count == 0) return formula;
+
+        // In a function argument an ungrouped comma would change the number of arguments.
+        var groups = unions.Where(union => union.Start == union.Parts[0].Start).ToArray();
+        if (formula.Length + groups.Length * 2 > WorkbookNames.MaximumFormulaLength) return null;
+        var starts = groups.Select(group => group.Start + 1).ToHashSet();
+        var ends = groups.Select(group => group.End).ToHashSet();
+        var result = new StringBuilder(formula.Length + groups.Length * 2);
+        for (int i = 0; i < formula.Length; i++)
+        {
+            if (starts.Contains(i)) result.Append('(');
+            result.Append(formula[i] == '~' && operators.Contains(i) ? ',' : formula[i]);
+            if (ends.Contains(i)) result.Append(')');
+        }
+        return result.ToString();
+    }
+}
+
 public static partial class WorkbookReferences
 {
     private const string MicrosoftFunction = "COM.MICROSOFT.";
     private static readonly HashSet<string> OpenFormulaFunctions = new(StringComparer.OrdinalIgnoreCase)
     {
-        "ABS", "ACOS", "AND", "ASIN", "ATAN", "ATAN2", "AVERAGE", "AVERAGEIF", "AVERAGEIFS", "CHAR", "CHOOSE",
+        "ABS", "ACOS", "AND", "AREAS", "ASIN", "ATAN", "ATAN2", "AVERAGE", "AVERAGEIF", "AVERAGEIFS", "CHAR", "CHOOSE",
         "CLEAN", "CODE", "COLUMN", "COLUMNS", "CONCATENATE", "COS", "COUNT", "COUNTA", "COUNTBLANK", "COUNTIF",
         "COUNTIFS", "DATE", "DATEDIF", "DATEVALUE", "DAY", "DAYS", "DAYS360", "EDATE", "EOMONTH", "ERROR.TYPE", "EXACT", "EXP", "FALSE",
         "FIND", "HLOOKUP", "HOUR", "IF", "IFERROR", "IFNA", "INDEX", "INT", "ISBLANK", "ISERR", "ISERROR",
@@ -32,6 +68,7 @@ public static partial class WorkbookReferences
         var tokens = Scan(formula);
         var result = new StringBuilder(formula.Length);
         int arrays = 0;
+        bool referenceOperators = false;
         for (int index = 0; index < tokens.Count; index++)
         {
             var token = tokens[index];
@@ -60,6 +97,11 @@ public static partial class WorkbookReferences
                 if (!OpenFormulaFunctions.Contains(name) && !ExcelFormulaFunctions.Contains(name)) return null;
                 result.Append(name);
             }
+            else if (token.Text is "!" or "~" && arrays == 0)
+            {
+                referenceOperators = true;
+                result.Append(token.Text == "!" ? " " : "~");
+            }
             else if (token.Text == ";") result.Append(',');
             else if (token.Text == "|" && arrays != 0) result.Append(';');
             else if (token.Text is "{" or "}")
@@ -74,12 +116,19 @@ public static partial class WorkbookReferences
             else result.Append(token.Text);
             if (result.Length > WorkbookNames.MaximumFormulaLength) return null;
         }
-        return arrays == 0 ? result.ToString() : null;
+        if (arrays != 0) return null;
+        return referenceOperators ? WorkbookCalculation.NormalizeOpenReferences(result.ToString()) : result.ToString();
     }
 
     internal static string? ToOpenFormula(string formula)
     {
         if (!formula.StartsWith('=') || formula.Length is < 2 or > WorkbookNames.MaximumFormulaLength) return null;
+        HashSet<int>? operators = null;
+        if (formula.Contains(' ') || formula.Contains(','))
+        {
+            operators = WorkbookCalculation.ReferenceOperatorPositions(formula);
+            if (operators is null) return null;
+        }
         var tokens = Scan(formula);
         var result = new StringBuilder(formula.Length);
         int arrays = 0, parens = 0;
@@ -87,6 +136,15 @@ public static partial class WorkbookReferences
         {
             var token = tokens[index];
             string next = index + 1 < tokens.Count ? tokens[index + 1].Text : "";
+            if (operators?.Contains(token.Start) == true)
+            {
+                if (token.Text == ",")
+                {
+                    result.Append('~');
+                    continue;
+                }
+                result.Append('!');
+            }
             if (TryWriteOpenRange(tokens, index, out int end, out string? range))
             {
                 result.Append('[').Append(range).Append(']');
@@ -178,6 +236,19 @@ public static partial class WorkbookReferences
     {
         end = index;
         range = null;
+        bool qualified = index + 1 < tokens.Count && tokens[index + 1].Text == "!" &&
+            tokens[index].Kind is ReferenceTokenKind.Word or ReferenceTokenKind.Sheet;
+        int axis = qualified ? index + 2 : index;
+        if (TryWholeAxisRange(tokens, axis, out var from, out var to))
+        {
+            string? sheet = qualified ? DecodeSheet(tokens[index]) : defaultSheet;
+            string prefix = sheet is null ? "" : (absoluteSheet ? "$" : "") + QuoteWorksheet(sheet);
+            range = from.Kind == StructureAddressKind.Column
+                ? FormattableString.Invariant($"{prefix}.{from.Token.Text}$1:.{to.Token.Text}${CellAddress.RowCount}")
+                : $"{prefix}.$A{from.Token.Text}:.${CellAddress.ColumnLabel(CellAddress.ColumnCount - 1)}{to.Token.Text}";
+            end = axis + 2;
+            return true;
+        }
         var first = ExcelEndpoint(tokens, index);
         if (first is not { } start) return false;
         end = start.End;
@@ -202,7 +273,8 @@ public static partial class WorkbookReferences
             owner = DecodeSheet(tokens[index]);
             index += 2;
         }
-        if (index + 1 < tokens.Count && tokens[index + 1].Text is "(" or "!" || !CellAddress.TryParse(tokens[index].Text, out _))
+        if (index + 1 < tokens.Count && tokens[index + 1].Text == "!" ||
+            StartsFunctionCall(tokens, index) || !CellAddress.TryParse(tokens[index].Text, out _))
             return null;
         return (owner, tokens[index].Text, index);
     }

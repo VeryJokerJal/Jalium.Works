@@ -13,7 +13,8 @@ public sealed partial class WorkbookCalculation
         using var bytes = new MemoryStream();
         using var writer = new BinaryWriter(bytes, Encoding.Unicode, leaveOpen: true);
         var compiler = new BiffExpressionWriter(writer, sheet, links, definedName);
-        bool success = compiler.Write(expression, definedName && expression is Reference or RangeExpression or NameReference or ReferenceUnion);
+        bool success = compiler.Write(expression, definedName && expression is Reference or RangeExpression or NameReference or
+            ReferenceUnion or ReferenceIntersection or ComputedRange);
         return success && bytes.Length is > 0 and <= BiffFormula.MaximumWriteTokens ? bytes.ToArray() : null;
     }
 
@@ -76,15 +77,20 @@ public sealed partial class WorkbookCalculation
                     if (!native.Fixed) writer.Write((byte)function.Arguments.Count);
                     writer.Write(native.Code);
                     return true;
-                case ReferenceUnion union when definedName:
-                    return WriteUnion(union);
+                case ReferenceUnion union:
+                    return WriteReferenceOperation(union.Parts, 0x10);
+                case ReferenceIntersection intersection:
+                    return WriteReferenceOperation([intersection.Left, intersection.Right], 0x0f);
+                case ComputedRange computed:
+                    return WriteReferenceOperation([computed.First, computed.Last], 0x11);
                 default: return false;
             }
         }
 
         private static bool ReferenceArgument(string name, int index, Expression argument)
         {
-            if (argument is not (Reference or RangeExpression or NameReference or ReferenceUnion or Function { ReturnsReference: true }))
+            if (argument is not (Reference or RangeExpression or NameReference or ReferenceUnion or ReferenceIntersection or
+                ComputedRange or Function { ReturnsReference: true }))
                 return false;
             return name switch
             {
@@ -100,15 +106,15 @@ public sealed partial class WorkbookCalculation
             };
         }
 
-        private bool WriteUnion(ReferenceUnion union)
+        private bool WriteReferenceOperation(IReadOnlyList<Expression> parts, byte operation)
         {
             writer.Write((byte)0x29);
             long lengthPosition = writer.BaseStream.Position;
             writer.Write((ushort)0);
-            for (int index = 0; index < union.Parts.Length; index++)
+            for (int index = 0; index < parts.Count; index++)
             {
-                if (!Write(union.Parts[index], reference: true)) return false;
-                if (index != 0) writer.Write((byte)0x10);
+                if (!Write(parts[index], reference: true)) return false;
+                if (index != 0) writer.Write(operation);
             }
             long end = writer.BaseStream.Position;
             writer.BaseStream.Position = lengthPosition;
