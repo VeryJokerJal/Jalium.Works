@@ -58,6 +58,7 @@ internal sealed class WorkspaceStorage
         ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Jalium", "Works"));
     public string ExamplesFolder => Path.Combine(Folder, "Examples");
     private string SettingsPath => Path.Combine(Folder, "workspace.json");
+    internal string DisplayPath => Path.Combine(Folder, "display.json");
     private string RecoveryFolder => Path.Combine(Folder, "Recovery");
     public string RecoveryPath(Guid id) => Path.Combine(RecoveryFolder, id.ToString("N") + ".json");
     public string SharedRecoveryPath(Guid id) => Path.Combine(RecoveryFolder, id.ToString("N") + ".shared");

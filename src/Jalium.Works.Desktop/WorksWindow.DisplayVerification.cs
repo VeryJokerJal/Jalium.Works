@@ -5,6 +5,7 @@ using Jalium.UI;
 using Jalium.UI.Controls;
 using Jalium.UI.Interop;
 using Jalium.Works.Engine;
+using Jalium.Works.Sdk;
 using Jalium.Works.Word;
 
 namespace Jalium.Works.Desktop;
@@ -39,6 +40,8 @@ public partial class WorksWindow
             Console.WriteLine($"DISPLAY_START {CurrentRenderBackend} scale={DpiScale:0.00}");
             if (software != (CurrentRenderBackend == RenderBackend.Software))
                 throw new InvalidOperationException("Unexpected initial rendering backend.");
+            if (software && (Program.DisplayStart != DisplayLaunch.PreferSoftware || !_model.DisplayChoice.Contains("自动")))
+                throw new InvalidOperationException("Software startup did not use the stored preference.");
 
             _model.NewTextCommand.Execute(null);
             await WaitFor(() => _model.ActiveTab?.Editor is WordEditor w && Body(w) is not null, "new text editor");
@@ -59,6 +62,11 @@ public partial class WorksWindow
             {
                 await Reset(1);
                 CheckDocument();
+                await WaitFor(() => tab.Document.RecoveryRevision == revision && File.Exists(tab.Document.RecoveryPath), "recovery copy");
+                var copy = await DocumentStore.RecoverAsync(tab.Document.RecoveryPath);
+                if (copy.Snapshot.Document is not TextDocument original || original.Paragraphs[0].Text != line)
+                    throw new InvalidOperationException("The recovery file does not contain the interrupted edit.");
+                Console.WriteLine("WORKS_DISPLAY_CHECKPOINT_OK");
                 if (CurrentRenderBackend == RenderBackend.Software)
                     throw new InvalidOperationException("First incident unexpectedly forced software rendering.");
                 if (OperatingSystem.IsLinux())
@@ -75,11 +83,29 @@ public partial class WorksWindow
             await WaitFor(() => Contains("校验通过"), "post-reset typing");
             if (!tab.Session.Undo() || !Contains(line) || !tab.Session.Redo() || !Contains("校验通过"))
                 throw new InvalidOperationException("Undo or redo lost a revision after a display incident.");
-            string output = Path.Combine(profile, "verified.docx");
+            string output = Path.Combine(profile, software ? "software.docx" : "verified.docx");
             await DocumentStore.SaveFileAsync(tab.Session, output);
             await using var reopened = await WordSdk.OpenAsync(output);
             if (WordSdk.GetDocument(reopened).Paragraphs[0].Text != "校验通过")
                 throw new InvalidOperationException("The post-reset DOCX did not reopen with the edit.");
+            _model.DisplaySettingsCommand.Execute(null);
+            await WaitFor(() => _model.CurrentContent is PreferencesControl pane &&
+                pane.Template?.FindName("PART_RefreshDisplay", pane) is WorkButton { IsVisible: true }, "display settings");
+            var pane = (PreferencesControl)_model.CurrentContent;
+            var refresh = (WorkButton)pane.Template!.FindName("PART_RefreshDisplay", pane)!;
+            refresh.Command!.Execute(null);
+            await WaitFor(() => _model.LastDisplayIncident?.Change == WorksDisplayChange.ManualRefresh, "manual redraw");
+            _model.ToggleDisplayHistoryCommand.Execute(null);
+            await WaitFor(() => _model.DisplayHistory.Count >= 2, "incident history");
+            if (software)
+            {
+                _model.ClearDisplayHistoryCommand.Execute(null);
+                await WaitFor(() => _model.DisplayHistory.Count == 0, "clear display history");
+            }
+            _model.ToggleSoftwareCommand.Execute(null);
+            await WaitFor(() => _model.DisplayChoice.Contains(software ? "软件" : "自动"), "persist backend preference");
+            if (WorksDisplayProfile.Read(Path.Combine(profile, "display.json")).PreferSoftware == software)
+                throw new InvalidOperationException("The next-start preference was not persisted.");
             Console.WriteLine(software ? "WORKS_DISPLAY_SOFTWARE_OK" : "WORKS_DISPLAY_RECOVERY_OK");
             exitCode = 0;
 
@@ -110,6 +136,13 @@ public partial class WorksWindow
                 int next = RenderContext.Current?.Generation ?? 0;
                 Console.WriteLine($"DISPLAY_RESET count={count} backend={first.Backend}->{CurrentRenderBackend} generation={generation}->{next}");
                 if (next <= generation || first.IsValid) throw new InvalidOperationException("Old target or generation still live.");
+                await WaitFor(() => _model.LastDisplayIncident?.Change is WorksDisplayChange.DeviceRecovered or
+                    WorksDisplayChange.SoftwareFallback or WorksDisplayChange.TargetRecreated or WorksDisplayChange.BackendChanged,
+                    "workspace display notification");
+                if (_model.LastDisplayIncident!.After.ToString() != (CurrentRenderBackend == RenderBackend.D3D12
+                    ? "Direct3D12" : CurrentRenderBackend.ToString()))
+                    throw new InvalidOperationException("Workspace diagnostics do not match the active rendering target.");
+                Console.WriteLine($"DISPLAY_RECORD {_model.LastDisplayIncident.Change} {_model.LastDisplayIncident.After}");
             }
         }
         catch (Exception error) { Console.Error.WriteLine($"Display verification failed: {error}"); }

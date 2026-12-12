@@ -58,10 +58,13 @@ internal sealed partial class WorkspaceModel : Bindable, IDisposable
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(FileRow))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(TemplateRow))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(PromptModel))]
+    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(DisplayHistoryItem))]
     internal WorkspaceModel(WorksWindow window, WorkspaceGroup group)
     {
         _window = window;
         _group = group;
+        _display = new(window);
+        _display.Changed += DisplayChanged;
         CommandSearch = new(this);
         var brandPath = Path.Combine(AppContext.BaseDirectory, "Assets", "folio.png");
         if (File.Exists(brandPath))
@@ -1387,6 +1390,8 @@ internal sealed partial class WorkspaceModel : Bindable, IDisposable
 
     public void Dispose()
     {
+        _display.Changed -= DisplayChanged;
+        _display.Dispose();
         CommandSearch.Close(restoreFocus: false);
         _recoveryTimer.Stop();
         _lifetime.Cancel();
