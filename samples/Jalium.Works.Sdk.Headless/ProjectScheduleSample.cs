@@ -32,6 +32,35 @@ internal static class ProjectScheduleSample
             var restored = await ProjectSdk.OpenAsync(path, token);
             if (restored.Current.Finish != first.Finish || restored.Current.Plan.Revision != 2)
                 throw new InvalidDataException("Project undo failed.");
+            var bucket = new ProjectBucket(Guid.NewGuid(), "待核对");
+            var sprint = new ProjectSprint(Guid.NewGuid(), "首轮", monday, monday.AddDays(4));
+            var card = new ProjectCard
+            {
+                SprintId = sprint.Id, Labels = ["核对"], Checklist = [new(Guid.NewGuid(), "终审", true)],
+                Attachments = [ProjectAttachment.Create("核对.txt", "核对"u8)]
+            };
+            var draft = restored.Current.Plan;
+            var prepared = await restored.ApplyAsync(draft with
+            {
+                Tasks = draft.Tasks.SetItem(1, draft.Tasks[1] with { Card = card }),
+                Buckets = [bucket], Sprints = [sprint]
+            }, token);
+            await restored.ApplyAsAsync(ProjectSdk.MoveCard(prepared, work.Id, bucket.Id, 0), "项目负责人", token);
+            var reopened = (await ProjectSdk.OpenAsync(path, token)).Current;
+            var item = ProjectSdk.Board(reopened)[1].Items.Single();
+            if (item.Assignees.Single().Id != designer.Id || item.Sprint?.Id != sprint.Id ||
+                !item.Task.Card.Attachments.Single().GetBytes().AsSpan().SequenceEqual("核对"u8) ||
+                !item.Task.Card.Checklist.Single().Completed || reopened.Plan.BoardHistory[^1].Change != BoardChange.Moved)
+                throw new InvalidDataException("Board card metadata or movement history was lost.");
+            var other = ProjectSdk.Create("后续", monday) with { Tasks = [new(Guid.NewGuid(), "后续任务")] };
+            var portfolio = ProjectSdk.Portfolio([new(plan.Id), new(other.Id)],
+                [new(plan.Id, work.Id, other.Id, other.Tasks[0].Id)],
+                id => id == plan.Id ? PortfolioAccess.Dates : PortfolioAccess.Full,
+                id => id == plan.Id ? reopened.Plan : other, token);
+            if (portfolio.VisibleBudget != 0 || portfolio.Workload.Length != 0 ||
+                portfolio.Projects.Single(p => p.ProjectId == other.Id).Start != monday.AddDays(3))
+                throw new InvalidDataException("Portfolio visibility or dependency failed.");
+            Console.WriteLine("WORKS_PROJECT_BOARD_OK");
         }
         finally { File.Delete(path); }
         Console.WriteLine("WORKS_PROJECT_SCHEDULE_OK");

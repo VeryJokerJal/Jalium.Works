@@ -53,7 +53,7 @@ public sealed partial class ProjectWorkspace
         public string Priority { get => Read(); set => Edit(value); }
         public string TaskName { get => Read(); set => Edit(value); }
         public string Duration { get => Read(); set => Edit(value); }
-        public string Progress { get => Read(); set => Edit(value); }
+        public string Progress { get => Read(); set { Edit(value); Notify(nameof(StatusLabel)); } }
         public string Parent { get => Read(); set => Edit(value); }
         public string Predecessors { get => Read(); set => Edit(value); }
         public string People { get => Read(); set => Edit(value); }
@@ -84,6 +84,7 @@ public sealed partial class ProjectWorkspace
                     Rate = Number(resource.Rate);
                     KindIndex = (int)resource.Kind;
                 }
+                FillBoardFields();
                 if (Current is not { } row) return;
                 var task = row.Task;
                 Priority = task.Priority.ToString();
@@ -146,6 +147,7 @@ public sealed partial class ProjectWorkspace
         private Task<ProjectSchedule> Commit()
         {
             var plan = Plan;
+            if (BoardCurrent && !settings && tool != BoardTool.Card) return CommitBoardTool();
             if (settings)
             {
                 var calendar = plan.Calendar;
@@ -217,15 +219,20 @@ public sealed partial class ProjectWorkspace
                         .. Split(Predecessors).Select(item => ParseLink(item, task.Id))]
                 };
             }
+            if (BoardCurrent) task = ReadCard(task);
             return Session!.ApplyAsync(plan with { Tasks = plan.Tasks.Replace(row.Task, task) }, token);
         }
 
-        private async Task<ProjectSchedule> AddTask()
+        private async Task<ProjectSchedule> AddTask(Guid? bucket = null)
         {
-            var added = new ProjectTask(Guid.NewGuid(), $"新任务 {Plan.Tasks.Length + 1}");
+            var added = new ProjectTask(Guid.NewGuid(), $"新任务 {Plan.Tasks.Length + 1}")
+            {
+                Card = new() { BucketId = bucket, SprintId = BoardCurrent ? sprintFilter : null }
+            };
             var result = await Session!.ApplyAsync(Plan with { Tasks = Plan.Tasks.Add(added) }, token);
             selected = added.Id;
-            mode = 0;
+            if (!BoardCurrent) mode = 0;
+            else { BoardSearch = ""; RevealTask(result, added.Id); }
             page = (result.Rows.Length - 1) / PageSize;
             return result;
         }
@@ -242,7 +249,7 @@ public sealed partial class ProjectWorkspace
 
         private async Task<ProjectSchedule> LoadSample()
         {
-            if (!Plan.Tasks.IsEmpty || !Plan.Resources.IsEmpty || !Plan.Baselines.IsEmpty)
+            if (!Plan.Tasks.IsEmpty || !Plan.Resources.IsEmpty || !Plan.Baselines.IsEmpty || !Plan.Buckets.IsEmpty || !Plan.Sprints.IsEmpty)
                 throw new InvalidOperationException("仅可在空计划中载入示例。");
             var studio = new ProjectResource(Guid.NewGuid(), "设计组", Rate: 120);
             var developer = new ProjectResource(Guid.NewGuid(), "工程组", Rate: 160);
@@ -253,8 +260,23 @@ public sealed partial class ProjectWorkspace
             var guide = new ProjectTask(Guid.NewGuid(), "发布指南", 3, stage.Id) { Assignments = [new(studio.Id)] };
             var review = new ProjectTask(Guid.NewGuid(), "体验验收", 2, stage.Id) { Assignments = [new(studio.Id)] };
             var launch = new ProjectTask(Guid.NewGuid(), "正式发布", 0, stage.Id);
+            var active = new ProjectBucket(Guid.NewGuid(), "正在推进");
+            var delivery = new ProjectBucket(Guid.NewGuid(), "验收与交付");
+            var sprint = new ProjectSprint(Guid.NewGuid(), "第一轮", Plan.Start, Plan.Start.AddDays(13));
+            kickoff = kickoff with { Card = new() { BucketId = delivery.Id, Labels = ["需求"], SprintId = sprint.Id } };
+            design = design with { Card = new()
+            {
+                BucketId = active.Id, SprintId = sprint.Id, Labels = ["设计", "体验"],
+                Checklist = [new(Guid.NewGuid(), "确认交互流程", true), new(Guid.NewGuid(), "检查视觉细节")],
+                Notes = "验收前整理关键页面和交互说明。"
+            } };
+            build = build with { Card = new() { BucketId = active.Id, SprintId = sprint.Id, Labels = ["开发"] } };
+            guide = guide with { Card = new() { Labels = ["内容"], SprintId = sprint.Id } };
+            review = review with { Card = new() { BucketId = delivery.Id, Labels = ["测试"] } };
+            launch = launch with { Card = new() { Labels = ["里程碑"] } };
             var example = Plan with
             {
+                Buckets = [active, delivery], Sprints = [sprint],
                 Name = "产品发布计划", StatusDate = Plan.Start.AddDays(6), Resources = [studio, developer],
                 Tasks = [stage, kickoff, design, build, guide, review, launch],
                 Links = [new(kickoff.Id, design.Id), new(design.Id, build.Id, LinkType.StartStart, 1),
@@ -262,7 +284,8 @@ public sealed partial class ProjectWorkspace
             };
             var result = await Session!.ApplyAsync(example, token);
             selected = design.Id;
-            mode = page = 0;
+            if (!BoardCurrent) mode = 0;
+            page = 0;
             return result;
         }
     }

@@ -50,7 +50,7 @@ public static partial class ProjectSdk
         static bool Started(ProjectTask task) => task.Progress > 0 || task.ActualHours > 0 || task.ActualCost > 0;
     }
 
-    private sealed partial class Scheduler(ProjectPlan plan, CancellationToken token)
+    private sealed partial class Scheduler(ProjectPlan plan, CancellationToken token, List<ExternalBound>? external = null)
     {
         private readonly Dictionary<Guid, ProjectTask> tasks = [];
         private readonly Dictionary<Guid, ProjectResource> resources = [];
@@ -70,6 +70,9 @@ public static partial class ProjectSdk
             token.ThrowIfCancellationRequested();
             Validate();
             var order = OrderTasks();
+            var handoffs = external?.ToLookup(b => b.TaskId);
+            if (external?.Any(b => !tasks.ContainsKey(b.TaskId) || children.ContainsKey(b.TaskId)) == true)
+                throw new InvalidDataException("跨项目依赖需要可用的叶子任务。");
             var selected = baseline is null ? plan.Baselines.LastOrDefault() :
                 plan.Baselines.FirstOrDefault(b => b.Name == baseline) ?? throw new InvalidDataException("找不到指定的基线。");
             var entries = selected?.Entries.ToDictionary(b => b.TaskId) ?? [];
@@ -92,13 +95,14 @@ public static partial class ProjectSdk
                         start = Previous(task, index + (task.Duration == 0 ? 0 : 1), task.Duration);
                     else start = index;
                 }
+                if (handoffs is not null)
+                    foreach (var bound in handoffs[id])
+                        start = Math.Max(start, RequiredStart(task, ExternalIndex(bound), bound.ToFinish));
                 foreach (var link in incoming[id])
                 {
                     var predecessor = spans[link.Predecessor];
                     int bound = (FromFinish(link) ? predecessor.End : predecessor.Start) + link.Lag;
-                    if (ToFinish(link) && task.Duration > 0 && bound > 0)
-                        bound = Previous(task, Next(task, bound - 1) + 1, task.Duration);
-                    start = Math.Max(start, bound);
+                    start = Math.Max(start, RequiredStart(task, bound, ToFinish(link)));
                 }
                 start = Next(task, Math.Max(start, 0));
                 int end = start;
@@ -146,6 +150,25 @@ public static partial class ProjectSdk
                     .Select(pair => new ResourceDay(resources[pair.Key.Resource], days[pair.Key.Day], [.. pair.Value]))],
                 roots.Sum(r => r.Budget), roots.Sum(r => r.PlannedValue),
                 roots.Sum(r => r.EarnedValue), roots.Sum(r => r.ActualCost));
+        }
+
+        private int RequiredStart(ProjectTask task, int bound, bool toFinish) =>
+            toFinish && task.Duration > 0 && bound > 0
+                ? Previous(task, Next(task, bound - 1) + 1, task.Duration) : bound;
+
+        private int ExternalIndex(ExternalBound bound)
+        {
+            if (bound.Boundary > days[^1].AddDays(1))
+                throw new InvalidDataException("跨项目依赖超出排程范围。");
+            if (bound.Boundary >= plan.Start) return Index(bound.Boundary) + bound.Lag;
+            // A handoff may predate the recipient project. Consume its lag before clamping to project start.
+            int lag = bound.Lag;
+            for (var d = bound.Boundary; d < plan.Start && lag > 0; d = d.AddDays(1))
+            {
+                if ((d.DayNumber & 127) == 0) token.ThrowIfCancellationRequested();
+                if (plan.Calendar.Hours(d) > 0) lag--;
+            }
+            return lag;
         }
 
         private int Latest(ProjectTask task, Dictionary<Guid, int>? latest)

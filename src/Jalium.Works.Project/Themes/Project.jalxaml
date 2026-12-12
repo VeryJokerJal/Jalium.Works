@@ -17,7 +17,7 @@
   </Style>
   <Style x:Key="Project.View" TargetType="{x:Type sdk:WorkButton}" BasedOn="{StaticResource Works.ButtonBase}">
     <Setter Property="Height" Value="31" />
-    <Setter Property="Padding" Value="11,0" />
+    <Setter Property="Padding" Value="8,0" />
     <Setter Property="CornerRadius" Value="6" />
   </Style>
   <Style x:Key="Project.Row" TargetType="{x:Type sdk:WorkButton}" BasedOn="{StaticResource Works.ButtonBase}">
@@ -120,13 +120,214 @@
     </sdk:WorkButton>
   </DataTemplate>
 
+  <Style x:Key="Project.SmallIcon" TargetType="{x:Type sdk:WorkButton}" BasedOn="{StaticResource Works.IconButton}">
+    <Setter Property="Height" Value="28" />
+    <Setter Property="Width" Value="28" />
+    <Setter Property="FontSize" Value="14" />
+  </Style>
+  <Style x:Key="Project.CardButton" TargetType="{x:Type sdk:WorkButton}" BasedOn="{StaticResource Works.ButtonBase}">
+    <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+    <Setter Property="Height" Value="155" />
+    <Setter Property="Margin" Value="0,0,0,9" />
+    <Setter Property="Template">
+      <ControlTemplate TargetType="{x:Type sdk:WorkButton}">
+        <Border x:Name="CardPlate" Background="{DynamicResource Works.Surface}" BorderThickness="1"
+                BorderBrush="{DynamicResource Works.Line}" CornerRadius="10" Padding="13,11">
+          <ContentPresenter Content="{TemplateBinding Content}" HorizontalAlignment="Stretch" VerticalAlignment="Center" />
+        </Border>
+        <ControlTemplate.Triggers>
+          <Trigger Property="IsMouseOver" Value="True">
+            <Setter TargetName="CardPlate" Property="BorderBrush" Value="{DynamicResource Works.Muted}" />
+          </Trigger>
+          <Trigger Property="IsCurrent" Value="True">
+            <Setter TargetName="CardPlate" Property="BorderBrush" Value="{DynamicResource Works.Accent}" />
+            <Setter TargetName="CardPlate" Property="BorderThickness" Value="2" />
+          </Trigger>
+          <Trigger Property="IsKeyboardFocused" Value="True">
+            <Setter TargetName="CardPlate" Property="BorderBrush" Value="{DynamicResource Works.Focus}" />
+          </Trigger>
+          <Trigger Property="IsPressed" Value="True">
+            <Setter TargetName="CardPlate" Property="Background" Value="{DynamicResource Works.Hover}" />
+          </Trigger>
+        </ControlTemplate.Triggers>
+      </ControlTemplate>
+    </Setter>
+  </Style>
+
+  <DataTemplate x:Key="Project.Card">
+    <sdk:WorkButton Style="{StaticResource Project.CardButton}" IsCurrent="{Binding Selected}"
+                    Command="{Binding Open}" AccessibleName="{Binding Accessible}">
+      <StackPanel>
+        <DockPanel Height="22">
+          <TextBlock DockPanel.Dock="Right" Text="{Binding Outline}" Style="{StaticResource Project.Label}" Margin="9,0,0,0" />
+          <Border Background="{DynamicResource Works.BlueTint}" HorizontalAlignment="Left" CornerRadius="5" Padding="8,1">
+            <TextBlock Text="{Binding Label}" Style="{StaticResource Project.Label}" Foreground="{DynamicResource Works.Blue}" FontSize="11" />
+          </Border>
+        </DockPanel>
+        <TextBlock Text="{Binding Name}" Style="{StaticResource Works.BodyText}" FontSize="15" FontWeight="SemiBold"
+                   TextTrimming="CharacterEllipsis" Margin="0,10,0,6" />
+        <DockPanel Height="18">
+          <sdk:WorkGlyph DockPanel.Dock="Left" Text="&#xE787;" FontSize="12" Margin="0,0,6,0"
+                         VerticalAlignment="Center" Foreground="{DynamicResource Works.Muted}" />
+          <Border DockPanel.Dock="Right" Width="7" Height="7" CornerRadius="4" Background="{DynamicResource Works.Orange}"
+                  Visibility="{Binding Warning}" Margin="5,0,0,0" />
+          <TextBlock Text="{Binding Schedule}" Style="{StaticResource Project.Label}" FontSize="11" />
+        </DockPanel>
+        <DockPanel Height="18" Margin="0,7,0,10">
+          <Grid DockPanel.Dock="Left" Width="72" Height="5" VerticalAlignment="Center" Margin="0,0,8,0">
+            <Border Background="{DynamicResource Works.Stage}" CornerRadius="3" />
+            <Border Background="{DynamicResource Works.Blue}" CornerRadius="3" HorizontalAlignment="Left"
+                    Width="{Binding DoneWidth}" Visibility="{Binding InProgress}" />
+            <Border Background="{DynamicResource Works.Green}" CornerRadius="3" Visibility="{Binding Complete}" />
+          </Grid>
+          <TextBlock DockPanel.Dock="Left" Text="{Binding State}" FontSize="11" Style="{StaticResource Project.Label}" />
+          <TextBlock Text="{Binding Sprint}" Visibility="{Binding HasSprint}" Style="{StaticResource Project.Label}" FontSize="11"
+                     HorizontalAlignment="Right" Margin="7,0,0,0" Foreground="{DynamicResource Works.Accent}" />
+        </DockPanel>
+        <DockPanel Height="23">
+          <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Visibility="{Binding HasFiles}" Margin="9,0,0,0">
+            <sdk:WorkGlyph Text="&#xE723;" FontSize="12" Foreground="{DynamicResource Works.Muted}" VerticalAlignment="Center" />
+            <TextBlock Style="{StaticResource Project.Label}" Text="{Binding Files}" Margin="4,0,0,0" />
+          </StackPanel>
+          <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Visibility="{Binding HasChecklist}" Margin="7,0,0,0">
+            <sdk:WorkGlyph Text="&#xE9D5;" FontSize="13" Foreground="{DynamicResource Works.Muted}" VerticalAlignment="Center" />
+            <TextBlock Style="{StaticResource Project.Label}" Text="{Binding Checklist}" Margin="4,0,0,0" />
+          </StackPanel>
+          <Border DockPanel.Dock="Left" Width="23" Height="23" CornerRadius="12" Background="{DynamicResource Works.GreenTint}" Margin="0,0,6,0">
+            <sdk:WorkGlyph Text="&#xE779;" FontSize="12" VerticalAlignment="Center" HorizontalAlignment="Center"
+                           Foreground="{DynamicResource Works.Green}" />
+          </Border>
+          <TextBlock Style="{StaticResource Project.Label}" Text="{Binding Owners}" />
+        </DockPanel>
+      </StackPanel>
+    </sdk:WorkButton>
+  </DataTemplate>
+
+  <DataTemplate x:Key="Project.Lane">
+    <Border x:Name="PART_BoardLane" Width="{Binding Width}" CornerRadius="12" Background="{DynamicResource Works.Paper}"
+            BorderThickness="1" BorderBrush="{DynamicResource Works.Line}" Margin="0,0,12,0" Padding="9,8,9,4" MinHeight="216">
+      <StackPanel>
+        <DockPanel Height="30" Margin="3,0,0,10">
+          <sdk:WorkButton DockPanel.Dock="Right" Style="{StaticResource Project.SmallIcon}" Icon="&#xE710;"
+                          Command="{Binding Create}" AccessibleName="{Binding AddName}" ToolTip="{Binding AddName}" />
+          <sdk:WorkButton DockPanel.Dock="Right" Style="{StaticResource Project.SmallIcon}" Icon="&#xE70F;"
+                          Command="{Binding Edit}" AccessibleName="{Binding EditName}" Visibility="{Binding Editable}" ToolTip="编辑分组" />
+          <Border DockPanel.Dock="Left" MinWidth="23" Height="23" Padding="5,0" Background="{DynamicResource Works.Stage}"
+                  CornerRadius="7" Margin="0,0,8,0">
+            <TextBlock Text="{Binding Amount}" HorizontalAlignment="Center" Style="{StaticResource Project.Label}" />
+          </Border>
+          <TextBlock Text="{Binding Title}" Style="{StaticResource Project.Label}" FontSize="14" Foreground="{DynamicResource Works.Ink}" />
+        </DockPanel>
+        <sdk:WorkItemsControl ItemsSource="{Binding Items}" ItemTemplate="{StaticResource Project.Card}" />
+        <sdk:WorkButton Content="添加任务" Command="{Binding Create}" AccessibleName="{Binding AddName}" Visibility="{Binding NoItems}"
+                        Style="{StaticResource Works.Outline}" Height="42" Margin="2,25,2,8" />
+        <sdk:WorkButton Content="显示更多" Command="{Binding Expand}" AccessibleName="显示更多卡片" Visibility="{Binding More}" />
+      </StackPanel>
+    </Border>
+  </DataTemplate>
+
+  <DataTemplate x:Key="Project.Check">
+    <DockPanel Margin="0,0,0,4">
+      <sdk:WorkButton DockPanel.Dock="Right" Style="{StaticResource Project.SmallIcon}" Icon="&#xE711;" Command="{Binding Remove}"
+                      AccessibleName="{Binding RemoveLabel}" ToolTip="移除检查项" />
+      <sdk:WorkButton Height="30" Padding="4,1" HorizontalContentAlignment="Stretch" IsCurrent="{Binding Done}"
+                      Command="{Binding Toggle}" AccessibleName="{Binding ToggleLabel}">
+        <DockPanel>
+          <sdk:WorkGlyph DockPanel.Dock="Left" Text="{Binding Icon}" FontSize="14" Margin="0,0,8,0"
+                         Foreground="{DynamicResource Works.Accent}" VerticalAlignment="Center" />
+          <TextBlock Text="{Binding Text}" Style="{StaticResource Project.Label}" />
+        </DockPanel>
+      </sdk:WorkButton>
+    </DockPanel>
+  </DataTemplate>
+  <DataTemplate x:Key="Project.File">
+    <DockPanel Margin="0,4,0,1">
+      <sdk:WorkButton DockPanel.Dock="Right" Style="{StaticResource Project.SmallIcon}" Icon="&#xE711;" Command="{Binding Remove}"
+                      AccessibleName="{Binding RemoveLabel}" ToolTip="移除附件" />
+      <sdk:WorkButton DockPanel.Dock="Right" Style="{StaticResource Project.SmallIcon}" Icon="&#xE74E;" Command="{Binding Save}"
+                      AccessibleName="{Binding SaveLabel}" ToolTip="另存附件副本" />
+      <TextBlock Text="{Binding Name}" Style="{StaticResource Project.Label}" />
+    </DockPanel>
+  </DataTemplate>
+  <DataTemplate x:Key="Project.Sprint">
+    <sdk:WorkButton Command="{Binding Edit}" AccessibleName="{Binding Title}" Style="{StaticResource Works.Outline}"
+                    Padding="9,4" HorizontalContentAlignment="Stretch" Height="53" Margin="0,0,0,7">
+      <StackPanel>
+        <TextBlock Text="{Binding Title}" Style="{StaticResource Project.Label}" Foreground="{DynamicResource Works.Accent}" />
+        <TextBlock Text="{Binding Dates}" Style="{StaticResource Works.SecondaryText}" Margin="0,3,0,0" />
+      </StackPanel>
+    </sdk:WorkButton>
+  </DataTemplate>
+  <DataTemplate x:Key="Project.Activity">
+    <Border Padding="0,4,0,12" Margin="0,0,0,7" BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,0,0,1">
+      <StackPanel>
+        <TextBlock Text="{Binding Caption}" Style="{StaticResource Project.Label}" FontSize="11" />
+        <TextBlock Text="{Binding Title}" Style="{StaticResource Works.BodyText}" FontWeight="SemiBold" Margin="0,5" TextWrapping="Wrap" />
+        <TextBlock Text="{Binding Detail}" Style="{StaticResource Works.SecondaryText}" Foreground="{DynamicResource Works.Accent}" TextWrapping="Wrap" />
+      </StackPanel>
+    </Border>
+  </DataTemplate>
+
+  <DataTemplate x:Key="Project.PortfolioPlan">
+    <Border BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,0,0,1" Padding="4,13">
+      <DockPanel>
+        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+          <TextBlock Style="{StaticResource Project.Label}" Text="{Binding Cost}" Margin="12,0" Width="80" TextAlignment="Right" />
+          <sdk:WorkButton Style="{StaticResource Project.SmallIcon}" Icon="&#xE70E;" Command="{Binding Raise}" ToolTip="提高优先级"
+                          AccessibleName="{Binding RaiseName}" />
+          <Border CornerRadius="5" Width="47" Height="25" Background="{DynamicResource Works.GreenTint}">
+            <TextBlock Style="{StaticResource Project.Label}" Text="{Binding Priority}" HorizontalAlignment="Center" Foreground="{DynamicResource Works.Green}" />
+          </Border>
+          <sdk:WorkButton Style="{StaticResource Project.SmallIcon}" Icon="&#xE70D;" Command="{Binding Lower}" ToolTip="降低优先级"
+                          AccessibleName="{Binding LowerName}" />
+          <Grid Width="32">
+            <sdk:WorkButton Style="{StaticResource Project.SmallIcon}" Icon="&#xE711;" Command="{Binding Remove}" ToolTip="从组合中移除"
+                            AccessibleName="{Binding RemoveName}" Visibility="{Binding Removable}" />
+          </Grid>
+        </StackPanel>
+        <StackPanel>
+          <TextBlock Style="{StaticResource Works.BodyText}" FontWeight="SemiBold" Text="{Binding Name}" TextTrimming="CharacterEllipsis" />
+          <TextBlock Style="{StaticResource Project.Label}" Text="{Binding Dates}" Margin="0,5,0,0" />
+        </StackPanel>
+      </DockPanel>
+    </Border>
+  </DataTemplate>
+  <DataTemplate x:Key="Project.Gap">
+    <Border Background="{DynamicResource Works.Paper}" Padding="13,10" CornerRadius="9" Margin="0,0,0,7">
+      <DockPanel>
+        <Border DockPanel.Dock="Right" Background="{DynamicResource Works.WarnTint}" CornerRadius="6" Padding="8,4"
+                VerticalAlignment="Center" Margin="9,0,0,0">
+          <TextBlock Style="{StaticResource Project.Label}" Text="{Binding Gap}" Foreground="{DynamicResource Works.Warn}" />
+        </Border>
+        <StackPanel>
+          <TextBlock Style="{StaticResource Works.BodyText}" Text="{Binding Title}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+          <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Detail}" Margin="0,4,0,0" TextWrapping="Wrap" />
+        </StackPanel>
+      </DockPanel>
+    </Border>
+  </DataTemplate>
+  <DataTemplate x:Key="Project.Handoff">
+    <Border Background="{DynamicResource Works.Paper}" CornerRadius="7" Padding="10,7" Margin="0,0,0,6">
+      <DockPanel>
+        <sdk:WorkButton DockPanel.Dock="Right" Style="{StaticResource Project.SmallIcon}" Icon="&#xE711;"
+                        Command="{Binding Remove}" AccessibleName="移除组合依赖" ToolTip="移除组合依赖" />
+        <StackPanel>
+          <TextBlock Style="{StaticResource Works.BodyText}" Text="{Binding Title}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+          <TextBlock Style="{StaticResource Project.Label}" Text="{Binding Detail}" Margin="0,3,0,0" />
+        </StackPanel>
+      </DockPanel>
+    </Border>
+  </DataTemplate>
+
   <Style TargetType="{x:Type project:ProjectWorkspace}">
     <Setter Property="Template">
       <ControlTemplate TargetType="{x:Type project:ProjectWorkspace}">
         <Border x:Name="PART_EditorSurface" Background="{DynamicResource Works.Paper}" Padding="18,16,18,12">
           <DockPanel LastChildFill="True">
             <DockPanel DockPanel.Dock="Top" Margin="2,0,0,15">
-              <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" IsEnabled="{Binding Ready}">
+              <sdk:WorkButton DockPanel.Dock="Right" Style="{StaticResource Works.Primary}" Content="添加计划快照" Command="{Binding IncludeProject}"
+                              AccessibleName="添加计划快照" Visibility="{Binding PortfolioPanel}" IsEnabled="{Binding Ready}" />
+              <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" IsEnabled="{Binding Ready}" Visibility="{Binding SinglePlan}">
                 <sdk:WorkButton Style="{StaticResource Works.IconButton}" Icon="&#xE7A7;" Command="{Binding Undo}" IsEnabled="{Binding CanUndo}"
                                 AccessibleName="撤销计划修改" ToolTip="撤销计划修改" />
                 <sdk:WorkButton Style="{StaticResource Works.IconButton}" Icon="&#xE7A6;" Command="{Binding Redo}" IsEnabled="{Binding CanRedo}"
@@ -154,7 +355,7 @@
               </StackPanel>
             </DockPanel>
             <DockPanel DockPanel.Dock="Bottom" Margin="4,10,2,0">
-              <TextBlock DockPanel.Dock="Right" Text="{Binding Values}" Margin="15,0,0,0" Style="{StaticResource Project.Label}" />
+              <TextBlock DockPanel.Dock="Right" Text="{Binding Values}" Margin="15,0,0,0" Style="{StaticResource Project.Label}" Visibility="{Binding SinglePlan}" />
               <TextBlock Text="{Binding Message}" Style="{StaticResource Works.SecondaryText}" TextWrapping="Wrap" MaxHeight="54" />
             </DockPanel>
             <Border DockPanel.Dock="Right" Width="286" Margin="13,0,0,0" BorderThickness="1" CornerRadius="12"
@@ -168,7 +369,8 @@
                                FontWeight="SemiBold" FontSize="15" />
                   </DockPanel>
                 </Border>
-                <Border DockPanel.Dock="Bottom" Padding="14,11" BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,1,0,0">
+                <Border DockPanel.Dock="Bottom" Padding="14,11" BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,1,0,0"
+                        Visibility="{Binding EditActions}">
                   <UniformGrid Rows="1" Columns="2">
                     <sdk:WorkButton Style="{StaticResource Works.Outline}" Content="取消" Command="{Binding Cancel}" AccessibleName="取消项目编辑" Margin="0,0,4,0" />
                     <sdk:WorkButton Style="{StaticResource Works.Primary}" Content="应用" Command="{Binding Apply}" AccessibleName="应用计划修改" Margin="4,0,0,0" />
@@ -176,6 +378,116 @@
                 </Border>
                 <ScrollViewer HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
                   <StackPanel Margin="16,13,16,6">
+                    <StackPanel Visibility="{Binding PortfolioPanel}">
+                      <TextBlock Style="{StaticResource Works.SecondaryText}" Text="用计划序号和任务编号指定依赖。1/1.2 表示第 1 个计划中的任务 1.2。"
+                                 TextWrapping="Wrap" Margin="0,0,0,13" />
+                      <TextBlock Style="{StaticResource Works.GroupLabel}" Text="前置任务" />
+                      <TextBox x:Name="PART_PortfolioFrom" Style="{StaticResource Project.Field}" PlaceholderText="1/1.2" MaxLength="150"
+                               Text="{Binding FromTask, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" automation:AutomationProperties.Name="跨项目前置任务" />
+                      <TextBlock Style="{StaticResource Works.GroupLabel}" Text="后续任务" />
+                      <TextBox x:Name="PART_PortfolioTo" Style="{StaticResource Project.Field}" PlaceholderText="2/1" MaxLength="150"
+                               Text="{Binding ToTask, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" automation:AutomationProperties.Name="跨项目后续任务" />
+                      <TextBlock Style="{StaticResource Works.GroupLabel}" Text="依赖类型" />
+                      <ComboBox SelectedIndex="{Binding Relation, Mode=TwoWay}" Height="33" Margin="0,4,0,10" automation:AutomationProperties.Name="组合依赖类型">
+                        <ComboBoxItem Content="FS   完成后开始" /><ComboBoxItem Content="SS   同时开始" />
+                        <ComboBoxItem Content="FF   同时完成" /><ComboBoxItem Content="SF   开始后完成" />
+                      </ComboBox>
+                      <TextBlock Style="{StaticResource Works.GroupLabel}" Text="延迟工作日（负数为提前）" />
+                      <TextBox Style="{StaticResource Project.Field}" MaxLength="5" Text="{Binding LagDays, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                               automation:AutomationProperties.Name="组合依赖延迟" />
+                      <sdk:WorkButton Style="{StaticResource Works.Primary}" Content="添加依赖" Command="{Binding AddHandoff}"
+                                      AccessibleName="添加组合依赖" Margin="0,2,0,16" />
+                      <sdk:WorkItemsControl ItemsSource="{Binding Handoffs}" ItemTemplate="{StaticResource Project.Handoff}" />
+                    </StackPanel>
+                    <StackPanel Visibility="{Binding BoardLog}">
+                      <TextBlock Style="{StaticResource Works.SecondaryText}" Text="暂无活动" Visibility="{Binding NoActivity}" Margin="0,0,0,8" />
+                      <sdk:WorkItemsControl ItemsSource="{Binding Activities}" ItemTemplate="{StaticResource Project.Activity}" />
+                    </StackPanel>
+                    <StackPanel Visibility="{Binding BoardSetup}">
+                      <TextBlock Style="{StaticResource Works.GroupLabel}" Text="{Binding GroupLabel}" />
+                      <TextBox x:Name="PART_ProjectGroupName" Style="{StaticResource Project.Field}" MaxLength="60"
+                               Text="{Binding GroupName, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" automation:AutomationProperties.Name="名称" />
+                      <StackPanel Visibility="{Binding SprintEditor}">
+                        <TextBlock Style="{StaticResource Works.GroupLabel}" Text="开始日期" />
+                        <TextBox Style="{StaticResource Project.Field}" MaxLength="10" PlaceholderText="yyyy-MM-dd"
+                                 Text="{Binding SprintStart, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" automation:AutomationProperties.Name="冲刺开始" />
+                        <TextBlock Style="{StaticResource Works.GroupLabel}" Text="结束日期" />
+                        <TextBox Style="{StaticResource Project.Field}" MaxLength="10" PlaceholderText="yyyy-MM-dd"
+                                 Text="{Binding SprintFinish, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" automation:AutomationProperties.Name="冲刺结束" />
+                        <TextBlock Style="{StaticResource Works.SecondaryText}" Text="选择已有冲刺可修改日期。超出冲刺日期的任务会在卡片中标出。"
+                                   TextWrapping="Wrap" Margin="0,0,0,12" />
+                        <sdk:WorkItemsControl ItemsSource="{Binding SprintChoices}" ItemTemplate="{StaticResource Project.Sprint}" />
+                      </StackPanel>
+                      <sdk:WorkButton Style="{StaticResource Works.Outline}" Content="{Binding RemoveTitle}" Visibility="{Binding BoardRemove}"
+                                      Foreground="{DynamicResource Works.Red}" Command="{Binding RemoveGroup}" AccessibleName="{Binding RemoveTitle}" />
+                    </StackPanel>
+                    <StackPanel Visibility="{Binding BoardEditor}">
+                      <DockPanel Margin="0,0,0,10">
+                        <StackPanel Orientation="Horizontal" DockPanel.Dock="Right">
+                          <sdk:WorkButton Style="{StaticResource Project.SmallIcon}" Icon="&#xE76B;" Command="{Binding MoveLeft}" AccessibleName="移至左列" ToolTip="移至左列" />
+                          <sdk:WorkButton Style="{StaticResource Project.SmallIcon}" Icon="&#xE76C;" Command="{Binding MoveRight}" AccessibleName="移至右列" ToolTip="移至右列" />
+                          <sdk:WorkButton Style="{StaticResource Project.SmallIcon}" Icon="&#xE70E;" Command="{Binding MoveUp}" AccessibleName="卡片上移" ToolTip="卡片上移" />
+                          <sdk:WorkButton Style="{StaticResource Project.SmallIcon}" Icon="&#xE70D;" Command="{Binding MoveDown}" AccessibleName="卡片下移" ToolTip="卡片下移" />
+                        </StackPanel>
+                        <TextBlock Text="{Binding LaneName}" Style="{StaticResource Project.Label}" Foreground="{DynamicResource Works.Accent}" />
+                      </DockPanel>
+                      <TextBlock Style="{StaticResource Works.GroupLabel}" Text="任务名称" />
+                      <TextBox x:Name="PART_CardTitle" Style="{StaticResource Project.Field}" MaxLength="200" automation:AutomationProperties.Name="卡片名称"
+                               Text="{Binding TaskName, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
+                      <Grid>
+                        <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                        <StackPanel Margin="0,0,5,0">
+                          <TextBlock Style="{StaticResource Works.GroupLabel}" Text="进度（%）" />
+                          <TextBox Style="{StaticResource Project.Field}" MaxLength="3" automation:AutomationProperties.Name="卡片进度"
+                                   Text="{Binding Progress, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
+                        </StackPanel>
+                        <StackPanel Grid.Column="1" Margin="5,0,0,0">
+                          <TextBlock Style="{StaticResource Works.GroupLabel}" Text="状态" />
+                          <sdk:WorkButton Style="{StaticResource Works.Outline}" Height="33" Margin="0,4,0,10" Content="{Binding StatusLabel}"
+                                          Command="{Binding ChangeStatus}" AccessibleName="切换卡片状态" ToolTip="切换未开始、进行中或已完成" />
+                        </StackPanel>
+                      </Grid>
+                      <TextBlock Style="{StaticResource Works.GroupLabel}" Text="指派" />
+                      <TextBox Style="{StaticResource Project.Field}" MaxLength="8000" PlaceholderText="多个名称用逗号分隔" automation:AutomationProperties.Name="卡片指派"
+                               Text="{Binding People, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
+                      <TextBlock Style="{StaticResource Works.GroupLabel}" Text="标签" />
+                      <TextBox Style="{StaticResource Project.Field}" MaxLength="420" PlaceholderText="设计, 评审" automation:AutomationProperties.Name="卡片标签"
+                               Text="{Binding Labels, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
+                      <Grid>
+                        <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                        <StackPanel Margin="0,0,5,0">
+                          <TextBlock Style="{StaticResource Works.GroupLabel}" Text="截止日期" />
+                          <TextBox Style="{StaticResource Project.Field}" MaxLength="10" PlaceholderText="yyyy-MM-dd" automation:AutomationProperties.Name="卡片截止日期"
+                                   Text="{Binding Deadline, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
+                        </StackPanel>
+                        <StackPanel Grid.Column="1" Margin="5,0,0,0">
+                          <TextBlock Style="{StaticResource Works.GroupLabel}" Text="冲刺" />
+                          <sdk:WorkButton Style="{StaticResource Works.Outline}" Height="33" Margin="0,4,0,10" Padding="7,0"
+                                          Command="{Binding ChangeSprint}" AccessibleName="切换卡片冲刺" ToolTip="轮换冲刺">
+                            <TextBlock Text="{Binding AssignedSprint}" Style="{StaticResource Project.Label}" />
+                          </sdk:WorkButton>
+                        </StackPanel>
+                      </Grid>
+                      <TextBlock Text="{Binding CheckHeading}" Style="{StaticResource Works.GroupLabel}" Margin="0,3,0,7" />
+                      <sdk:WorkItemsControl ItemsSource="{Binding CheckRows}" ItemTemplate="{StaticResource Project.Check}" />
+                      <DockPanel Margin="0,1,0,10">
+                        <sdk:WorkButton DockPanel.Dock="Right" Style="{StaticResource Project.SmallIcon}" Icon="&#xE710;"
+                                        Command="{Binding AddCheck}" AccessibleName="添加检查项" ToolTip="添加检查项" Margin="5,0,0,0" />
+                        <TextBox Style="{StaticResource Works.Field}" Height="33" PlaceholderText="新检查项" MaxLength="256"
+                                 Text="{Binding NewCheck, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" automation:AutomationProperties.Name="新检查项" />
+                      </DockPanel>
+                      <TextBlock Style="{StaticResource Works.GroupLabel}" Text="说明" />
+                      <TextBox Style="{StaticResource Works.Field}" AcceptsReturn="True" TextWrapping="Wrap" MaxLength="8000"
+                               MinHeight="65" MaxHeight="155" Margin="0,4,0,9" Text="{Binding CardNotes, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                               automation:AutomationProperties.Name="卡片说明" />
+                      <sdk:WorkButton Command="{Binding AddFile}" AccessibleName="添加任务附件" HorizontalContentAlignment="Left" Padding="0">
+                        <StackPanel Orientation="Horizontal">
+                          <sdk:WorkGlyph Text="&#xE723;" FontSize="14" VerticalAlignment="Center" Foreground="{DynamicResource Works.Accent}" />
+                          <TextBlock Text="添加附件" Style="{StaticResource Project.Label}" Margin="7,0,0,0" Foreground="{DynamicResource Works.Accent}" />
+                        </StackPanel>
+                      </sdk:WorkButton>
+                      <sdk:WorkItemsControl ItemsSource="{Binding FileRows}" ItemTemplate="{StaticResource Project.File}" />
+                    </StackPanel>
                     <StackPanel Visibility="{Binding SettingsPanel}">
                       <StackPanel>
                         <TextBlock Style="{StaticResource Works.GroupLabel}" Text="项目名称" />
@@ -311,7 +623,14 @@
             <Border BorderBrush="{DynamicResource Works.Line}" BorderThickness="1" CornerRadius="12" Background="{DynamicResource Works.Surface}">
               <DockPanel>
                 <DockPanel DockPanel.Dock="Top" Margin="11,10,11,10">
-                  <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" IsEnabled="{Binding Ready}">
+                  <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" IsEnabled="{Binding Ready}"
+                              Visibility="{Binding BoardPanel}">
+                    <sdk:WorkButton Style="{StaticResource Project.View}" Content="新建冲刺" Command="{Binding NewSprint}" AccessibleName="新建冲刺" />
+                    <sdk:WorkButton Style="{StaticResource Works.Outline}" Height="32" Content="新建分组" Command="{Binding NewBucket}"
+                                    AccessibleName="新建分组" Margin="5,0,0,0" />
+                  </StackPanel>
+                  <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" IsEnabled="{Binding Ready}"
+                              Visibility="{Binding SchedulePanel}">
                     <sdk:WorkButton Style="{StaticResource Project.View}" Content="资源调平" Command="{Binding Level}" IsEnabled="{Binding CanLevel}"
                                     AccessibleName="资源调平" ToolTip="按优先级延后可移动的任务，可撤销" />
                     <sdk:WorkButton Style="{StaticResource Works.Outline}" Height="32" Content="保存基线" Command="{Binding Capture}"
@@ -321,14 +640,34 @@
                     <StackPanel Orientation="Horizontal">
                       <sdk:WorkButton Style="{StaticResource Project.View}" Content="甘特图" AccessibleName="项目甘特图"
                                       Command="{Binding ShowGantt}" IsCurrent="{Binding GanttCurrent}" />
+                      <sdk:WorkButton Style="{StaticResource Project.View}" Content="看板" AccessibleName="项目任务看板"
+                                      Command="{Binding ShowBoard}" IsCurrent="{Binding BoardCurrent}" />
                       <sdk:WorkButton Style="{StaticResource Project.View}" Content="依赖关系" AccessibleName="项目依赖关系"
                                       Command="{Binding ShowNetwork}" IsCurrent="{Binding NetworkCurrent}" />
                       <sdk:WorkButton Style="{StaticResource Project.View}" Content="资源负荷" AccessibleName="项目资源负荷"
                                       Command="{Binding ShowResources}" IsCurrent="{Binding ResourcesCurrent}" />
+                      <sdk:WorkButton Style="{StaticResource Project.View}" Content="组合" AccessibleName="项目组合"
+                                      Command="{Binding ShowPortfolio}" IsCurrent="{Binding PortfolioCurrent}" />
                     </StackPanel>
                   </Border>
                 </DockPanel>
-                <Border DockPanel.Dock="Top" Background="{DynamicResource Works.Paper}" BorderThickness="0,1,0,1"
+                <DockPanel DockPanel.Dock="Top" Visibility="{Binding BoardPanel}" Margin="13,0,13,11">
+                  <sdk:WorkButton DockPanel.Dock="Right" Style="{StaticResource Project.SmallIcon}" Icon="&#xE81C;"
+                                  Command="{Binding ShowActivity}" ToolTip="看板动态" AccessibleName="看板动态" />
+                  <TextBlock DockPanel.Dock="Right" Text="{Binding BoardCount}" Style="{StaticResource Project.Label}" Margin="10,0,12,0" />
+                  <sdk:WorkButton DockPanel.Dock="Left" Style="{StaticResource Works.Outline}" Margin="0,0,8,0" Height="32" MaxWidth="140"
+                                  AccessibleName="筛选冲刺" ToolTip="轮换冲刺筛选" Command="{Binding NextSprint}">
+                    <DockPanel>
+                      <sdk:WorkGlyph DockPanel.Dock="Left" Text="&#xE787;" Foreground="{DynamicResource Works.Accent}" FontSize="13"
+                                     Margin="0,0,7,0" VerticalAlignment="Center" />
+                      <TextBlock Text="{Binding FilterLabel}" Style="{StaticResource Project.Label}" />
+                    </DockPanel>
+                  </sdk:WorkButton>
+                  <TextBox x:Name="PART_BoardSearch" Height="32" MaxWidth="304" HorizontalAlignment="Left" MinWidth="196" Style="{StaticResource Works.Field}"
+                           Text="{Binding BoardSearch, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" MaxLength="100"
+                           PlaceholderText="搜索任务、标签或责任人" automation:AutomationProperties.Name="搜索任务看板" />
+                </DockPanel>
+                <Border DockPanel.Dock="Top" Background="{DynamicResource Works.Paper}" BorderThickness="0,1,0,1" Visibility="{Binding SchedulePanel}"
                         BorderBrush="{DynamicResource Works.Line}" Height="35">
                   <Grid>
                     <DockPanel Visibility="{Binding TaskList}">
@@ -354,7 +693,8 @@
                     </DockPanel>
                   </Grid>
                 </Border>
-                <Border DockPanel.Dock="Bottom" Padding="14,12" BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,1,0,0">
+                <Border DockPanel.Dock="Bottom" Padding="14,12" BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,1,0,0"
+                        Visibility="{Binding SinglePlan}">
                   <DockPanel>
                     <TextBlock Text="{Binding Budget}" DockPanel.Dock="Right" Style="{StaticResource Project.Label}" />
                     <StackPanel Orientation="Horizontal">
@@ -373,7 +713,49 @@
                   <sdk:WorkButton Content="下一页" Command="{Binding Next}" AccessibleName="下一页" />
                 </StackPanel>
                 <Grid>
-                  <ScrollViewer HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
+                  <ScrollViewer HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto" Visibility="{Binding PortfolioPanel}">
+                    <StackPanel Margin="16,4,16,16" IsEnabled="{Binding Ready}">
+                      <Border Background="{DynamicResource Works.GreenTint}" CornerRadius="10" Padding="15,14" Margin="0,0,0,17">
+                        <StackPanel>
+                          <TextBlock Style="{StaticResource Works.BodyText}" Text="项目组合" FontSize="17" FontWeight="SemiBold"
+                                     Foreground="{DynamicResource Works.Accent}" />
+                          <TextBlock Style="{StaticResource Works.BodyText}" Text="{Binding PortfolioTotal}" TextWrapping="Wrap" Margin="0,6,0,0" />
+                        </StackPanel>
+                      </Border>
+                      <DockPanel>
+                        <TextBlock DockPanel.Dock="Right" Style="{StaticResource Project.Label}" Text="优先级" Width="103" Margin="0,0,36,0" TextAlignment="Center" />
+                        <TextBlock DockPanel.Dock="Right" Style="{StaticResource Project.Label}" Text="预算" Margin="0,0,12,0" />
+                        <TextBlock Text="计划与排程" Style="{StaticResource Project.Label}" Margin="4,0,0,0" />
+                      </DockPanel>
+                      <sdk:WorkItemsControl ItemsSource="{Binding ProjectLines}" ItemTemplate="{StaticResource Project.PortfolioPlan}" />
+                      <TextBlock Text="{Binding ShortageTitle}" Style="{StaticResource Works.BodyText}" FontSize="15" FontWeight="SemiBold" Margin="4,21,0,5" />
+                      <TextBlock Style="{StaticResource Works.SecondaryText}" Margin="4,0,0,13" TextWrapping="Wrap"
+                                 Text="相同资源 ID 共享容量。按优先级从高到低列出可用量和请求量。" />
+                      <TextBlock Style="{StaticResource Works.SecondaryText}" Margin="4,4,0,10" Text="当前组合没有容量缺口。" Visibility="{Binding NoShortages}" />
+                      <sdk:WorkItemsControl ItemsSource="{Binding Shortages}" ItemTemplate="{StaticResource Project.Gap}" />
+                      <sdk:WorkButton Content="显示更多缺口" AccessibleName="显示更多缺口" Command="{Binding MoreGaps}" Visibility="{Binding MoreShortages}" />
+                    </StackPanel>
+                  </ScrollViewer>
+                  <Grid Visibility="{Binding BoardPanel}" ClipToBounds="True">
+                    <ScrollViewer x:Name="PART_BoardScroll" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto">
+                      <sdk:WorkItemsControl ItemsSource="{Binding Lanes}" ItemTemplate="{StaticResource Project.Lane}" Margin="13,1,0,13">
+                        <sdk:WorkItemsControl.ItemsPanel><ItemsPanelTemplate><StackPanel Orientation="Horizontal" /></ItemsPanelTemplate></sdk:WorkItemsControl.ItemsPanel>
+                      </sdk:WorkItemsControl>
+                    </ScrollViewer>
+                    <Canvas IsHitTestVisible="False">
+                      <Border x:Name="PART_BoardMarker" Height="3" Background="{DynamicResource Works.Accent}" CornerRadius="2" Visibility="Collapsed" />
+                      <Border x:Name="PART_BoardPreview" Width="208" Height="63" Background="{DynamicResource Works.Accent}" Padding="12,8"
+                              CornerRadius="10" Visibility="Collapsed" Opacity="0.94">
+                        <StackPanel VerticalAlignment="Center">
+                          <TextBlock Text="{Binding Name}" Style="{StaticResource Works.BodyText}" FontWeight="SemiBold"
+                                     Foreground="{DynamicResource Works.OnAccent}" TextTrimming="CharacterEllipsis" />
+                          <TextBlock Text="{Binding Owners}" Style="{StaticResource Works.SecondaryText}" Foreground="{DynamicResource Works.OnAccent}"
+                                     Opacity="0.88" TextTrimming="CharacterEllipsis" Margin="0,4,0,0" />
+                        </StackPanel>
+                      </Border>
+                    </Canvas>
+                  </Grid>
+                  <ScrollViewer HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto" Visibility="{Binding SchedulePanel}">
                     <StackPanel>
                       <sdk:WorkItemsControl ItemsSource="{Binding Rows}" ItemTemplate="{StaticResource Project.RowTemplate}" Visibility="{Binding TaskList}" />
                       <sdk:WorkItemsControl ItemsSource="{Binding Loads}" ItemTemplate="{StaticResource Project.Usage}" Visibility="{Binding Resources}" />
@@ -393,7 +775,8 @@
                     <TextBlock Style="{StaticResource Works.SecondaryText}" Text="设定工期和前置任务，甘特图会随计划更新。" Margin="0,7,0,17" />
                     <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
                       <sdk:WorkButton Style="{StaticResource Works.Primary}" Content="新建任务" AccessibleName="新建第一项任务" Command="{Binding Add}" Margin="0,0,8,0" />
-                      <sdk:WorkButton Style="{StaticResource Works.Outline}" Content="载入示例计划" AccessibleName="载入示例计划" Command="{Binding Sample}" />
+                      <sdk:WorkButton Style="{StaticResource Works.Outline}" Content="载入示例计划" AccessibleName="载入示例计划" Command="{Binding Sample}"
+                                      Visibility="{Binding SampleAvailable}" />
                     </StackPanel>
                   </StackPanel>
                 </Grid>

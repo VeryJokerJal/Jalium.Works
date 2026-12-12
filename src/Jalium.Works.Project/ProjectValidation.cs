@@ -7,7 +7,7 @@ public static partial class ProjectSdk
         private void Validate()
         {
             ArgumentNullException.ThrowIfNull(plan);
-            if (plan.Format != 1 || plan.Id == Guid.Empty || !ValidName(plan.Name) || plan.Start.Year > 9899 ||
+            if (plan.Format != 2 || plan.Id == Guid.Empty || !ValidName(plan.Name) || plan.Start.Year > 9899 ||
                 plan.Revision is < 0 or long.MaxValue || plan.Tasks.IsDefault || plan.Tasks.Length > 3000 ||
                 plan.Links.IsDefault || plan.Links.Length > 15000 || plan.Resources.IsDefault || plan.Resources.Length > 1000 ||
                 plan.Baselines.IsDefault || plan.Baselines.Length > 11 || plan.Calendar is null)
@@ -67,6 +67,7 @@ public static partial class ProjectSdk
             }
             Visit(Guid.Empty, "", 0);
             if (outline.Count != tasks.Count) throw new InvalidDataException("父任务层级存在环路，请检查所属摘要。");
+            ProjectBoardRules.Validate(plan, children.Keys, token);
             var seen = new HashSet<(Guid, Guid)>();
             foreach (var link in plan.Links)
             {

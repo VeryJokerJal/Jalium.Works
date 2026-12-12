@@ -525,6 +525,99 @@ public partial class WorksWindow
                     !reopened.Current.Rows.Any(row => row.FinishVariance > 0))
                     throw new InvalidDataException("Project changes did not survive reopening.");
                 Console.WriteLine("WORKS_PROJECT_SCHEDULE_DESKTOP_OK");
+
+                await Hit("项目任务看板");
+                WorkButton? Card(string name) => FindButton(project, b => b.AccessibleName == "任务卡片 " + name);
+                await Until(() => Card("交互与视觉") is not null && Card("发布指南") is not null, "board cards");
+                async Task DragCard(bool cancel)
+                {
+                    await LifetimeIdleAsync();
+                    var source = Card("交互与视觉")!;
+                    var target = Card("发布指南")!;
+                    var grab = source.TranslatePoint(new(source.ActualWidth / 2, source.ActualHeight / 2), this);
+                    var drop = target.TranslatePoint(new(target.ActualWidth / 2, target.ActualHeight / 4), this);
+                    await X("mousemove", "--window", id, Px(grab.X), Px(grab.Y), "mousedown", "1");
+                    try
+                    {
+                        await X("mousemove", "--window", id, Px(grab.X - 20), Px(grab.Y));
+                        await Until(() => project.IsMouseCaptured, "board drag capture");
+                        await X("mousemove", "--window", id, Px(drop.X), Px(drop.Y));
+                        await Until(() => LifetimePart<FrameworkElement>(project, "PART_BoardMarker")?.IsVisible == true, "board insertion marker");
+                        if (cancel)
+                        {
+                            // Press() clears modifiers, which releases the held X11 mouse button before sending Escape.
+                            await X("key", "Escape");
+                            await Until(() => !project.IsMouseCaptured, "escape releases the board drag before mouse up");
+                        }
+                    }
+                    finally { await X("mouseup", "1"); }
+                    await Until(() => !project.IsMouseCaptured && !project.IsSaving, "board drag ended");
+                }
+                await DragCard(true);
+                if (session.Current.Plan.Revision != 7) throw new InvalidDataException("Canceled drag changed the plan.");
+                await DragCard(false);
+                await Until(() => session.Current.Plan.Revision == 8 && !project.IsSaving, "board card moved");
+                var moved = ProjectSdk.Board(session.Current)[0].Items.First();
+                if (moved.Task.Name != "交互与视觉" || moved.Assignees.Single().Name != "设计组" ||
+                    moved.Schedule.Outline != "1.2" || session.Current.Plan.BoardHistory[^1].Change != BoardChange.Moved)
+                    throw new InvalidDataException("Dragging changed assignment, WBS or activity history.");
+                await Hit("切换检查项 检查视觉细节");
+                await Until(() => project.HasUnappliedChanges, "checklist draft");
+                await Hit("应用计划修改");
+                await Until(() => session.Current.Plan.Revision == 9 && !project.IsSaving, "checklist saved");
+                await Hit("筛选冲刺");
+                await Until(() => Card("正式发布") is null && Card("交互与视觉") is not null, "sprint filter");
+                await Hit("筛选冲刺");
+                await Until(() => Card("正式发布") is not null, "all sprints");
+                await Hit("看板动态");
+                await Hit("项目甘特图");
+                var board = await ProjectSdk.OpenAsync(session.StoragePath!);
+                if (!ProjectSdk.Board(board.Current)[0].Items[0].Task.Card.Checklist.All(c => c.Completed) ||
+                    board.Current.Plan.BoardHistory[^1].Change != BoardChange.Checklist ||
+                    !board.Current.Rows.Select(r => (r.Start, r.Finish, r.Budget)).SequenceEqual(
+                        reopened.Current.Rows.Select(r => (r.Start, r.Finish, r.Budget))))
+                    throw new InvalidDataException("Board edits lost data or affected the schedule.");
+                Console.WriteLine("WORKS_PROJECT_BOARD_DESKTOP_OK");
+
+                await Hit("项目组合");
+                await Until(() => project.CurrentPortfolio?.Projects.Length == 1 && !project.IsSaving, "current portfolio");
+                var source = session.Current.Plan;
+                var owner = source.Resources.First(r => r.Name == "设计组");
+                var extra = ProjectSdk.Create("第二计划", source.Start) with
+                {
+                    Tasks = [new ProjectTask(Guid.NewGuid(), "推广准备") { Assignments = [new(owner.Id)] }],
+                    Resources = [owner]
+                };
+                string extraPath = Path.Combine(Path.GetDirectoryName(session.StoragePath!)!, "second.jplan");
+                try
+                {
+                    await ProjectSdk.SaveCopyAsync(extra, extraPath);
+                    await project.IncludeInPortfolioAsync(extraPath, 400);
+                    await Until(() => project.CurrentPortfolio!.Workload.Any(d => d.Shortfall > 0), "shared portfolio resource");
+                    await Hit("提高优先级 第二计划");
+                    await Until(() => project.CurrentPortfolio!.Projects.Single(p => p.ProjectId == extra.Id).Priority == 500 &&
+                        !project.IsSaving, "portfolio priority");
+                    async Task Address(string name, string text)
+                    {
+                        var field = LifetimePart<TextBox>(project, name) ?? throw new InvalidOperationException(name);
+                        var center = field.TranslatePoint(new(field.ActualWidth / 2, field.ActualHeight / 2), this);
+                        await X("mousemove", "--window", id, Px(center.X), Px(center.Y), "click", "1");
+                        await Until(() => field.IsKeyboardFocusWithin, "handoff focus " + name);
+                        await X("type", "--delay", "30", text);
+                        await Until(() => field.Text == text, "handoff address " + name);
+                    }
+                    await Address("PART_PortfolioFrom", "1/1.1");
+                    await Address("PART_PortfolioTo", "2/1");
+                    await Hit("添加组合依赖");
+                    await Until(() => project.CurrentPortfolio!.Projects.Single(p => p.ProjectId == extra.Id).Start >
+                        session.Current.Rows[1].Finish && !project.IsSaving, "portfolio handoff");
+                    var external = await ProjectSdk.OpenAsync(extraPath);
+                    if (external.Current.Plan.Revision != 0 || external.Current.Rows[0].Start != session.Current.Rows[1].Start ||
+                        session.Current.Plan.Revision != source.Revision)
+                        throw new InvalidDataException("Portfolio simulation changed a source plan.");
+                    Console.WriteLine("WORKS_PROJECT_PORTFOLIO_DESKTOP_OK");
+                }
+                finally { File.Delete(extraPath); }
             }
 
             async Task CheckProtection(DocumentSession deck)

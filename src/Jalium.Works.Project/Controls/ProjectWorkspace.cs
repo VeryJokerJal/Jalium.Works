@@ -8,6 +8,9 @@ namespace Jalium.Works.Project;
 
 [TemplatePart(Name = "PART_EditorSurface", Type = typeof(FrameworkElement))]
 [TemplatePart(Name = "PART_TimeAxis", Type = typeof(FrameworkElement))]
+[TemplatePart(Name = "PART_BoardScroll", Type = typeof(ScrollViewer))]
+[TemplatePart(Name = "PART_BoardPreview", Type = typeof(FrameworkElement))]
+[TemplatePart(Name = "PART_BoardMarker", Type = typeof(FrameworkElement))]
 public sealed partial class ProjectWorkspace : Control, IDisposable
 {
     private readonly CancellationTokenSource lifetime = new();
@@ -23,10 +26,21 @@ public sealed partial class ProjectWorkspace : Control, IDisposable
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(ChartRow))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(UsageRow))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(Tick))]
+    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(LaneView))]
+    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(CardView))]
+    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(CheckView))]
+    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(FileView))]
+    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(ActivityView))]
+    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(SprintView))]
+    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(ProjectLine))]
+    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(HandoffLine))]
+    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(ShortageLine))]
     public ProjectWorkspace()
     {
         view = new(this, lifetime.Token);
         Loaded += OnLoaded;
+        Unloaded += OnBoardUnloaded;
+        scrollTimer.Tick += AutoScroll;
     }
 
     public static readonly DependencyProperty StoragePathProperty = DependencyProperty.Register(nameof(StoragePath),
@@ -42,12 +56,15 @@ public sealed partial class ProjectWorkspace : Control, IDisposable
     public ProjectSession? Session => view.Session;
     public bool HasUnappliedChanges => view.Dirty;
     public bool IsSaving => view.Busy;
+    public void ShowBoard() => view.OpenBoard();
 
     public override void OnApplyTemplate()
     {
+        DisconnectBoard();
         if (axis is not null) axis.SizeChanged -= Resize;
         base.OnApplyTemplate();
         if (GetTemplateChild("PART_EditorSurface") is FrameworkElement surface) surface.DataContext = view;
+        ConnectBoard();
         axis = GetTemplateChild("PART_TimeAxis") as FrameworkElement;
         if (axis is not null)
         {
@@ -103,6 +120,9 @@ public sealed partial class ProjectWorkspace : Control, IDisposable
     {
         if (lifetime.IsCancellationRequested) return;
         Loaded -= OnLoaded;
+        Unloaded -= OnBoardUnloaded;
+        scrollTimer.Tick -= AutoScroll;
+        DisconnectBoard();
         if (axis is not null) axis.SizeChanged -= Resize;
         lifetime.Cancel();
         lifetime.Dispose();
@@ -128,16 +148,16 @@ public sealed partial class ProjectWorkspace : Control, IDisposable
         public bool CanRedo => Ready && Session!.CanRedo && !Dirty;
         public bool CanLevel => Ready && !Dirty && Schedule.Conflicts.Any();
         public bool CanBaseline => Ready && !Dirty && !Plan.Tasks.IsEmpty && Plan.Baselines.Length < 11;
-        public Visibility Empty => Visible(Ready && Plan.Tasks.IsEmpty);
-        public Visibility TaskPanel => Visible(!settings && Resource is null && Current is not null);
+        public Visibility Empty => Visible(Ready && !PortfolioCurrent && Plan.Tasks.IsEmpty && (!BoardCurrent || Plan.Buckets.IsEmpty));
+        public Visibility TaskPanel => Visible(!PortfolioCurrent && !BoardCurrent && !settings && Resource is null && Current is not null);
         public Visibility ResourcePanel => Visible(!settings && Resource is not null);
-        public Visibility SettingsPanel => Visible(settings);
+        public Visibility SettingsPanel => Visible(!PortfolioCurrent && settings);
         public Visibility LeafPanel => Visible(Current is { Summary: false });
-        public Visibility DeletePanel => Visible(!settings && Resource is null && Current is { Summary: false });
+        public Visibility DeletePanel => Visible(!PortfolioCurrent && !settings && tool == BoardTool.Card && Resource is null && Current is { Summary: false });
         public Visibility Gantt => Visible(mode == 0);
         public Visibility Network => Visible(mode == 1);
         public Visibility Resources => Visible(mode == 2);
-        public Visibility TaskList => Visible(mode != 2);
+        public Visibility TaskList => Visible(mode is 0 or 1);
         public bool GanttCurrent => mode == 0;
         public bool NetworkCurrent => mode == 1;
         public bool ResourcesCurrent => mode == 2;
@@ -150,7 +170,7 @@ public sealed partial class ProjectWorkspace : Control, IDisposable
         public string Budget => Session is null ? "" : $"预算  {Schedule.Budget:N0}";
         public string Values => Session is null ? "" : $"截至 {Plan.StatusDate:MM/dd}    计划值 {Schedule.PlannedValue:N0}    挣值 {Schedule.EarnedValue:N0}    实际成本 {Schedule.ActualCost:N0}";
         public string Baseline => Session?.Current.Plan.Baselines.LastOrDefault()?.Name ?? "未设基线";
-        public string Heading => settings ? "计划设置" : Resource is not null ? "资源设置" :
+        public string Heading => PortfolioCurrent ? "跨项目依赖" : settings ? "计划设置" : BoardCurrent ? BoardHeading : Resource is not null ? "资源设置" :
             Current is { } row ? $"{(row.Summary ? "摘要" : row.Duration == 0 ? "里程碑" : "任务")}   {row.Outline}" : "任务";
         public string Detail => Current is { } row ? $"{row.Start:MM/dd} — {row.Finish:MM/dd}     总时差 {row.TotalFloat} 天 · 自由 {row.FreeFloat} 天" : "";
         public string Variance => Current is { } row ?
@@ -173,13 +193,14 @@ public sealed partial class ProjectWorkspace : Control, IDisposable
 
         public View(ProjectWorkspace owner, CancellationToken token)
         {
+            this.owner = owner;
             this.token = token;
             Add = new(() => Run(() => AddTask()));
             Sample = new(() => Run(LoadSample));
             Remove = new(() => Run(RemoveTask));
             Apply = new(() => Run(Commit, allowDirty: true));
-            Cancel = new(() => { if (Ready) { settings = selected is null; Refresh("已取消编辑"); } });
-            Settings = new(() => { if (CanSwitch()) { settings = !settings || selected is null; Refresh(""); } });
+            Cancel = new(() => { if (Ready) { tool = BoardTool.Card; settings = selected is null; Refresh("已取消编辑"); } });
+            Settings = new(() => { if (CanSwitch()) { tool = BoardTool.Card; settings = !settings || selected is null; Refresh(""); } });
             SaveCopy = new(() => SaveAs(owner));
             Capture = new(() => Run(() => Session!.ApplyAsync(ProjectSdk.CaptureBaseline(Schedule,
                 $"基线 {Plan.Baselines.Length + 1}"), token)));
@@ -203,7 +224,11 @@ public sealed partial class ProjectWorkspace : Control, IDisposable
             resourceId = null;
             selected = Schedule.Rows.FirstOrDefault(r => !r.Summary)?.Task.Id;
             settings = selected is null;
-            mode = page = 0;
+            ResetBoard();
+            ResetPortfolio();
+            mode = requestBoard ? 3 : 0;
+            requestBoard = false;
+            page = 0;
             Refresh("已打开计划");
         }
 
@@ -232,18 +257,17 @@ public sealed partial class ProjectWorkspace : Control, IDisposable
 
         private void Switch(int target)
         {
-            if (!Ready) return;
-            if (resourceId is not null && target != 2)
+            if (!CanSwitch()) return;
+            if (resourceId is not null && target != 2) resourceId = null;
+            if (target == 3)
             {
-                if (!CanSwitch()) return;
-                resourceId = null;
-                Refresh("");
+                if (Current is not { Summary: false }) selected = Schedule.Rows.FirstOrDefault(r => !r.Summary)?.Task.Id;
+                settings = selected is null;
             }
+            tool = BoardTool.Card;
             mode = target;
             page = 0;
-            RebuildChart();
-            NotifyMany(nameof(Gantt), nameof(Network), nameof(Resources), nameof(TaskList),
-                nameof(GanttCurrent), nameof(NetworkCurrent), nameof(ResourcesCurrent));
+            Refresh("");
         }
 
         private void SelectResource(Guid id)
@@ -257,6 +281,7 @@ public sealed partial class ProjectWorkspace : Control, IDisposable
         private void Select(Guid id)
         {
             if (!CanSwitch()) return;
+            tool = BoardTool.Card;
             resourceId = null;
             selected = id;
             settings = false;
@@ -273,7 +298,8 @@ public sealed partial class ProjectWorkspace : Control, IDisposable
                 var schedule = await action();
                 if (token.IsCancellationRequested) return;
                 if (mode != 2 || Resource is null) resourceId = null;
-                if (schedule.Rows.All(r => r.Task.Id != selected))
+                tool = BoardTool.Card;
+                if (schedule.Rows.All(r => r.Task.Id != selected || BoardCurrent && r.Summary))
                     selected = schedule.Rows.FirstOrDefault(r => !r.Summary)?.Task.Id;
                 settings = selected is null;
                 Refresh(Session!.StoragePath is null ? "更改已应用" : $"已保存 · 修订 {Plan.Revision}");
@@ -291,7 +317,9 @@ public sealed partial class ProjectWorkspace : Control, IDisposable
         {
             FillFields();
             RebuildChart();
+            UpdateBoard();
             Message = text;
+            UpdatePortfolio();
             NotifyMany(nameof(Ready), nameof(Title), nameof(Range), nameof(Totals), nameof(Critical), nameof(Conflicts),
                 nameof(Budget), nameof(Values), nameof(Baseline), nameof(Heading), nameof(Detail), nameof(Variance),
                 nameof(Empty), nameof(TaskPanel), nameof(LeafPanel), nameof(DeletePanel), nameof(SettingsPanel), nameof(ResourcePanel),

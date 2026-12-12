@@ -37,14 +37,16 @@ public sealed class ProjectSession
         => (current, StoragePath, this.digest) = (schedule, path, digest);
 
     public Task<ProjectSchedule> ApplyAsync(ProjectPlan draft, CancellationToken token = default)
-        => ChangeAsync(draft.Revision, draft, null, token);
+        => ApplyAsAsync(draft, "本机用户", token);
+    public Task<ProjectSchedule> ApplyAsAsync(ProjectPlan draft, string actor, CancellationToken token = default)
+        => ChangeAsync(draft.Revision, draft, null, actor, token);
     public Task<ProjectSchedule> UndoAsync(long expectedRevision, CancellationToken token = default)
-        => ChangeAsync(expectedRevision, null, undo, token);
+        => ChangeAsync(expectedRevision, null, undo, "本机用户", token);
     public Task<ProjectSchedule> RedoAsync(long expectedRevision, CancellationToken token = default)
-        => ChangeAsync(expectedRevision, null, redo, token);
+        => ChangeAsync(expectedRevision, null, redo, "本机用户", token);
 
     private async Task<ProjectSchedule> ChangeAsync(long revision, ProjectPlan? draft, List<ProjectPlan>? history,
-        CancellationToken token)
+        string actor, CancellationToken token)
     {
         await gate.WaitAsync(token).ConfigureAwait(false);
         try
@@ -53,10 +55,14 @@ public sealed class ProjectSession
             if (revision != before.Revision || draft is not null && draft.Id != before.Id)
                 throw new InvalidOperationException("项目或修订号已更改，请刷新后重试。");
             if (history is { Count: 0 }) throw new InvalidOperationException("没有可执行的历史操作。");
-            var next = (draft ?? history![^1]) with { Revision = checked(revision + 1) };
+            // History belongs to the session. Undo, redo and host-supplied drafts cannot roll back its audit trail.
+            var next = (draft ?? history![^1]) with { Revision = checked(revision + 1), BoardHistory = before.BoardHistory };
             var result = ProjectSdk.Schedule(next, token: token);
+            result = ProjectBoardAudit.Append(current, result, history == undo ? BoardOperation.Undo :
+                history == redo ? BoardOperation.Redo : BoardOperation.Apply, actor);
+            token.ThrowIfCancellationRequested();
             if (StoragePath is not null)
-                digest = await ProjectStore.WriteAsync(StoragePath, next, digest, token).ConfigureAwait(false);
+                digest = await ProjectStore.WriteAsync(StoragePath, result.Plan, digest, token).ConfigureAwait(false);
             if (history is null) redo.Clear();
             else history.RemoveAt(history.Count - 1);
             var target = history == undo ? redo : undo;
@@ -86,6 +92,29 @@ internal static class ProjectStore
                 ?? throw new InvalidDataException("项目文件为空。");
         }
         catch (JsonException ex) { throw new InvalidDataException("项目文件格式错误或使用了尚未支持的字段。", ex); }
+        // Generated JSON readers may leave missing init-only properties at their CLR defaults.
+        // Upgrade only v1 and keep its original byte digest until the user commits a change.
+        if (plan.Format == 1)
+        {
+            if (plan.Tasks.IsDefault || plan.Tasks.Any(t => t is null))
+                throw new InvalidDataException("旧版项目任务列表无效。");
+            plan = plan with
+            {
+                Format = 2,
+                Calendar = plan.Calendar ?? WorkCalendar.Standard,
+                Links = plan.Links.IsDefault ? [] : plan.Links,
+                Resources = plan.Resources.IsDefault ? [] : plan.Resources,
+                Baselines = plan.Baselines.IsDefault ? [] : plan.Baselines,
+                Buckets = plan.Buckets.IsDefault ? [] : plan.Buckets,
+                Sprints = plan.Sprints.IsDefault ? [] : plan.Sprints,
+                BoardHistory = plan.BoardHistory.IsDefault ? [] : plan.BoardHistory,
+                Tasks = [.. plan.Tasks.Select(t => t with
+                {
+                    Assignments = t.Assignments.IsDefault ? [] : t.Assignments,
+                    Card = t.Card ?? new ProjectCard()
+                })]
+            };
+        }
         return new(ProjectSdk.Schedule(plan, token: token), path, Convert.ToHexString(SHA256.HashData(bytes)));
     }
 

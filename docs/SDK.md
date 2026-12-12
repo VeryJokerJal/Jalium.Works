@@ -114,6 +114,75 @@ await session.UndoAsync(edited.Plan.Revision);
 
 `OpenOrCreateAsync` 在首次提交时创建文件。`SaveCopyAsync` 只写入新路径。会话检查项目 ID、修订号和磁盘内容摘要，同目录暂存校验通过后原子替换。撤销和重做最多保存 50 次会话内操作，重新打开文件后从最新修订继续。单计划限制为 16 MiB、3,000 个任务、32 层、1,000 项资源、15,000 条依赖和 25 万个任务或分配工作日。当前不读取 MPP、Project XML 和 Planner。
 
+### 看板与冲刺
+
+`ProjectSdk.Board(schedule)` 返回“未分组”和各个 `ProjectBucket` 的卡片。每张卡片保留原 `TaskSchedule`，用任务 ID 关联分配、进度和截止日期。摘要由下级任务汇总，只有叶子任务出现在看板中。未指定顺序时沿用工作分解结构的顺序。分组与任务进度相互独立，移动到名为“已完成”的分组仍保留原有进度。
+
+```csharp
+using Jalium.Works.Project;
+
+var start = new DateOnly(2026, 11, 2);
+var sprint = new ProjectSprint(Guid.NewGuid(), "首轮", start, start.AddDays(11));
+var review = new ProjectBucket(Guid.NewGuid(), "评审");
+var designer = new ProjectResource(Guid.NewGuid(), "设计组");
+var task = new ProjectTask(Guid.NewGuid(), "交互验收", 2)
+{
+    Assignments = [new(designer.Id)],
+    Card = new()
+    {
+        SprintId = sprint.Id, Labels = ["设计", "发布"],
+        Checklist = [new(Guid.NewGuid(), "核对键盘操作")],
+        Attachments = [ProjectAttachment.Create("readme.txt", "验收说明"u8)]
+    }
+};
+var session = ProjectSdk.FromPlan(ProjectSdk.Create("发布", start) with
+{
+    Tasks = [task], Resources = [designer], Buckets = [review], Sprints = [sprint]
+});
+var moved = ProjectSdk.MoveCard(session.Current, task.Id, review.Id, 0);
+await session.ApplyAsAsync(moved, "张敏");
+var entry = session.Current.Plan.BoardHistory[^1];
+Console.WriteLine($"{entry.From} → {entry.To}");
+```
+
+调用 `MoveCard` 时，目标位置按移除源卡片后的目标列计算，从 0 开始。返回的草稿仍需通过会话提交，过期修订会被拒绝。`RemoveBucket` 将卡片追加到“未分组”。`RemoveSprint` 只清除冲刺归属。冲刺日期是计划目标，`BoardItem.OutsideSprint` 标记越界，排程日期保持原值。
+
+会话保留最近 2,048 条任务活动，桌面显示最近 100 条。记录包括修订号、UTC 时刻、操作人、变更类型、原分组和新分组、位置及指派 ID。同列重排会记录相对次序改变的卡片。撤销和重做追加活动，提交草稿不能回滚历史。操作人来自宿主，默认显示“本机用户”。本地活动记录不提供服务端身份校验或防篡改签名。
+
+每份计划最多 64 个自定义分组、128 个冲刺，每张卡片最多 12 个标签、100 个检查项、12 个附件。单附件限制 2 MiB，全部附件合计 6 MiB，同时遵守计划文件的 16 MiB 总上限。附件保留原始字节和 SHA-256，读取时校验。宿主通过 `SaveCopyAsync` 显式写到新路径。看板不自动执行附件或访问外部资源。`.jplan` 格式 1 在读取时迁移到内存格式 2，成功提交修改前保持原文件内容。
+
+### 组合模拟与数据范围
+
+`ProjectSdk.AvailableViews(false)` 返回基础看板视图，传入 `true` 后同时提供甘特图、依赖、负荷、冲刺、基线和组合。此查询用于宿主选择功能入口。访问控制由宿主提供。
+
+```csharp
+using Jalium.Works.Project;
+
+var day = new DateOnly(2026, 11, 2);
+var prepare = new ProjectTask(Guid.NewGuid(), "准备", 2);
+var publish = new ProjectTask(Guid.NewGuid(), "发布");
+var a = ProjectSdk.Create("制作", day) with { Tasks = [prepare] };
+var b = ProjectSdk.Create("上线", day) with { Tasks = [publish] };
+var plans = new Dictionary<Guid, ProjectPlan> { [a.Id] = a, [b.Id] = b };
+var report = ProjectSdk.Portfolio([new(a.Id, 700), new(b.Id, 500)],
+    [new(a.Id, prepare.Id, b.Id, publish.Id, LinkType.FinishStart)],
+    id => id == a.Id ? PortfolioAccess.Dates : PortfolioAccess.Full,
+    id => plans[id]);
+Console.WriteLine(report.Projects.Single(p => p.ProjectId == b.Id).Start);
+```
+
+组合先对每个项目调用宿主的授权函数，再按项目依赖顺序加载。传入的授权函数和计划加载器必须由可信宿主控制。
+
+| 范围 | 报告与加载行为 |
+| --- | --- |
+| `None` | 跳过该项目，不调用加载器。指向缺失或不可见项目的依赖会阻止计算。 |
+| `Dates` | 返回项目 ID、名称、优先级及起止日期。成本字段为空。资源、成本与人员不参与组合汇总，排程错误以通用消息返回。 |
+| `Full` | 允许返回成本、挣值、资源用量与缺口。只有此范围贡献 `VisibleBudget` 和 `VisibleActualCost`。 |
+
+跨项目关系使用后续项目的工作日历计算延迟，支持 FS、SS、FF、SF。组合必须在项目层面无环。各项目共享的资源使用相同的资源 ID。当天各项目容量声明不同时，取最小值。按优先级降序分配，优先级相同时按项目 ID 排序。可用量用于比较缺口，不会修改工期、写回计划或自动挪动任务。
+
+桌面组合仅比较用户打开的本地计划快照，最多 12 份。组合依赖和优先级只在该工作区会话内保留。SDK 最多比较 100 份计划、5,000 条跨项目依赖和 50 万个可见资源分配工作日。当前不连接 Microsoft Planner 服务。
+
 ## 本地笔记和邮件
 
 `NotesSdk.OpenOrCreateAsync` 接受一个宿主指定的 `.jnotes` 文件路径。`NotesSession` 读写修订快照。`NotesSdk.CreateLink` 和 `ResolveLink` 使用稳定的页面及对象 ID。`NotesSdk.Search` 返回页面、对象及匹配来源，`ExportPageText` 返回可编辑的文本表示。Windows 宿主在创建 `NotesWorkspace` 时设置 `StoragePath`，可在结束时调用 `FlushAsync` 再释放控件。

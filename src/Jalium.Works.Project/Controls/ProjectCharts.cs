@@ -24,7 +24,7 @@ public sealed partial class ProjectWorkspace
         public Tick[] Ticks { get; private set; } = [];
         public UsageRow[] Loads { get; private set; } = [];
         private int Count => Session is null ? 0 : mode == 2 ? Schedule.Usage.Length : Schedule.Rows.Length;
-        public Visibility Paging => Visible(Count > PageSize);
+        public Visibility Paging => Visible(!PortfolioCurrent && !BoardCurrent && Count > PageSize);
         public Visibility NoUsage => Visible(mode == 2 && Session is not null && Schedule.Usage.IsEmpty && !Plan.Tasks.IsEmpty);
         public string PageLabel => $"{page + 1} / {(Count + PageSize - 1) / PageSize}";
         public WorksCommand Previous => new(() => { page--; RebuildChart(); });
@@ -40,6 +40,7 @@ public sealed partial class ProjectWorkspace
         private void RebuildChart()
         {
             if (Session is null) return;
+            if (BoardCurrent || PortfolioCurrent) { NotifyMany(nameof(Paging), nameof(NoUsage)); return; }
             page = Math.Clamp(page, 0, Math.Max(0, (Count - 1) / PageSize));
             var rows = Schedule.Rows.ToDictionary(r => r.Task.Id);
             if (mode == 2)

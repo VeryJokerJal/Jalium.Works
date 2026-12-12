@@ -83,6 +83,11 @@ internal sealed partial class WorkspaceModel : Bindable, IDisposable
         ContactsCommand = new(() => OpenPersonalWorkspace(WorkspacePage.Contacts));
         TasksCommand = new(() => OpenPersonalWorkspace(WorkspacePage.Tasks));
         ProjectCommand = new(() => OpenPersonalWorkspace(WorkspacePage.Project));
+        ProjectBoardCommand = new(() =>
+        {
+            OpenPersonalWorkspace(WorkspacePage.Project);
+            (_group.Primary ?? this).ProjectPane.ShowBoard();
+        });
         RemoteFilesCommand = new(() => Navigate(WorkspacePage.RemoteFiles));
         OpenTaskCommand = new(parameter =>
         {
@@ -159,6 +164,7 @@ internal sealed partial class WorkspaceModel : Bindable, IDisposable
     public WorksCommand ContactsCommand { get; }
     public WorksCommand TasksCommand { get; }
     public WorksCommand ProjectCommand { get; }
+    public WorksCommand ProjectBoardCommand { get; }
     public WorksCommand RemoteFilesCommand { get; }
     public WorksCommand OpenTaskCommand { get; }
     private WorksCommand OpenTaskMailCommand { get; }

@@ -32,19 +32,23 @@ public sealed record ProjectTask(Guid Id, string Name, int Duration = 1, Guid? P
     int Priority = 500, WorkCalendar? Calendar = null)
 {
     public ImmutableArray<Assignment> Assignments { get; init; } = [];
+    public ProjectCard Card { get; init; } = new();
 }
 
 public sealed record BaselineEntry(Guid TaskId, DateOnly Start, DateOnly Finish, decimal Cost);
 public sealed record ProjectBaseline(string Name, DateOnly StatusDate, ImmutableArray<BaselineEntry> Entries);
 public sealed record ProjectPlan(Guid Id, string Name, DateOnly Start, DateOnly StatusDate)
 {
-    public int Format { get; init; } = 1;
+    public int Format { get; init; } = 2;
     public long Revision { get; init; }
     public WorkCalendar Calendar { get; init; } = WorkCalendar.Standard;
     public ImmutableArray<ProjectTask> Tasks { get; init; } = [];
     public ImmutableArray<TaskLink> Links { get; init; } = [];
     public ImmutableArray<ProjectResource> Resources { get; init; } = [];
     public ImmutableArray<ProjectBaseline> Baselines { get; init; } = [];
+    public ImmutableArray<ProjectBucket> Buckets { get; init; } = [];
+    public ImmutableArray<ProjectSprint> Sprints { get; init; } = [];
+    public ImmutableArray<BoardActivity> BoardHistory { get; init; } = [];
 }
 
 public sealed record TaskSchedule(ProjectTask Task, string Outline, int Depth, bool Summary,
