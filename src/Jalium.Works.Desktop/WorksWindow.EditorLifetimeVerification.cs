@@ -78,6 +78,14 @@ public partial class WorksWindow
         await LifetimeIdleAsync();
         if (!DisplaysWord(editor, "Updated first session"))
             throw new InvalidOperationException("The Word template did not display the bound SDK document.");
+        var bold = editor.GetEditorCommands().Single(item => item.Id == "word.bold");
+        var text = LifetimePart<RichTextBox>(editor, "PART_Text")!;
+        text.Focus();
+        text.Selection.Select(text.Document.ContentStart, text.Document.ContentEnd);
+        if (!bold.TryExecute() || !WordSdk.GetDocument(first).Paragraphs[0].Runs.Any(run => run.Format.Bold) ||
+            !first.Undo() || WordSdk.GetDocument(first).Paragraphs[0].Runs.Any(run => run.Format.Bold))
+            throw new InvalidOperationException("The SDK command did not format and undo the selected text.");
+        await LifetimeIdleAsync();
 
         // The old close callback is queued while the host attaches a replacement.
         Task.Run(() => first.DisposeAsync().AsTask()).GetAwaiter().GetResult();
@@ -85,6 +93,9 @@ public partial class WorksWindow
         await LifetimeIdleAsync();
         if (observer.Session is not null || !ReferenceEquals(editor.SdkSession, second) || !DisplaysWord(editor, "Second session"))
             throw new InvalidOperationException("Closing the old session affected the replacement or left another editor attached.");
+        if (bold.CanExecute || bold.TryExecute() || second.GetSnapshot().Revision != 0)
+            throw new InvalidOperationException("An old format command was redirected to a new session.");
+        Console.WriteLine("WORKS_EDITOR_COMMAND_SDK_OK");
 
         var previousEngine = second.GetEditorSession();
         var previousSnapshot = previousEngine.Snapshot;
@@ -135,9 +146,15 @@ public partial class WorksWindow
                 while (wait.Elapsed < TimeSpan.FromSeconds(16));
                 if (!displaysDocument(editor))
                     throw new InvalidOperationException($"The {session.Kind} editor did not render its SDK document.");
+                var commands = editor.GetEditorCommands();
+                if (commands.Count == 0 || !commands.Any(command => command.CanExecute) ||
+                    commands.DistinctBy(command => command.Id).Count() != commands.Count)
+                    throw new InvalidOperationException($"The {session.Kind} command catalog is empty or ambiguous.");
 
                 await Task.Run(() => session.DisposeAsync().AsTask());
                 await LifetimeIdleAsync();
+                if (commands.Any(command => command.CanExecute || command.TryExecute()) || editor.GetEditorCommands().Count != 0)
+                    throw new InvalidOperationException("An editor command survived its document binding.");
                 if (editor.Session is not null || editor.SdkSession is not null || displaysDocument(editor))
                     throw new InvalidOperationException($"The {session.Kind} editor retained its closed SDK document.");
             }

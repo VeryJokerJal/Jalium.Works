@@ -60,6 +60,7 @@ internal sealed partial class WorkspaceModel : Bindable, IDisposable
     {
         _window = window;
         _group = group;
+        CommandSearch = new(this);
         var brandPath = Path.Combine(AppContext.BaseDirectory, "Assets", "folio.png");
         if (File.Exists(brandPath))
             Folio = new BitmapImage(new Uri(brandPath));
@@ -469,6 +470,7 @@ internal sealed partial class WorkspaceModel : Bindable, IDisposable
 
     private void RefreshRoute()
     {
+        CommandSearch.Close(restoreFocus: false);
         DismissTabMenu();
         foreach (var tab in Tabs) tab.IsCurrent = tab == ActiveTab;
         if (ActiveTab is null) _window.ExitReadingFullScreen();
@@ -693,12 +695,6 @@ internal sealed partial class WorkspaceModel : Bindable, IDisposable
         RefreshRoute();
         tab.Editor.Activate();
         _window.RevealTab(tab);
-    }
-
-    internal void SaveActive(bool asCopy)
-    {
-        if (ActiveTab is { } active)
-            _ = Run(() => SaveAsync(active, asCopy));
     }
 
     internal async Task<bool> SaveAsync(DocumentTab tab, bool saveAs = false, bool confirmExit = false, bool setPassword = false)
@@ -1298,6 +1294,8 @@ internal sealed partial class WorkspaceModel : Bindable, IDisposable
 
     internal void PreferencesChanged(WorkspacePreferences previous)
     {
+        if (!ReferenceEquals(previous.CommandShortcuts, Preferences.CommandShortcuts))
+            CommandSearch.ShortcutsChanged();
         if (previous.DisplayMode != Preferences.DisplayMode || previous.ReduceMotion != Preferences.ReduceMotion)
             ApplyAppearance();
         else if (!ReferenceEquals(previous.Recents, Preferences.Recents))
@@ -1369,6 +1367,7 @@ internal sealed partial class WorkspaceModel : Bindable, IDisposable
 
     public void Dispose()
     {
+        CommandSearch.Close(restoreFocus: false);
         _recoveryTimer.Stop();
         _lifetime.Cancel();
         _group.Unregister(this);

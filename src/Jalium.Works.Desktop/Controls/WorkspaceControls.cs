@@ -5,9 +5,11 @@ using Jalium.Works.Sdk.UI;
 namespace Jalium.Works.Desktop;
 
 [TemplatePart(Name = "PART_OpenTabs", Type = typeof(WorkItemsControl))]
+[TemplatePart(Name = "PART_CommandPalette", Type = typeof(CommandPalette))]
 public partial class WorkspaceControl : Control
 {
     private WorkItemsControl? _tabItems;
+    internal CommandPalette? Palette => GetTemplateChild("PART_CommandPalette") as CommandPalette;
     static WorkspaceControl() => DefaultStyleKeyProperty.OverrideMetadata(typeof(WorkspaceControl), new FrameworkPropertyMetadata(typeof(WorkspaceControl)));
 
     public override void OnApplyTemplate()

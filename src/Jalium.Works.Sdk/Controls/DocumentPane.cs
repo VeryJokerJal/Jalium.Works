@@ -107,6 +107,16 @@ public abstract class DocumentPane : Control, IDisposable
     }
 
     public virtual void Activate() { }
+
+    /// <summary>Lists the current editor's toolbar actions on its UI thread. Query again after
+    /// changing documents or editing modes. The returned commands recheck availability when invoked.</summary>
+    public IReadOnlyList<EditorCommand> GetEditorCommands()
+    {
+        if (!Dispatcher.CheckAccess()) throw new InvalidOperationException("请在编辑器所在的 UI 线程上查询命令。");
+        return CurrentBinding is null ? [] : CreateEditorCommands();
+    }
+
+    internal virtual IReadOnlyList<EditorCommand> CreateEditorCommands() => [];
     /// <summary>Indicates that the editor holds input which has not reached its document session.</summary>
     public virtual bool HasPendingInput => false;
 

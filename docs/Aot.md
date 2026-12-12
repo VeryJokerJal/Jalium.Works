@@ -4,6 +4,8 @@ Jalium Works 使用 .NET 10 Native AOT 构建 Windows x64 和 Linux x64 的桌�
 
 ## 持续验证
 
+Linux 桌面验证用 X11 键盘和鼠标操作命令面板。在临时配置目录中，通过搜索新建 Word 文档，输入并选中文字，对比工具栏、命令面板、默认键、自定义键和 SDK 产生的文字格式，再逐次撤销。第二次启动沿用相同目录，检查快捷键生效和移除，验证 Excel 冻结首行、PowerPoint 复制幻灯片和分别撤销，再切回 Word 并移动标签。另一个嵌入测试将同一 Word 编辑器依次绑定到不同会话，在四种编辑器上检查旧命令失效。日志中的 `COMMAND_SEARCH_CONFIGURE_OK`、`COMMAND_SEARCH_RESTART_OK` 和 `WORKS_EDITOR_COMMAND_SDK_OK` 分别记录这些检查。
+
 GitHub Actions 在 Windows x64 和 Ubuntu 24.04 x64 使用 `global.json` 指定的 SDK 和锁定的依赖执行回归测试及原生发布。Linux 桌面通过 X11 打开示例工作簿。独立 SDK 示例从本次构建的产品 NuGet 包还原，验证无窗口文档往返和服务调用。Windows 同时发布仅引用 Excel SDK 的嵌入示例。编译与验收文件写入运行器的临时目录，运行结束时清理。 [Native AOT 验证记录](https://github.com/VeryJokerJal/Jalium.Works/actions/workflows/native-aot.yml)
 
 Linux 桌面验证还会在独立的 Xvfb 屏幕上以 96 和 144 DPI 打开同一份 DOCX。测试先检查 Jalium 报告的缩放比例，再拖动标尺、输入磅值、编辑和撤销跨行字段，并在页面视图中点击阿拉伯文字、用方向键选择和复制。保留选区时，测试会打开预览缓存面板，切换节省内存模式，清空缓存并按 Esc 关闭面板，核对画面、选区和修订。测试还会在编辑单元格时缩小表格缓存，核对单元格位置，并逐像素比较图片逐出前后的解码结果。144 DPI 的虚拟显示器由 `xrandr` 设置物理尺寸，Ubuntu 可从 `x11-xserver-utils` 安装该工具。这项验证不覆盖实体显示器之间的窗口移动。

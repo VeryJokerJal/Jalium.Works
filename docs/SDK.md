@@ -2097,6 +2097,27 @@ Resources.MergedDictionaries.Add(WordSdk.CreateTheme());
 
 会话由宿主异步释放。进入 `Closing` 时，会话拒绝新编辑，取消正在执行的任务并等待它们退出。已完成文件替换的保存仍可返回成功。绑定该会话的编辑器会在自己的 Dispatcher 上清除文档视图，宿主绑定表达式保留，可随后绑定新会话。释放窗格只结束该窗格的绑定。关闭后的 SDK 调用会返回 `SESSION_CLOSED`。
 
+### 编辑器命令
+
+图形宿主可以在 UI 线程上调用 `DocumentPane.GetEditorCommands()`，为自己的菜单、快捷键和搜索框提供当前编辑器的常用工具栏命令。使用 `EditorCommand.Id` 保存映射，使用 `Label` 和 `Keywords` 显示和筛选。先绑定会话并加载编辑器模板，再查询命令。在菜单打开时重新查询，可反映编辑视图、选区和只读状态的变化。
+
+```csharp
+// 在宿主的加粗按钮事件中调用。DocumentHost 是上面声明的 WordEditor。
+var bold = DocumentHost.GetEditorCommands().FirstOrDefault(command => command.Id == "word.bold");
+bool dispatched = bold?.TryExecute() == true;
+```
+
+| 控件 | 常用命令标识 |
+| --- | --- |
+| `WordEditor` | `word.bold`、`word.italic`、`word.page-view`、`word.insert-table` |
+| `ExcelEditor` | `excel.freeze-row`、`excel.merge-center`、`excel.percent`、`excel.new-sheet` |
+| `PowerPointEditor` | `powerpoint.new-slide`、`powerpoint.duplicate-slide`、`powerpoint.play` |
+| `PdfReader` | `pdf.fit-width`、`pdf.fit-page`、`pdf.navigation` |
+
+`CanExecute` 会检查当前绑定和命令是否可用。`TryExecute()` 会再次检查，并把操作交给对应的工具栏命令。返回 `true` 表示已调用，弹窗、文件选择或后台任务可能仍在进行。可撤销的编辑进入同一文档会话的历史记录。会话关闭、切换或窗格释放后，原来的命令不能继续操作文档。宿主关闭菜单时应释放对旧命令的引用。无窗口应用继续使用各产品 SDK 的文档操作接口。
+
+### 模板与交互部件
+
 控件通过 `DefaultStyleKey` 选取默认样式。Word、Excel 和 PowerPoint 的默认工具栏随可用宽度按功能组换行。宿主可覆写 `Works.Accent`、`Works.Selection` 等画刷，或为单个控件分配全新的 `ControlTemplate`。编辑器可直接绑定宿主的 `DataContext`。模板需要访问编辑器工具状态时，将内部容器命名为 `PART_EditorSurface`，控件会向该容器提供 `TemplateState`。保留模板中对应的 `PART_*` 部件即可接入相应交互。
 
 | 编辑控件 | 交互部件 |

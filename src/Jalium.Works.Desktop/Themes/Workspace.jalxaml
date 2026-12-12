@@ -141,6 +141,140 @@
     </StackPanel>
   </DataTemplate>
 
+  <DataTemplate x:Key="Works.CommandRow">
+    <Grid Margin="7,1" Height="45">
+      <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="38" /></Grid.ColumnDefinitions>
+      <Border Grid.ColumnSpan="2" Visibility="{Binding SelectionVisibility}" CornerRadius="9" IsHitTestVisible="False"
+              Background="{DynamicResource Works.Selection}">
+        <Border Background="{DynamicResource Works.Accent}" CornerRadius="2" Width="3" Height="20"
+                HorizontalAlignment="Left" VerticalAlignment="Center" Margin="3,0,0,0" />
+      </Border>
+      <widgets:WorkButton Command="{Binding Run}" IsCurrent="{Binding Selected}" AccessibleName="{Binding AccessibleName}"
+                          Focusable="False" IsTabStop="False" Height="45">
+        <widgets:WorkButton.Template>
+          <ControlTemplate TargetType="{x:Type widgets:WorkButton}">
+            <Border x:Name="RowFrame" Background="Transparent" BorderBrush="Transparent" BorderThickness="1" CornerRadius="9">
+              <DockPanel LastChildFill="True" Margin="17,0,12,0">
+                <widgets:WorkGlyph DockPanel.Dock="Left" Text="{Binding Icon}" FontSize="17" Foreground="{DynamicResource Works.Accent}"
+                                   VerticalAlignment="Center" Margin="0,0,12,0" />
+                <Border DockPanel.Dock="Right" Background="{DynamicResource Works.Surface}" BorderBrush="{DynamicResource Works.Line}"
+                        BorderThickness="1" CornerRadius="5" VerticalAlignment="Center" Padding="7,2" Margin="12,0,0,0"
+                        Visibility="{Binding ShortcutVisibility}">
+                  <TextBlock Text="{Binding Shortcut}" FontSize="12" Style="{StaticResource Works.SecondaryText}" />
+                </Border>
+                <TextBlock DockPanel.Dock="Right" Text="{Binding Group}" FontSize="12" Style="{StaticResource Works.SecondaryText}"
+                           VerticalAlignment="Center" Margin="10,0,0,0" />
+                <TextBlock Text="{Binding Title}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" FontSize="14"
+                           Style="{StaticResource Works.BodyText}" FontWeight="SemiBold" />
+              </DockPanel>
+            </Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="RowFrame" Property="Background" Value="{DynamicResource Works.Hover}" /></Trigger>
+              <Trigger Property="IsCurrent" Value="True"><Setter TargetName="RowFrame" Property="Background" Value="Transparent" /></Trigger>
+              <Trigger Property="IsEnabled" Value="False"><Setter TargetName="RowFrame" Property="Opacity" Value="0.65" /></Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </widgets:WorkButton.Template>
+      </widgets:WorkButton>
+      <widgets:WorkButton Grid.Column="1" Command="{Binding Edit}" Style="{StaticResource Works.IconButton}" Width="32" Height="32"
+                          Icon="&#xE70F;" Visibility="{Binding AssignVisibility}" ToolTip="自定义快捷键（F2）"
+                          AccessibleName="{Binding EditLabel}" VerticalAlignment="Center" HorizontalAlignment="Right" Focusable="False" />
+    </Grid>
+  </DataTemplate>
+
+  <Style x:Key="Works.CommandBackdrop" TargetType="{x:Type widgets:WorkButton}">
+    <Setter Property="Focusable" Value="False" />
+    <Setter Property="IsTabStop" Value="False" />
+    <Setter Property="HorizontalAlignment" Value="Stretch" />
+    <Setter Property="VerticalAlignment" Value="Stretch" />
+    <Setter Property="Template">
+      <ControlTemplate TargetType="{x:Type widgets:WorkButton}"><Border Background="Transparent" /></ControlTemplate>
+    </Setter>
+  </Style>
+
+  <Style TargetType="{x:Type works:CommandPalette}">
+    <Setter Property="Template">
+      <ControlTemplate TargetType="{x:Type works:CommandPalette}">
+        <Grid Background="#5513211C">
+          <widgets:WorkButton x:Name="PART_CommandBackdrop" Style="{StaticResource Works.CommandBackdrop}"
+                              Command="{Binding Dismiss}" AccessibleName="关闭命令面板" />
+          <Border Background="#18132922" CornerRadius="19" Padding="3,2,3,5" VerticalAlignment="Top" HorizontalAlignment="Center"
+                  Margin="0,46,0,0">
+            <Border Width="634" Background="{DynamicResource Works.Surface}" BorderBrush="{DynamicResource Works.Line}"
+                    BorderThickness="1" CornerRadius="16" ClipToBounds="True">
+              <Grid>
+                <StackPanel Visibility="{Binding SearchVisibility}">
+                  <Grid Margin="15,13,15,9">
+                    <TextBox x:Name="PART_CommandQuery" Style="{StaticResource Works.Field}" Height="45" Padding="38,5,63,5"
+                             FontSize="16" CornerRadius="10" MaxLength="128" PlaceholderText="搜索命令、快捷键或已打开的标签"
+                             automation:AutomationProperties.Name="搜索命令" />
+                    <widgets:WorkGlyph Text="&#xE721;" FontSize="18" Margin="13,0,0,0" Foreground="{DynamicResource Works.Accent}"
+                                       HorizontalAlignment="Left" VerticalAlignment="Center" IsHitTestVisible="False" />
+                    <widgets:WorkButton Content="Esc" HorizontalAlignment="Right" VerticalAlignment="Center" Padding="9,0" Height="27"
+                                        Margin="0,0,9,0" Command="{Binding Dismiss}" Style="{StaticResource Works.Outline}"
+                                        AccessibleName="关闭命令面板" ToolTip="关闭命令面板" Focusable="False" />
+                  </Grid>
+                  <DockPanel LastChildFill="True" Margin="20,3,21,8">
+                    <TextBlock DockPanel.Dock="Right" Style="{StaticResource Works.SecondaryText}" FontSize="12" Text="{Binding Count}" Margin="18,0,0,0" />
+                    <TextBlock DockPanel.Dock="Left" Style="{StaticResource Works.SecondaryText}" Text="命令" FontWeight="SemiBold" FontSize="12" />
+                    <TextBlock DockPanel.Dock="Left" Style="{StaticResource Works.SecondaryText}" Text="  /  " FontSize="12" />
+                    <TextBlock Text="{Binding Context}" Style="{StaticResource Works.SecondaryText}" TextTrimming="CharacterEllipsis" FontSize="12" />
+                  </DockPanel>
+                  <ItemsControl x:Name="PART_CommandRows" ItemsSource="{Binding Rows}" ItemTemplate="{StaticResource Works.CommandRow}" Margin="5,0,5,8"
+                                automation:AutomationProperties.Name="{Binding SelectedLabel}" automation:AutomationProperties.LiveSetting="Polite" />
+                  <StackPanel Visibility="{Binding EmptyVisibility}" Margin="0,28,0,35" HorizontalAlignment="Center">
+                    <TextBlock Text="没有匹配的命令" Style="{StaticResource Works.SectionTitle}" FontSize="16" HorizontalAlignment="Center" />
+                    <TextBlock Text="试试更短的关键词，或先切换到对应的文档。" Style="{StaticResource Works.SecondaryText}" Margin="0,6,0,16" />
+                    <widgets:WorkButton Content="清空搜索" Style="{StaticResource Works.Outline}" Command="{Binding ResetSearch}" HorizontalAlignment="Center" />
+                  </StackPanel>
+                  <Border Background="{DynamicResource Works.Rail}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,1,0,0" Height="46">
+                    <DockPanel Margin="20,0,12,0" LastChildFill="True">
+                      <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Visibility="{Binding PagesVisibility}">
+                        <widgets:WorkButton Icon="&#xE76B;" Style="{StaticResource Works.IconButton}" Width="32" Height="30" Focusable="False"
+                                            Command="{Binding Previous}" AccessibleName="上一页命令" ToolTip="上一页（Page Up）" />
+                        <widgets:WorkButton Icon="&#xE76C;" Style="{StaticResource Works.IconButton}" Width="32" Height="30" Focusable="False"
+                                            Command="{Binding Next}" AccessibleName="下一页命令" ToolTip="下一页（Page Down）" />
+                      </StackPanel>
+                      <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                        <widgets:WorkGlyph Text="&#xE765;" FontSize="16" Foreground="{DynamicResource Works.Secondary}" Margin="0,0,9,0" />
+                        <TextBlock Text="↑ ↓  选择       Enter  执行       F2  自定义快捷键" FontSize="12" Style="{StaticResource Works.SecondaryText}" />
+                      </StackPanel>
+                    </DockPanel>
+                  </Border>
+                </StackPanel>
+                <StackPanel Visibility="{Binding EditVisibility}" Margin="25,22,25,21">
+                  <DockPanel LastChildFill="True">
+                    <widgets:WorkButton DockPanel.Dock="Right" Style="{StaticResource Works.IconButton}" Icon="&#xE711;" Command="{Binding Cancel}"
+                                        AccessibleName="返回命令搜索" ToolTip="返回命令搜索（Esc）" Focusable="False" />
+                    <TextBlock Text="自定义快捷键" Style="{StaticResource Works.SectionTitle}" FontSize="19" VerticalAlignment="Center" />
+                  </DockPanel>
+                  <TextBlock Text="{Binding EditTitle}" Style="{StaticResource Works.SecondaryText}" Margin="0,4,0,17" TextTrimming="CharacterEllipsis" />
+                  <Border x:Name="PART_ShortcutField" Focusable="True" Background="{DynamicResource Works.Rail}"
+                          BorderBrush="{DynamicResource Works.Accent}" BorderThickness="1" CornerRadius="11" Padding="12,19"
+                          automation:AutomationProperties.Name="录入新快捷键">
+                    <StackPanel HorizontalAlignment="Center">
+                      <TextBlock Text="{Binding KeyDisplay}" Foreground="{DynamicResource Works.Accent}" FontSize="22" FontWeight="SemiBold"
+                                 HorizontalAlignment="Center" automation:AutomationProperties.LiveSetting="Polite" />
+                      <TextBlock Text="按住 Ctrl 和 Shift，再按字母、数字或 F1 至 F12" Style="{StaticResource Works.SecondaryText}"
+                                 Margin="0,7,0,0" HorizontalAlignment="Center" />
+                    </StackPanel>
+                  </Border>
+                  <TextBlock Text="{Binding Feedback}" Style="{StaticResource Works.BodyText}" TextWrapping="Wrap" Margin="1,12,1,21"
+                             automation:AutomationProperties.LiveSetting="Polite" />
+                  <DockPanel LastChildFill="False">
+                    <widgets:WorkButton DockPanel.Dock="Right" Style="{StaticResource Works.Primary}" Content="保存快捷键" Command="{Binding Save}" Focusable="False" />
+                    <widgets:WorkButton DockPanel.Dock="Right" Style="{StaticResource Works.Outline}" Content="取消" Command="{Binding Cancel}" Margin="0,0,8,0" Focusable="False" />
+                    <widgets:WorkButton DockPanel.Dock="Left" Content="移除快捷键" Command="{Binding Clear}" Focusable="False" />
+                  </DockPanel>
+                </StackPanel>
+              </Grid>
+            </Border>
+          </Border>
+        </Grid>
+      </ControlTemplate>
+    </Setter>
+  </Style>
+
   <Style TargetType="{x:Type works:WorkspaceControl}">
     <Setter Property="Background" Value="{DynamicResource Works.Paper}" />
     <Setter Property="Template">
@@ -284,6 +418,8 @@
                   <widgets:WorkButton Style="{StaticResource Works.Nav}" Icon="&#xE8A9;" Content="从模板新建" Command="{Binding TemplatesCommand}" />
                 </StackPanel>
                 <StackPanel Visibility="{Binding MoreTabMenuVisibility}">
+                  <widgets:WorkButton Style="{StaticResource Works.Nav}" Icon="&#xE765;" Content="搜索命令" Command="{Binding CommandSearch.Open}"
+                                      ToolTip="搜索命令（Ctrl+Shift+P）" AccessibleName="搜索命令" />
                   <widgets:WorkButton Style="{StaticResource Works.Nav}" Icon="&#xE838;" Content="打开文件" Command="{Binding OpenCommand}" />
                   <widgets:WorkButton Style="{StaticResource Works.Nav}" Icon="&#xE8A7;" Content="将当前标签移到新窗口"
                                       Command="{Binding DetachTabCommand}" />
@@ -327,6 +463,10 @@
                  IsHitTestVisible="False" StaysOpen="True" AllowsTransparency="True">
             <ContentPresenter ContentTemplate="{StaticResource Works.FloatingTabPreview}" />
           </Popup>
+          <Grid Grid.RowSpan="3" Visibility="{Binding CommandSearch.PanelVisibility}">
+            <works:CommandPalette x:Name="PART_CommandPalette"
+                                  automation:AutomationProperties.Name="命令面板" />
+          </Grid>
         </Grid>
       </ControlTemplate>
     </Setter>
@@ -369,9 +509,17 @@
         <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
           <StackPanel Margin="33,26,33,28" MaxWidth="1240">
             <Grid Margin="0,0,0,17">
-              <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+              <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
               <TextBlock Style="{StaticResource Works.BodyText}" Text="{Binding LibraryHeading}" FontSize="28" FontWeight="SemiBold" VerticalAlignment="Center" />
-              <widgets:WorkButton Grid.Column="1" Style="{StaticResource Works.Outline}" Command="{Binding OpenCommand}" ToolTip="打开文件（Ctrl+O）"
+              <widgets:WorkButton Grid.Column="1" Command="{Binding CommandSearch.Open}" Style="{StaticResource Works.Outline}"
+                                  AccessibleName="搜索命令" Margin="0,0,9,0" ToolTip="搜索命令（Ctrl+Shift+P）">
+                <StackPanel Orientation="Horizontal">
+                  <widgets:WorkGlyph Text="&#xE765;" Foreground="{DynamicResource Works.Accent}" Margin="0,0,8,0" />
+                  <TextBlock Text="搜索命令" VerticalAlignment="Center" />
+                  <TextBlock Text="Ctrl Shift P" Style="{StaticResource Works.SecondaryText}" FontSize="11" VerticalAlignment="Center" Margin="9,1,0,0" />
+                </StackPanel>
+              </widgets:WorkButton>
+              <widgets:WorkButton Grid.Column="2" Style="{StaticResource Works.Outline}" Command="{Binding OpenCommand}" ToolTip="打开文件（Ctrl+O）"
                                 automation:AutomationProperties.Name="打开文件">
                 <StackPanel Orientation="Horizontal">
                   <widgets:WorkGlyph Text="&#xE838;" Foreground="{DynamicResource Works.Accent}" Margin="0,0,8,0" />

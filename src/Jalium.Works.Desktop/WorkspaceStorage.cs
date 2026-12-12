@@ -15,6 +15,7 @@ internal sealed record WorkspacePreferences(bool RecoveryEnabled = true, bool In
     public List<StoredEditorView>? EditorViews { get; init; }
     public WorkspaceDocumentKey? ActiveDocument { get; init; }
     public StoredWorkspaceLayout? Layout { get; init; }
+    public Dictionary<string, string>? CommandShortcuts { get; init; }
 }
 
 internal sealed record WorkspaceWindowPlacement(double ScreenLeft, double ScreenTop, double Width, double Height, bool Maximized);
@@ -51,6 +52,7 @@ internal sealed record StoredWorkspaceLayout(List<StoredWorkspaceWindow> Windows
 internal sealed class WorkspaceStorage
 {
     private readonly SemaphoreSlim _writes = new(1, 1);
+    internal bool SavingShortcuts { get; set; }
 
     public string Folder { get; } = Path.GetFullPath(Environment.GetEnvironmentVariable("JALIUM_WORKS_DATA")
         ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Jalium", "Works"));
@@ -73,7 +75,11 @@ internal sealed class WorkspaceStorage
             return new WorkspacePreferences();
         using var stream = File.OpenRead(SettingsPath);
         var settings = await JsonSerializer.DeserializeAsync(stream, WorkspaceJson.Default.WorkspacePreferences) ?? new WorkspacePreferences();
-        return settings.ProofingDictionary.IsDefault ? settings with { ProofingDictionary = [] } : settings;
+        return settings with
+        {
+            ProofingDictionary = settings.ProofingDictionary.IsDefault ? [] : settings.ProofingDictionary,
+            CommandShortcuts = WorkspaceShortcuts.Load(settings.CommandShortcuts)
+        };
     }
 
     public async Task SaveAsync(WorkspacePreferences settings)

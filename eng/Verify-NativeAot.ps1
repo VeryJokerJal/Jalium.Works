@@ -240,6 +240,24 @@ exec "$1"
             if ($lifetimeExitCode -ne 0 -or $lifetimeEvidence -notcontains 'WORKS_SDK_EDITOR_LIFETIME_DESKTOP_OK') {
                 throw 'The native Linux SDK editor lifetime check failed.'
             }
+            $commandProfile = Join-Path $work 'command-profile'
+            [void][IO.Directory]::CreateDirectory($commandProfile)
+            '{"initialized":true,"recoveryEnabled":false}' | Set-Content -LiteralPath (Join-Path $commandProfile 'workspace.json') -Encoding utf8
+            $commandProbe = '
+set -eu
+ulimit -c 0
+unset WAYLAND_DISPLAY WAYLAND_SOCKET DBUS_SESSION_BUS_ADDRESS
+export NO_AT_BRIDGE=1 XDG_SESSION_TYPE=x11 JALIUM_WINDOW_SYSTEM=x11 JALIUM_WORKS_DATA="$2"
+JALIUM_WORKS_VERIFY_COMMANDS=configure "$1"
+JALIUM_WORKS_VERIFY_COMMANDS=restart "$1"
+'
+            $commandEvidence = & timeout --kill-after=8s 100s xvfb-run --auto-servernum '--server-args=-screen 0 1920x1080x24 -noreset -dpi 96' bash -c $commandProbe command-search $desktop $commandProfile
+            $commandExitCode = $LASTEXITCODE
+            $commandEvidence | Out-Host
+            if ($commandExitCode -ne 0 -or $commandEvidence -notcontains 'COMMAND_SEARCH_CONFIGURE_OK' -or
+                $commandEvidence -notcontains 'COMMAND_SEARCH_RESTART_OK') {
+                throw 'The native Linux command search and shortcut check failed.'
+            }
             $pdfSelectionProbe = Join-Path $PSScriptRoot 'Verify-LinuxPdfTextSelection.py'
             $pdfSelectionEvidence = & timeout --kill-after=5s 70s xvfb-run --auto-servernum '--server-args=-screen 0 1920x1080x24 -dpi 96' python3 $pdfSelectionProbe $desktop $work
             $pdfSelectionExitCode = $LASTEXITCODE

@@ -14,6 +14,20 @@ internal static class WorksGlyphPaths
     // Preserve the glyph values already accepted by Works templates. Each outline uses a 24-unit square.
     private static readonly Dictionary<char, Geometry> Paths = new()
     {
+        ['\uE8DD'] = Outline("M6 4 H13 C19.5 4 19.5 11 13 11 H6 M13 11 C21 11 21 20 13 20 H6 V4 M8 4 V20"), // Bold
+        ['\uE8DB'] = Outline("M10 4 H20 M4 20 H14 M15 4 L9 20"), // Italic
+        ['\uE8DC'] = Outline("M6 3 V11 A6 6 0 0 0 18 11 V3 M5 21 H19"), // Underline
+        ['\uE159'] = Outline("M4 4 H20 V20 H4 Z M4 10 H20 M4 15 H20 M10 10 V20 M15 10 V20 M7 7 H17"), // Freeze top row
+        ['\uE15A'] = Outline("M4 4 H20 V20 H4 Z M10 4 V20 M15 4 V20 M10 10 H20 M10 15 H20 M7 7 V17"), // Freeze left column
+        ['\uE16F'] = Outline("M4 4 H20 V20 H4 Z M4 10 H20 M4 15 H20 M10 4 V20 M15 4 V20"), // Table
+        ['\uE8C8'] = Outline("M8 8 H20 V20 H8 Z M4 16 V4 H16"), // Duplicate
+        ['\uE765'] = Outline("M4 5 H20 Q22 5 22 7 V17 Q22 19 20 19 H4 Q2 19 2 17 V7 Q2 5 4 5 Z M6 9 H6.2 M10 9 H10.2 M14 9 H14.2 M18 9 H18.2 M6 12.5 H6.2 M10 12.5 H10.2 M14 12.5 H14.2 M18 12.5 H18.2 M8.5 16 H15.5"), // Keyboard
+        ['\uE71E'] = Outline("M3 9 V5 Q3 3 5 3 H9 M15 3 H19 Q21 3 21 5 V9 M21 15 V19 Q21 21 19 21 H15 M9 21 H5 Q3 21 3 19 V15 M8 12 H16"), // Reset zoom
+        ['\uE71F'] = Outline("M17 10 A7 7 0 1 1 3 10 A7 7 0 1 1 17 10 M15 15 L21 21 M7 10 H13"), // Zoom out
+        ['\uE8A3'] = Outline("M17 10 A7 7 0 1 1 3 10 A7 7 0 1 1 17 10 M15 15 L21 21 M7 10 H13 M10 7 V13"), // Zoom in
+        ['\uE792'] = Outline("M9 21 H5 Q3 21 3 19 V5 Q3 3 5 3 H16 L20 7 V9 M7 3 V9 H15 V3 M12 18 L19 11 L22 14 L15 21 H12 Z"), // Save as
+        ['\uE8AB'] = Outline("M13 8 A5 5 0 1 1 3 8 A5 5 0 1 1 13 8 M12 12 L17 17 M7 16 L4 19 L7 22 M4 19 H13 M17 2 L20 5 L17 8 M15 5 H20"), // Replace
+        ['\uE946'] = Outline("M21 12 A9 9 0 1 1 3 12 A9 9 0 1 1 21 12 M12 11 V16 M12 7.5 V7.7"), // Information
         ['\uE706'] = Outline("M12 2.5 V5 M12 19 V21.5 M2.5 12 H5 M19 12 H21.5 M5.3 5.3 L7 7 M17 17 L18.7 18.7 M5.3 18.7 L7 17 M17 7 L18.7 5.3 M17 12 A5 5 0 1 1 7 12 A5 5 0 1 1 17 12"), // Brightness
         ['\uE70B'] = Outline("M20 13 V5 Q20 3 18 3 H6 Q4 3 4 5 V19 Q4 21 6 21 H13 L20 14 H15 Q13 14 13 16 V21 M8 7 H16 M8 11 H13"), // Quick note
         ['\uE70D'] = Outline("M6 9 L12 15 L18 9"), // Chevron down

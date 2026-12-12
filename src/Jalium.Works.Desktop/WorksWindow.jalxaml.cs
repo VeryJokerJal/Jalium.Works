@@ -88,6 +88,8 @@ public partial class WorksWindow : Window
             await VerifyWordParagraphTabsAsync();
 #endif
 #if WORKS_VERIFY_EDITOR_LIFETIME
+        if (Environment.GetEnvironmentVariable("JALIUM_WORKS_VERIFY_COMMANDS") is "configure" or "restart")
+            await VerifyCommandsAsync();
         if (Environment.GetEnvironmentVariable("JALIUM_WORKS_VERIFY_EDITOR_LIFETIME") == "1")
             await VerifySdkEditorLifetimeAsync();
 #endif
@@ -135,6 +137,7 @@ public partial class WorksWindow : Window
     {
         if (e.Handled)
             return;
+        if (_model.CommandSearch.Route(e)) return;
         if (e.Key == Key.Escape && (Workspace?.CancelTabDrag() == true || _model.DismissTabMenu()))
         {
             e.Handled = true;
@@ -162,11 +165,13 @@ public partial class WorksWindow : Window
         {
             case Key.Q when modifiers == (ModifierKeys.Control | ModifierKeys.Shift): _model.ExitWorkspaceCommand.Execute(null); break;
             case Key.V when modifiers == ModifierKeys.Control && TryOpenClipboardFiles(): break;
-            case Key.S: _model.SaveActive(shift); break;
+            case Key.S when _model.ActiveTab is { } document:
+                (shift ? document.SaveAsCommand : document.SaveCommand).Execute(null);
+                break;
             case Key.O: _model.OpenCommand.Execute(null); break;
             case Key.N: _model.NewTextCommand.Execute(null); break;
             case Key.OemComma: _model.ShowAppearanceSettings(); break;
-            case Key.F when _model.ActiveTab is not null: _model.ActiveTab.Editor.Find(); break;
+            case Key.F when _model.ActiveTab is { } find: find.FindCommand.Execute(null); break;
             case Key.H when _model.ActiveTab?.Editor is ExcelEditor excel: excel.FindAndReplace(); break;
             case Key.H when _model.ActiveTab?.Editor is PowerPointEditor slides: slides.FindAndReplace(); break;
             case Key.F or Key.K:

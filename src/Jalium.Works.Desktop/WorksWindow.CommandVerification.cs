@@ -1,0 +1,252 @@
+#if WORKS_VERIFY_EDITOR_LIFETIME
+using System.Diagnostics;
+using System.Globalization;
+using Jalium.UI;
+using Jalium.UI.Controls;
+using Jalium.UI.Media;
+using Jalium.Works.Engine;
+using Jalium.Works.Word;
+
+namespace Jalium.Works.Desktop;
+
+public partial class WorksWindow
+{
+    private async Task VerifyCommandsAsync()
+    {
+        int exitCode = 1;
+        string step = "start";
+        var palette = _model.CommandSearch;
+        bool restart = Environment.GetEnvironmentVariable("JALIUM_WORKS_VERIFY_COMMANDS") == "restart";
+        try
+        {
+            await LifetimeIdleAsync();
+            string id = (await X("search", "--onlyvisible", "--name", "Jalium Works")).Trim().Split('\n').Single();
+            await X("windowfocus", "--sync", id);
+            await Task.Delay(180);
+            await Show();
+            await Search("new word", "新建文字文档");
+            await Press("Return");
+            await Until(() => _model.ActiveTab?.Editor is WordEditor && !palette.IsOpen, "create document");
+            await LifetimeIdleAsync();
+            var tab = _model.ActiveTab!;
+            var word = (WordEditor)tab.Editor;
+            var body = LifetimePart<RichTextBox>(word, "PART_Text") ?? throw new InvalidOperationException("Missing Word editor");
+            await Until(() => body.IsKeyboardFocusWithin, "initial editor focus");
+            const string line = "Report total";
+            await X("type", "--delay", "35", line);
+            await Until(() => body.Document.GetText().Trim() == line, "typing");
+            await Press("ctrl+a");
+            await Until(() => body.Selection.Text.Trim() == line, "select all");
+            if (!word.TryCommitPendingInput()) throw new InvalidOperationException("Text was not committed");
+            bool Formatted() => tab.Session.Snapshot.Document is TextDocument { Paragraphs: [var paragraph] } &&
+                paragraph.Text == line && paragraph.Runs.Any(run => run.Format.Bold);
+            if (!restart)
+            {
+                await Show();
+                var backdrop = LifetimePart<WorkButton>(WorkspaceView.Palette!, "PART_CommandBackdrop");
+                if (backdrop is null || backdrop.ActualHeight < WorkspaceView.ActualHeight - 2 ||
+                    backdrop.ActualWidth < WorkspaceView.ActualWidth - 2)
+                    throw new InvalidOperationException($"Command backdrop did not cover the workspace. {backdrop?.ActualWidth} x {backdrop?.ActualHeight}");
+                await X("mousemove", "--window", id, "50", "165", "click", "1");
+                await Until(() => !palette.IsOpen && body.IsKeyboardFocusWithin && body.Selection.Text.Trim() == line, "close outside");
+                await Show();
+                await Press("Down");
+                if (palette.Rows.Single(row => row.Selected) != palette.Rows[1]) throw new InvalidOperationException("Wrong command selection");
+                await Press("Page_Down");
+                if (palette.Previous.CanExecute(null) == false) throw new InvalidOperationException("Command page did not change");
+                await Press("Page_Up");
+                await Search("word", "加粗");
+                Console.WriteLine($"COMMAND_SEARCH_READY {id}");
+                await Task.Delay(650);
+                await Press("F2");
+                await Until(() => palette.Recording, "record");
+                await Until(() => LifetimePart<FrameworkElement>(WorkspaceView.Palette!, "PART_ShortcutField")?.IsKeyboardFocused == true,
+                    "shortcut field focus");
+                await Press("ctrl+shift+s");
+                if (palette.Save.CanExecute(null) || !palette.Recording) throw new InvalidOperationException("Overrode Save As");
+                await Press("ctrl+shift+b");
+                await Until(() => palette.Save.CanExecute(null), "record chord");
+                Console.WriteLine($"COMMAND_SEARCH_RECORDING {id}");
+                await Task.Delay(600);
+                await Press("Return");
+                await Until(() => !palette.Recording && palette.Rows.Any(r => r.Title == "加粗" && r.Shortcut == "Ctrl+Shift+B"), "persist chord");
+                await Press("Down");
+                await Press("F2");
+                await Press("ctrl+shift+b");
+                if (!palette.Recording || palette.Save.CanExecute(null) || !palette.Feedback.Contains("加粗", StringComparison.Ordinal))
+                    throw new InvalidOperationException("Did not detect conflicting shortcut");
+                await Press("Escape");
+                await Press("Escape");
+                await Until(() => !palette.IsOpen && body.IsKeyboardFocusWithin && body.Selection.Text.Trim() == line, "cancel and restore selection");
+                await Show();
+                await Search("bold", "加粗");
+                await Press("Return");
+                await Until(Formatted, "invoke result");
+                var expected = ((TextDocument)tab.Session.Snapshot.Document).Paragraphs[0].Runs;
+                await Undo();
+                await Press("ctrl+b");
+                await Until(Formatted, "default shortcut");
+                CheckSame();
+                await Undo();
+                var command = word.GetEditorCommands().Single(item => item.Id == "word.bold");
+                if (!command.TryExecute()) throw new InvalidOperationException("SDK command was unavailable.");
+                await Until(Formatted, "SDK command");
+                CheckSame();
+                await Undo();
+                await Click(word, button => button.CommandParameter is "Bold", "toolbar");
+                await Until(Formatted, "toolbar button");
+                CheckSame();
+                await Undo();
+                await Show();
+                await Search("bold", "加粗");
+                var action = palette.Rows.First().Run;
+                await Click(WorkspaceView.Palette!, button => ReferenceEquals(button.Command, action), "search result");
+                await Until(Formatted, "mouse command");
+                CheckSame();
+                await Undo();
+                await Press("ctrl+shift+b");
+                await Until(Formatted, "custom shortcut");
+                CheckSame();
+                await Undo();
+                Console.WriteLine("COMMAND_SEARCH_CONFIGURE_OK");
+
+                void CheckSame()
+                {
+                    if (!expected.SequenceEqual(((TextDocument)tab.Session.Snapshot.Document).Paragraphs[0].Runs))
+                        throw new InvalidOperationException("The format command produced different text runs.");
+                }
+            }
+            else
+            {
+                await Press("ctrl+shift+b");
+                await Until(Formatted, "shortcut after restart");
+                await Undo();
+                await Show();
+                await Search("bold", "加粗");
+                await Press("F2");
+                await Press("Delete");
+                await Press("Return");
+                await Until(() => !palette.Recording && WorkspaceShortcuts.For(_model.Shortcuts, "word.bold") == "", "clear chord");
+                await Press("Escape");
+                await Until(() => !palette.IsOpen, "return to editor");
+                await Show();
+                await Search("new excel", "新建电子表格");
+                await Press("Return");
+                await Until(() => _model.ActiveTab?.Kind == DocumentKind.Workbook, "create workbook");
+                await Show();
+                await Search("freeze row", "冻结首行");
+                await Press("Return");
+                var workbook = _model.ActiveTab!.Session;
+                int FrozenRows() => ((WorkbookDocument)workbook.Snapshot.Document).Sheets[0].FrozenPane.Rows;
+                await Until(() => FrozenRows() == 1 && workbook.CanUndo, "freeze top row");
+                await Press("ctrl+z");
+                await Until(() => FrozenRows() == 0 && workbook.CanRedo, "undo freeze");
+                await Show();
+                await Search("new powerpoint", "新建演示文稿");
+                await Press("Return");
+                await Until(() => _model.ActiveTab?.Kind == DocumentKind.Presentation, "create presentation");
+                var deck = _model.ActiveTab!.Session;
+                int SlideCount() => ((PresentationDocument)deck.Snapshot.Document).Slides.Length;
+                int before = SlideCount();
+                await Show();
+                await Search("duplicate slide", "复制当前幻灯片");
+                await Press("Return");
+                await Until(() => SlideCount() == before + 1, "duplicate slide");
+                await Press("ctrl+z");
+                await Until(() => SlideCount() == before, "undo duplicate");
+                await Show();
+                await Search("switch tab", tab.ViewTitle);
+                await Press("Return");
+                await Until(() => _model.ActiveTab == tab && body.Document.GetText().Trim() == line, "switch to original Word tab");
+                var saved = tab.Session.Snapshot;
+                int priorIndex = _model.Tabs.IndexOf(tab);
+                await Show();
+                await Search("move tab right", "向右移动标签");
+                await Press("Return");
+                await Until(() => _model.Tabs.IndexOf(tab) == priorIndex + 1, "reorder tab");
+                if (_model.ActiveTab != tab || tab.Session.Snapshot.Revision != saved.Revision || !tab.Session.IsDirty ||
+                    !ReferenceEquals(tab.Session.Snapshot.Document, saved.Document))
+                    throw new InvalidOperationException("Reordering changed the active document, revision or unsaved state.");
+                Console.WriteLine("COMMAND_SEARCH_RESTART_OK");
+            }
+            exitCode = 0;
+
+            string Px(double x) => Math.Round(x * DpiScale).ToString(CultureInfo.InvariantCulture);
+
+            async Task Click(DependencyObject root, Predicate<WorkButton> match, string label)
+            {
+                step = "click " + label;
+                await LifetimeIdleAsync();
+                var button = FindButton(root, match) ?? throw new InvalidOperationException("Could not locate " + label);
+                var point = button.TranslatePoint(new(button.ActualWidth / 2, button.ActualHeight / 2), this);
+                await X("mousemove", "--window", id, Px(point.X), Px(point.Y), "click", "1");
+            }
+
+            async Task Undo()
+            {
+                await Press("ctrl+z");
+                await Until(() => !Formatted() && body.Document.GetText().Trim() == line, "undo format");
+                await Press("ctrl+a");
+                await Until(() => body.Selection.Text.Trim() == line, "restore selection");
+            }
+        }
+        catch (Exception error)
+        {
+            var view = WorkspaceView.Palette;
+            Console.Error.WriteLine($"Command verification failed at {step}. Query={palette.Query} Open={palette.IsOpen} " +
+                $"Field={view?.QueryBox?.Text} Focus={view?.QueryBox?.IsKeyboardFocused} Selection={palette.SelectedLabel} " +
+                $"Feedback={palette.Feedback}. {error}");
+        }
+        Application.Current!.Shutdown(exitCode);
+
+        async Task Show()
+        {
+            await Press("ctrl+shift+p");
+            await Until(() => palette.IsOpen && WorkspaceView.Palette is { IsVisible: true, QueryBox.IsKeyboardFocused: true } &&
+                palette.Rows.Length > 0, "open search");
+        }
+
+        async Task Search(string query, string expected)
+        {
+            await X("type", "--delay", "45", query);
+            await Until(() => palette.Query == query && palette.SelectedLabel == expected, "search " + query);
+        }
+
+        async Task Press(string key)
+        {
+            step = key;
+            await X("key", "--clearmodifiers", key);
+            await Task.Delay(160);
+        }
+
+        async Task Until(Func<bool> ready, string phase)
+        {
+            step = phase;
+            for (int i = 0; i < 100; i++)
+            {
+                if (ready()) return;
+                await Task.Delay(50);
+            }
+            throw new TimeoutException(phase);
+        }
+
+        static WorkButton? FindButton(DependencyObject node, Predicate<WorkButton> match)
+        {
+            if (node is WorkButton { IsVisible: true, ActualWidth: > 0 } button && match(button)) return button;
+            for (int i = 0; i < VisualTreeHelper.GetChildrenCount(node); i++)
+                if (FindButton(VisualTreeHelper.GetChild(node, i)!, match) is { } result) return result;
+            return null;
+        }
+
+        static async Task<string> X(params string[] args)
+        {
+            var start = new ProcessStartInfo("xdotool") { UseShellExecute = false, RedirectStandardOutput = true };
+            foreach (var arg in args) start.ArgumentList.Add(arg);
+            using var process = Process.Start(start) ?? throw new InvalidOperationException("Could not start xdotool");
+            await process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(6));
+            if (process.ExitCode != 0) throw new InvalidOperationException("xdotool failed for " + args[0]);
+            return await process.StandardOutput.ReadToEndAsync();
+        }
+    }
+}
+#endif
