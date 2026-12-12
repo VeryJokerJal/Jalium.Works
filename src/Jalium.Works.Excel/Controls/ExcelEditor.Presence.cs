@@ -40,6 +40,19 @@ public partial class ExcelEditor : IWorksPresenceSurface
         return true;
     }
 
+    /// <summary>Select the cell of a resolved search result in a visible worksheet.</summary>
+    public bool SelectSearchResult(RemoteCellPresence result)
+    {
+        ArgumentNullException.ThrowIfNull(result);
+        if (!result.HasValidBounds() || PresenceSheet(result.SheetId) is null || !TryCommitPendingInput()) return false;
+        if (ActiveSheet?.Id != result.SheetId) SelectSheet(result.SheetId, fromSearch: true);
+        if (ActiveSheet?.Id != result.SheetId || _grid is not { } grid) return false;
+        var address = new CellAddress(result.CaretRow, result.CaretColumn);
+        grid.Select(address, address, scroll: true);
+        grid.Focus();
+        return true;
+    }
+
     private Worksheet? PresenceSheet(Guid id) =>
         _workbook?.Sheets.FirstOrDefault(sheet => sheet.Id == id && sheet.IsVisible && !sheet.IsChartSheet);
 }

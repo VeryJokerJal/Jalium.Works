@@ -56,7 +56,9 @@ internal static class RemoteExample
         var hit = matched.Hits.Single();
         var navigation = await client.ResolveSearchHitAsync(hit, token);
         if (hit.DocumentId != document.Id || hit.Revision != restored.Revision || navigation.Revision != restored.Revision ||
-            navigation.Location != hit.Location || navigation.Location.Kind != RemoteSearchLocationKind.Paragraph)
+            navigation.Location != hit.Location || navigation.Location.Kind != RemoteSearchLocationKind.Paragraph ||
+            navigation.ToEditorLocation() is not RemoteTextPresence range || range.EndOffset - range.StartOffset != "SDK version".Length ||
+            client.SearchCircuit.Snapshot.State != WorksCircuitState.Ready)
             throw new InvalidDataException("The active search result did not resolve at the restored revision.");
         await VerifyServiceAuditAsync(client, document, restored, token);
 

@@ -54,4 +54,7 @@
   <PropertyGroup Condition="'$(WorksVerifyDisplayRecovery)' == 'true'">
     <DefineConstants>$(DefineConstants);WORKS_VERIFY_DISPLAY_RECOVERY</DefineConstants>
   </PropertyGroup>
+  <PropertyGroup Condition="'$(WorksVerifyServiceRecovery)' == 'true'">
+    <DefineConstants>$(DefineConstants);WORKS_VERIFY_SERVICE_RECOVERY</DefineConstants>
+  </PropertyGroup>
 </Project>

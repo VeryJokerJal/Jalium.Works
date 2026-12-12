@@ -23,6 +23,25 @@ public partial class PowerPointEditor : IWorksPresenceSurface
         return _index == index;
     }
 
+    /// <summary>Select a visible search target without changing the slide or revealing hidden objects.</summary>
+    public bool SelectSearchResult(RemoteSlidePresence result)
+    {
+        ArgumentNullException.ThrowIfNull(result);
+        if (PresenceSlideIndex(result.SlideId) is not { } index || _document is null) return false;
+        Guid? target = null;
+        if (!result.ObjectIds.IsDefaultOrEmpty)
+        {
+            if (result.ObjectIds.Length != 1 || !_document.Slides[index].Objects.Any(item =>
+                item.Id == result.ObjectIds[0] && !item.Hidden)) return false;
+            target = result.ObjectIds[0];
+        }
+        if (!TryCommitPendingInput()) return false;
+        Select(index);
+        if (CurrentSlide?.Id != result.SlideId) return false;
+        Picked(this, new SlidePick(target));
+        return _picked == target;
+    }
+
     private int? PresenceSlideIndex(Guid id)
     {
         if (_document is not { } document) return null;

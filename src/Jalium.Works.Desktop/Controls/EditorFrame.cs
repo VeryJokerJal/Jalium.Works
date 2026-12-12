@@ -188,7 +188,8 @@ internal sealed partial class DocumentTab : Bindable, IDisposable
         Session.IsDirty ? "有未保存的修改" : "已保存到此设备")) + (Session.IsPasswordProtected ? " · 有打开密码" : "");
     public string PasswordActionLabel => Session.IsPasswordProtected ? "更改打开密码" : "设置打开密码";
     public Visibility PasswordActionVisibility => WorkspaceModel.Visible(Kind != DocumentKind.Pdf && Document.SharedStorage is null && Document.OfflineStorage is null);
-    public string SaveLabel => Document.SharedStorage is { } shared ? shared.IsConnected ? "提交修订" : "重新连接"
+    public string SaveLabel => Document.SharedStorage is { } shared ? !shared.IsConnected ? "重新连接" :
+        shared.SaveLocally ? "保存草稿" : "提交修订"
         : Document.OfflineStorage is not null ? "保存到此设备" : Session.IsReadOnly ? "保存副本" : "保存";
     public string SaveHint => $"{SaveLabel}（Ctrl+S）";
     public bool StorageNeedsAttention => Document.SharedStorage?.NeedsAttention ?? Document.LocalSaveFailed;

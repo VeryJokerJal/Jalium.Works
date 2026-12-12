@@ -159,6 +159,36 @@ function Test-DocumentArchive {
     Assert-ServiceStatus $different 409 'IDEMPOTENCY_CONFLICT'
 
     $url = "$address/v1/documents/$($document.id)"
+    # A temporary exclusive read lock makes just this synthetic version unavailable to the indexer.
+    $blob = Join-Path $serviceEnvironment.JALIUM_WORKS_SERVICE_DATA "documents/$($tenant.ToString('N'))/$(([Guid]$document.id).ToString('N'))/$($document.currentVersion.sha256).snapshot"
+    $search = @{
+        Uri = "$address/v1/documents/search"; Method = 'Post'; ContentType = 'application/json'
+        Body = (@{ text = 'version'; documentId = $document.id; limit = 1 } | ConvertTo-Json)
+    }
+    $lease = [IO.File]::Open($blob, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::None)
+    try {
+        $limited = Invoke-RestMethod @search -Headers $ownerHeaders
+        if (!$limited.incomplete -or $limited.hits.Count -ne 1 -or $limited.hits[0].field -ne 'Metadata') {
+            throw 'A failed index build must preserve only the authorized file name and declare partial results.'
+        }
+        if ((Invoke-RestMethod $url -Headers $ownerHeaders).id -ne $document.id) { throw 'Index lock blocked document access.' }
+    } finally { $lease.Dispose() }
+    $search.Body = @{ text = 'controlled'; field = 'Content'; documentId = $document.id; limit = 1 } | ConvertTo-Json
+    $cooldown = Invoke-RestMethod @search -Headers $ownerHeaders
+    if (!$cooldown.incomplete -or $cooldown.hits.Count -or $cooldown.hasMore) { throw 'Search retried during its recovery interval.' }
+    foreach ($headers in @($foreignHeaders, $memberHeaders)) {
+        $hidden = Invoke-RestMethod @search -Headers $headers
+        if ($hidden.hits.Count -or $hidden.hasMore -or $hidden.incomplete) { throw 'Hidden index state leaked across permissions.' }
+    }
+    $timer = [Diagnostics.Stopwatch]::StartNew()
+    do {
+        Start-Sleep -Milliseconds 350
+        $available = Invoke-RestMethod @search -Headers $ownerHeaders
+    } while ($available.incomplete -and $timer.Elapsed.TotalSeconds -lt 10)
+    if ($available.incomplete -or $available.hits.Count -ne 1 -or $available.hits[0].revision -ne 0) {
+        throw 'The index did not recover after the failed revision became readable.'
+    }
+    Write-Host 'WORKS_INDEX_RECOVERY_OK'
     Assert-ServiceStatus @{Uri = $url; Headers = $foreignHeaders } 404 'DOCUMENT_NOT_FOUND'
     Assert-ServiceStatus @{Uri = $url; Headers = $memberHeaders } 404 'DOCUMENT_NOT_FOUND'
     $share = @{
@@ -223,7 +253,18 @@ function Test-DocumentArchive {
     if ($new.revision -ne 3 -or $new.restoredFrom -ne 0 -or $new.sha256 -ne $document.currentVersion.sha256) {
         throw 'Restoring the original did not create the expected new version.'
     }
+    $permitted = Invoke-RestMethod @search -Headers $memberHeaders
+    if ($permitted.hits.Count -ne 1 -or $permitted.hits[0].revision -ne 3) { throw 'Authorized search missed the restored revision.' }
+    $resolve = @{
+        Uri = "$url/search/resolve"; Method = 'Post'; Headers = $memberHeaders; ContentType = 'application/json'
+        Body = (@{ revision = 3; location = $permitted.hits[0].location } | ConvertTo-Json -Depth 6)
+    }
+    Assert-ServiceStatus $resolve 200
     Assert-ServiceStatus @{Uri = "$url/shares/$member"; Headers = $ownerHeaders; Method = 'Delete'} 204
+    $revoked = Invoke-RestMethod @search -Headers $memberHeaders
+    if ($revoked.hits.Count -or $revoked.hasMore -or $revoked.incomplete) { throw 'Cached search disclosed results after revocation.' }
+    Assert-ServiceStatus $resolve 404 'DOCUMENT_NOT_FOUND'
+    Write-Host 'WORKS_INDEX_REVOKED_OK'
     Assert-ServiceStatus @{Uri = "$url/versions/1/artifact"; Headers = $memberHeaders} 404 'DOCUMENT_NOT_FOUND'
     return $url
 }

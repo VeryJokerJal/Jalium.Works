@@ -121,7 +121,7 @@ try {
     if ($Target -eq 'Desktop') {
         $desktopProperties = @()
         if ($IsLinux) { $desktopProperties += '-p:WorksLinuxDesktop=true', '-p:WorksVerifyWordTypography=true', '-p:WorksVerifyEditorLifetime=true' }
-        $desktopProperties += '-p:WorksVerifySourcePdfPng=true', '-p:WorksVerifyDisplayRecovery=true'
+        $desktopProperties += '-p:WorksVerifySourcePdfPng=true', '-p:WorksVerifyDisplayRecovery=true', '-p:WorksVerifyServiceRecovery=true'
         $desktop = Publish-NativeApplication 'src/Jalium.Works.Desktop' 'Jalium.Works' $desktopProperties
         $probeOutput = Join-Path $work 'source-pdf-png.stdout'
         $probeError = Join-Path $work 'source-pdf-png.stderr'
@@ -148,6 +148,15 @@ try {
             }
         } finally { $pngProbe.Dispose() }
         & (Join-Path $PSScriptRoot 'Verify-DisplayRecovery.ps1') -Desktop $desktop -TemporaryRoot $work
+        $probeHome = Join-Path $work 'service-recovery'
+        [void][IO.Directory]::CreateDirectory($probeHome)
+        '{"initialized":true,"recoveryEnabled":true}' | Set-Content -LiteralPath (Join-Path $probeHome 'workspace.json') -Encoding utf8
+        $result = & (Join-Path $PSScriptRoot 'Invoke-DesktopProbe.ps1') -Desktop $desktop -Root $probeHome -Mode service
+        $result | Out-Host
+        foreach ($marker in 'WORKS_SEARCH_FILTER_OK','WORKS_SEARCH_ACCESS_OK','WORKS_SEARCH_TARGETS_OK',
+                'WORKS_SEARCH_OUTAGE_OK','WORKS_SHARED_CHECKPOINT_OK','WORKS_SHARED_OFFLINE_OK') {
+            if ($result -notcontains $marker) { throw "Missing desktop recovery evidence $marker." }
+        }
         if ($IsLinux) {
             $profile = Join-Path $work 'desktop-profile'
             [void][IO.Directory]::CreateDirectory($profile)

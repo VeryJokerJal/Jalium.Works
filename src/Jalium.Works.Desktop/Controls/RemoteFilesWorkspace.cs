@@ -12,6 +12,7 @@ namespace Jalium.Works.Desktop;
 
 [TemplatePart(Name = "PART_FileSpaceSurface", Type = typeof(FrameworkElement))]
 [TemplatePart(Name = "PART_FileSpaceToken", Type = typeof(PasswordBox))]
+[TemplatePart(Name = "PART_DocumentSearch", Type = typeof(WorksDocumentSearch))]
 internal sealed partial class RemoteFilesWorkspace : Control, IDisposable
 {
     private readonly CancellationTokenSource _lifetime = new();
@@ -48,12 +49,19 @@ internal sealed partial class RemoteFilesWorkspace : Control, IDisposable
 
     public override void OnApplyTemplate()
     {
+        DetachSearch();
         _password?.Clear();
         _surface?.ClearValue(DataContextProperty);
         base.OnApplyTemplate();
         _surface = GetTemplateChild("PART_FileSpaceSurface") as FrameworkElement;
         _password = GetTemplateChild("PART_FileSpaceToken") as PasswordBox;
         if (_surface is not null && !_disposed) _surface.DataContext = TemplateState;
+        if (!_disposed && GetTemplateChild("PART_DocumentSearch") is WorksDocumentSearch panel)
+        {
+            _search = panel;
+            panel.OpenRequested += SearchOpenRequested;
+            _view.BindSearch();
+        }
     }
 
     private void OnUnloaded(object? sender, RoutedEventArgs e) => _password?.Clear();
@@ -69,6 +77,7 @@ internal sealed partial class RemoteFilesWorkspace : Control, IDisposable
     {
         if (_disposed) return;
         _disposed = true;
+        DetachSearch();
         Unloaded -= OnUnloaded;
         _password?.Clear();
         _surface?.ClearValue(DataContextProperty);
@@ -400,6 +409,7 @@ internal sealed partial class RemoteFilesWorkspace : Control, IDisposable
         private void Rebuild()
         {
             var snapshot = _snapshot;
+            BindSearch();
             Lists = snapshot is null ? [] : [
                 Nav(FileList.Personal, "个人文件", "\uE8B7"), Nav(FileList.Shared, "与我共享", "\uE72D"),
                 Nav(FileList.Favorite, "收藏", "\uE734"), Nav(FileList.Recent, "最近打开", "\uE81C"), Nav(FileList.Trash, "回收站", "\uE74D"),
@@ -640,6 +650,7 @@ internal sealed partial class RemoteFilesWorkspace : Control, IDisposable
 
         private void Requery()
         {
+            ShowSearch.Requery();
             foreach (var action in new[] { Connect, Disconnect, Cancel, Refresh, Upload, OpenLocal, Download, History, Favorite, Rename, Trash, Restore, ChooseMove, Move,
                 Parent, Organize, CreateTeam, CreateFolder, RenameFolder, DeleteFolder, AddMember, RemoveMember, Export, ShareRead, ShareEdit, Revoke,
                 ManageLinks, ManageFolderLinks, DelegateDocumentLinks, DelegateFolderLinks, ReceivedDelegations, OpenLink,

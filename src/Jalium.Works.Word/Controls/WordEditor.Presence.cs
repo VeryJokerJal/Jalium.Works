@@ -49,6 +49,23 @@ public partial class WordEditor : IWorksPresenceSurface
         return null;
     }
 
+    /// <summary>Select a resolved body search range using its stable paragraph identifier and UTF-16 offsets.</summary>
+    public bool SelectSearchResult(RemoteTextPresence range)
+    {
+        ArgumentNullException.ThrowIfNull(range);
+        if (_editor is not { } editor || range.StartParagraph != range.EndParagraph || range.StartOffset >= range.EndOffset)
+            return false;
+        if (IsPageViewOpen) ClosePageView(restoreFocus: false);
+        var paragraphs = ProjectedPresenceParagraphs();
+        if (PresencePointer(range.StartParagraph, range.StartOffset, paragraphs) is not { } start ||
+            PresencePointer(range.EndParagraph, range.EndOffset, paragraphs) is not { } end) return false;
+        editor.Selection.Select(start, end);
+        var bounds = start.GetCharacterRect(LogicalDirection.Forward);
+        if (!bounds.IsEmpty) editor.BringIntoView(bounds);
+        editor.Focus();
+        return true;
+    }
+
     public bool LocatePresence(RemotePresenceLocation location)
     {
         if (location is not RemoteTextPresence text || _editor is not { } editor) return false;

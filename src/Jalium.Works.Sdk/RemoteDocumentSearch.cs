@@ -29,4 +29,33 @@ public sealed record RemoteDocumentSearchHit(Guid DocumentId, long Revision, str
 public sealed record RemoteDocumentSearchResult(ImmutableArray<RemoteDocumentSearchHit> Hits, bool HasMore, bool Incomplete);
 
 public sealed record RemoteSearchNavigationRequest(long Revision, RemoteSearchLocation Location);
-public sealed record RemoteSearchNavigation(Guid DocumentId, long Revision, Guid ModelId, RemoteSearchLocation Location);
+public sealed record RemoteSearchNavigation(Guid DocumentId, long Revision, Guid ModelId, RemoteSearchLocation Location)
+{
+    /// <summary>Translate a resolved location for a Works editor. Unsupported locations open at document level.</summary>
+    public RemotePresenceLocation? ToEditorLocation()
+    {
+        if (Location is not { TargetId: var id, Start: >= 0, Length: > 0 } loc || id == Guid.Empty ||
+            loc.Length > int.MaxValue - loc.Start) return null;
+        switch (loc.Kind)
+        {
+            case RemoteSearchLocationKind.Paragraph:
+            case RemoteSearchLocationKind.TableParagraph:
+                return new RemoteTextPresence(id, loc.Start, id, loc.Start + loc.Length, id, loc.Start + loc.Length);
+            case RemoteSearchLocationKind.WorksheetCell:
+            case RemoteSearchLocationKind.WorksheetNote:
+                var sheet = loc.Kind == RemoteSearchLocationKind.WorksheetNote ? loc.ContainerId : id;
+                if (sheet is not { } target || target == Guid.Empty || loc.Row is not int row || loc.Column is not int col)
+                    return null;
+                var cell = new RemoteCellPresence(target, row, col, row, col, row, col);
+                return cell.HasValidBounds() ? cell : null;
+            case RemoteSearchLocationKind.WorksheetName:
+                return new RemoteCellPresence(id, 0, 0, 0, 0, 0, 0);
+            case RemoteSearchLocationKind.SlideNotes:
+                return new RemoteSlidePresence(id, []);
+            case RemoteSearchLocationKind.SlideObject when loc.ContainerId is { } slide && slide != Guid.Empty:
+                return new RemoteSlidePresence(slide, [id]);
+            default:
+                return null;
+        }
+    }
+}

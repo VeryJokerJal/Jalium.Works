@@ -51,8 +51,26 @@ public sealed partial class WorksDocumentClient
     public Task<RemoteDocumentCapabilities> GetCapabilitiesAsync(Guid id, CancellationToken token = default)
         => Read(DocumentPath(id) + "/capabilities", WorksProtocolJson.Default.RemoteDocumentCapabilities, token);
 
-    public Task<RemoteDocumentSearchResult> SearchAsync(RemoteDocumentSearchQuery query, CancellationToken token = default)
-        => Post(Root + "/search", query, WorksProtocolJson.Default.RemoteDocumentSearchQuery, WorksProtocolJson.Default.RemoteDocumentSearchResult, token);
+    /// <summary>Search has its own recovery state. File reads, version history and edits never use this circuit.</summary>
+    public WorksServiceCircuit SearchCircuit { get; } = new(retryLimit: null, initialDelay: TimeSpan.FromMilliseconds(500),
+        maximumDelay: TimeSpan.FromSeconds(30));
+
+    public async Task<RemoteDocumentSearchResult> SearchAsync(RemoteDocumentSearchQuery query, CancellationToken token = default)
+    {
+        ArgumentNullException.ThrowIfNull(query);
+        // This POST is a read-only query. Recreate the request once on the first transient failure.
+        // Never replay a submission, upload or a response that has started writing to a caller's stream.
+        Task<RemoteDocumentSearchResult> Query(CancellationToken ct) => Post(Root + "/search", query,
+            WorksProtocolJson.Default.RemoteDocumentSearchQuery, WorksProtocolJson.Default.RemoteDocumentSearchResult, ct);
+        try { return await SearchCircuit.ExecuteAsync(Query, token).ConfigureAwait(false); }
+        catch (Exception error) when (!token.IsCancellationRequested && WorksServiceCircuit.IsTransient(error))
+        {
+            var state = SearchCircuit.Snapshot;
+            if (state.ConsecutiveFailures != 1 || state.State != WorksCircuitState.CoolingDown) throw;
+            await Task.Delay(state.RetryAfter + TimeSpan.FromMilliseconds(5), token).ConfigureAwait(false);
+            return await SearchCircuit.ExecuteAsync(Query, token).ConfigureAwait(false);
+        }
+    }
 
     public Task<RemoteSearchNavigation> ResolveSearchHitAsync(RemoteDocumentSearchHit hit, CancellationToken token = default)
     {

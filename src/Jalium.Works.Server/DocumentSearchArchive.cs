@@ -9,6 +9,11 @@ internal sealed partial class DocumentArchive
     private const int MaximumSearchIndexes = 12;
     private readonly object _searchCacheLock = new();
     private readonly Dictionary<SearchKey, DocumentSearchIndex> _searchCache = [];
+    // Indexing cannot consume the four import and write slots. One slow revision should not
+    // stall the rest of the query or trigger duplicate parses for concurrent readers.
+    private readonly SemaphoreSlim _indexWorkers = new(2, 2);
+    private readonly HashSet<SearchKey> _indexing = [];
+    private readonly Dictionary<SearchKey, WorksServiceCircuit> _indexRecovery = [];
 
     internal async Task<RemoteDocumentSearchResult> SearchAsync(ServicePrincipal caller, RemoteDocumentSearchQuery query, CancellationToken token)
     {
@@ -19,11 +24,13 @@ internal sealed partial class DocumentArchive
 
         var candidates = await SearchCandidates(caller, query, token);
         var pending = new List<SearchMatches>(candidates.Length);
+        using var budget = new CancellationTokenSource(TimeSpan.FromSeconds(12));
         foreach (var record in candidates)
         {
             token.ThrowIfCancellationRequested();
             bool titleOnly = query.Field == RemoteSearchField.Metadata && record.Kind != DocumentKind.Workbook;
-            var index = titleOnly ? DocumentSearchIndex.Build(record, null, token) : await SearchIndexAsync(record, token);
+            var index = titleOnly || budget.IsCancellationRequested
+                ? DocumentSearchIndex.Build(record, null, token) : await SearchIndexAsync(record, token);
             var hits = index.Find(term, query.Field, query.Limit + 1, token);
             bool incomplete = index.Incomplete && !titleOnly;
             pending.Add(new(record, hits, incomplete));
@@ -71,6 +78,8 @@ internal sealed partial class DocumentArchive
         {
             var (allowed, _) = await Authorize(caller, id, RemoteDocumentRole.Reader, token);
             RequireRevision(allowed, request.Revision);
+            if (Key(allowed) == Key(record) && index.Incomplete && !index.HasLocation(location))
+                throw Error(503, "SEARCH_INCOMPLETE", "暂时无法核对此搜索位置。", "请稍后重新搜索。", true);
             if (Key(allowed) != Key(record) || !index.HasLocation(location))
                 throw Error(404, "SEARCH_LOCATION_NOT_FOUND", "该版本中找不到搜索位置。", "重新搜索文档。");
             if (!File.Exists(Blob(allowed, allowed.Current.Sha256)))
@@ -106,25 +115,41 @@ internal sealed partial class DocumentArchive
     private async Task<DocumentSearchIndex> SearchIndexAsync(ArchiveDocument record, CancellationToken token)
     {
         var key = Key(record);
+        WorksServiceCircuit recovery;
         lock (_searchCacheLock)
+        {
             if (_searchCache.TryGetValue(key, out var known)) return known;
-        await _work.WaitAsync(token);
+            if (!_indexRecovery.TryGetValue(key, out recovery!))
+                recovery = new(retryLimit: null, initialDelay: TimeSpan.FromSeconds(5));
+            if (!recovery.Snapshot.CanAttempt || _indexing.Contains(key) || !_indexWorkers.Wait(0, token))
+                return DocumentSearchIndex.Build(record, null, token);
+            _indexing.Add(key);
+        }
         try
         {
-            lock (_searchCacheLock)
-                if (_searchCache.TryGetValue(key, out var known)) return known;
-
             DocumentSearchIndex created;
             if (record.Kind == DocumentKind.Pdf) created = DocumentSearchIndex.Build(record, null, token);
             else
             {
                 try
                 {
-                    await using var session = await OpenAsync(Blob(record, record.Current.Sha256), record.Current.Name, readOnly: true, token);
-                    created = DocumentSearchIndex.Build(record, session.GetSnapshot().Document, token);
+                    created = await recovery.ExecuteAsync(async ct =>
+                    {
+                        using var attempt = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                        attempt.CancelAfter(TimeSpan.FromSeconds(3));
+                        await using var session = await OpenAsync(Blob(record, record.Current.Sha256), record.Current.Name,
+                            readOnly: true, attempt.Token);
+                        return DocumentSearchIndex.Build(record, session.GetSnapshot().Document, attempt.Token);
+                    }, IndexFailure, token);
                 }
-                catch (Exception error) when (error is IOException or InvalidDataException or WorksSdkException or UnauthorizedAccessException)
+                catch (Exception error) when (IndexFailure(error) && !token.IsCancellationRequested)
                 {
+                    lock (_searchCacheLock)
+                    {
+                        if (_indexRecovery.Count >= 64 && !_indexRecovery.ContainsKey(key))
+                            _indexRecovery.Remove(_indexRecovery.First().Key);
+                        _indexRecovery[key] = recovery;
+                    }
                     // Report partial projection only if this revision is still permitted when results are emitted.
                     return DocumentSearchIndex.Build(record, null, token);
                 }
@@ -132,17 +157,24 @@ internal sealed partial class DocumentArchive
 
             lock (_searchCacheLock)
             {
-                if (_searchCache.TryGetValue(key, out var prior)) return prior;
+                _indexRecovery.Remove(key);
                 foreach (var older in _searchCache.Keys.Where(value => value.Tenant == key.Tenant && value.Document == key.Document).ToArray())
                     _searchCache.Remove(older);
                 if (_searchCache.Count >= MaximumSearchIndexes) _searchCache.Remove(_searchCache.First().Key);
                 return _searchCache[key] = created;
             }
         }
-        finally { _work.Release(); }
+        finally
+        {
+            lock (_searchCacheLock) _indexing.Remove(key);
+            _indexWorkers.Release();
+        }
+
+        static bool IndexFailure(Exception error) => error is IOException or InvalidDataException or WorksSdkException
+            or UnauthorizedAccessException or OperationCanceledException or NotSupportedException or FormatException;
     }
 
-    private static SearchKey Key(ArchiveDocument record) => new(record.Tenant, record.Id, record.Current.Revision, record.Current.Sha256);
-    private readonly record struct SearchKey(Guid Tenant, Guid Document, long Revision, string Sha256);
+    private static SearchKey Key(ArchiveDocument record) => new(record.Tenant, record.Id, record.Current.Revision, record.Current.Sha256, record.Name);
+    private readonly record struct SearchKey(Guid Tenant, Guid Document, long Revision, string Sha256, string Name);
     private sealed record SearchMatches(ArchiveDocument Record, ImmutableArray<DocumentSearchIndex.Match> Matches, bool Incomplete);
 }

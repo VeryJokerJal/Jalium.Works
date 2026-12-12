@@ -483,6 +483,95 @@
     </Border>
   </DataTemplate>
 
+  <DataTemplate x:Key="Works.SearchFilter">
+    <works:WorkButton Content="{Binding Name}" IsCurrent="{Binding Selected}" Command="{Binding Choose}"
+                      AccessibleName="{Binding Name}" Height="29" Padding="10,0" Margin="0,0,5,4" CornerRadius="7" />
+  </DataTemplate>
+
+  <DataTemplate x:Key="Works.SearchResult">
+    <works:WorkButton Command="{Binding Open}" AccessibleName="{Binding Label}" HorizontalContentAlignment="Stretch"
+                      Height="94" Padding="13,10" Margin="0,0,0,8" CornerRadius="10"
+                      Background="{DynamicResource Works.Surface}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="1">
+      <Grid>
+        <Grid.ColumnDefinitions>
+          <ColumnDefinition Width="35" /><ColumnDefinition Width="*" /><ColumnDefinition Width="22" />
+        </Grid.ColumnDefinitions>
+        <Border Background="{DynamicResource Works.GreenTint}" Height="35" Width="35" CornerRadius="9" VerticalAlignment="Top">
+          <works:WorkGlyph Text="{Binding Icon}" Foreground="{DynamicResource Works.Accent}"
+                           HorizontalAlignment="Center" VerticalAlignment="Center" FontSize="17" />
+        </Border>
+        <StackPanel Grid.Column="1" Margin="12,0,6,0" VerticalAlignment="Center">
+          <TextBlock Style="{StaticResource Works.BodyText}" FontSize="15" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"
+                     Text="{Binding Name}" />
+          <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Detail}" Foreground="{DynamicResource Works.Accent}"
+                     Margin="0,4,0,8" TextTrimming="CharacterEllipsis" />
+          <TextBlock Style="{StaticResource Works.BodyText}" TextTrimming="CharacterEllipsis" Text="{Binding Summary}"
+                     ToolTip="{Binding Summary}" />
+        </StackPanel>
+        <works:WorkGlyph Grid.Column="2" Text="&#xE76C;" FontSize="12" Foreground="{DynamicResource Works.Muted}"
+                         HorizontalAlignment="Center" VerticalAlignment="Center" />
+      </Grid>
+    </works:WorkButton>
+  </DataTemplate>
+
+  <Style TargetType="{x:Type works:WorksDocumentSearch}">
+    <Setter Property="Template">
+      <ControlTemplate TargetType="{x:Type works:WorksDocumentSearch}">
+        <Grid x:Name="PART_SearchSurface" MaxWidth="820">
+          <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="*" /></Grid.RowDefinitions>
+          <StackPanel>
+            <TextBlock Style="{StaticResource Works.SectionTitle}" Text="全文搜索" FontSize="23" />
+            <TextBlock Style="{StaticResource Works.SecondaryText}" Text="搜索此账户可查看的文档，打开结果时会再次核对权限。"
+                       TextWrapping="Wrap" Margin="0,5,0,17" />
+            <DockPanel>
+              <works:WorkButton x:Name="PART_Search" DockPanel.Dock="Right" Content="搜索" Width="77" Height="39"
+                                Margin="9,0,0,0" Style="{StaticResource Works.Primary}" AccessibleName="搜索文档内容"
+                                Visibility="{Binding SearchVisible}" Command="{Binding Search}" />
+              <works:WorkButton DockPanel.Dock="Right" Content="取消" Width="77" Height="39" Margin="9,0,0,0"
+                                Style="{StaticResource Works.Outline}" AccessibleName="取消全文搜索"
+                                Visibility="{Binding CancelVisible}" Command="{Binding Cancel}" />
+              <TextBox x:Name="PART_SearchText" Height="39" Style="{StaticResource Works.Field}"
+                       Text="{Binding Text, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" MaxLength="128"
+                       PlaceholderText="搜索名称、正文或批注" automation:AutomationProperties.Name="全文搜索关键词" />
+            </DockPanel>
+            <DockPanel Margin="0,14,0,0">
+              <TextBlock DockPanel.Dock="Left" Text="范围" Style="{StaticResource Works.SecondaryText}" Width="46" Margin="0,6,0,0" />
+              <works:WorkItemsControl ItemsSource="{Binding Fields}" ItemTemplate="{StaticResource Works.SearchFilter}"
+                                      automation:AutomationProperties.Name="搜索范围">
+                <works:WorkItemsControl.ItemsPanel><ItemsPanelTemplate><WrapPanel /></ItemsPanelTemplate></works:WorkItemsControl.ItemsPanel>
+              </works:WorkItemsControl>
+            </DockPanel>
+            <DockPanel Margin="0,2,0,0">
+              <TextBlock DockPanel.Dock="Left" Text="类型" Style="{StaticResource Works.SecondaryText}" Width="46" Margin="0,6,0,0" />
+              <works:WorkItemsControl ItemsSource="{Binding Types}" ItemTemplate="{StaticResource Works.SearchFilter}"
+                                      automation:AutomationProperties.Name="文件类型筛选">
+                <works:WorkItemsControl.ItemsPanel><ItemsPanelTemplate><WrapPanel /></ItemsPanelTemplate></works:WorkItemsControl.ItemsPanel>
+              </works:WorkItemsControl>
+            </DockPanel>
+            <Border Height="1" Margin="0,10,0,0" Background="{DynamicResource Works.Line}" />
+            <TextBlock x:Name="PART_SearchStatus" Style="{StaticResource Works.SecondaryText}" Text="{Binding Message}"
+                       TextWrapping="Wrap" Margin="0,11,0,11" automation:AutomationProperties.LiveSetting="Polite" />
+          </StackPanel>
+          <Grid Grid.Row="1">
+            <StackPanel Visibility="{Binding EmptyVisible}" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="8,0,8,32">
+              <Border Width="49" Height="49" CornerRadius="15" Background="{DynamicResource Works.Selection}" HorizontalAlignment="Center">
+                <works:WorkGlyph Text="&#xE721;" FontSize="21" Foreground="{DynamicResource Works.Accent}"
+                                 HorizontalAlignment="Center" VerticalAlignment="Center" />
+              </Border>
+              <TextBlock Style="{StaticResource Works.BodyText}" FontWeight="SemiBold" FontSize="15" Text="{Binding EmptyTitle}"
+                         TextWrapping="Wrap" HorizontalAlignment="Center" Margin="0,12,0,5" />
+              <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding EmptyDetail}" TextWrapping="Wrap" HorizontalAlignment="Center" />
+            </StackPanel>
+            <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+              <works:WorkItemsControl ItemsSource="{Binding Results}" ItemTemplate="{StaticResource Works.SearchResult}"
+                                      automation:AutomationProperties.Name="可打开的搜索结果" />
+            </ScrollViewer>
+          </Grid>
+        </Grid>
+      </ControlTemplate>
+    </Setter>
+  </Style>
+
   <Style TargetType="{x:Type works:WorksServiceConsole}">
     <Setter Property="Template">
       <ControlTemplate TargetType="{x:Type works:WorksServiceConsole}">

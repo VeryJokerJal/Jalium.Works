@@ -214,17 +214,27 @@
         <Border Width="286" Background="{DynamicResource Works.Paper}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="1,0,0,0">
           <DockPanel Margin="12,13" LastChildFill="True">
             <StackPanel DockPanel.Dock="Top" Margin="0,0,0,11">
-              <TextBlock Style="{StaticResource Works.SectionTitle}" FontSize="17" Text="在线协作者" />
+              <TextBlock Style="{StaticResource Works.SectionTitle}" FontSize="17" Text="{Binding PanelTitle}" />
               <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding CurrentMode}" Margin="0,4,0,0" />
               <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Status}" TextWrapping="Wrap" Margin="0,2,0,0"
                          Visibility="{Binding StatusVisibility}" automation:AutomationProperties.LiveSetting="Polite" />
               <widgets:WorkButton Style="{StaticResource Works.Outline}" Height="30" Margin="0,8,0,0" HorizontalAlignment="Left"
                                   Content="{Binding ModeAction}" Command="{Binding ToggleMode}" Visibility="{Binding ModeVisibility}" />
+              <widgets:WorkButton Style="{StaticResource Works.Outline}" Height="30" Margin="0,8,0,0" HorizontalAlignment="Left"
+                                  Icon="&#xE72C;" Content="重新加入" Command="{Binding RetryPresence}" Visibility="{Binding RetryPresenceVisibility}"
+                                  AccessibleName="重新加入在线协作" />
               <Border Visibility="{Binding SynchronizationVisibility}" Background="{DynamicResource Works.Surface}"
                       BorderBrush="{DynamicResource Works.Line}" BorderThickness="1" CornerRadius="8" Padding="9,8" Margin="0,11,0,0">
                 <DockPanel LastChildFill="True">
+                  <StackPanel DockPanel.Dock="Bottom" Margin="0,10,0,0">
+                    <Border Height="1" Background="{DynamicResource Works.Line}" Margin="0,0,0,9" />
+                    <TextBlock Text="{Binding OfflineHint}" TextWrapping="Wrap" Style="{StaticResource Works.SecondaryText}" />
+                    <widgets:WorkButton Style="{StaticResource Works.Outline}" Height="31" Margin="0,8,0,0"
+                                        Content="{Binding OfflineAction}" Command="{Binding ToggleOffline}" AccessibleName="{Binding OfflineAction}" />
+                  </StackPanel>
                   <widgets:WorkButton DockPanel.Dock="Right" Style="{StaticResource Works.Outline}" Height="29"
                                       VerticalAlignment="Center" Margin="8,0,0,0" Padding="9,0"
+                                      Visibility="{Binding SyncToggleVisibility}"
                                       Content="{Binding SynchronizationAction}" Command="{Binding ToggleSynchronization}"
                                       IsCurrent="{Binding IsSynchronizingAutomatically}" AccessibleName="{Binding SynchronizationActionName}"
                                       ToolTip="自动提交本机编辑并接收协作者修订" />

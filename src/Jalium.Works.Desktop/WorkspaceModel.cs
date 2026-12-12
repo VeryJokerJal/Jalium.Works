@@ -749,6 +749,22 @@ internal sealed partial class WorkspaceModel : Bindable, IDisposable
                     return false;
                 }
                 tab.Document.CaptureWorkbookBounds();
+                if (shared.SaveLocally)
+                {
+                    await _group.RecoveryGate.WaitAsync(_lifetime.Token);
+                    try
+                    {
+                        await shared.CheckpointAsync(tab.Session, _lifetime.Token);
+                        _group.CaptureRecoveryView(tab, WorkspaceEditorView.Capture(tab));
+                    }
+                    finally
+                    {
+                        _group.RecoveryGate.Release();
+                        tab.Document.RefreshStorageViews();
+                    }
+                    Inform("草稿已保存在此设备。可在协作面板恢复同步。");
+                    return !confirmExit;
+                }
                 var receipt = await shared.SaveAsync(tab.Session, tab.Document.RefreshStorageViews, _lifetime.Token);
                 if (receipt is not null)
                     Inform(shared.HasChanges(tab.Session) ? "先前修订已提交，后续修改可继续提交。" : receipt.RebasedFromRevision is not null

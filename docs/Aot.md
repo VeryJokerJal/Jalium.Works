@@ -4,6 +4,10 @@ Jalium Works 使用 .NET 10 Native AOT 构建 Windows x64 和 Linux x64 的桌�
 
 ## 持续验证
 
+桌面验收构建使用 `WorksVerifyServiceRecovery=true`。脚本 `eng/Invoke-DesktopProbe.ps1` 在独立配置中启动验证进程。进程内的模拟服务使用合成文档，不读取用户账户或发出网络请求。日志中的 `WORKS_SEARCH_FILTER_OK`、`WORKS_SEARCH_ACCESS_OK`、`WORKS_SEARCH_TARGETS_OK` 分别验证可见计数、只读文字选区和表格及幻灯片定位。`WORKS_SEARCH_OUTAGE_OK` 验证检索失败时仍可编辑、保存并重开本地 DOCX。`WORKS_SHARED_CHECKPOINT_OK` 和 `WORKS_SHARED_OFFLINE_OK` 验证离线草稿重开、待确认载荷重放与后续修订确认。
+
+`eng/Verify-Service.ps1` 另行启动真实服务。它暂时独占一份测试快照，验证索引失败时的名称检索、等待和恢复，再检查撤权后摘要、计数及旧定位请求。对应日志为 `WORKS_INDEX_RECOVERY_OK` 和 `WORKS_INDEX_REVOKED_OK`。
+
 桌面验证专用构建开启 `WorksVerifyDisplayRecovery=true`。脚本 `eng/Verify-DisplayRecovery.ps1` 用独立的临时配置启动两次。第一次在文档中写入并选中中英文混排文字，通过 Jalium 调试入口移除当前绘制设备。检查旧目标失效、资源代次前进、诊断记录、恢复副本、选区、撤销重做和 DOCX 重新打开。Linux X11 还从私有窗口读取第一行像素，检查字形、选区高亮和纸面。第二次使用上次保存的软件绘制偏好启动，分离标签并核对两份独立草稿。
 
 日志用 `DISPLAY_RESET` 标明绘制方式和资源代次，用 `DISPLAY_LINE` 记录 X11 像素统计。两次启动完成时分别输出 `WORKS_DISPLAY_RECOVERY_OK`、`WORKS_DISPLAY_SOFTWARE_OK`。草稿验证对应 `WORKS_DISPLAY_CHECKPOINT_OK` 和 `WORKS_DISPLAY_WINDOWS_OK`。普通产品构建不编译设备移除入口。该验证在虚拟运行器上执行，物理显卡、热插拔和混合 DPI 仍需单独验收。

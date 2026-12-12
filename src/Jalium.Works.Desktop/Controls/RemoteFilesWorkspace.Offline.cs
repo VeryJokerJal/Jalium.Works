@@ -39,6 +39,7 @@ internal sealed partial class RemoteFilesWorkspace
         {
             if (!_showOffline) await LoadOfflineAsync(token);
             _showOffline = !_showOffline;
+            BindSearch();
             foreach (string property in new[] { nameof(FileSpaceTitle), nameof(OfflineToggleLabel), nameof(LoginVisible), nameof(BrowserVisible),
                 nameof(TitleActions), nameof(OfflineVisible), nameof(OfflineSyncVisible), nameof(FolderSelected), nameof(ReceivedDelegationsVisibility) })
                 Notify(property);

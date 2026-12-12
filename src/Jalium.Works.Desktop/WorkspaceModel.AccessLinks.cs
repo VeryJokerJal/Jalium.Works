@@ -35,6 +35,32 @@ internal sealed partial class WorkspaceModel
         AddSession(new WorkspaceDocument(session, title, Storage.RecoveryPath(Guid.NewGuid())), activate: true);
     }
 
+    internal async Task OpenSearchSnapshotAsync(RemoteFilesWorkspace source, Stream input, RemoteDocument document,
+        RemoteSearchNavigation navigation, CancellationToken token)
+    {
+        var version = document.CurrentVersion;
+        var session = await DocumentStore.OpenAsync(input, version.Name, readOnly: true, cancellationToken: token);
+        token.ThrowIfCancellationRequested();
+        if (!ReferenceEquals(CurrentContent, source) || _group.IsChangingWindows || _window.IsClosingWorkspace) return;
+        var title = $"{Path.GetFileNameWithoutExtension(document.Name)} · 修订 {version.Revision}";
+        AddSession(new WorkspaceDocument(session, title, Storage.RecoveryPath(Guid.NewGuid())), activate: true);
+        if (navigation.Location.Kind == RemoteSearchLocationKind.DocumentName) return;
+        _ = _window.Dispatcher.BeginInvoke(() =>
+        {
+            if (ActiveTab is not { } tab || !ReferenceEquals(tab.Session, session)) return;
+            bool located = (tab.Editor, navigation.ToEditorLocation()) switch
+            {
+                (Word.WordEditor word, RemoteTextPresence range) => word.SelectSearchResult(range),
+                (Excel.ExcelEditor excel, RemoteCellPresence cell) => excel.SelectSearchResult(cell),
+                (PowerPoint.PowerPointEditor deck, RemoteSlidePresence slide) => deck.SelectSearchResult(slide),
+                (IWorksPresenceSurface editor, { } spot) => editor.LocatePresence(spot),
+                _ => false
+            };
+            if (!located)
+                Inform("已打开只读快照。此位置无法自动跳转，可在文档内查找。");
+        });
+    }
+
     private async Task OpenSharedEditorAsync(SharedDocumentConnection connection, CancellationToken token)
     {
         if (_group.Quitting || _group.Restoring || _window.IsClosingWorkspace)

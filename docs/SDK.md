@@ -2240,6 +2240,40 @@ var pendingValidation = await jobs.SubmitValidationAsync(candidate, "incoming.pd
 
 用作业 ID 查询状态。验证完成后，读取 `WorksJob.Validation.Status` 判断文档是否可读、损坏、需要密码或不受支持。通过 `WorksJob.Validation.Findings` 读取诊断，或调用 `DownloadAsync` 获取同一份 JSON。 [验证作业 HTTP 接口](Service.md#v1-接口)
 
+## 全文搜索与结果定位
+
+在已加载 Works 主题的 Jalium 窗口中放入 `Jalium.Works.Sdk.UI.WorksDocumentSearch`。控件通过 `DefaultStyleKey` 取模板，可替换 `Foundation.jalxaml` 中的默认样式。保留 `PART_SearchSurface` 和 `PART_SearchText` 以接收状态、键盘搜索和焦点。下面的 `http` 和 `credentials` 属于同一账户。
+
+```csharp
+using Jalium.Works.Sdk;
+using Jalium.Works.Sdk.UI;
+
+var documents = new WorksDocumentClient(http, credentials);
+var files = new WorksFileSpaceClient(http, credentials);
+var search = new WorksDocumentSearch
+{
+    Client = documents,
+    FileSpace = await files.GetAsync(token)
+};
+search.OpenRequested += (_, e) =>
+{
+    var target = e.Navigation.ToEditorLocation();
+    Console.WriteLine($"已核对修订 {e.Navigation.Revision}，可定位 {target is not null}");
+};
+```
+
+`FileSpace` 是可选的附加筛选。传入快照后，控件只显示文档编号、修订和类型与快照一致且未入回收站的结果，计数按可见条目计算。服务端始终负责鉴权。切换账户前先清空 `Client` 和 `FileSpace`，再设置新账户的对象。`Clear()` 取消请求并清空输入、筛选和结果。`FocusSearch()` 把焦点移入搜索框。默认每次最多请求 40 条，结果两分钟后清空。
+
+`OpenRequested` 在服务确认位置后发出。`Hit` 包含摘要，`Navigation` 给出文档编号、修订、模型编号和位置。宿主打开时还应使用同一账户读取文档，核对这三个标识，按该修订下载并校验字节数和 SHA-256。桌面只接受不超过 96 MiB 的快照，以只读方式打开。不要用旧定位信息打开刚更新的修订。
+
+无窗口应用可直接调用 `WorksDocumentClient.SearchAsync`，在用户选择后调用 `ResolveSearchHitAsync`。位置的起点和长度以 UTF-16 代码单元计。`ToEditorLocation()` 可转为 `RemoteTextPresence`、`RemoteCellPresence` 或 `RemoteSlidePresence`。相应的 Word、Excel、PowerPoint 编辑器用 `SelectSearchResult` 选中段落文字、单元格或幻灯片对象。名称和部分批注没有可选中的范围，宿主可打开文档并提示用户手动查找。 [字段和部分结果](Service.md#全文搜索与索引恢复)
+
+### 服务故障与恢复状态
+
+按账户和操作分别持有一个 `WorksServiceCircuit`。每次调用 `ExecuteAsync` 最多执行一次传入的操作。读 `Snapshot` 可取得 `State`、`ConsecutiveFailures`、`RetryAfter` 和 `CanAttempt`。短暂故障后进入 `CoolingDown`，到期后为 `ProbeReady`，仅允许一个请求进入 `Probing`。成功后恢复 `Ready`。默认三次恢复尝试用完后进入 `Paused`。可调用 `Pause()` 暂停，`Resume()` 允许下次调用立即探测。调用方取消操作不会消耗重试次数。
+
+`WorksDocumentClient.SearchCircuit` 只控制只读搜索。在首次短暂故障后，`SearchAsync` 等待约半秒并重试一次。连续失败会逐步延长等待时间，最长 30 秒。下载、版本读取、提交和本机保存均独立于搜索状态。上传和写入需要由调用方根据服务的幂等约定处理。
+
 ## 版本化文档
 
 `WorksDocumentClient` 使用同一服务。以下代码对上传的文字文档设置 Letter 页幅并下载确认的版本。示例中的 `http` 和 `credentials` 使用上述宿主配置。
@@ -2493,6 +2527,8 @@ SDK 调用者可将从共同基线打开并编辑的 JWORK 流交给 `MergeWordE
 `WorksSharedDocumentSession` 和 `WorksDocumentClient` 均提供 `AcquirePresentationWriteLeaseAsync` 与 `ReleasePresentationWriteLeaseAsync`。获取锁时传入当前服务修订和准备提交的幂等键。持有者可以用相同参数续期。提交成功会自动释放锁，放弃操作时也可主动释放。桌面通过草稿 SDK 在当前基线提交分组、层级、页面结构、分节、动画和母版等改动时获取锁。其他持有有效编辑权限的协作者遇到锁定可重试，草稿内容仍保留在本机。 [服务规则和租期](Service.md#powerpoint-共享对象合并)
 
 ### 共享编辑实时同步
+
+桌面为修订同步和协作者选区分别维护恢复状态。遇到提交超时时，会保留已冻结的原始提交和幂等键。实时同步经过 4、8、16 秒三次等待后仍无法完成，就会暂停并进入离线编辑。用户也可手动选择「离线编辑」。此时本机草稿可继续保存，已落盘的工作修订和服务已确认的修订分别显示。「恢复连接」沿用原同步设置。实时同步会先重放待确认请求，再处理后续修改。权限失效、冲突和本地写入失败需要用户处理。
 
 `WorksSharedDraft.SynchronizeAsync` 可由宿主在轮询期间调用。待提交或已编辑的会话先保存冻结的请求和幂等键，再提交修订。干净的会话在发现较新的服务修订时下载编辑副本，应用前再次检查本机会话的快照。返回的 `SharedSynchronizationResult` 包含服务修订以及它来自本次提交还是接收。无可应用的更新时返回空值。
 

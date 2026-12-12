@@ -27,7 +27,8 @@ internal sealed partial class DocumentPresenceWorkspace : Bindable
     private long _sequence;
     private bool _shareSelection, _closed;
     private RemotePresenceSnapshot? _snapshot;
-    private DateTimeOffset _retryAfter;
+    private WorksServiceCircuit _presenceRecovery = new();
+    private WorksCircuitState _lastSyncState;
     private string _status = "正在连接…";
     private PresenceRow[] _rows = [];
 
@@ -43,10 +44,16 @@ internal sealed partial class DocumentPresenceWorkspace : Bindable
             _shareSelection = !_shareSelection;
             Notify(nameof(ModeAction));
             Notify(nameof(CurrentMode));
-            _retryAfter = default;
             Tick(null, EventArgs.Empty);
-        }, () => Access is RemoteLinkAccess.Comment or RemoteLinkAccess.Edit);
-        ToggleSynchronization = new(SetSynchronization, () => _tab.Document.SharedStorage is { } storage &&
+        }, () => !Offline && Access is (RemoteLinkAccess.Comment or RemoteLinkAccess.Edit));
+        RetryPresence = new(() =>
+        {
+            _presenceRecovery.Resume();
+            Clear("正在重新加入…");
+            Tick(null, EventArgs.Empty);
+        }, () => !Offline && _presenceRecovery.Snapshot.State == WorksCircuitState.Paused);
+        ToggleOffline = new(SetOffline, () => _tab.Document.SharedStorage is { IsConnected: true, IsTransferring: false });
+        ToggleSynchronization = new(SetSynchronization, () => _tab.Document.SharedStorage is { Offline: false } storage &&
             (storage.AutomaticSynchronization || storage.IsConnected && !storage.Draft.HasConflict));
         _clock = new DispatcherTimer(DispatcherPriority.Background, tab.Frame.Dispatcher) { Interval = TimeSpan.FromSeconds(1) };
         _clock.Tick += Tick;
@@ -63,15 +70,19 @@ internal sealed partial class DocumentPresenceWorkspace : Bindable
         }
     }
     public Visibility StatusVisibility => UiState.Visible(Status.Length != 0);
-    public string CurrentMode => IsPublishing ? "共享选区" : "观看模式";
+    public string PanelTitle => Offline ? "离线编辑" : "在线协作者";
+    public string CurrentMode => Offline ? "仅在此设备保存草稿" : IsPublishing ? "共享选区" : "观看模式";
     public string ModeAction => IsPublishing ? "切换到观看" : "共享我的选区";
-    public Visibility ModeVisibility => UiState.Visible(Access is RemoteLinkAccess.Comment or RemoteLinkAccess.Edit);
+    public Visibility ModeVisibility => UiState.Visible(!Offline && Access is (RemoteLinkAccess.Comment or RemoteLinkAccess.Edit));
     public PresenceRow[] Rows
     {
         get => _rows;
         private set => Set(ref _rows, value);
     }
     public WorksCommand ToggleMode { get; }
+    public WorksCommand RetryPresence { get; }
+    public Visibility RetryPresenceVisibility => UiState.Visible(RetryPresence.CanExecute(null));
+    private bool Offline => _tab.Document.SharedStorage?.Offline == true;
 
     private RemoteLinkAccess? Access => _tab.Document.PresenceConnection?.Session.Document.Access;
     private bool IsPublishing => _shareSelection && Access is RemoteLinkAccess.Edit or RemoteLinkAccess.Comment;
@@ -80,16 +91,22 @@ internal sealed partial class DocumentPresenceWorkspace : Bindable
     {
         if (_closed) return;
         ScheduleSynchronization();
-        if (!_exchange.IsCompleted || DateTimeOffset.UtcNow < _retryAfter) return;
-        var connection = _tab.Document.PresenceConnection;
+        var state = _tab.Document.SharedStorage?.SyncState.State ?? WorksCircuitState.Ready;
+        if (_lastSyncState != state)
+        {
+            _lastSyncState = state;
+            _tab.RefreshStorageState();
+        }
+        var connection = Offline ? null : _tab.Document.PresenceConnection;
         if (!ReferenceEquals(connection, _connection))
         {
             _connection = connection;
+            _presenceRecovery = new();
             _connectionId = Guid.NewGuid();
             _sequence = 0;
-            Clear(connection is null ? "协作未连接" : "正在连接…");
+            Clear(Offline ? "选区共享已暂停" : connection is null ? "协作未连接" : "正在连接…");
         }
-        if (connection is null) return;
+        if (connection is null || !_exchange.IsCompleted || !_presenceRecovery.Snapshot.CanAttempt) return;
 
         var (revision, location) = Capture();
         _exchange = ExchangeAsync(connection, new(_connectionId, _sequence,
@@ -115,11 +132,11 @@ internal sealed partial class DocumentPresenceWorkspace : Bindable
         string? code = null;
         try
         {
-            snapshot = await connection.UseAsync((session, token) => session.PulsePresenceAsync(
+            snapshot = await _presenceRecovery.ExecuteAsync(_ => connection.UseAsync((session, token) => session.PulsePresenceAsync(
                 session.Document.IsCapacityReadOnly
                     ? pulse with { Mode = RemotePresenceMode.Watching, Revision = null, Location = null }
                     : pulse, token),
-                request.Token).ConfigureAwait(false);
+                request.Token), _lifetime.Token).ConfigureAwait(false);
         }
         catch (WorksSdkException error) { code = error.Diagnostic.Code; }
         catch (Exception error) when (error is HttpRequestException or IOException or OperationCanceledException or ObjectDisposedException)
@@ -132,28 +149,29 @@ internal sealed partial class DocumentPresenceWorkspace : Bindable
         {
             await _tab.Frame.Dispatcher.InvokeAsync(() =>
             {
-                if (_closed || !ReferenceEquals(connection, _tab.Document.PresenceConnection)) return;
+                if (_closed || Offline || pulse.ConnectionId != _connectionId ||
+                    !ReferenceEquals(connection, _tab.Document.PresenceConnection)) return;
                 if (snapshot is not null)
                 {
                     _sequence++;
-                    _retryAfter = default;
                     Show(snapshot);
                 }
                 else if (code == "PRESENCE_EXPIRED")
                 {
                     _connectionId = Guid.NewGuid();
                     _sequence = 0;
-                    Clear("正在重新加入…");
+                    Clear(_presenceRecovery.Snapshot.State == WorksCircuitState.Paused ? "协作会话已暂停" : "正在重新加入…");
                 }
                 else
                 {
-                    _retryAfter = DateTimeOffset.UtcNow.AddSeconds(3);
+                    if (_presenceRecovery.Snapshot.CanAttempt) _presenceRecovery.Pause();
                     Clear(code switch
                     {
                         "SHARE_UNAVAILABLE" or "SHARE_PERMISSION_DENIED" => "协作权限已失效",
                         "SHARE_CAPACITY_FULL" => "可用协作名额已满 · 等待重新加入",
                         "PRESENCE_FULL" => "协作面板人数已达上限",
-                        _ => "协作连接暂不可用"
+                        _ => _presenceRecovery.Snapshot.State == WorksCircuitState.Paused
+                            ? "在线状态已暂停，文档仍可编辑。" : "协作连接暂不可用，稍后将重试。"
                     });
                 }
             });
@@ -216,9 +234,12 @@ internal sealed partial class DocumentPresenceWorkspace : Bindable
     private void NotifyState()
     {
         Notify(nameof(Header));
+        Notify(nameof(PanelTitle));
         Notify(nameof(CurrentMode));
         Notify(nameof(ModeAction));
         Notify(nameof(ModeVisibility));
+        Notify(nameof(RetryPresenceVisibility));
+        RetryPresence.Requery();
         ToggleMode.Requery();
         NotifySynchronizationState();
     }

@@ -81,6 +81,16 @@ internal sealed class SharedDocumentStorage(WorksSharedDraft draft, SharedDocume
     private SharedDocumentConnection? _connection = connection;
     private Failure _failure;
     private int _transfers;
+    private WorksServiceCircuit _sync = new();
+    internal WorksCircuitSnapshot SyncState => _sync.Snapshot;
+    internal bool Offline => SyncState.State == WorksCircuitState.Paused;
+    internal bool SaveLocally => Offline || SyncState.State == WorksCircuitState.CoolingDown;
+    internal void SetOffline(bool offline)
+    {
+        if (IsTransferring) return;
+        if (offline) _sync.Pause();
+        else _sync.Resume();
+    }
     internal bool AutomaticSynchronization { get; set; }
     internal bool IsTransferring => _transfers != 0;
 
@@ -90,8 +100,8 @@ internal sealed class SharedDocumentStorage(WorksSharedDraft draft, SharedDocume
     internal bool HasChanges(DocumentSession working) => working.IsDirty || Draft.HasPendingSubmission;
     internal bool DiscardOnClose { get; set; }
     internal long? CloseRevision { get; set; }
-    internal bool NeedsAttention => !IsConnected || Draft.HasConflict || _failure != Failure.None;
-    internal bool CanAct(DocumentSession working) => HasChanges(working) && !Draft.HasConflict &&
+    internal bool NeedsAttention => Offline || !IsConnected || Draft.HasConflict || _failure != Failure.None;
+    internal bool CanAct(DocumentSession working) => !IsTransferring && HasChanges(working) && !Draft.HasConflict &&
         (IsConnected || Draft.CanReconnect);
 
     internal string Status(DocumentSession working)
@@ -101,6 +111,9 @@ internal sealed class SharedDocumentStorage(WorksSharedDraft draft, SharedDocume
         if (_failure == Failure.LocalWrite) return "本地保存失败";
         if (Draft.HasConflict || _failure == Failure.Conflict)
             return stored ? "修订冲突 · 已保存本地草稿" : "修订冲突 · 新修改尚未保存";
+        if (Offline)
+            return !HasChanges(working) ? "离线编辑 · 尚无本地修改" :
+                stored ? "离线编辑 · 草稿已保存在此设备" : "离线编辑 · 有未保存的修改";
         if (_failure == Failure.PresentationLocked)
             return stored ? "协作者正在提交结构修改 · 已保存本地草稿" : "协作者正在提交结构修改 · 有未保存的修改";
         if (_failure == Failure.Access)
@@ -125,6 +138,7 @@ internal sealed class SharedDocumentStorage(WorksSharedDraft draft, SharedDocume
             throw new InvalidOperationException("请用原共享链接和原账户重新连接。");
         _connection?.Dispose();
         _connection = connection;
+        _sync = new();
         if (_failure != Failure.LocalWrite) _failure = Failure.None;
     }
 
@@ -160,11 +174,16 @@ internal sealed class SharedDocumentStorage(WorksSharedDraft draft, SharedDocume
         {
             if (HasChanges(working) && (Draft.StoredWorkingRevision != working.Snapshot.Revision || !File.Exists(Draft.Path)))
                 await CheckpointAsync(working, token);
-            return await connection.UseAsync((session, cancellation) =>
+            return await _sync.ExecuteAsync(async ct =>
             {
-                if (session.Document.IsCapacityReadOnly)
-                    throw new SharedEditingCapacityException();
-                return transfer(session, cancellation);
+                using var attempt = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                attempt.CancelAfter(TimeSpan.FromSeconds(30));
+                return await connection.UseAsync((session, cancellation) =>
+                {
+                    if (session.Document.IsCapacityReadOnly)
+                        throw new SharedEditingCapacityException();
+                    return transfer(session, cancellation);
+                }, attempt.Token);
             }, token);
         }
         catch (WorksSdkException error)

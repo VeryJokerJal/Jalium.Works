@@ -1,0 +1,280 @@
+#if WORKS_VERIFY_SERVICE_RECOVERY
+using System.Collections.Immutable;
+using System.Diagnostics;
+using System.Net;
+using System.Net.Http.Json;
+using System.Security.Cryptography;
+using System.Text.Json.Serialization.Metadata;
+using Jalium.UI;
+using Jalium.UI.Controls;
+using Jalium.UI.Media;
+using Jalium.Works.Engine;
+using Jalium.Works.Excel;
+using Jalium.Works.PowerPoint;
+using Jalium.Works.Sdk;
+using Jalium.Works.Word;
+
+namespace Jalium.Works.Desktop;
+
+internal sealed partial class WorkspaceModel
+{
+    internal Task OpenTestSharedDocument(SharedDocumentConnection connection) => OpenSharedEditorAsync(connection, _lifetime.Token);
+}
+
+internal sealed partial class RemoteFilesWorkspace
+{
+    internal void UseTestServer(HttpClient client, RemoteFileSpaceSnapshot snapshot) => _view.BindTestServer(client, snapshot);
+
+    private sealed partial class View
+    {
+        internal void BindTestServer(HttpClient client, RemoteFileSpaceSnapshot snapshot)
+        {
+            _http = client;
+            _documents = new(client);
+            _files = new(client);
+            ApplySnapshot(snapshot);
+        }
+    }
+}
+
+public partial class WorksWindow
+{
+    private async Task VerifyServiceRecoveryAsync()
+    {
+        int exit = 1;
+        try
+        {
+            var root = Environment.GetEnvironmentVariable("JALIUM_WORKS_DATA") ?? throw new InvalidOperationException();
+            const string content = "管理会议记录 · 本周完成年度预算复核";
+            var source = DocumentSession.Create(DocumentKind.Text);
+            source.Execute(new ReplaceParagraphs([TextParagraph.Create(content)]));
+            var paragraph = ((TextDocument)source.Snapshot.Document).Paragraphs[0];
+            using var payload = new MemoryStream();
+            await DocumentStore.WriteCopyAsync(source, payload, DocumentFormat.Works);
+            var bytes = payload.ToArray();
+            var id = Guid.NewGuid();
+            var me = Guid.NewGuid();
+            const string name = "经营计划.jwork";
+            var version = new RemoteDocumentVersion(3, name, source.Snapshot.Document.Id, DateTimeOffset.UtcNow,
+                me, Convert.ToHexString(SHA256.HashData(bytes)), bytes.Length, DocumentFormat.Works);
+            var doc = new RemoteDocument(id, name, DocumentKind.Text, RemoteDocumentRole.Editor, version, []);
+            var location = new RemoteSearchLocation(RemoteSearchLocationKind.Paragraph, paragraph.Id,
+                Start: content.IndexOf("预算", StringComparison.Ordinal), Length: 2);
+            var service = new TestStorage(doc, location, bytes);
+            var endpoint = new Uri("http://127.0.0.1:5184/");
+            using var http = new HttpClient(service, false) { BaseAddress = endpoint };
+            _model.RemoteFilesCommand.Execute(null);
+            await Until(() => _model.CurrentContent is RemoteFilesWorkspace, "file space");
+            var files = (RemoteFilesWorkspace)_model.CurrentContent;
+            files.UseTestServer(http, new(1, me, [], [], [
+                new(id, name, DocumentKind.Text, RemoteDocumentRole.Editor, 3, bytes.Length, DateTimeOffset.UtcNow,
+                    null, null, false, null, null)]));
+            await Until(() => Find(files, "打开全文搜索") is not null, "search entry");
+            Find(files, "打开全文搜索")!.Command!.Execute(null);
+            await Until(() => Part<WorksDocumentSearch>(files, "PART_DocumentSearch") is { IsVisible: true } box &&
+                Part<TextBox>(box, "PART_SearchText") is not null, "lookless search panel");
+            var panel = Part<WorksDocumentSearch>(files, "PART_DocumentSearch")!;
+            var field = Part<TextBox>(panel, "PART_SearchText")!;
+            var run = Part<WorkButton>(panel, "PART_Search")!;
+            var status = Part<TextBlock>(panel, "PART_SearchStatus")!;
+            field.Text = "预算";
+            await Until(() => run.Command?.CanExecute(null) == true && Find(panel, "正文") is not null, "ready");
+            Find(panel, "正文")!.Command!.Execute(null);
+            if (service.Searches != 0) throw new InvalidOperationException("Typing sent a search without an explicit action.");
+            run.Command!.Execute(null);
+            await Until(() => Find(panel, "打开只读快照 " + name) is not null, "visible match");
+            if (Find(panel, "打开只读快照 hidden") is not null || !status.Text.StartsWith("1 条结果", StringComparison.Ordinal))
+                throw new InvalidOperationException("A hidden result or count leaked into the view.");
+            Console.WriteLine("WORKS_SEARCH_FILTER_OK");
+            Find(panel, "打开只读快照 " + name)!.Command!.Execute(null);
+            await Until(() => _model.ActiveTab is { Session.IsReadOnly: true, Editor: WordEditor word } &&
+                Part<RichTextBox>(word, "PART_Text")?.Selection.Text == "预算", "read-only selection");
+            Console.WriteLine("WORKS_SEARCH_ACCESS_OK");
+
+            var book = DocumentSession.Create(DocumentKind.Workbook);
+            var sheet = ((WorkbookDocument)book.Snapshot.Document).Sheets[0];
+            book.Execute(new SetCells(sheet.Id, ImmutableDictionary<CellAddress, Cell?>.Empty.Add(new(58, 6), new("预算"))));
+            await OpenResult(book, DocumentKind.Workbook, new(RemoteSearchLocationKind.WorksheetCell, sheet.Id,
+                Row: 58, Column: 6, Length: 2));
+            await Until(() => _model.ActiveTab is { Session.IsReadOnly: true, Editor: ExcelEditor excel } &&
+                excel.CapturePresenceLocation() is RemoteCellPresence { CaretRow: 58, CaretColumn: 6 } cell &&
+                cell.SheetId == sheet.Id, "worksheet search selection");
+
+            var deck = DocumentSession.Create(DocumentKind.Presentation);
+            var title = new SlideObject(Guid.NewGuid(), SlideObjectKind.Text, new(25, 55, 360, 80), "年度预算");
+            var slide = DocumentFactory.CreateSlide() with { Objects = [title] };
+            deck.Execute(new SetSlides([DocumentFactory.CreateSlide(), slide]));
+            await OpenResult(deck, DocumentKind.Presentation, new(RemoteSearchLocationKind.SlideObject,
+                title.Id, slide.Id, Start: 2, Length: 2));
+            await Until(() => _model.ActiveTab is { Session.IsReadOnly: true, Editor: PowerPointEditor editor } &&
+                editor.CapturePresenceLocation() is RemoteSlidePresence selected && selected.SlideId == slide.Id &&
+                selected.ObjectIds is [var pick] && pick == title.Id, "slide search selection");
+            Console.WriteLine("WORKS_SEARCH_TARGETS_OK");
+
+            _model.RemoteFilesCommand.Execute(null);
+            await Until(() => panel.IsVisible, "return to search");
+            service.SearchUnavailable = true;
+            field.Text = "会议";
+            await Until(() => run.Command.CanExecute(null), "search after return");
+            run.Command.Execute(null);
+            await Until(() => service.Searches == 3 && status.Text.Contains("搜索暂不可用"), "bounded read retries");
+            if (Find(panel, "打开只读快照 ") is not null) throw new InvalidOperationException("Stale search result after outage.");
+            _model.NewTextCommand.Execute(null);
+            await Until(() => _model.ActiveTab is { Session.IsReadOnly: false, Editor: WordEditor editor } &&
+                Part<RichTextBox>(editor, "PART_Text") is not null, "local editor during search outage");
+            var local = _model.ActiveTab!;
+            const string draft = "本地文件照常保存";
+            Part<RichTextBox>((WordEditor)local.Editor, "PART_Text")!.Selection.Text = draft;
+            if (!local.Editor.TryCommitPendingInput()) throw new InvalidOperationException("Local edit failed.");
+            string path = Path.Combine(root, "local.docx");
+            await DocumentStore.SaveFileAsync(local.Session, path);
+            await using var reopened = await WordSdk.OpenAsync(path);
+            if (WordSdk.GetDocument(reopened).Paragraphs[0].Text != draft || service.Searches != 3)
+                throw new InvalidOperationException("Search outage interfered with local editing.");
+            Console.WriteLine("WORKS_SEARCH_OUTAGE_OK");
+
+            service.WritesUnavailable = true;
+            var sharedHttp = new HttpClient(service, false) { BaseAddress = endpoint };
+            var shared = new WorksSharedDocumentSession(new(sharedHttp, "shared-document"),
+                new(service.Shared, DateTimeOffset.UtcNow.AddMinutes(15), "test-ticket", Guid.NewGuid()));
+            await _model.OpenTestSharedDocument(new(sharedHttp, shared, _ => Task.FromResult(shared)));
+            var tab = _model.ActiveTab!;
+            var storage = tab.Document.SharedStorage ?? throw new InvalidOperationException("Missing shared editor.");
+            tab.TogglePresence.Execute(null);
+            await Until(() => Find(tab.Frame, "开启实时同步") is not null, "sync controls");
+            tab.Session.Execute(new ReplaceParagraphs([TextParagraph.Create("等待确认的修订")]));
+            Find(tab.Frame, "开启实时同步")!.Command!.Execute(null);
+            await Until(() => storage.Offline && tab.SaveLabel == "保存草稿", "automatic offline transition", 47);
+            var attempts = service.Attempts;
+            if (attempts.Length != 4 || attempts.Distinct().Count() != 1 || !storage.Draft.HasPendingSubmission ||
+                !File.Exists(storage.Draft.Path)) throw new InvalidOperationException("Automatic retries did not keep the frozen submission.");
+            const string latest = "离线期间继续修改";
+            tab.Session.Execute(new ReplaceParagraphs([TextParagraph.Create(latest)]));
+            if (!await _model.SaveAsync(tab) || !tab.Session.IsDirty || service.Attempts.Length != 4)
+                throw new InvalidOperationException("Local save must not acknowledge a remote revision.");
+            var copy = Path.Combine(root, "checkpoint.shared");
+            File.Copy(storage.Draft.Path, copy);
+            var recovered = await WorksSharedDraft.OpenAsync(copy);
+            using (recovered.Draft)
+                if (recovered.Session.Snapshot.Document is not TextDocument read || read.Paragraphs[0].Text != latest ||
+                    !recovered.Draft.HasPendingSubmission) throw new InvalidOperationException("New edits or original payload lost.");
+            Console.WriteLine("WORKS_SHARED_CHECKPOINT_OK");
+            service.WritesUnavailable = false;
+            await Until(() => Find(tab.Frame, "恢复连接") is not null && Find(tab.Frame, "暂停实时同步") is null &&
+                tab.Presence?.PanelTitle == "离线编辑", "resume button");
+            Find(tab.Frame, "恢复连接")!.Command!.Execute(null);
+            await Until(() => storage.Draft.BaseRevision == 5 && !tab.Session.IsDirty && !storage.IsTransferring, "resume");
+            var replayed = service.Attempts;
+            if (replayed.Length != 6 || replayed[4] != attempts[0] || replayed[5].Key == attempts[0].Key ||
+                replayed[5].Digest == attempts[0].Digest || storage.Draft.HasPendingSubmission ||
+                storage.SyncState.State != WorksCircuitState.Ready || File.Exists(storage.Draft.Path))
+                throw new InvalidOperationException("Resume did not acknowledge the exact pending and later revisions in order.");
+            await Until(() => Find(tab.Frame, "暂停实时同步") is not null && Find(tab.Frame, "离线编辑") is not null,
+                "restored collaboration controls");
+            Find(tab.Frame, "暂停实时同步")!.Command!.Execute(null);
+            Find(tab.Frame, "离线编辑")!.Command!.Execute(null);
+            await Until(() => storage.Offline && Find(tab.Frame, "恢复连接") is not null &&
+                Find(tab.Frame, "开启实时同步") is null, "manual offline");
+            Find(tab.Frame, "恢复连接")!.Command!.Execute(null);
+            await Until(() => !storage.Offline && !storage.AutomaticSynchronization && Find(tab.Frame, "开启实时同步") is not null,
+                "restore manual mode");
+            if (service.Attempts.Length != 6) throw new InvalidOperationException("Manual mode started an upload.");
+            Console.WriteLine("WORKS_SHARED_OFFLINE_OK");
+            exit = 0;
+
+            async Task OpenResult(DocumentSession model, DocumentKind kind, RemoteSearchLocation target)
+            {
+                _model.RemoteFilesCommand.Execute(null);
+                await Until(() => ReferenceEquals(files, _model.CurrentContent), "file space navigation");
+                using var data = new MemoryStream();
+                await DocumentStore.WriteCopyAsync(model, data, DocumentFormat.Works);
+                var revision = version with { ModelId = model.Snapshot.Document.Id, Bytes = data.Length,
+                    Sha256 = Convert.ToHexString(SHA256.HashData(data.ToArray())), Name = $"{kind}.jwork" };
+                var snapshot = new RemoteDocument(Guid.NewGuid(), revision.Name, kind, RemoteDocumentRole.Reader, revision, []);
+                data.Position = 0;
+                await _model.OpenSearchSnapshotAsync(files, data, snapshot,
+                    new(snapshot.Id, revision.Revision, revision.ModelId, target), CancellationToken.None);
+            }
+
+            async Task Until(Func<bool> condition, string phase, int seconds = 12)
+            {
+                var timer = Stopwatch.StartNew();
+                while (!condition())
+                {
+                    if (timer.Elapsed.TotalSeconds > seconds)
+                        throw new TimeoutException($"{phase} searches={service.Searches} writes={service.Attempts.Length} " +
+                            $"tab={_model.ActiveTab?.FileStatus} sync={_model.ActiveTab?.Presence?.SynchronizationStatus}");
+                    await Task.Delay(70);
+                }
+            }
+        }
+        catch (Exception error) { Console.Error.WriteLine($"Service recovery verification failed: {error}"); }
+        Application.Current!.Shutdown(exit);
+
+        static T? Part<T>(Control root, string part) where T : class => root.Template?.FindName(part, root) as T;
+        static WorkButton? Find(DependencyObject item, string label)
+        {
+            if (item is WorkButton { IsVisible: true, ActualWidth: > 0 } button &&
+                button.AccessibleName?.StartsWith(label, StringComparison.Ordinal) == true) return button;
+            for (int i = 0; i < VisualTreeHelper.GetChildrenCount(item); i++)
+                if (Find(VisualTreeHelper.GetChild(item, i)!, label) is { } match) return match;
+            return null;
+        }
+    }
+
+    // This handler never opens a socket. It deliberately returns one inaccessible hit and an
+    // ambiguous write failure so the real client, templates and on-disk draft protocol run together.
+    private sealed class TestStorage(RemoteDocument document, RemoteSearchLocation location, byte[] content) : HttpMessageHandler
+    {
+        private readonly object _gate = new();
+        private RemoteDocumentVersion _head = document.CurrentVersion;
+        private readonly List<(string Key, string Digest)> _attempts = [];
+        internal volatile bool SearchUnavailable, WritesUnavailable;
+        internal int Searches;
+        internal RemoteDocumentVersion Head { get { lock (_gate) return _head; } }
+        internal (string Key, string Digest)[] Attempts { get { lock (_gate) return [.. _attempts]; } }
+        internal RemoteSharedDocument Shared => new(document.Id, document.Name, document.Kind, RemoteLinkAccess.Edit, true, Head);
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
+        {
+            var path = request.RequestUri!.AbsolutePath;
+            var json = WorksProtocolJson.Default;
+            if (path.EndsWith("/search", StringComparison.Ordinal))
+            {
+                Interlocked.Increment(ref Searches);
+                if (SearchUnavailable) return new(HttpStatusCode.ServiceUnavailable);
+                var hit = new RemoteDocumentSearchHit(document.Id, Head.Revision, document.Name, document.Kind,
+                    RemoteSearchField.Content, location, "管理会议记录 · 本周完成年度预算复核");
+                return Reply(new RemoteDocumentSearchResult([hit, hit with { DocumentId = Guid.NewGuid(),
+                    Name = "hidden.jwork", Snippet = "private" }], false, false), json.RemoteDocumentSearchResult);
+            }
+            if (path.EndsWith("/search/resolve", StringComparison.Ordinal))
+                return Reply(new RemoteSearchNavigation(document.Id, Head.Revision, Head.ModelId, location), json.RemoteSearchNavigation);
+            if (path.EndsWith("/artifact", StringComparison.Ordinal) || path.Contains("/editing/", StringComparison.Ordinal))
+                return new(HttpStatusCode.OK) { Content = new ByteArrayContent(content) };
+            if (path.EndsWith("/presence", StringComparison.Ordinal))
+                return Reply(new RemotePresenceSnapshot(Head.Revision, null, 40, []), json.RemotePresenceSnapshot);
+            if (request.Method == HttpMethod.Delete) return new(HttpStatusCode.NoContent);
+            if (path.EndsWith("/editing", StringComparison.Ordinal) && request.Method == HttpMethod.Put)
+            {
+                byte[] payload = await request.Content!.ReadAsByteArrayAsync(token);
+                var key = request.Headers.GetValues("Idempotency-Key").Single();
+                var digest = Convert.ToHexString(SHA256.HashData(payload));
+                lock (_gate)
+                {
+                    _attempts.Add((key, digest));
+                    if (WritesUnavailable) return new(HttpStatusCode.ServiceUnavailable);
+                    _head = _head with { Revision = _head.Revision + 1, Sha256 = digest, Bytes = payload.Length };
+                    return Reply(_head, json.RemoteDocumentVersion);
+                }
+            }
+            if (path == "/v1/shared") return Reply(Shared, json.RemoteSharedDocument);
+            if (path == $"/v1/documents/{document.Id:D}") return Reply(document, json.RemoteDocument);
+            throw new InvalidOperationException($"Unexpected test route {request.Method} {path}.");
+        }
+
+        private static HttpResponseMessage Reply<T>(T value, JsonTypeInfo<T> type) =>
+            new(HttpStatusCode.OK) { Content = JsonContent.Create(value, type) };
+    }
+}
+#endif
