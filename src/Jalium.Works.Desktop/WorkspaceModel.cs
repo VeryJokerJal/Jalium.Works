@@ -1251,12 +1251,16 @@ internal sealed partial class WorkspaceModel : Bindable, IDisposable
         finally { _checkpointRunning = false; }
     }
 
-    private async Task WriteRecoveryAsync()
+    private Task WriteRecoveryAsync() => WriteRecoveryAsync(waitForWriter: false);
+
+    private async Task WriteRecoveryAsync(bool waitForWriter)
     {
-        if (!_initialized || !Preferences.RecoveryEnabled || _closing || !await _group.RecoveryGate.WaitAsync(0))
-            return;
+        if (!_initialized || !Preferences.RecoveryEnabled || _closing || _group.IsChangingWindows) return;
+        if (waitForWriter) await _group.RecoveryGate.WaitAsync(_lifetime.Token);
+        else if (!await _group.RecoveryGate.WaitAsync(0)) return;
         try
         {
+            if (_group.IsChangingWindows) return;
             foreach (var tab in Tabs.ToArray())
                 if (ReferenceEquals(tab.Workspace, this) && Tabs.Contains(tab) && CanCheckpoint(tab))
                     await WriteTabRecoveryAsync(tab);

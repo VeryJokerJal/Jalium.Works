@@ -53,7 +53,8 @@ try {
         $lines | Out-Host
         $marker = if ($mode -eq 'reset') { 'WORKS_DISPLAY_RECOVERY_OK' } else { 'WORKS_DISPLAY_SOFTWARE_OK' }
         if ($code -ne 0 -or $lines -notcontains $marker -or
-            ($mode -eq 'reset' -and $lines -notcontains 'WORKS_DISPLAY_CHECKPOINT_OK')) {
+            ($mode -eq 'reset' -and $lines -notcontains 'WORKS_DISPLAY_CHECKPOINT_OK') -or
+            ($mode -eq 'software' -and $lines -notcontains 'WORKS_DISPLAY_WINDOWS_OK')) {
             throw "Display verification failed for $mode (exit $code)."
         }
     }

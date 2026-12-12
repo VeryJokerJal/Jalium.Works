@@ -8,6 +8,7 @@ internal sealed partial class WorkspaceModel
 {
     private readonly WorksDisplayMonitor _display;
     private bool _showHistory;
+    private bool _displayCheckpointPending;
     private WorksDisplayIncident? _lastDisplayIncident;
     public sealed record DisplayHistoryItem(string Time, string Title, string Detail);
     private WorksDisplayProfile DisplayProfile => _group.Display;
@@ -64,12 +65,32 @@ internal sealed partial class WorkspaceModel
 
         System.Diagnostics.Trace.TraceInformation($"Display {change.Change} {change.Before} -> {change.After} " +
             $"DPI={change.Scale:F2} deviceLost={change.DeviceLossReported}");
+        if (change.Change != WorksDisplayChange.Unavailable && change.Change != WorksDisplayChange.Started)
+        {
+            // Rebuild retained drawing commands, including those on background tabs. Leave editor
+            // instances, selections, IME compositions and all CPU document data in place.
+            foreach (var tab in Tabs) tab.Frame.RefreshTransferredVisuals();
+        }
         if (change.NeedsCheckpoint && _initialized && !_closing && Preferences.RecoveryEnabled)
-            _ = Run(CheckpointAsync);
+            _ = Run(CheckpointDisplayAsync);
         if (change.Change is WorksDisplayChange.SoftwareFallback or WorksDisplayChange.Unavailable
             or WorksDisplayChange.Restored or WorksDisplayChange.DeviceRecovered)
             Inform(Describe(change));
         _ = Run(() => _group.UpdateDisplayAsync(profile => profile.Record(change, Program.DisplayStart)));
+    }
+
+    internal async Task CheckpointDisplayAsync()
+    {
+        if (_displayCheckpointPending || _group.IsChangingWindows || _lifetime.IsCancellationRequested) return;
+        _displayCheckpointPending = true;
+        try
+        {
+            // A device reset may affect several windows together. Unlike a periodic tick this request
+            // waits its turn and rechecks tab ownership after taking the shared writer gate.
+            await WriteRecoveryAsync(waitForWriter: true);
+            if (!_closing && !_lifetime.IsCancellationRequested) await _group.PersistAsync(onlyViewChanges: true);
+        }
+        finally { _displayCheckpointPending = false; }
     }
 
     internal void DisplaySettingsChanged()

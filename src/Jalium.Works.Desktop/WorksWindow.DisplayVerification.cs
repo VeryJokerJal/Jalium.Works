@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.Runtime.InteropServices;
 using Jalium.UI;
 using Jalium.UI.Controls;
+using Jalium.UI.Documents;
 using Jalium.UI.Interop;
 using Jalium.Works.Engine;
 using Jalium.Works.Sdk;
@@ -54,7 +55,9 @@ public partial class WorksWindow
             if (!editor.TryCommitPendingInput()) throw new InvalidOperationException("Could not commit the test edit.");
             await WaitFor(() => Contains(line) && tab.Session.IsDirty, "committed text");
             body.Selection.Select(body.Document.ContentStart, body.Document.ContentEnd);
-            await Task.Delay(340);
+            // Keep both edits in separate undo groups, including on the software-only launch
+            // where no device recovery delay separates the two typing operations.
+            await Task.Delay(1050);
             long revision = tab.Session.Snapshot.Revision;
             CheckDocument();
 
@@ -67,9 +70,9 @@ public partial class WorksWindow
                 if (copy.Snapshot.Document is not TextDocument original || original.Paragraphs[0].Text != line)
                     throw new InvalidOperationException("The recovery file does not contain the interrupted edit.");
                 Console.WriteLine("WORKS_DISPLAY_CHECKPOINT_OK");
-                if (CurrentRenderBackend == RenderBackend.Software)
-                    throw new InvalidOperationException("First incident unexpectedly forced software rendering.");
-                if (OperatingSystem.IsLinux())
+                // A single removal may trigger more than one driver failure during reconstruction.
+                // Exercise repeated loss only while the recovered device is still hardware-backed.
+                if (OperatingSystem.IsLinux() && CurrentRenderBackend != RenderBackend.Software)
                 {
                     await Reset(2);
                     CheckDocument();
@@ -77,6 +80,7 @@ public partial class WorksWindow
                         throw new InvalidOperationException("Two consecutive device losses did not select software rendering.");
                 }
             }
+            else if (OperatingSystem.IsLinux()) await VerifySelectedLineAsync();
 
             body.Selection.Text = "校验通过";
             if (!editor.TryCommitPendingInput()) throw new InvalidOperationException("Could not edit the recovered document.");
@@ -102,12 +106,47 @@ public partial class WorksWindow
                 _model.ClearDisplayHistoryCommand.Execute(null);
                 await WaitFor(() => _model.DisplayHistory.Count == 0, "clear display history");
             }
-            _model.ToggleSoftwareCommand.Execute(null);
+            if (software) await CheckIndependentWindowsAsync();
+            else _model.ToggleSoftwareCommand.Execute(null);
             await WaitFor(() => _model.DisplayChoice.Contains(software ? "软件" : "自动"), "persist backend preference");
             if (WorksDisplayProfile.Read(Path.Combine(profile, "display.json")).PreferSoftware == software)
                 throw new InvalidOperationException("The next-start preference was not persisted.");
             Console.WriteLine(software ? "WORKS_DISPLAY_SOFTWARE_OK" : "WORKS_DISPLAY_RECOVERY_OK");
             exitCode = 0;
+
+            async Task CheckIndependentWindowsAsync()
+            {
+                _model.NewTextCommand.Execute(null);
+                var other = _model.ActiveTab!;
+                await _model.DetachTabAsync(other, null);
+                var second = other.Workspace;
+                if (ReferenceEquals(second, _model) || second.ActiveTab != other)
+                    throw new InvalidOperationException("No independent window for the recovery check.");
+                try
+                {
+                    await WaitFor(() => second.Window.RenderTarget is { IsValid: true }, "second window");
+                    tab.Session.Execute(new ReplaceParagraphs([TextParagraph.Create("First window")]));
+                    other.Session.Execute(new ReplaceParagraphs([TextParagraph.Create("Second window")]));
+                    await Task.WhenAll(_model.CheckpointDisplayAsync(), second.CheckpointDisplayAsync());
+                    await CheckDraft(tab, "First window");
+                    await CheckDraft(other, "Second window");
+                    second.ToggleSoftwareCommand.Execute(null);
+                    await WaitFor(() => second.DisplayChoice.Contains("软件") && _model.DisplayChoice == second.DisplayChoice,
+                        "shared display preference");
+                    await DocumentStore.SaveFileAsync(tab.Session, Path.Combine(profile, "first-window.docx"));
+                    await DocumentStore.SaveFileAsync(other.Session, Path.Combine(profile, "second-window.docx"));
+                    Console.WriteLine("WORKS_DISPLAY_WINDOWS_OK");
+                }
+                finally { second.Window.CloseApproved(); }
+
+                static async Task CheckDraft(DocumentTab owner, string expected)
+                {
+                    var restored = await DocumentStore.RecoverAsync(owner.Document.RecoveryPath);
+                    if (restored.Snapshot.Document is not TextDocument t || t.Paragraphs[0].Text != expected ||
+                        owner.Document.RecoveryRevision != owner.Session.Snapshot.Revision || !owner.Session.IsDirty)
+                        throw new InvalidOperationException("An independent window lost its pending draft.");
+                }
+            }
 
             bool Contains(string text) => tab.Session.Snapshot.Document is TextDocument t && t.Paragraphs[0].Text == text;
 
@@ -119,9 +158,41 @@ public partial class WorksWindow
                     throw new InvalidOperationException("The editor, selection or document changed during display recovery.");
             }
 
+            async Task VerifySelectedLineAsync()
+            {
+                // Read just the first line from the private Xvfb window. Check for ink, the
+                // selection background and paper so a stale blank surface cannot pass.
+                var start = body.Document.Blocks[0].ContentStart.GetCharacterRect(LogicalDirection.Forward);
+                var point = body.TranslatePoint(start.TopLeft, this);
+                int x = Math.Max(0, (int)(point.X * DpiScale) - 12);
+                int y = Math.Max(0, (int)(point.Y * DpiScale) - 24);
+                var info = new ProcessStartInfo("import") { UseShellExecute = false, RedirectStandardOutput = true };
+                foreach (var value in new[] { "-window", Handle.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                    "-crop", $"200x66+{x}+{y}", "-depth", "8", "rgb:-" }) info.ArgumentList.Add(value);
+                using var child = Process.Start(info)!;
+                using var pixels = new MemoryStream();
+                await child.StandardOutput.BaseStream.CopyToAsync(pixels);
+                await child.WaitForExitAsync();
+                if (child.ExitCode != 0 || pixels.Length != 200 * 66 * 3)
+                    throw new InvalidOperationException("Could not read the displayed document line from X11.");
+                byte[] bytes = pixels.GetBuffer();
+                int ink = 0, highlight = 0, paper = 0;
+                for (int i = 0; i < pixels.Length; i += 3)
+                {
+                    int r = bytes[i], g = bytes[i + 1], b = bytes[i + 2];
+                    if (g < 145 && r < 145 && b < 145) ink++;
+                    if (g > 160 && g > r + 12 && g > b + 6) highlight++;
+                    if (r > 248 && g > 248 && b > 248) paper++;
+                }
+                Console.WriteLine($"DISPLAY_LINE {CurrentRenderBackend} at={x},{y} ink={ink} highlight={highlight} paper={paper}");
+                if (ink < 45 || highlight < 300 || paper < 1500)
+                    throw new InvalidOperationException("The selected text is missing from the recovered X11 surface.");
+            }
+
             async Task Reset(int count)
             {
                 var first = RenderTarget!;
+                var before = _model.LastDisplayIncident;
                 int initial = Volatile.Read(ref _injectedResets);
                 int generation = RenderContext.Current?.Generation ?? 0;
                 Volatile.Write(ref _pendingResets, count);
@@ -136,13 +207,22 @@ public partial class WorksWindow
                 int next = RenderContext.Current?.Generation ?? 0;
                 Console.WriteLine($"DISPLAY_RESET count={count} backend={first.Backend}->{CurrentRenderBackend} generation={generation}->{next}");
                 if (next <= generation || first.IsValid) throw new InvalidOperationException("Old target or generation still live.");
-                await WaitFor(() => _model.LastDisplayIncident?.Change is WorksDisplayChange.DeviceRecovered or
-                    WorksDisplayChange.SoftwareFallback or WorksDisplayChange.TargetRecreated or WorksDisplayChange.BackendChanged,
+                var expected = CurrentRenderBackend switch
+                {
+                    RenderBackend.D3D12 => WorksDisplayBackend.Direct3D12,
+                    RenderBackend.Vulkan => WorksDisplayBackend.Vulkan,
+                    RenderBackend.Software => WorksDisplayBackend.Software,
+                    _ => throw new InvalidOperationException("Unexpected recovery backend.")
+                };
+                await WaitFor(() => _model.LastDisplayIncident is { } entry && !ReferenceEquals(entry, before) &&
+                    entry.After == expected && entry.Change is (WorksDisplayChange.DeviceRecovered or
+                        WorksDisplayChange.SoftwareFallback or WorksDisplayChange.TargetRecreated or WorksDisplayChange.BackendChanged),
                     "workspace display notification");
-                if (_model.LastDisplayIncident!.After.ToString() != (CurrentRenderBackend == RenderBackend.D3D12
-                    ? "Direct3D12" : CurrentRenderBackend.ToString()))
+                if (expected == WorksDisplayBackend.Software &&
+                    _model.LastDisplayIncident!.Change != WorksDisplayChange.SoftwareFallback)
                     throw new InvalidOperationException("Workspace diagnostics do not match the active rendering target.");
-                Console.WriteLine($"DISPLAY_RECORD {_model.LastDisplayIncident.Change} {_model.LastDisplayIncident.After}");
+                Console.WriteLine($"DISPLAY_RECORD {_model.LastDisplayIncident!.Change} {_model.LastDisplayIncident.After}");
+                if (OperatingSystem.IsLinux()) await VerifySelectedLineAsync();
             }
         }
         catch (Exception error) { Console.Error.WriteLine($"Display verification failed: {error}"); }

@@ -73,7 +73,7 @@ public sealed class WorksDisplayMonitor : IDisposable
     private void DeviceLost(object? sender, DeviceLostEventArgs args)
     {
         // This notification is process-wide. Attribute it only if this window's own target also changed.
-        if (args.PreviousContext is not { } context) return;
+        if (args.PreviousContext is not { } context || window.Dispatcher.HasShutdownStarted) return;
         var backend = Map(context.Backend);
         long stamp = Environment.TickCount64;
         _ = window.Dispatcher.BeginInvoke(() =>

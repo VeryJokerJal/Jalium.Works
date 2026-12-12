@@ -73,38 +73,10 @@ jobs:
         shell: bash
         run: |
           dotnet test tests/Jalium.Works.Tests/Jalium.Works.Tests.csproj -c Release --disable-build-servers --artifacts-path "$RUNNER_TEMP/managed-tests" -p:RestoreLockedMode=true
-      - name: Capture display settings from the private verification profile
-        if: runner.os == 'Linux' && matrix.target == 'Desktop'
-        shell: bash
-        run: |
-          src="src/Jalium.Works.Desktop/WorksWindow.DisplayVerification.cs"
-          cat >"$RUNNER_TEMP/capture.txt" <<'CS'
-                  async Task CaptureSlidePanel(string name)
-                  {
-                      if (!OperatingSystem.IsLinux()) return;
-                      string id = Handle.ToString(System.Globalization.CultureInfo.InvariantCulture);
-                      await Task.Delay(400);
-                      var start = new ProcessStartInfo("import") { UseShellExecute = false, RedirectStandardOutput = true };
-                      foreach (var arg in new[] { "-window", id, "-crop", "1700x1080+0+0", "-strip", "-depth", "8", "png:-" }) start.ArgumentList.Add(arg);
-                      using var p = Process.Start(start)!;
-                      using var bytes = new MemoryStream();
-                      await p.StandardOutput.BaseStream.CopyToAsync(bytes);
-                      await p.WaitForExitAsync();
-                      foreach (var chunk in Convert.ToBase64String(bytes.ToArray()).Chunk(2500))
-                          Console.WriteLine("PANEL_" + name + " " + new string(chunk));
-                  }
-          CS
-          sed -i -e '/^            bool Contains(string text)/e cat "$RUNNER_TEMP/capture.txt"' -e '/await WaitFor(() => _model.DisplayHistory.Count >= 2/a\            await CaptureSlidePanel(software ? "SOFTWARE" : "DISPLAY");' -e '/DISPLAY_RECORD .*LastDisplayIncident.Change/a\                await CaptureSlidePanel(count == 1 ? "REBUILT" : "FALLBACK");' "$src"
       - name: Verify device recovery
         if: matrix.target == 'Desktop'
         run: |
           $ErrorActionPreference = 'Stop'
-          if ($IsWindows) {
-              $path = 'src/Jalium.Works.Desktop/Program.cs'
-              (Get-Content $path -Raw).Replace('using var host = builder.Build();', 'Console.WriteLine("DISPLAY_BUILD"); using var host = builder.Build();').Replace('return host.Run(args);', 'Console.WriteLine("DISPLAY_RUN"); return host.Run(args);') | Set-Content $path
-              $path = 'src/Jalium.Works.Desktop/WorksWindow.jalxaml.cs'
-              (Get-Content $path -Raw).Replace('Shown -= InitializeWorkspace;', 'Console.WriteLine("DISPLAY_SHOWN"); Shown -= InitializeWorkspace;') | Set-Content $path
-          }
           $dest=Join-Path $env:RUNNER_TEMP 'works'
           $flags=@('-p:WorksVerifyDisplayRecovery=true', '-p:RestoreLockedMode=true')
           if ($IsLinux) { $flags+='-p:WorksLinuxDesktop=true' }
