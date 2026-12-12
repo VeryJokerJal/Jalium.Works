@@ -1617,14 +1617,14 @@
               <sdk:WorkButton DockPanel.Dock="Right" Content="选择值" Height="31" Margin="7,0,0,0" VerticalAlignment="Top"
                                 AccessibleName="选择数据验证列表值" IsCurrent="{Binding Validation.IsChooserOpen}"
                                 Command="{Binding Validation.ToggleChooser}" Visibility="{Binding Validation.ChooseVisibility}" />
-              <ComboBox DockPanel.Dock="Right" Width="109" Height="31" Margin="7,0,0,0" VerticalAlignment="Top"
+              <ComboBox DockPanel.Dock="Right" Width="144" Height="31" Margin="7,0,0,0" VerticalAlignment="Top"
                         Style="{StaticResource Works.ValidationSelect}" SelectedIndex="{Binding FormulaLocaleIndex, Mode=TwoWay}"
                         ToolTip="切换公式输入与显示语言" automation:AutomationProperties.Name="公式语言">
                 <ComboBoxItem Content="English (US)" Style="{StaticResource Works.ValidationOption}" />
                 <ComboBoxItem Content="简体中文" Style="{StaticResource Works.ValidationOption}" />
                 <ComboBoxItem Content="Deutsch" Style="{StaticResource Works.ValidationOption}" />
               </ComboBox>
-              <ComboBox DockPanel.Dock="Right" Width="80" Height="31" Margin="7,0,0,0" VerticalAlignment="Top"
+              <ComboBox DockPanel.Dock="Right" Width="92" Height="31" Margin="7,0,0,0" VerticalAlignment="Top"
                         Style="{StaticResource Works.ValidationSelect}" SelectedIndex="{Binding ReferenceStyleIndex, Mode=TwoWay}"
                         IsEnabled="{Binding CanChangeReferenceStyle}" ToolTip="切换单元格引用样式"
                         automation:AutomationProperties.Name="单元格引用样式">
@@ -1637,6 +1637,26 @@
             </DockPanel>
           </Border>
           <StackPanel Grid.Row="2">
+            <Border x:Name="PART_FormulaDiagnostic" Margin="13,3,13,4" Padding="8,5" CornerRadius="8"
+                    BorderBrush="{DynamicResource Works.Line}" BorderThickness="1" Background="{DynamicResource Works.Surface}"
+                    Visibility="{Binding FormulaDiagnostic.Visibility}" ToolTip="{Binding FormulaDiagnostic.Description}"
+                    automation:AutomationProperties.Name="{Binding FormulaDiagnostic.Description}">
+              <DockPanel LastChildFill="True">
+                <sdk:WorkButton DockPanel.Dock="Right" Content="定位错误" Height="29" Padding="11,0" Margin="6,0,0,0"
+                                Style="{StaticResource Works.Primary}" Command="{Binding FormulaDiagnostic.Locate}"
+                                AccessibleName="定位公式错误" ToolTip="在公式栏选中出错的内容（Ctrl+F2）" />
+                <sdk:WorkButton DockPanel.Dock="Right" Content="按原式写入" Height="29" Padding="9,0" Margin="10,0,0,0"
+                                Visibility="{Binding FormulaDiagnostic.KeepVisibility}" Command="{Binding FormulaDiagnostic.Keep}"
+                                AccessibleName="保留有语法错误的公式" ToolTip="保留原式，当前无法计算结果" />
+                <Border DockPanel.Dock="Left" CornerRadius="5" Padding="10,4" Margin="0,0,12,0"
+                        VerticalAlignment="Center" Background="{DynamicResource Works.WarnTint}">
+                  <TextBlock x:Name="PART_FormulaErrorPosition" Text="{Binding FormulaDiagnostic.Position}"
+                             Style="{StaticResource Works.SecondaryText}" Foreground="{DynamicResource Works.Warn}" FontWeight="SemiBold" />
+                </Border>
+                <TextBlock Style="{StaticResource Works.BodyText}" Text="{Binding FormulaDiagnostic.Message}"
+                           VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+              </DockPanel>
+            </Border>
             <Border x:Name="PART_FormulaHint" Margin="13,3,13,4" Padding="10,5" CornerRadius="7"
                     BorderBrush="{DynamicResource Works.Line}" BorderThickness="1" Background="{DynamicResource Works.Surface}"
                     Visibility="{Binding FormulaHint.Visibility}" ToolTip="{Binding FormulaHint.Description}"

@@ -696,8 +696,8 @@ public sealed partial class WorkbookCalculation(WorkbookDocument document)
                 "REDUCE" => FoldArray(context, scan: false).First,
                 "SUMPRODUCT" => SumProduct(context),
                 "IF" when Arguments.Count is 2 or 3 => Conditional(context),
-                "IFERROR" when Arguments.Count == 2 => OnError(context),
-                "IF" or "IFERROR" => FormulaValue.Error("#VALUE!"),
+                "IFERROR" or "IFNA" when Arguments.Count == 2 => OnError(context),
+                "IF" or "IFERROR" or "IFNA" => FormulaValue.Error("#VALUE!"),
                 "MATCH" or "XMATCH" or "XLOOKUP" or "VLOOKUP" or "HLOOKUP" or "LOOKUP" => Lookup(context),
                 "INDEX" or "OFFSET" or "INDIRECT" => ReferenceValue(context),
                 "ISREF" => IsReference(context),
@@ -735,12 +735,18 @@ public sealed partial class WorkbookCalculation(WorkbookDocument document)
                 : Arguments.Count == 3 ? Arguments[2].Evaluate(context) : FormulaValue.Boolean(false);
         }
 
+        private bool HandlesError(FormulaValue value) => value.Kind == FormulaValueKind.Error &&
+            (Name == "IFNA" ? value.Text == "#N/A" : value.Text is not ("#LIMIT!" or "#CYCLE!"));
+
+        private FormulaValue ErrorBranchValue(FormulaValue value) =>
+            Name == "IFNA" && value.Kind == FormulaValueKind.Blank ? FormulaValue.String("") : value;
+
         private FormulaValue OnError(Evaluation context)
         {
             var value = Arguments[0].Evaluate(context);
-            if (value.Kind != FormulaValueKind.Error || value.Text is "#LIMIT!" or "#CYCLE!") return value;
+            if (!HandlesError(value)) return ErrorBranchValue(value);
             context.ClearHandledAuditErrors();
-            return Arguments[1].Evaluate(context);
+            return ErrorBranchValue(Arguments[1].Evaluate(context));
         }
 
         private bool IsInformationFunction => Name is "ISBLANK" or "ISERR" or "ISERROR" or "ISLOGICAL" or "ISNA" or
@@ -962,7 +968,6 @@ public sealed partial class WorkbookCalculation(WorkbookDocument document)
 
     private enum TokenKind { End, Word, SheetName, String, Number, Symbol, Error, TableSpecifier }
     private readonly record struct Token(TokenKind Kind, string Text);
-    private sealed class FormulaSyntaxException : Exception;
 
     private sealed class FormulaParser
     {
@@ -986,13 +991,13 @@ public sealed partial class WorkbookCalculation(WorkbookDocument document)
         internal Expression Parse()
         {
             var expression = _definedName ? ParseUnion(0) : ParseExpression(0, 0);
-            return _current.Kind == TokenKind.End ? expression : throw new FormulaSyntaxException();
+            return _current.Kind == TokenKind.End ? expression : throw _lexer.Error(WorksheetFormulaIssue.UnexpectedToken);
         }
 
         private Expression ParseExpression(int precedence, int depth)
         {
             if (depth >= NestingBudget)
-                throw new FormulaSyntaxException();
+                throw _lexer.Error(WorksheetFormulaIssue.ComplexityLimit);
             int start = _lexer.TokenStart;
             Expression value;
             if (Take("@"))
@@ -1014,13 +1019,14 @@ public sealed partial class WorkbookCalculation(WorkbookDocument document)
                 int rank = Rank(_current);
                 if (rank <= precedence)
                     break;
+                int operatorStart = _lexer.TokenStart;
                 var op = Consume().Text;
                 value = op switch
                 {
                     "%" => new Unary(op, value),
                     "#" when value is Reference reference => new SpillReference(reference),
                     "#" when value is Literal { Value.Kind: FormulaValueKind.Error } => value,
-                    "#" => throw new FormulaSyntaxException(),
+                    "#" => throw new FormulaSyntaxException(WorksheetFormulaIssue.InvalidSpill, operatorStart, _consumedEnd),
                     ":" => new ComputedRange(value, ParseExpression(rank, depth + 1)),
                     _ => new Binary(op, value, ParseExpression(rank, depth + 1))
                 };
@@ -1038,12 +1044,15 @@ public sealed partial class WorkbookCalculation(WorkbookDocument document)
         private Expression Primary(int depth)
         {
             int nameStart = _lexer.TokenStart;
+            if (_current.Kind == TokenKind.End || _current.Kind == TokenKind.Symbol && !Is("(") && !Is("{"))
+                throw _lexer.Error(WorksheetFormulaIssue.ExpectedOperand);
             var token = Consume();
             if (token.Kind == TokenKind.String)
                 return new Literal(FormulaValue.String(token.Text));
             if (token.Kind == TokenKind.Number && !Is(":"))
                 return double.TryParse(token.Text, NumberStyles.Float, CultureInfo.InvariantCulture, out var number)
-                    ? new Literal(FormulaValue.Numeric(number)) : throw new FormulaSyntaxException();
+                    ? new Literal(FormulaValue.Numeric(number))
+                    : throw new FormulaSyntaxException(WorksheetFormulaIssue.InvalidNumber, nameStart, _consumedEnd);
             if (token.Kind == TokenKind.Error)
                 return new Literal(FormulaValue.Error(token.Text));
             if (token.Kind == TokenKind.TableSpecifier)
@@ -1052,7 +1061,8 @@ public sealed partial class WorkbookCalculation(WorkbookDocument document)
                 {
                     int start = _lexer.TokenStart;
                     var name = QualifiedReference(Consume(), WorkbookNames.WorkbookQualifier, start);
-                    return name is NameReference ? name : throw new FormulaSyntaxException();
+                    return name is NameReference ? name
+                        : throw new FormulaSyntaxException(WorksheetFormulaIssue.ExpectedReference, start, _consumedEnd);
                 }
                 // An external workbook qualifier is a bracketed workbook followed by a sheet name.
                 if (_current.Kind == TokenKind.Word)
@@ -1062,7 +1072,7 @@ public sealed partial class WorkbookCalculation(WorkbookDocument document)
                     int referenceStart = _lexer.TokenStart;
                     return QualifiedReference(Consume(), externalSheet, referenceStart);
                 }
-                return TableReference(null, token);
+                return TableReference(null, token, nameStart);
             }
             if (token.Kind == TokenKind.Symbol && token.Text == "(")
             {
@@ -1072,18 +1082,16 @@ public sealed partial class WorkbookCalculation(WorkbookDocument document)
             }
             if (token.Kind == TokenKind.Symbol && token.Text == "{")
                 return ReadArrayLiteral(depth);
-            if (token.Kind is not (TokenKind.Word or TokenKind.SheetName or TokenKind.Number))
-                throw new FormulaSyntaxException();
             if (token.Kind == TokenKind.Word && Take("("))
                 return ReadFunction(token.Text, nameStart, depth);
             if (_pivotOperand is not null)
             {
                 if (token.Kind is not (TokenKind.Word or TokenKind.SheetName) || Is("!") || Is(":"))
-                    throw new FormulaSyntaxException();
+                    throw new FormulaSyntaxException(WorksheetFormulaIssue.ExpectedReference, nameStart, _consumedEnd);
                 string? member = null;
                 if (_current.Kind == TokenKind.TableSpecifier)
                 {
-                    if (!_pivotItems) throw new FormulaSyntaxException();
+                    if (!_pivotItems) throw _lexer.Error(WorksheetFormulaIssue.InvalidTableReference);
                     member = Consume().Text[1..^1];
                 }
                 if (member is null && token.Kind == TokenKind.Word && bool.TryParse(token.Text, out var boolean))
@@ -1091,7 +1099,10 @@ public sealed partial class WorkbookCalculation(WorkbookDocument document)
                 return new PivotOperand(_pivotOperand(new(token.Text, member, nameStart + 1, _consumedEnd - nameStart)));
             }
             if (token.Kind == TokenKind.Word && _current.Kind == TokenKind.TableSpecifier)
-                return TableReference(token.Text, Consume());
+            {
+                int bracket = _lexer.TokenStart;
+                return TableReference(token.Text, Consume(), bracket);
+            }
 
             if (Is(":") && _lexer.HasSheetEndpoint())
             {
@@ -1102,6 +1113,8 @@ public sealed partial class WorkbookCalculation(WorkbookDocument document)
             }
 
             string? sheet = null;
+            if (token.Kind == TokenKind.SheetName && !Is("!"))
+                throw _lexer.Error(WorksheetFormulaIssue.ExpectedSheetSeparator);
             if (Take("!"))
             {
                 sheet = token.Text;
@@ -1132,7 +1145,7 @@ public sealed partial class WorkbookCalculation(WorkbookDocument document)
             if (sheet is null && bool.TryParse(token.Text, out var boolean))
                 return new Literal(FormulaValue.Boolean(boolean)) { TokenStart = nameStart };
             if (token.Kind is not (TokenKind.Word or TokenKind.Number))
-                return new Literal(FormulaValue.Error(sheet is null ? "#NAME?" : "#REF!"));
+                throw new FormulaSyntaxException(WorksheetFormulaIssue.ExpectedReference, nameStart, _consumedEnd);
             if (!CellAddress.TryParse(token.Text, out var first))
             {
                 if (Is(":") && WorkbookReferences.TryRangeAxis(token.Text, out var axis, out _) &&
@@ -1142,15 +1155,17 @@ public sealed partial class WorkbookCalculation(WorkbookDocument document)
                     Consume();
                     return WholeAxisRange(token, Consume(), sheet);
                 }
-                if (token.Kind == TokenKind.Number) throw new FormulaSyntaxException();
+                if (token.Kind == TokenKind.Number)
+                    throw new FormulaSyntaxException(WorksheetFormulaIssue.ExpectedReference, nameStart, _consumedEnd);
                 return new NameReference(token.Text, sheet) { NameStart = nameStart };
             }
             if (!Is(":") || !_lexer.HasDirectEndpoint(endpoint => endpoint.Kind == TokenKind.Word && CellAddress.TryParse(endpoint.Text, out _)))
                 return new Reference(first, sheet) { RelativeAxes = NameAxes(token.Text) };
             Consume();
+            int lastStart = _lexer.TokenStart;
             var last = Consume();
             if (last.Kind != TokenKind.Word || !CellAddress.TryParse(last.Text, out var end))
-                throw new FormulaSyntaxException();
+                throw new FormulaSyntaxException(WorksheetFormulaIssue.ExpectedReference, lastStart, _consumedEnd);
             return new RangeExpression(new CellRange(first, end), sheet)
             {
                 RelativeBounds = _definedName ? new(first, end, NameAxes(token.Text), NameAxes(last.Text)) : null
@@ -1162,7 +1177,7 @@ public sealed partial class WorkbookCalculation(WorkbookDocument document)
             if (first.Kind is not (TokenKind.Number or TokenKind.Word) || last.Kind is not (TokenKind.Number or TokenKind.Word) ||
                 !WorkbookReferences.TryRangeAxis(first.Text, out var axis, out int start) ||
                 !WorkbookReferences.TryRangeAxis(last.Text, out var endAxis, out int end) || axis != endAxis)
-                throw new FormulaSyntaxException();
+                throw new FormulaSyntaxException(WorksheetFormulaIssue.ExpectedReference, _consumedEnd - last.Text.Length, _consumedEnd);
             var a = axis == WorksheetAxis.Row ? new CellAddress(start, 0) : new CellAddress(0, start);
             var b = axis == WorksheetAxis.Row ? new CellAddress(end, CellAddress.ColumnCount - 1) : new CellAddress(CellAddress.RowCount - 1, end);
             var shift = axis == WorksheetAxis.Row ? RelativeNameAxes.Row : RelativeNameAxes.Column;
@@ -1191,7 +1206,7 @@ public sealed partial class WorkbookCalculation(WorkbookDocument document)
             parts.Add(first);
             do
             {
-                if (parts.Count >= MaximumReferenceAreas) throw new FormulaSyntaxException();
+                if (parts.Count >= MaximumReferenceAreas) throw _lexer.Error(WorksheetFormulaIssue.ComplexityLimit);
                 parts.Add(ParseExpression(0, depth));
             } while (Take(","));
             var union = new ReferenceUnion(parts.ToImmutable());
@@ -1199,9 +1214,10 @@ public sealed partial class WorkbookCalculation(WorkbookDocument document)
             return union;
         }
 
-        private static Expression TableReference(string? name, Token token) =>
+        private Expression TableReference(string? name, Token token, int start) =>
             StructuredTableSelection.TryParse(token.Text, out var selection)
-                ? new StructuredTableReference(name, selection) : throw new FormulaSyntaxException();
+                ? new StructuredTableReference(name, selection)
+                : throw new FormulaSyntaxException(WorksheetFormulaIssue.InvalidTableReference, start, _consumedEnd);
 
         private Expression ReadFunction(string name, int start, int depth)
         {
@@ -1224,7 +1240,7 @@ public sealed partial class WorkbookCalculation(WorkbookDocument document)
                 do
                 {
                     if (arguments.Count >= 255)
-                        throw new FormulaSyntaxException();
+                        throw _lexer.Error(WorksheetFormulaIssue.TooManyArguments);
                     arguments.Add(Is(",") || Is(")") ? new Literal(FormulaValue.Blank, IsOmitted: true) : ParseExpression(0, depth + 1));
                 } while (Take(","));
                 Expect(")");
@@ -1238,17 +1254,19 @@ public sealed partial class WorkbookCalculation(WorkbookDocument document)
             int rows = 0, columns = 0;
             do
             {
+                int rowStart = _lexer.TokenStart;
                 int width = 0;
                 do
                 {
                     var value = ParseExpression(0, depth + 1);
                     if (value is not (Literal or Unary { Operator: "+" or "-", Operand: Literal { Value.Kind: FormulaValueKind.Number } }))
-                        throw new FormulaSyntaxException();
+                        throw new FormulaSyntaxException(WorksheetFormulaIssue.InvalidArrayValue, value.Start, value.End);
                     values.Add(value);
                     width++;
                 } while (Take(","));
                 if (rows == 0) columns = width;
-                else if (width != columns) throw new FormulaSyntaxException();
+                else if (width != columns)
+                    throw new FormulaSyntaxException(WorksheetFormulaIssue.UnevenArray, rowStart, _consumedEnd);
                 rows++;
             } while (Take(";"));
             Expect("}");
@@ -1274,7 +1292,14 @@ public sealed partial class WorkbookCalculation(WorkbookDocument document)
         private void Expect(string symbol)
         {
             if (!Take(symbol))
-                throw new FormulaSyntaxException();
+                throw _lexer.Error(symbol switch
+                {
+                    ")" when Is(";") => WorksheetFormulaIssue.InvalidSeparator,
+                    ")" => WorksheetFormulaIssue.ExpectedParenthesis,
+                    "}" => WorksheetFormulaIssue.ExpectedBrace,
+                    "!" => WorksheetFormulaIssue.ExpectedSheetSeparator,
+                    _ => WorksheetFormulaIssue.UnexpectedToken
+                });
         }
 
         private static int Rank(Token token) => token.Kind != TokenKind.Symbol ? 0 : token.Text switch

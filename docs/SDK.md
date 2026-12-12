@@ -1059,6 +1059,29 @@ var latest = report.ForTarget(ExcelFunctionVersion.Microsoft365);
 
 本机采用 .NET 非回溯正则引擎，支持 Excel 所用 PCRE2 语法的一部分。模式和选项须为标量，输入区域支持测试、替换与逐格提取首个匹配。环视、模式内反向引用、无效参数返回 `#VALUE!`。模式最多 1,024 个 UTF-16 代码单元，单格文本最多 32,767 个。超出计算预算、输出长度或匹配超时时返回 `#LIMIT!`。 [可运行的 Native AOT 示例](../samples/Jalium.Works.Sdk.Headless/WorksheetFunctionExample.cs)
 
+#### 公式错误定位
+
+在公式栏或单元格里输入 `=SUM(1+*2)`，按 Enter。公式栏下方会提示第 8 个字符需要值或引用，单元格仍保留原值。点击「定位错误」即可选中 `*`。在公式栏中也可按 Ctrl+F2。若缺少末尾的右括号，光标会停在需要补齐的位置。修正后按 Enter 提交，按 Esc 可放弃草稿。
+
+```csharp
+const string input = "=SUM(1+*2)";
+if (ExcelSdk.DiagnoseFormula(input) is { } issue)
+{
+    string token = input.Substring(issue.Start, issue.Length);
+    Console.WriteLine($"{issue.Code} · {token} · {issue.Message}");
+}
+```
+
+- `Start` 从 0 开始，`Start` 和 `Length` 都按含开头等号的原文 UTF-16 代码单元计算。长度为 0 表示插入位置。界面显示的字符序号从 1 开始，按文字簇计数。
+- 德语和相对引用可同时使用。例如 `ExcelSdk.DiagnoseFormula("=SUMME(Z[-1]S;1,25;*3)", WorksheetFormulaLocale.DeDe, WorkbookReferenceStyle.R1C1, new CellAddress(4, 2))` 返回原文中星号的位置。请传入公式所属单元格作为相对引用的原点。
+- 返回值是发现的首个语法问题。返回 `null` 只表示通过语法检查。检查不会解析名称的实际值、执行函数或更改修订号。参数个数错误、未知函数和计算错误仍由参数提示、兼容性检查或计算结果说明。
+- 英语和简体中文 A1 模式可选择「按原式写入」，保留引擎暂时无法解析的表达式。该操作仍经过单元格写入和数据验证流程。德语或 R1C1 输入需要先成功转换。读取已保存的公式请使用 `ExcelSdk.GetCellFormula`，隐藏受保护的公式会返回 `null`。
+- `ExcelSdk.AuditFormulaAsync` 返回的 `SyntaxDiagnostic` 对应审计结果中的规范公式 `Formula`。若错误由引用的其他单元格传入，请沿 `ErrorSources` 查看来源。隐藏公式的审计结果不包含原文和语法位置。
+
+[IFNA](https://support.microsoft.com/en-us/excel/functions/ifna-function) 只在结果为 `#N/A` 时使用备用值。输入 `=IFNA({#N/A,2,#DIV/0!},7)`，横向三个结果依次为 7、2 和 `#DIV/0!`。需要处理其他常规计算错误时可用 `IFERROR`。德语 [WENNNV](https://support.microsoft.com/de-de/excel/logical-functions-reference) 使用分号分隔参数。保存为 XLSX 时自动添加 `_xlfn.` 前缀，选择 Excel 2010 作为兼容性目标会提示版本不符。
+
+[Native AOT 示例](../samples/Jalium.Works.Sdk.Headless/WorksheetDiagnosticsExample.cs) 同时检查本地化错误范围和 XLSX 重开后的逐格结果。
+
 #### Excel 文本公式
 
 在公式栏或单元格中键入 `=MID(A1,`，编辑器会显示第二个参数「起始位置」。按 F2 可以带着光标和选区切换编辑位置。编辑过程中只读取光标所在的函数调用，提交后才重算。参数提示可识别嵌套调用、字符串内的逗号、带引号的表名、表格列、数组常量以及德语公式的分号。

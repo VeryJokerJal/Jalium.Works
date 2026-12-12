@@ -17,7 +17,7 @@ public sealed partial class WorkbookCalculation
         ["DAYS"] = "TAGE", ["DAYS360"] = "TAGE360", ["DROP"] = "WEGLASSEN", ["EDATE"] = "EDATUM", ["EOMONTH"] = "MONATSENDE",
         ["FALSE"] = "FALSCH", ["FORECAST"] = "SCHÄTZER", ["FORECAST.LINEAR"] = "PROGNOSE.LINEAR",
         ["FV"] = "ZW", ["HLOOKUP"] = "WVERWEIS", ["HOUR"] = "STUNDE", ["HSTACK"] = "HSTAPELN",
-        ["IF"] = "WENN", ["IFERROR"] = "WENNFEHLER", ["INDIRECT"] = "INDIREKT", ["INT"] = "GANZZAHL",
+        ["IF"] = "WENN", ["IFERROR"] = "WENNFEHLER", ["IFNA"] = "WENNNV", ["INDIRECT"] = "INDIREKT", ["INT"] = "GANZZAHL",
         ["INTERCEPT"] = "ACHSENABSCHNITT", ["IPMT"] = "ZINSZ", ["IRR"] = "IKV",
         ["ISBLANK"] = "ISTLEER", ["ISERR"] = "ISTFEHL", ["ISERROR"] = "ISTFEHLER", ["ISLOGICAL"] = "ISTLOG",
         ["ISNA"] = "ISTNV", ["ISNONTEXT"] = "ISTKTEXT", ["ISNUMBER"] = "ISTZAHL", ["ISOMITTED"] = "ISTAUSGELASSEN",

@@ -20,6 +20,8 @@ public sealed record WorksheetFormulaAudit(WorksheetFormulaCell Target, string? 
     bool ReferenceSearchLimited, bool EvaluationStepsLimited)
 {
     public ImmutableArray<WorkbookExternalLinkEvidence> ExternalSources { get; init; } = [];
+    /// <summary>Syntax issue in the target's visible canonical formula. Errors inherited from other cells have no local range.</summary>
+    public WorksheetFormulaDiagnostic? SyntaxDiagnostic { get; init; }
 }
 
 public sealed partial class WorkbookCalculation
@@ -53,11 +55,16 @@ public sealed partial class WorkbookCalculation
         var search = new FormulaAuditSearch(index, cancellationToken);
         var precedents = hidden ? [] : search.Precedents(target, recorder.References);
         var dependents = search.Dependents(target);
-        return new(target, cell?.IsFormula == true && !hidden ? cell.Input : null, value, hidden,
+        string? formula = cell?.IsFormula == true && !hidden ? cell.Input : null;
+        return new(target, formula, value, hidden,
             precedents, dependents, hidden ? [] : [.. recorder.Steps],
             hidden ? [] : recorder.Sources(target, value),
             hidden ? [] : recorder.Cycle, index.IsLimited || search.IsLimited, recorder.StepsLimited)
-            { ExternalSources = inspection.ExternalSources };
+        {
+            ExternalSources = inspection.ExternalSources,
+            SyntaxDiagnostic = formula is not null && value is { Kind: FormulaValueKind.Error, Text: "#PARSE!" }
+                ? DiagnoseFormula(formula) : null
+        };
     }
 
     private WorkbookCalculation(WorkbookDocument workbook, TimeProvider clock, DateTime sampledTime) : this(workbook)

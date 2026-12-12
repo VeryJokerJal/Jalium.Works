@@ -135,6 +135,7 @@ public static class WorkbookFunctionCatalog
         Register(v2010, "NORM.INV", "probability,mean,standard_dev");
         Register(v2010, "NORM.S.INV", "probability");
         Register(v2007, "IFERROR", "value,value_if_error");
+        Register(v2013, "IFNA", "value,value_if_na");
         Register(v2007, "AVERAGEIF", "range,criteria,[average_range]");
         Register(v2007, "SUMIFS AVERAGEIFS", "range,criteria_range1,criteria1,[criteria_range2,criteria2],…");
         Register(v2007, "COUNTIFS", "criteria_range1,criteria1,[criteria_range2,criteria2],…");

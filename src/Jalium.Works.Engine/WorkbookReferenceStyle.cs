@@ -81,7 +81,39 @@ public static partial class WorkbookReferences
         ? FormattableString.Invariant($"{marker}{index + 1}")
         : index == origin ? marker.ToString() : FormattableString.Invariant($"{marker}[{index - origin}]");
 
-    internal static bool TryFromR1C1(string formula, CellAddress origin, bool german, out string canonical)
+    // Only diagnostics need the mapping. Normal reference conversion does not allocate a trace.
+    internal sealed class FormulaSourceMap
+    {
+        private readonly List<(int Start, int End, int OutputStart, int OutputEnd)> _changes = [];
+        internal WorksheetFormulaDiagnostic? InvalidReference { get; private set; }
+
+        internal void Reject(int start, int end) =>
+            InvalidReference = new(WorksheetFormulaIssue.InvalidReferenceStyle, start, end - start);
+
+        internal void Record(int start, int end, int outputStart, int outputEnd) =>
+            _changes.Add((start, end, outputStart, outputEnd));
+
+        internal void RestoreRange(ref int start, ref int end)
+        {
+            start = Restore(start, false);
+            end = Restore(end, true);
+        }
+
+        private int Restore(int position, bool trailing)
+        {
+            int delta = 0;
+            foreach (var change in _changes)
+            {
+                if (position <= change.OutputStart) break;
+                if (position < change.OutputEnd) return trailing ? change.End : change.Start;
+                delta = change.End - change.OutputEnd;
+            }
+            return position + delta;
+        }
+    }
+
+    internal static bool TryFromR1C1(string formula, CellAddress origin, bool german, out string canonical,
+        FormulaSourceMap? map = null)
     {
         ValidateReferenceInput(formula, origin);
         canonical = formula;
@@ -96,25 +128,42 @@ public static partial class WorkbookReferences
             if (!TryEndpoint(token, out var first))
             {
                 if (token.Kind == ReferenceTokenKind.R1C1 || IsAddress(tokens, index, out _) || TryWholeAxisRange(tokens, index, out _, out _))
+                {
+                    map?.Reject(token.Start, token.End);
                     return false;
+                }
                 continue;
             }
 
             output ??= new StringBuilder(formula.Length);
             output.Append(formula.AsSpan(copied, token.Start - copied));
+            int outputStart = output.Length;
             output.Append(first.ToA1());
             copied = token.End;
-            if (first.HasBothAxes) continue;
+            if (first.HasBothAxes)
+            {
+                map?.Record(token.Start, token.End, outputStart, output.Length);
+                continue;
+            }
             int next = index + 2;
             if (next < tokens.Count && tokens[index + 1].Text == ":" &&
                 TryEndpoint(tokens[next], out var last) && !IsReferenceQualifier(tokens, next))
             {
-                if (!first.HasSameAxes(last)) return false;
-                output.Append(formula.AsSpan(token.End, tokens[next].Start - token.End)).Append(last.ToA1());
+                if (!first.HasSameAxes(last))
+                {
+                    map?.Reject(tokens[next].Start, tokens[next].End);
+                    return false;
+                }
+                map?.Record(token.Start, token.End, outputStart, output.Length);
+                output.Append(formula.AsSpan(token.End, tokens[next].Start - token.End));
+                outputStart = output.Length;
+                token = tokens[next];
+                output.Append(last.ToA1());
                 copied = tokens[next].End;
                 index = next;
             }
             else output.Append(':').Append(first.ToA1());
+            map?.Record(token.Start, token.End, outputStart, output.Length);
         }
         canonical = output?.Append(formula.AsSpan(copied)).ToString() ?? formula;
         return true;

@@ -257,8 +257,9 @@ JALIUM_WORKS_VERIFY_COMMANDS=restart "$1"
             if ($commandExitCode -ne 0 -or $commandEvidence -notcontains 'COMMAND_SEARCH_CONFIGURE_OK' -or
                 $commandEvidence -notcontains 'EXCEL_FUNCTION_COMPATIBILITY_OK' -or
                 $commandEvidence -notcontains 'EXCEL_FORMULA_PARAMETER_HINT_OK' -or
+                $commandEvidence -notcontains 'EXCEL_FORMULA_DIAGNOSTIC_OK' -or
                 $commandEvidence -notcontains 'COMMAND_SEARCH_RESTART_OK') {
-                throw 'The native Linux command search, shortcut or Excel function compatibility check failed.'
+                throw 'The native Linux command search, shortcut or Excel formula verification failed.'
             }
             $pdfSelectionProbe = Join-Path $PSScriptRoot 'Verify-LinuxPdfTextSelection.py'
             $pdfSelectionEvidence = & timeout --kill-after=5s 70s xvfb-run --auto-servernum '--server-args=-screen 0 1920x1080x24 -dpi 96' python3 $pdfSelectionProbe $desktop $work

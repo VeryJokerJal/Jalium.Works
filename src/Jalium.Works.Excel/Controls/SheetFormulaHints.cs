@@ -33,6 +33,7 @@ public partial class ExcelEditor
             { Function.Support: WorkbookFunctionSupport.PreserveOnly } => "保留原式，暂不计算",
             { Parameter: "start_num" } => "从 1 开始计数",
             { Parameter: "num_bytes" } => "按简体中文双字节编码计算",
+            { Parameter: "value_if_na" } => "仅替换 #N/A，其他错误照常显示",
             { Parameter: "format_text" } => "用双引号包围格式代码",
             { Parameter: "instance_num" } when _hint.Function.Name == "SUBSTITUTE" => "省略时替换全部匹配项",
             { Parameter: "find_text" } when _hint.Function.Name is "SEARCH" or "SEARCHB" => "支持 ? 和 * 通配符，用 ~ 转义",
@@ -66,6 +67,7 @@ public partial class ExcelEditor
             "case_sensitivity" => "大小写", "return_mode" => "返回模式", "delimiter" => "分隔符",
             "col_delimiter" => "列分隔符", "row_delimiter" => "行分隔符", "ignore_empty" => "忽略空项",
             "logical_test" => "判断条件", "value_if_true" => "成立时的值", "value_if_false" => "不成立时的值",
+            "value_if_na" => "未找到时的值", "value_if_error" => "出错时的值",
             "array" => "数组", "range" => "区域", "criteria" => "条件", "lookup_value" => "查找值",
             "lookup_array" => "查找数组", "return_array" => "返回数组", "if_not_found" => "未找到时的值",
             _ => name

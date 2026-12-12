@@ -9,6 +9,12 @@ public static partial class ExcelSdk
     /// <summary>Versioned, invariant signatures with Works calculation and service capabilities.</summary>
     public static ImmutableArray<WorkbookFunctionDefinition> GetFunctionCatalog() => WorkbookFunctionCatalog.Functions;
 
+    /// <summary>Returns the first syntax error in the original draft. Offsets include '=' and use UTF-16 code units.</summary>
+    public static WorksheetFormulaDiagnostic? DiagnoseFormula(string formula,
+        WorksheetFormulaLocale locale = WorksheetFormulaLocale.EnUs,
+        WorkbookReferenceStyle referenceStyle = WorkbookReferenceStyle.A1, CellAddress address = default) =>
+        WorkbookCalculation.DiagnoseFormula(formula, locale, referenceStyle, address);
+
     /// <summary>Parameter help for an uncommitted A1 or R1C1 draft. No recalculation or session change.</summary>
     public static WorksheetFormulaHint? GetFormulaHint(WorksSession session, Guid sheetId, string formula, int caretIndex,
         WorksheetFormulaLocale locale = WorksheetFormulaLocale.EnUs, long? revision = null)

@@ -12,7 +12,9 @@ public sealed partial class WorkbookCalculation
             LookupMayReturnArray || HasTextExtractionArrayArguments || HasCharacterArrays ||
             Name is "LET" or "REDUCE" ||
             IsInformationFunction && Arguments.Count == 1 && (Arguments[0].MayReturnArray || Arguments[0] is RangeExpression or StructuredTableReference) ||
-            Name is "IF" or "IFERROR" && Arguments.Any(argument => argument.MayReturnArray);
+            Name == "IF" && Arguments.Any(argument => argument.MayReturnArray) ||
+            Name is "IFERROR" or "IFNA" && Arguments.Any(argument =>
+                argument.MayReturnArray || argument is RangeExpression or StructuredTableReference or ComputedRange);
 
         internal override ArrayResult EvaluateArray(Evaluation context)
         {
@@ -45,25 +47,33 @@ public sealed partial class WorkbookCalculation
                 return number != 0 ? Arguments[1].EvaluateArray(context)
                     : Arguments.Count == 3 ? Arguments[2].EvaluateArray(context) : ArrayResult.One(FormulaValue.Boolean(false));
             }
-            if (Name == "IFERROR" && Arguments.Count == 2)
+            if (Name is "IFERROR" or "IFNA" && Arguments.Count == 2)
             {
                 var value = Arguments[0].EvaluateArray(context);
                 if (value.Values is { } values)
                 {
-                    if (!values.Any(cell => cell.Kind == FormulaValueKind.Error)) return value;
+                    if (!values.Any(HandlesError)) return ErrorBranchArray(context, value);
                     var fallback = Arguments[1].EvaluateArray(context);
                     return NewArray(context, Math.Max(value.Rows, fallback.Rows), Math.Max(value.Columns, fallback.Columns), (row, column) =>
                     {
                         var original = ArrayAt(value, row, column);
-                        return original.Kind == FormulaValueKind.Error ? ArrayAt(fallback, row, column) : original;
+                        return ErrorBranchValue(HandlesError(original) ? ArrayAt(fallback, row, column) : original);
                     });
                 }
-                if (value.First.Kind != FormulaValueKind.Error || value.First.Text is "#LIMIT!" or "#CYCLE!")
-                    return value;
+                if (!HandlesError(value.First)) return ErrorBranchArray(context, value);
                 context.ClearHandledAuditErrors();
-                return Arguments[1].EvaluateArray(context);
+                return ErrorBranchArray(context, Arguments[1].EvaluateArray(context));
             }
             return base.EvaluateArray(context);
+        }
+
+        private ArrayResult ErrorBranchArray(Evaluation context, ArrayResult result)
+        {
+            if (Name != "IFNA" || result.Callable is not null) return result;
+            if (result.Values is null) return ArrayResult.One(ErrorBranchValue(result.First));
+            return result.Values.Any(cell => cell.Kind == FormulaValueKind.Blank)
+                ? NewArray(context, result.Rows, result.Columns, (row, column) => ErrorBranchValue(result.At(row, column)))
+                : result;
         }
 
         private ArrayResult DynamicFunction(Evaluation context) => Name switch

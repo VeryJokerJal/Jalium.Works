@@ -39,6 +39,7 @@ public partial class ExcelEditor : DocumentPane, ICellGridEditHost
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(ModelVisualRow))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(SheetTools))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(FormulaHintView))]
+    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(FormulaDiagnosticView))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(SortTools))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(SortTools.SortKeyRow))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(SortTools.SortFieldChoice))]
@@ -969,6 +970,7 @@ public partial class ExcelEditor : DocumentPane, ICellGridEditHost
         internal SheetTools(ExcelEditor owner)
         {
             _owner = owner;
+            FormulaDiagnostic = new(owner);
             Search = new(owner);
             Navigation = new(owner);
             Management = new(owner);

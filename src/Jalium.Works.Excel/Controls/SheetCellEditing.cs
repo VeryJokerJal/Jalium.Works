@@ -87,7 +87,7 @@ public partial class ExcelEditor
                 field.SetCurrentValue(TextBox.TextProperty, text);
         }
         finally { _presentingFormula = false; }
-        UpdateFormulaHint();
+        if (!ReviewFormula()) UpdateFormulaHint();
     }
 
     private void UpdateCellDraft(CellEditTarget target, GridEditText text)
@@ -165,6 +165,7 @@ public partial class ExcelEditor
         _formulaComposition?.Cancel();
         _cellDraft = null;
         _tools.FormulaHint.Update(null);
+        _tools.FormulaDiagnostic.Show("", null);
     }
 
     public override bool HasPendingInput => _cellDraft is not null || HasComposition || _tools.RichCells.Dirty ||
@@ -182,7 +183,7 @@ public partial class ExcelEditor
         return CommitCellDraft() && _tools.RichCells.ApplyDraft();
     }
 
-    private bool CommitCellDraft()
+    private bool CommitCellDraft(bool keepFormula = false)
     {
         if (HasComposition || _tools.Validation.AcceptReviewVisibility == Visibility.Visible) return false;
         if (_cellDraft is not { } draft)
@@ -190,6 +191,8 @@ public partial class ExcelEditor
             _grid?.CancelEditor();
             return true;
         }
+        if (!keepFormula && draft.Buffer.Text != draft.Original && ReviewFormula(submitting: true))
+            return false;
         _cellDraft = null;
         if (draft.Buffer.Text != draft.Original && _grid is { } grid && ActiveSheet is { } sheet &&
             draft.Target.Matches(CellTarget(sheet, grid)) && grid.CanEditCell(draft.Target.Address) &&
@@ -211,6 +214,12 @@ public partial class ExcelEditor
         {
             if (e.Key == Key.Escape) _formulaComposition.Cancel();
             if (e.Key is Key.Escape or Key.Enter or Key.Tab or Key.F2) e.Handled = true;
+            return;
+        }
+        if (e.Key == Key.F2 && e.KeyboardModifiers == ModifierKeys.Control && _tools.FormulaDiagnostic.Issue is not null)
+        {
+            LocateFormulaError();
+            e.Handled = true;
             return;
         }
         if (e.Key == Key.F2 && e.KeyboardModifiers == ModifierKeys.None && _formulaBox is { IsReadOnly: false })

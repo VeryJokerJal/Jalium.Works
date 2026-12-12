@@ -12,6 +12,7 @@ public sealed partial class WorkbookCalculation
 
         internal int TokenStart { get; private set; }
         internal int Cursor => _cursor;
+        internal FormulaSyntaxException Error(WorksheetFormulaIssue code) => new(code, TokenStart, _cursor);
 
         internal bool HasSheetEndpoint() => ReadEndpoint((endpoint, following) =>
             endpoint.Kind is TokenKind.Word or TokenKind.SheetName or TokenKind.Number &&
@@ -38,18 +39,20 @@ public sealed partial class WorkbookCalculation
 
         internal Token Next()
         {
-            if (++_tokens > 1024)
-                throw new FormulaSyntaxException();
             while (_cursor < _source.Length && char.IsWhiteSpace(_source[_cursor]))
                 _cursor++;
             TokenStart = _cursor;
+            if (++_tokens > 1024)
+                throw Error(WorksheetFormulaIssue.ComplexityLimit);
             if (_cursor == _source.Length)
                 return new(TokenKind.End, "");
             int start = _cursor;
             char first = _source[_cursor++];
             if (first == '[' && pivotItems) return PivotItemBracket(start);
-            if (first == '[' && StructuredTableSelection.TryReadBracket(_source, start, out int bracketEnd))
+            if (first == '[')
             {
+                if (!StructuredTableSelection.TryReadBracket(_source, start, out int bracketEnd))
+                    throw new FormulaSyntaxException(WorksheetFormulaIssue.UnclosedBracket, start, _source.Length);
                 _cursor = bracketEnd;
                 return new(TokenKind.TableSpecifier, _source[start.._cursor]);
             }
@@ -97,7 +100,7 @@ public sealed partial class WorkbookCalculation
                 return new(TokenKind.Error, german && CanonicalErrors.TryGetValue(error, out var canonical) ? canonical : error);
             }
             if (german && first == ',')
-                throw new FormulaSyntaxException();
+                throw Error(WorksheetFormulaIssue.InvalidSeparator);
             if (_cursor < _source.Length && (first is '<' or '>' && _source[_cursor] == '=' || first == '<' && _source[_cursor] == '>'))
                 _cursor++;
             return new(TokenKind.Symbol, _source[start.._cursor]);
@@ -117,7 +120,7 @@ public sealed partial class WorkbookCalculation
                 else if (!quoted && next == ']')
                     return new(TokenKind.TableSpecifier, _source[start.._cursor]);
             }
-            throw new FormulaSyntaxException();
+            throw Error(WorksheetFormulaIssue.UnclosedBracket);
         }
 
         private bool IsErrorLetter(char value) => german ? char.IsLetter(value) : char.IsAsciiLetter(value);
@@ -136,7 +139,7 @@ public sealed partial class WorkbookCalculation
                 }
                 result.Append(next);
             }
-            throw new FormulaSyntaxException();
+            throw Error(delimiter == '"' ? WorksheetFormulaIssue.UnclosedString : WorksheetFormulaIssue.UnclosedSheetName);
         }
     }
 }
