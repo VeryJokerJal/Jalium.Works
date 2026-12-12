@@ -9,21 +9,28 @@ namespace Jalium.Works.Word;
 
 internal sealed class WordTableDrawingCache
 {
-    private const int VisibleBandCache = 48, GlyphCache = 4_096;
-    private const long RasterCacheBudget = 24_000_000;
-    private readonly Dictionary<WordInlineTableBand, BandDrawing> _bands = new(ReferenceEqualityComparer.Instance);
-    private readonly Queue<WordInlineTableBand> _order = new();
-    private readonly Dictionary<(ManagedOpenTypeFace, ushort), FixedPathSegment[]> _glyphs = [];
-    private readonly Dictionary<DecodedRaster, BitmapImage> _images = new(ReferenceEqualityComparer.Instance);
+    private readonly RenderCache<WordInlineTableBand, BandDrawing> _bands = new(new(48, 24_000_000),
+        static band => Release(band.Bitmap), ReferenceEqualityComparer.Instance);
+    private readonly RenderCache<(ManagedOpenTypeFace, ushort), FixedPathSegment[]> _glyphs = new(new(4096, 4L << 20));
+    private readonly RenderCache<DecodedRaster, BitmapImage> _images = new(new(16, 16L << 20), Release, ReferenceEqualityComparer.Instance);
     private readonly Dictionary<uint, Brush> _brushes = [];
-    private long _rasterBytes;
+
+    internal (RenderCacheStatistics Bands, RenderCacheStatistics Images, RenderCacheStatistics Glyphs) Statistics =>
+        (_bands.Statistics, _images.Statistics, _glyphs.Statistics);
+
+    internal void Configure(RenderCacheBudget bands, RenderCacheBudget images, RenderCacheBudget glyphs)
+    {
+        _bands.Configure(bands);
+        _images.Configure(images);
+        _glyphs.Configure(glyphs);
+    }
 
     internal DrawingGroup Get(WordInlineTableBand band, double width)
     {
-        if (_bands.TryGetValue(band, out var existing)) return existing.Drawing;
+        if (_bands.TryGet(band, out var existing, entry => entry.Width == width)) return existing.Drawing;
         var drawing = new DrawingGroup();
         BitmapImage? bitmap = null;
-        int bytes = 0;
+        long bytes = band.Drawing.EstimatedCommandBytes + band.Drawing.ImageBytes;
         // At text sizes the Linux vector backend can leave gaps along intersecting glyph contours.
         if (OperatingSystem.IsLinux() && DocumentOutput.RasterizeWordInlineTableBand(band, width) is { } pixels)
         {
@@ -32,46 +39,47 @@ internal sealed class WordTableDrawingCache
             bytes = pixels.Pixels.Length;
         }
         else band.Drawing.Replay(new TableDrawing(this, drawing), CancellationToken.None);
-        while (_bands.Count == VisibleBandCache || _rasterBytes + bytes > RasterCacheBudget)
-        {
-            var oldest = _order.Dequeue();
-            if (!_bands.Remove(oldest, out var removed)) continue;
-            removed.Bitmap?.Dispose();
-            _rasterBytes -= removed.Bytes;
-        }
-        _bands.Add(band, new(drawing, bitmap, bytes));
-        _rasterBytes += bytes;
-        _order.Enqueue(band);
+        _bands.Store(band, new(drawing, bitmap, width), bytes);
         return drawing;
     }
 
-    internal void Clear()
+    private static void Release(BitmapImage? bitmap)
     {
-        foreach (var band in _bands.Values) band.Bitmap?.Dispose();
-        _rasterBytes = 0;
-        _bands.Clear();
-        _order.Clear();
-        _glyphs.Clear();
+        bitmap?.ReclaimIdleResources();
+        bitmap?.Dispose();
+    }
+
+    internal void Clear(bool invalidated = false)
+    {
+        if (invalidated)
+        {
+            _bands.InvalidateWhere(static _ => true);
+            _glyphs.InvalidateWhere(static _ => true);
+            _images.InvalidateWhere(static _ => true);
+        }
+        else
+        {
+            _bands.Clear();
+            _glyphs.Clear();
+            _images.Clear();
+        }
         _brushes.Clear();
-        foreach (var image in _images.Values) image.Dispose();
-        _images.Clear();
     }
 
     private FixedPathSegment[] Outline(ManagedOpenTypeFace font, ushort id)
     {
-        if (_glyphs.TryGetValue((font, id), out var path)) return path;
+        if (_glyphs.TryGet((font, id), out var path)) return path;
         if (!WordGlyphPath.TryCreate(font, id, 65_536, out path)) return [];
-        if (_glyphs.Count == GlyphCache) _glyphs.Clear();
-        _glyphs.Add((font, id), path);
+        _glyphs.Store((font, id), path, 96L + path.Length * 32L);
         return path;
     }
 
     private BitmapImage Image(DecodedRaster image)
     {
-        if (!_images.TryGetValue(image, out var bitmap))
+        if (!_images.TryGet(image, out var bitmap))
         {
             bitmap = ToBitmap(image);
-            _images.Add(image, bitmap);
+            _images.Store(image, bitmap, image.Pixels.LongLength);
         }
         return bitmap;
     }
@@ -79,7 +87,7 @@ internal sealed class WordTableDrawingCache
     private static BitmapImage ToBitmap(DecodedRaster image) => BitmapImage.FromDecodedImage(new DecodedImage(
         image.Pixels, image.Width, image.Height, image.Width * 4, NativePixelFormat.Rgba8));
 
-    private sealed record BandDrawing(DrawingGroup Drawing, BitmapImage? Bitmap, int Bytes);
+    private sealed record BandDrawing(DrawingGroup Drawing, BitmapImage? Bitmap, double Width);
 
     private Brush ColorBrush(uint argb)
     {

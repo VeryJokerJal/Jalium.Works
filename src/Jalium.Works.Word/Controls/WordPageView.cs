@@ -45,6 +45,8 @@ public sealed partial class WordPageView : Control, IDisposable
         new FrameworkPropertyMetadata(typeof(WordPageView)));
 
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(PageTools))]
+    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(CacheTools))]
+    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(CacheMetric))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(CharacterTools))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(HighlightOption))]
     public WordPageView()
@@ -195,6 +197,7 @@ public sealed partial class WordPageView : Control, IDisposable
             await UiState.PublishAsync(Dispatcher, request, () =>
             {
                 _pages = loaded;
+                if (_tools.Cache.Saving) loaded.ConfigureCache(WordPreviewCacheOptions.MemorySaver);
                 int requested = loaded.FocusPage is { } anchorPage ? anchorPage - 1 :
                     _outlinePage ?? (_restoredViewport is { } view ? PageIndex(view.View) : page);
                 _outlinePage = null;
@@ -261,6 +264,7 @@ public sealed partial class WordPageView : Control, IDisposable
                 _tools.Message = "";
                 ApplyRestoredViewport();
                 _tools.RefreshFitWidth();
+                _tools.Cache.Refresh();
                 EditingHost?.NotifyDisplayedZoom();
             }).ConfigureAwait(false);
         }
@@ -403,6 +407,7 @@ public sealed partial class WordPageView : Control, IDisposable
 
     private void NavigationKey(object sender, KeyEventArgs e)
     {
+        if (HandleCacheKey(e)) return;
         if (_characterPanel?.IsKeyboardFocusWithin == true) return;
         if (HasInputComposition)
         {
@@ -499,7 +504,8 @@ public sealed partial class WordPageView : Control, IDisposable
         _restoreFormattingSelection = [];
         ClearSearchRange();
         _tools.Character.NotifyHiddenVisibility();
-        _pages = null;
+        _tools.Cache.Close(restoreFocus: false);
+        ReleasePreview();
         _printJob = null;
         _page = 0;
         _outlinePage = null;
@@ -544,6 +550,7 @@ public sealed partial class WordPageView : Control, IDisposable
         {
             _owner = owner;
             Character = new CharacterTools(owner);
+            Cache = new CacheTools(owner);
             ToggleEdit = new(owner.TogglePageEditing, () => owner._editing || owner.CanBeginEditing);
             Previous = new(() => owner.BrowsePage(owner._page - 1), () => owner._page > 0);
             Next = new(() => owner.BrowsePage(owner._page + 1), () => owner._page + 1 < owner.PageCount);
@@ -559,6 +566,7 @@ public sealed partial class WordPageView : Control, IDisposable
         }
 
         public CharacterTools Character { get; }
+        public CacheTools Cache { get; }
         public WorksCommand ToggleEdit { get; }
         public bool Editing => _owner._editing;
         public string EditLabel => Editing ? "结束分页编辑" : "编辑页面";
@@ -652,6 +660,7 @@ public sealed partial class WordPageView : Control, IDisposable
         internal void UpdateCommands()
         {
             RefreshFitWidth();
+            Cache.Refresh();
             Previous.Requery();
             Next.Requery();
             RefreshEditing();

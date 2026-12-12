@@ -39,8 +39,6 @@ public sealed partial class WordPagePreview
 {
     private const double MinimumZoom = .05;
     private const double MaximumZoom = 8;
-    private const int CachedPageLimit = 3;
-    private const long CacheByteLimit = 64L * 1024 * 1024;
 
     private readonly DocumentSnapshot _snapshot;
     private readonly CultureInfo _culture;
@@ -48,8 +46,6 @@ public sealed partial class WordPagePreview
     private readonly ImmutableArray<LogicalBounds> _pageBounds;
     private readonly WordPageTextLayout.TextSource _textSource;
     private readonly SemaphoreSlim _renderGate = new(1);
-    private readonly LinkedList<CachedPage> _recent = new();
-    private long _cachedBytes;
 
     internal WordPagePreview(DocumentSnapshot snapshot, CultureInfo culture, CancellationToken token, TextRangePoint? focus = null,
         bool showHiddenText = false)
@@ -122,20 +118,22 @@ public sealed partial class WordPagePreview
         ValidatePageNumber(pageNumber);
         if (!double.IsFinite(zoom) || zoom is < MinimumZoom or > MaximumZoom)
             throw new ArgumentOutOfRangeException(nameof(zoom));
-        return await UsePageAsync(pageNumber, (page, token) => Task.FromResult(RenderPage(page, zoom, token)),
+        return await UsePageAsync(pageNumber, (page, ticket, token) => Task.FromResult(RenderPage(page, zoom, ticket, token)),
             cancellationToken).ConfigureAwait(false);
     }
 
-    private async Task<T> UsePageAsync<T>(int pageNumber, Func<CachedPage, CancellationToken, Task<T>> render,
+    private async Task<T> UsePageAsync<T>(int pageNumber, Func<CachedPage, RenderTicket, CancellationToken, Task<T>> render,
         CancellationToken token)
     {
+        RenderTicket ticket;
+        lock (_cacheSync) ticket = new(_generation, _glyphs.BeginFrame());
         await _renderGate.WaitAsync(token).ConfigureAwait(false);
         try
         {
             return await Task.Run(() =>
             {
                 token.ThrowIfCancellationRequested();
-                return render(GetPage(pageNumber, token), token);
+                return render(GetPage(pageNumber, ticket, token), ticket, token);
             }, token).ConfigureAwait(false);
         }
         finally { _renderGate.Release(); }
@@ -147,13 +145,12 @@ public sealed partial class WordPagePreview
         ArgumentOutOfRangeException.ThrowIfGreaterThan(pageNumber, PageCount);
     }
 
-    private WordPagePreviewFrame RenderPage(CachedPage page, double zoom, CancellationToken token)
+    private WordPagePreviewFrame RenderPage(CachedPage page, double zoom, RenderTicket ticket, CancellationToken token)
     {
         var scene = page.Scene;
         double dipScale = DisplayScale(scene.Width, zoom);
         double width = scene.Width * dipScale, height = scene.Height * dipScale;
-        var pixels = DocumentOutput.RasterizeWordPreviewPage(scene, Revision, page.TextLayout.PageNumber,
-            PreviewDpi(scene.Width, scene.Height, width), token);
+        var pixels = Rasterize(page, PreviewDpi(scene.Width, scene.Height, width), ticket, token);
         token.ThrowIfCancellationRequested();
         return new(page.TextLayout, pixels, width, height);
     }
@@ -163,33 +160,22 @@ public sealed partial class WordPagePreview
     internal static double PreviewDpi(double paperWidth, double paperHeight, double displayWidth) =>
         Math.Min(Math.Clamp(displayWidth * 1.5, 380, 2800) / paperWidth, 4000 / paperHeight) * 72;
 
-    private CachedPage GetPage(int pageNumber, CancellationToken token)
+    private CachedPage GetPage(int pageNumber, RenderTicket ticket, CancellationToken token)
     {
-        for (var node = _recent.First; node is not null; node = node.Next)
-        {
-            if (node.Value.TextLayout.PageNumber != pageNumber) continue;
-            _recent.Remove(node);
-            _recent.AddFirst(node);
-            return node.Value;
-        }
+        lock (_cacheSync)
+            if (_generation == ticket.Generation && _pages.TryGet(pageNumber, out var retained)) return retained;
 
         var (scene, geometry) = DocumentOutput.RecordWordPreviewPage(_snapshot, pageNumber, PageCount, _culture, token, _showHiddenText);
         var layout = new WordPageTextLayout(_snapshot, pageNumber, geometry, token, _textSource);
         long bytes = scene.Drawing.EstimatedBytes + scene.Drawing.ImageBytes + layout.EstimatedGeometryBytes;
-        var page = new CachedPage(scene, layout, bytes);
+        var page = new CachedPage(scene, layout);
         token.ThrowIfCancellationRequested();
-        if (bytes > CacheByteLimit) return page;
-        while (_recent.Count >= CachedPageLimit || _cachedBytes + bytes > CacheByteLimit)
-        {
-            _cachedBytes -= _recent.Last!.Value.Bytes;
-            _recent.RemoveLast();
-        }
-        _recent.AddFirst(page);
-        _cachedBytes += bytes;
+        lock (_cacheSync)
+            if (_generation == ticket.Generation) _pages.Store(pageNumber, page, bytes);
         return page;
     }
 
-    private sealed record CachedPage(DocumentOutput.WordPreviewScene Scene, WordPageTextLayout TextLayout, long Bytes);
+    private sealed record CachedPage(DocumentOutput.WordPreviewScene Scene, WordPageTextLayout TextLayout);
 }
 
 public static partial class WordSdk

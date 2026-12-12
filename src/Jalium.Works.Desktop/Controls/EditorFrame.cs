@@ -272,6 +272,7 @@ internal sealed class DocumentTab : Bindable, IDisposable
 
     private void OnSessionChanged(object? sender, DocumentSnapshot eventArgs)
     {
+        if (eventArgs.Document is PresentationDocument deck) PresentationPages?.InvalidateChanged(deck);
         if (Frame.Dispatcher.CheckAccess()) Apply();
         else _ = Frame.Dispatcher.BeginInvoke(Apply);
 

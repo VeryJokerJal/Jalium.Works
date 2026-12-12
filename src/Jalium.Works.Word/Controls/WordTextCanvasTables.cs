@@ -16,6 +16,15 @@ public sealed partial class WordTextCanvas
     private const double InlineTableGap = 9;
     private readonly LatestUiRequest _inlineTableRequest = new();
     private readonly WordTableDrawingCache _inlineTableDrawings = new();
+    /// <summary>Reports continuous editing's inline table drawings, decoded pictures and glyph paths.</summary>
+    public (RenderCacheStatistics Bands, RenderCacheStatistics Images, RenderCacheStatistics Glyphs) GetTableCacheStatistics() =>
+        _inlineTableDrawings.Statistics;
+
+    public void ConfigureTableCache(RenderCacheBudget bands, RenderCacheBudget images, RenderCacheBudget glyphs) =>
+        _inlineTableDrawings.Configure(bands, images, glyphs);
+
+    public void ClearTableCache() => _inlineTableDrawings.Clear();
+
     private readonly List<InlineTableSlot> _inlineTableSlots = [];
     private readonly Dictionary<int, double> _inlineTableTops = [];
     private Dictionary<Paragraph, ReservedMargin> _inlineTableMargins = [];
@@ -115,7 +124,7 @@ public sealed partial class WordTextCanvas
                 .ConfigureAwait(false);
             await UiState.PublishAsync(Dispatcher, request, () =>
             {
-                _inlineTableDrawings.Clear();
+                _inlineTableDrawings.Clear(invalidated: true);
                 _inlineTables = tables;
                 ReserveInlineTableSpace();
             }).ConfigureAwait(false);

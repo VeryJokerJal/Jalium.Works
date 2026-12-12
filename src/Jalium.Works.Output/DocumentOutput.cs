@@ -347,9 +347,9 @@ public static partial class DocumentOutput
         }
 
         private static ManagedPageRaster ReplayPageRaster(RecordedPngPage page, CancellationToken token,
-            PresentationPrintColorConversion? printColors = null)
+            PresentationPrintColorConversion? printColors = null, PreviewGlyphCache.Frame? glyphCache = null)
         {
-            var raster = new ManagedPageRaster(page.Receipt, page.Width, page.Height, page.Background, token);
+            var raster = new ManagedPageRaster(page.Receipt, page.Width, page.Height, page.Background, token, glyphCache);
             try
             {
                 page.Drawing.Replay(new RasterPageCanvas(raster, printColors), token);

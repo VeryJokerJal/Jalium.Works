@@ -64,7 +64,8 @@ internal sealed class WindowsHintedGlyphs : IDisposable
         return result is not null;
     }
 
-    internal bool TryGetMask(ManagedOpenTypeFace font, ushort glyph, float effectiveEm, uint argb, out HintedGlyphMask mask)
+    internal bool TryGetMask(ManagedOpenTypeFace font, ushort glyph, float effectiveEm, uint argb, out HintedGlyphMask mask,
+        PreviewGlyphCache.Frame? cache = null)
     {
         mask = default;
         if (!(effectiveEm >= .5f && effectiveEm < HintedGlyphMask.OutlineThreshold) || glyph >= font.GlyphCount ||
@@ -74,6 +75,15 @@ internal sealed class WindowsHintedGlyphs : IDisposable
         var key = (font, glyph, effectiveEm, argb);
         if (_masks.TryGetValue(key, out mask)) return true;
         if (_masks.Count >= MaximumMasks) return false;
+        if (cache?.Mask(font, glyph, effectiveEm, argb) is { } existing)
+        {
+            int sizeInBytes = existing.Image?.Pixels.Length ?? 0;
+            if (sizeInBytes > MaximumMaskBytes - _maskBytes) return false;
+            _maskBytes += sizeInBytes;
+            mask = existing;
+            _masks.Add(key, mask);
+            return true;
+        }
         if (!_fonts.TryGetValue(font, out var face))
         {
             if (!_session.TryOpenFont(font.SourceData.Span, font.CollectionIndex, out face)) return false;
@@ -108,6 +118,7 @@ internal sealed class WindowsHintedGlyphs : IDisposable
         mask = new(coverage.Left, coverage.Top, new(coverage.Width, coverage.Height, rgba, HasAlpha: true));
         _maskBytes += bytes;
         _masks.Add(key, mask);
+        cache?.Store(font, glyph, effectiveEm, argb, mask);
         return true;
     }
 

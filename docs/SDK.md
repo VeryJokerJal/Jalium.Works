@@ -582,6 +582,61 @@ else
 
 [编号、分节、表格、筛选与页面设置的独立及远程示例](../samples/Jalium.Works.Sdk.Headless/StructuredEditingExample.cs)
 
+### 渲染缓存
+
+Word 的每个预览对象、PowerPoint 的每个会话和每个编辑器控件各自管理缓存。条目数和字节数同时受限，写入将导致超限时，先移除最久未使用的条目。单项超过字节上限时直接绘制，保留其他条目。任一上限为零即可关闭该类缓存。调整上限会立即清理超额条目。
+
+| 缓存 | 默认上限 | Word 节省内存模式 |
+| --- | --- | --- |
+| Word 页面布局与文字位置 | 3 页，64 MiB | 1 页，24 MiB |
+| Word 预览位图 | 2 张，12 MiB | 不保留 |
+| Word 字形轮廓与灰度蒙版 | 4,096 项，4 MiB | 512 项，512 KiB |
+| PowerPoint 幻灯片场景 | 32 个，48 MiB | 由演示会话单独设置 |
+
+在桌面「页面视图 → 缓存」中可切换模式并清空预览缓存。将指针停在各项指标上可查看逐出原因。SDK 宿主还可以为三类数据分别设置 `RenderCacheBudget`。
+
+```csharp
+var preview = await WordSdk.OpenPagePreviewAsync(word);
+preview.ConfigureCache(WordPreviewCacheOptions.MemorySaver);
+var first = await preview.RenderPageAsync(1);
+var zoomed = await preview.RenderPageAsync(1, zoom: 1.25);
+var usage = preview.GetCacheStatistics();
+Console.WriteLine($"页面命中率 {usage.Pages.HitRate:P0}，缓存占用 {usage.EstimatedRetainedBytes:N0} 字节");
+preview.ClearCache();
+```
+
+相同修订中，页面布局可跨缩放复用，位图按物理页和实际绘制分辨率区分。清理后，已经取得的预览帧、文字选区和打印任务仍可使用。清理前排队的渲染请求可以返回结果，但不会把旧数据写回缓存。页面变更生成新预览时，计数从头开始。
+
+```csharp
+PowerPointSdk.ConfigurePageCache(deck, new RenderCacheBudget(8, 16L << 20));
+await deck.LayoutAsync();
+var scenes = PowerPointSdk.GetPageCacheStatistics(deck);
+Console.WriteLine($"场景复用 {scenes.Hits} 次，内容失效 {scenes.ContentInvalidations} 项");
+PowerPointSdk.ClearPageCache(deck);
+```
+
+在控件的 UI 线程上，宿主可以通过 `ExcelEditor.ImageCache`、`PowerPointEditor.ImageCache` 和 `WordTextCanvas.ImageCache` 管理图片。每个控件默认保留最多 16 张图片，压缩数据和解码后的像素合计最多 48 MiB。清理不会删除文档里的图片，下次绘制时可重新解码。
+
+```csharp
+var pictures = excelEditor.ImageCache;
+pictures.Configure(new RenderCacheBudget(8, 16L << 20));
+var retained = pictures.Statistics.EstimatedRetainedBytes;
+pictures.Clear();
+```
+
+Word 连续编辑视图还可调用 `WordTextCanvas.GetTableCacheStatistics()` 读取表格分段绘图、表格内图片和字形的用量。通过 `ConfigureTableCache(bands, images, glyphs)` 分别设置三组预算，通过 `ClearTableCache()` 一次释放三组缓存。页面视图中的「节省内存」只调整预览缓存。
+
+`RenderCacheStatistics` 的 `HitRate` 是命中次数占查询次数的比例，范围为 0 到 1。尚未访问时返回 0。`EstimatedRetainedBytes` 和 `PeakRetainedBytes` 记录缓存数据当前和峰值的估算字节数。正在显示的画面、文档模型、调用方持有的帧和显卡驱动分配的内存另计。清空缓存仍保留累计计数。
+
+| 计数 | 含义 |
+| --- | --- |
+| `EntryLimitEvictions`、`ByteLimitEvictions` | 分别因条目数和字节上限移除的条目 |
+| `ContentInvalidations` | 内容、资源或页面尺寸改变以及删除幻灯片引起的失效 |
+| `ClearedEntries` | 主动清空时移除的条目 |
+| `OversizedEntries`、`DisabledEntries` | 分别因单项过大或关闭缓存而跳过的写入 |
+
+[独立 SDK 示例](../samples/Jalium.Works.Sdk.Headless/RenderCacheExample.cs) 会在内存中写入和重开 DOCX、PPTX，比较逐出前后的输出，并检查会话和预览对象能否回收。可在[原生验证说明](Aot.md#持续验证)中查看样本和容差。
+
 ### Word 页面选区
 
 `WordSdk.OpenPagePreviewAsync(session, revision)` 冻结当前或指定修订并计算实体页数。调用 `RenderPageAsync(pageNumber, zoom)` 获取指定页的 RGBA8 位图、显示尺寸和 `TextLayout`。像素从上到下排列，每行长度为 `PixelWidth * 4`。显示尺寸以 DIP 表示，文字位置与真实纸张尺寸以磅表示。页面视图只绘制请求的页，最近页的绘图和文字坐标可以跨缩放重用。Windows 与 Linux 的 Word 页面视图和原纸张打印预览从同一接口取图和定位文字。
@@ -2216,7 +2271,7 @@ await WordSdk.InsertDirectoryAsync(session, WordDirectoryKind.TableOfAuthorities
 
 ## 演示固定页面
 
-同一个演示会话会在 PDF、PNG 和固定页面布局之间复用未变更的幻灯片绘制内容。变更对象、图片资源或幻灯片尺寸会重录对应场景。重排、隐藏、背景或备注的变化会使用当前快照应用到输出。可调用 `PowerPointSdk.GetPageRenderStatistics(session)` 读取会话的绘制计数和缓存大小。
+同一个演示会话会在 PDF、PNG 和固定页面布局之间复用未变更的幻灯片绘制内容。变更对象、图片资源或幻灯片尺寸会重录对应场景。重排、隐藏、背景或备注的变化会使用当前快照应用到输出。可调用 `PowerPointSdk.GetPageRenderStatistics(session)` 读取会话的绘制计数和缓存大小。通过[渲染缓存接口](#渲染缓存)可调整容量、查看失效原因或释放已记录的场景。
 
 矩形、椭圆、线条、受支持的 SVG 和常规 RGB 图片可由 .NET 绘制路径生成标准 PDF 和 PNG。PNG 导出按整页像素网格分块。裁剪边界落在像素边缘时，裁剪图与相同 DPI 的整页图逐像素一致。
 

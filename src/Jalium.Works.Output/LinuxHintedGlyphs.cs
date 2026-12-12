@@ -12,7 +12,8 @@ internal sealed class LinuxHintedGlyphs
     private FixedRasterSurface? _samplingSurface;
     private int _maskBytes;
 
-    internal bool TryGetMask(ManagedOpenTypeFont font, ushort glyph, float em, uint argb, out HintedGlyphMask mask)
+    internal bool TryGetMask(ManagedOpenTypeFont font, ushort glyph, float em, uint argb, out HintedGlyphMask mask,
+        PreviewGlyphCache.Frame? cache = null)
     {
         mask = default;
         if (!LinuxTrueTypeHinting.SupportsSize(em)) return false;
@@ -26,7 +27,18 @@ internal sealed class LinuxHintedGlyphs
             if (_sizes.Count >= MaximumSizes || !font.TryCreateLinuxHinting(em, out hinter)) return false;
             _sizes.Add(size, hinter);
         }
-        if (!hinter.TryOutline(glyph, out var outline) || !TryRasterize(outline, argb, out mask)) return false;
+        if (cache?.Mask(font.Face, glyph, pixelsPerEm, argb) is { } existing)
+        {
+            int bytes = existing.Image?.Pixels.Length ?? 0;
+            if (bytes > MaximumMaskBytes - _maskBytes) return false;
+            _maskBytes += bytes;
+            mask = existing;
+        }
+        else
+        {
+            if (!hinter.TryOutline(glyph, out var outline) || !TryRasterize(outline, argb, out mask)) return false;
+            cache?.Store(font.Face, glyph, pixelsPerEm, argb, mask);
+        }
         _masks.Add(key, mask);
         return true;
     }

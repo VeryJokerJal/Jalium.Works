@@ -17,6 +17,7 @@ public static partial class DocumentOutput
             private readonly Stack<(Matrix3x2 Transform, RasterClip Clip)> _states = new();
             private readonly uint _background;
             private readonly CancellationToken _token;
+            private readonly PreviewGlyphCache.Frame? _glyphCache;
             private Matrix3x2 _transform;
             private RasterClip _clip;
             private WindowsHintedGlyphs? _hinted;
@@ -25,13 +26,14 @@ public static partial class DocumentOutput
             private int _characters, _outlineSegments;
 
             internal ManagedPageRaster(PngPageReceipt receipt, double width, double height, uint background,
-                CancellationToken token)
+                CancellationToken token, PreviewGlyphCache.Frame? glyphCache = null)
             {
                 Receipt = receipt;
                 Width = width;
                 Height = height;
                 _background = background;
                 _token = token;
+                _glyphCache = glyphCache;
                 _transform = PngPageWriter.PageToDevice(receipt);
                 _clip = RasterClip.Rectangle(0, 0, width, height, _transform);
             }
@@ -169,8 +171,8 @@ public static partial class DocumentOutput
                         foreach (var layer in layers)
                             RecordPath(Outline(font.Face, layer.Id), placement, printColors?.Ink(layer.Color) ?? layer.Color, null);
                     }
-                    else if (windows && OperatingSystem.IsWindows() && _hinted!.TryGetMask(font.Face, glyph.Id, em, color, out var mask) ||
-                        linux && (_linuxHinted ??= new()).TryGetMask(font, glyph.Id, em, color, out mask))
+                    else if (windows && OperatingSystem.IsWindows() && _hinted!.TryGetMask(font.Face, glyph.Id, em, color, out var mask, _glyphCache) ||
+                        linux && (_linuxHinted ??= new()).TryGetMask(font, glyph.Id, em, color, out mask, _glyphCache))
                         RecordMask(mask, x, y);
                     else
                         RecordOutline(font, glyph.Id, x, y, color);
@@ -180,8 +182,17 @@ public static partial class DocumentOutput
             private FixedPathSegment[] Outline(ManagedOpenTypeFace face, ushort id)
             {
                 if (_outlines.TryGetValue((face, id), out var path)) return path;
-                if (!WordGlyphPath.TryCreate(face, id, MaximumOutlineSegments - _outlineSegments, out path))
-                    throw new ManagedWordFontUnavailableException();
+                if (_glyphCache?.Outline(face, id) is { } reused)
+                {
+                    if (reused.Length > MaximumOutlineSegments - _outlineSegments) throw new ManagedWordFontUnavailableException();
+                    path = reused;
+                }
+                else
+                {
+                    if (!WordGlyphPath.TryCreate(face, id, MaximumOutlineSegments - _outlineSegments, out path))
+                        throw new ManagedWordFontUnavailableException();
+                    _glyphCache?.Store(face, id, path);
+                }
                 _outlineSegments += path.Length;
                 _outlines.Add((face, id), path);
                 return path;

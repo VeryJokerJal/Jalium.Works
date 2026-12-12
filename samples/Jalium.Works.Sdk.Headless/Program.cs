@@ -10,6 +10,8 @@ using var cancellation = new CancellationTokenSource();
 Console.CancelKeyPress += (_, args) => { args.Cancel = true; cancellation.Cancel(); };
 var token = cancellation.Token;
 
+if (args is ["--verify-render-caches"])
+    return await RenderCacheExample.VerifyAsync(token);
 if (args is ["--word-columns-sample", var columnsOutput])
     return await WordColumnsExample.RunAsync(columnsOutput, token);
 if (args is ["--word-page-typography-sample", var wordTypographyOutput])

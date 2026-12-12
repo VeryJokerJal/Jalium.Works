@@ -283,6 +283,20 @@ public partial class WorksWindow
         if (!cellEditor.IsVisible || session.Snapshot.Revision != inserted.Revision)
             throw new InvalidOperationException("The in-place cell editor did not open cleanly.");
         VerifyAmountPositions(cellEditor.Document.Blocks.OfType<Paragraph>().Single(), "12,50");
+        var tables = body.GetTableCacheStatistics();
+        if (tables.Bands.RetainedEntries == 0 || tables.Bands.EstimatedRetainedBytes <= 0)
+            throw new InvalidOperationException($"Missing visible table drawing. {tables.Bands}");
+        body.ConfigureTableCache(new(1, 1), tables.Images.Budget, tables.Glyphs.Budget);
+        body.InvalidateVisual();
+        for (int attempt = 0; attempt < 50 && body.GetTableCacheStatistics().Bands.OversizedEntries == 0; attempt++)
+            await Task.Delay(40);
+        var trimmed = body.GetTableCacheStatistics().Bands;
+        if (trimmed.RetainedEntries != 0 || trimmed.ByteLimitEvictions == 0 || trimmed.OversizedEntries == 0 ||
+            body.LocateInlineCell(table.Id, cell.Id)?.Bounds != bounds)
+            throw new InvalidOperationException($"Changing the drawing budget affected the inline table. {trimmed}");
+        body.ConfigureTableCache(tables.Bands.Budget, tables.Images.Budget, tables.Glyphs.Budget);
+        body.ClearTableCache();
+        Console.WriteLine($"WORD_TABLE_CACHE_OK bytes={tables.Bands.EstimatedRetainedBytes} evicted={trimmed.ByteLimitEvictions}");
         Console.WriteLine("WORD_CONTINUOUS_CELL_TABS_OK");
     }
 
@@ -471,6 +485,47 @@ public partial class WorksWindow
         CheckSelection(9, 10, 9);
         Console.WriteLine("WORD_DIRECTION_CARET_OK");
 
+        var source = image.Source;
+        var retained = preview.GetCacheStatistics();
+        if (retained.Pages.Hits == 0 || retained.Textures.Hits == 0 || retained.EstimatedRetainedBytes <= 0)
+            throw new InvalidOperationException($"The page did not reuse the on-screen preview. {retained}");
+        await ClickCache("Toggle");
+        var panel = view.Template?.FindName("PART_PreviewCachePanel", view) as Border;
+        var total = view.Template?.FindName("PART_PreviewCacheTotal", view) as TextBlock;
+        if (panel is not { IsVisible: true } || total is not { IsVisible: true, Text.Length: > 0 } || total.Text == "0 B")
+            throw new InvalidOperationException("The preview cache panel did not show its memory estimate.");
+        foreach (var label in new[] { "页面布局", "预览位图", "字形" })
+            if (FindVisibleWordPart<TextBlock>(panel, part => part.Text == label) is null)
+                throw new InvalidOperationException($"The preview cache panel is missing {label}.");
+        await ClickCache("Save");
+        var reduced = preview.GetCacheStatistics();
+        if (reduced.Pages.Budget.MaximumEntries != 1 || reduced.Textures.Budget.Enabled ||
+            reduced.Textures.EstimatedRetainedBytes != 0 || reduced.EstimatedRetainedBytes >= retained.EstimatedRetainedBytes)
+            throw new InvalidOperationException($"The memory saver did not release page textures. {reduced}");
+        await ClickCache("Clear");
+        if (preview.GetCacheStatistics().EstimatedRetainedBytes != 0 || total.Text != "0 B" ||
+            view.Template?.FindName("PART_PreviewCacheClear", view) is not WorkButton { IsEnabled: false })
+            throw new InvalidOperationException("The panel did not reflect an empty cache.");
+        await ClickCache("Standard");
+        Console.WriteLine("WORD_CACHE_ESCAPE");
+        await AwaitWordTabGestureAsync("cache-close");
+        UpdateLayout();
+        CheckSelection(9, 10, 9);
+        if (panel.IsVisible || !ReferenceEquals(source, image.Source) || !preview.GetCacheStatistics().Textures.Budget.Enabled)
+            throw new InvalidOperationException("Closing the cache panel lost the original page or the chosen policy.");
+        Console.WriteLine($"WORD_PREVIEW_CACHE_OK initial={retained.EstimatedRetainedBytes} saver={reduced.EstimatedRetainedBytes} cleared=0");
+        await VerifyDecodedImageCacheAsync(preview);
+
+        async Task ClickCache(string name)
+        {
+            if (view.Template?.FindName("PART_PreviewCache" + name, view) is not WorkButton { IsVisible: true, IsEnabled: true } button)
+                throw new InvalidOperationException($"Cannot activate the preview cache button {name}.");
+            Console.WriteLine($"WORD_CACHE_BUTTON {name} {WordTabPoint(button)}");
+            await AwaitWordTabGestureAsync("cache-" + name);
+            await Jalium.UI.Threading.Dispatcher.Yield(DispatcherPriority.ContextIdle);
+            UpdateLayout();
+        }
+
         void CheckSelection(int start, int end, int index = 8)
         {
             var actual = view.TextSelection(snapshot);
@@ -488,6 +543,35 @@ public partial class WorksWindow
                 throw new InvalidOperationException($"The Word page command {name} is unavailable.");
             command.Execute(button.CommandParameter);
         }
+    }
+
+    private static async Task VerifyDecodedImageCacheAsync(WordPagePreview preview)
+    {
+        var assets = new List<RasterAsset>();
+        foreach (int side in new[] { 32, 48, 64 })
+        {
+            using var stream = new MemoryStream();
+            await preview.RenderPagePngAsync(stream, new(Dpi: 72, Clip: new LogicalBounds(70, 70, side, side)));
+            assets.Add(RasterAsset.Read(stream.ToArray()));
+        }
+        using var images = new RasterImageStore();
+        images.Update(assets.ToDictionary(item => item.Id));
+        images.Configure(new(2, 1L << 20));
+        var first = images.Get(assets[0].Id) ?? throw new InvalidOperationException("Failed to decode the small image.");
+        var pixels = first.RawPixelData?.ToArray() ?? throw new InvalidOperationException("Missing decoded image pixels.");
+        if (images.Get(assets[1].Id) is null || !ReferenceEquals(images.Get(assets[0].Id), first) ||
+            images.Get(assets[2].Id) is null || !ReferenceEquals(images.Get(assets[0].Id), first) ||
+            images.Statistics is not { Hits: 2, EntryLimitEvictions: 1, RetainedEntries: 2 })
+            throw new InvalidOperationException($"The most recently used picture was not retained. {images.Statistics}");
+        images.Update(new Dictionary<Guid, RasterAsset> { [assets[0].Id] = assets[0] });
+        if (images.Statistics.ContentInvalidations != 1) throw new InvalidOperationException("A removed picture was retained.");
+        images.Configure(new(2, 1));
+        var tiny = images.Get(assets[0].Id);
+        if (images.Statistics is not { RetainedEntries: 0, ByteLimitEvictions: 1, OversizedEntries: 1 } ||
+            tiny?.RawPixelData is not { } decoded || !pixels.AsSpan().SequenceEqual(decoded))
+            throw new InvalidOperationException($"Re-decoding the uncached picture changed its pixels. {images.Statistics}");
+        tiny.Dispose();
+        Console.WriteLine($"WORKS_IMAGE_CACHE_OK peak={images.Statistics.PeakRetainedBytes} retained={images.Statistics.EstimatedRetainedBytes}");
     }
 
     private void SelectParagraph(WordEditor editor, int ordinal)

@@ -124,7 +124,7 @@ public sealed partial class WordPageView
         _selectionAnchor = _editPoint;
         _selectionFocus = null;
         _textLayout = null;
-        _pages = null;
+        ReleasePreview();
         _pageRequest.Cancel();
         _showHiddenText = !_showHiddenText;
         _tools.Character.NotifyHiddenVisibility();

@@ -16,7 +16,9 @@ public sealed partial class WordTextCanvas : RichTextBox
     internal const string DefaultObjectFont = "Segoe UI Symbol";
     private static readonly string[] ObjectFonts =
         [DefaultObjectFont, "monospace", "DejaVu Sans Mono", "Liberation Mono", "Menlo", "Courier New"];
-    private readonly RasterImageStore _images = new();
+    private readonly RasterImageStore _images;
+    /// <summary>Decoded pictures and picture bullets for this continuous editing surface.</summary>
+    public IRasterImageCache ImageCache => _images;
     private readonly Dictionary<(Guid Asset, PictureColorAdjustments Colors), SvgArtwork?> _vectorArtwork = [];
     private readonly Dictionary<(BitmapSource Source, PictureColorAdjustments Colors), BitmapSource> _coloredBitmaps = [];
     private readonly List<PicturePosition> _positions = [];
@@ -92,6 +94,7 @@ public sealed partial class WordTextCanvas : RichTextBox
 
     public WordTextCanvas()
     {
+        _images = new(ReleaseDerivedImages);
         TextChanged += (_, _) => { InvalidatePictures(); RequestTabLayout(); };
         RequestBringIntoView += BringCaretIntoView;
         Loaded += (_, _) => { BindScrollViewer(); RequestInlineTableLayout(); RequestTabLayout(); };
@@ -122,11 +125,11 @@ public sealed partial class WordTextCanvas : RichTextBox
         _hasPictureSlots = hasSlots;
         _assets = assets;
         _coloredBitmaps.Clear();
+        _crops.Clear();
         if (assets is null)
         {
             _images.Dispose();
             _vectorArtwork.Clear();
-            _crops.Clear();
         }
         else _images.Update(assets);
         InvalidatePictures();
@@ -315,7 +318,11 @@ public sealed partial class WordTextCanvas : RichTextBox
                 if (!painted && bitmap is not null && opacity > 0)
                 {
                     if (opacity < 1) context.PushOpacity(opacity);
-                    try { context.DrawImage(CropPicture(picture, ColorizeBitmap(bitmap, colors)), imageBounds, BitmapScalingMode.HighQuality); }
+                    try
+                    {
+                        bool retain = _images.Retains(picture.AssetId);
+                        context.DrawImage(CropPicture(picture, ColorizeBitmap(bitmap, colors, retain), retain), imageBounds, BitmapScalingMode.HighQuality);
+                    }
                     finally { if (opacity < 1) context.Pop(); }
                 }
             }
@@ -342,7 +349,22 @@ public sealed partial class WordTextCanvas : RichTextBox
         return _vectorArtwork[key] = SvgArtwork.Prepare(drawing);
     }
 
-    private BitmapSource ColorizeBitmap(BitmapSource source, PictureColorAdjustments colors)
+    private void ReleaseDerivedImages(BitmapImage source)
+    {
+        foreach (var key in _coloredBitmaps.Keys.Where(key => key.Source == source).ToArray())
+        {
+            if (_coloredBitmaps.Remove(key, out var variant)) RemoveCrops(variant);
+        }
+        RemoveCrops(source);
+    }
+
+    private void RemoveCrops(BitmapSource source)
+    {
+        foreach (var key in _crops.Where(item => item.Value.Source == source).Select(item => item.Key).ToArray())
+            _crops.Remove(key);
+    }
+
+    private BitmapSource ColorizeBitmap(BitmapSource source, PictureColorAdjustments colors, bool retain)
     {
         if (colors.IsIdentity) return source;
         var key = (source, colors);
@@ -353,7 +375,12 @@ public sealed partial class WordTextCanvas : RichTextBox
         bgra.CopyPixels(new Int32Rect(0, 0, width, height), pixels, stride, 0);
         new PictureColorTransform(colors).Apply(pixels, blueFirst: true);
         colored = BitmapSource.Create(width, height, bgra.DpiX, bgra.DpiY, PixelFormat.Bgra32, null, pixels, stride);
-        if (_coloredBitmaps.Count >= 4) _coloredBitmaps.Clear();
+        if (!retain) return colored;
+        if (_coloredBitmaps.Count >= 4)
+        {
+            foreach (var old in _coloredBitmaps.Values) RemoveCrops(old);
+            _coloredBitmaps.Clear();
+        }
         return _coloredBitmaps[key] = colored;
     }
 
@@ -397,7 +424,7 @@ public sealed partial class WordTextCanvas : RichTextBox
         finally { context.Pop(); }
     }
 
-    private BitmapSource CropPicture(TextPicture picture, BitmapSource source)
+    private BitmapSource CropPicture(TextPicture picture, BitmapSource source, bool retain)
     {
         if (picture.Crop is not { IsValid: true } crop)
         {
@@ -410,7 +437,7 @@ public sealed partial class WordTextCanvas : RichTextBox
         int right = (int)Math.Ceiling((1 - crop.Right) * source.PixelWidth);
         int bottom = (int)Math.Ceiling((1 - crop.Bottom) * source.PixelHeight);
         var bitmap = new CroppedBitmap(source, new Int32Rect(x, y, right - x, bottom - y));
-        _crops[picture.Id] = new(source, crop, bitmap);
+        if (retain) _crops[picture.Id] = new(source, crop, bitmap);
         return bitmap;
     }
 

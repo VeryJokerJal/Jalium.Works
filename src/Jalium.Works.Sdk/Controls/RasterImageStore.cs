@@ -1,64 +1,92 @@
+using System.Runtime.InteropServices;
 using Jalium.UI.Media.Imaging;
 using Jalium.Works.Engine;
+using Jalium.Works.Output;
 
 namespace Jalium.Works.Sdk.UI;
 
-public sealed class RasterImageStore : IDisposable
+/// <summary>Control-owned decoded pictures. Access this on the editor's UI thread.</summary>
+public interface IRasterImageCache
 {
-    private readonly Dictionary<Guid, BitmapImage> _decoded = [];
+    RenderCacheStatistics Statistics { get; }
+    void Configure(RenderCacheBudget budget);
+    void Clear();
+}
+
+public sealed class RasterImageStore : IRasterImageCache, IDisposable
+{
+    private sealed record Picture(Guid Id, BitmapImage Bitmap);
+    private readonly RenderCache<Guid, Picture> _decoded;
     private readonly HashSet<Guid> _failed = [];
     private IReadOnlyDictionary<Guid, RasterAsset>? _assets;
+
+    public RasterImageStore() : this(null) { }
+
+    internal RasterImageStore(Action<BitmapImage>? releaseDerived)
+    {
+        _decoded = new(new(16, 48L << 20), picture =>
+        {
+            releaseDerived?.Invoke(picture.Bitmap);
+            picture.Bitmap.ReclaimIdleResources();
+            picture.Bitmap.Dispose();
+        });
+    }
+
+    internal bool Retains(Guid id) => _decoded.TryGet(id, out _, peek: true);
+
+    public RenderCacheStatistics Statistics => _decoded.Statistics;
+    public void Configure(RenderCacheBudget budget) => _decoded.Configure(budget);
 
     internal void Update(IReadOnlyDictionary<Guid, RasterAsset> assets)
     {
         _assets = assets;
-        foreach (var key in _decoded.Keys.Where(id => !assets.ContainsKey(id)).ToList())
-            if (_decoded.Remove(key, out var removed))
-                removed.Dispose();
+        // RasterAsset identifiers are validated content digests.
+        _decoded.InvalidateWhere(picture => !assets.ContainsKey(picture.Id));
         _failed.RemoveWhere(id => !assets.ContainsKey(id));
     }
 
     internal BitmapImage? Get(Guid id)
     {
-        if (_decoded.TryGetValue(id, out var bitmap))
-            return bitmap;
+        if (_decoded.TryGet(id, out var picture)) return picture.Bitmap;
         if (_assets is null || !_assets.TryGetValue(id, out var asset) || _failed.Contains(id))
             return null;
+        BitmapImage? bitmap = null;
         try
         {
-            if (_decoded.Count >= 16)
-            {
-                var oldest = _decoded.First();
-                _decoded.Remove(oldest.Key);
-                oldest.Value.Dispose();
-            }
-            using var stream = new MemoryStream(asset.Bytes.ToArray(), writable: false);
+            using var stream = new MemoryStream(ImmutableCollectionsMarshal.AsArray(asset.Bytes)!, writable: false);
             bitmap = new BitmapImage();
             bitmap.BeginInit();
             bitmap.DecodePixelWidth = Math.Min(asset.PixelWidth, 1300);
             bitmap.CacheOption = BitmapCacheOption.OnLoad;
             bitmap.StreamSource = stream;
             bitmap.EndInit();
-            if (bitmap.PixelWidth <= 0)
+            if (bitmap.PixelWidth <= 0 || bitmap.PixelHeight <= 0)
             {
                 bitmap.Dispose();
                 _failed.Add(id);
                 return null;
             }
-            return _decoded[id] = bitmap;
+            long pixels = bitmap.RawPixelData?.LongLength ?? checked(4L * bitmap.PixelWidth * bitmap.PixelHeight);
+            _decoded.Store(id, new(id, bitmap), pixels + (bitmap.ImageData?.LongLength ?? 0));
+            return bitmap;
         }
         catch (Exception error) when (error is not OutOfMemoryException)
         {
+            bitmap?.Dispose();
             _failed.Add(id);
             return null;
         }
     }
 
-    public void Dispose()
+    public void Clear()
     {
-        foreach (var image in _decoded.Values) image.Dispose();
         _decoded.Clear();
         _failed.Clear();
+    }
+
+    public void Dispose()
+    {
+        Clear();
         _assets = null;
     }
 }

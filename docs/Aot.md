@@ -6,7 +6,9 @@ Jalium Works 使用 .NET 10 Native AOT 构建 Windows x64 和 Linux x64 的桌�
 
 GitHub Actions 在 Windows x64 和 Ubuntu 24.04 x64 使用 `global.json` 指定的 SDK 和锁定的依赖执行回归测试及原生发布。Linux 桌面通过 X11 打开示例工作簿。独立 SDK 示例从本次构建的产品 NuGet 包还原，验证无窗口文档往返和服务调用。Windows 同时发布仅引用 Excel SDK 的嵌入示例。编译与验收文件写入运行器的临时目录，运行结束时清理。 [Native AOT 验证记录](https://github.com/VeryJokerJal/Jalium.Works/actions/workflows/native-aot.yml)
 
-Linux 桌面验证还会在独立的 Xvfb 屏幕上以 96 和 144 DPI 打开同一份 DOCX。测试先检查 Jalium 报告的缩放比例，再拖动标尺、输入磅值、编辑和撤销跨行字段，并在页面视图中点击阿拉伯文字、用方向键选择和复制。144 DPI 的虚拟显示器由 `xrandr` 设置物理尺寸，Ubuntu 可从 `x11-xserver-utils` 安装该工具。这项验证不覆盖实体显示器之间的窗口移动。
+Linux 桌面验证还会在独立的 Xvfb 屏幕上以 96 和 144 DPI 打开同一份 DOCX。测试先检查 Jalium 报告的缩放比例，再拖动标尺、输入磅值、编辑和撤销跨行字段，并在页面视图中点击阿拉伯文字、用方向键选择和复制。保留选区时，测试会打开预览缓存面板，切换节省内存模式，清空缓存并按 Esc 关闭面板，核对画面、选区和修订。测试还会在编辑单元格时缩小表格缓存，核对单元格位置，并逐像素比较图片逐出前后的解码结果。144 DPI 的虚拟显示器由 `xrandr` 设置物理尺寸，Ubuntu 可从 `x11-xserver-utils` 安装该工具。这项验证不覆盖实体显示器之间的窗口移动。
+
+Windows 和 Linux 的独立 SDK 程序通过 `--verify-render-caches` 在单独进程中检查渲染缓存。预热 8 份文件后记录基线，再依次生成、打开和关闭 50 份两页 DOCX 与 50 份单页 PPTX。每份文件使用独立的文档标识和正文。验证会比对位图或 PNG 内容，检查内存回收后 100 个预览或会话弱引用是否全部失效。相对基线，托管存活内存增量上限为 16 MiB，进程驻留内存增量上限为 96 MiB。日志中的 `WORKS_RENDER_CACHE_MEMORY` 记录字节数，`WORKS_RENDER_CACHE_OK` 表示通过。强制回收只用于这项测量，应用内的清理按钮直接释放缓存引用。
 
 本地可运行 `./eng/Verify-NativeAot.ps1 -Target Desktop` 或 `./eng/Verify-NativeAot.ps1 -Target SDK` 做临时验证。用 `-TemporaryRoot` 可指定其他盘上已存在的目录。每次运行使用独立的临时目录。每个程序发布后立即清理编译中间文件，打包后清理打包中间文件。SDK 示例跳过本地的 `bin` 和 `obj`，用完示例包和可执行文件后随即清理。脚本正常结束或报错退出时，清理本轮剩余的验证文件、发布目录和临时 NuGet 缓存。
 

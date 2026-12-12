@@ -9,6 +9,8 @@ namespace Jalium.Works.Excel;
 public partial class ExcelEditor
 {
     private readonly RasterImageStore _drawingImages = new();
+    /// <summary>Decoded worksheet images for this editor, independent of workbook data.</summary>
+    public IRasterImageCache ImageCache => _drawingImages;
     private ImmutableArray<WorksheetDrawing> _drawingsOnCanvas;
 
     private void ClearDrawingViews()

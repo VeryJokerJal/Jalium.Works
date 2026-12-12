@@ -204,7 +204,7 @@ public sealed partial class WordPageView
         _pageRequest.Cancel();
         _textLayout = null;
         _snapshot = snapshot;
-        _pages = null;
+        ReleasePreview();
         _restoredViewport = null;
         UpdateTextSelection();
         _ = LoadAsync(snapshot, _page, _editPoint, refreshEdit: true);

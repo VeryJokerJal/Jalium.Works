@@ -108,6 +108,7 @@ internal sealed class FixedPageRecording(CancellationToken token) : FixedPageCan
     private int _depth;
 
     private int _drawingBytes;
+    internal long EstimatedCommandBytes => _drawingBytes;
     internal long EstimatedBytes => _drawingBytes + _fontSources.Sum(source => (long)source.Length);
     internal long ImageBytes => _imageSources?.Sum(image => (long)image.Pixels.Length) ?? 0;
 

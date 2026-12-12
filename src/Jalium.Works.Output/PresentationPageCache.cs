@@ -10,17 +10,46 @@ public static partial class DocumentOutput
 {
     internal sealed class PresentationPageCache : IAsyncDisposable
     {
-        private const int MaximumPages = 32;
-        private const long MaximumBytes = 48 * 1024 * 1024;
         private readonly object _sync = new();
-        private readonly Dictionary<(Guid Document, Guid Slide, bool Managed), LinkedListNode<Entry>> _entries = [];
-        private readonly LinkedList<Entry> _recency = [];
-        private long _recorded, _reused, _bytes;
+        private readonly RenderCache<(Guid Document, Guid Slide, bool Managed), Entry> _entries = new(new(32, 48L << 20));
+        private long _recorded;
         private bool _disposed;
 
         internal FixedPageRenderStatistics Statistics
         {
-            get { lock (_sync) return new(_recorded, _reused, _entries.Count, _bytes); }
+            get
+            {
+                lock (_sync)
+                {
+                    var data = _entries.Statistics;
+                    return new(_recorded, data.Hits, data.RetainedEntries, data.EstimatedRetainedBytes);
+                }
+            }
+        }
+
+        internal RenderCacheStatistics CacheStatistics
+        {
+            get { lock (_sync) return _entries.Statistics; }
+        }
+
+        internal void Configure(RenderCacheBudget budget)
+        {
+            lock (_sync) _entries.Configure(budget);
+        }
+
+        internal void Clear()
+        {
+            lock (_sync) _entries.Clear();
+        }
+
+        internal void InvalidateChanged(PresentationDocument deck)
+        {
+            lock (_sync)
+            {
+                _entries.InvalidateWhere(entry => entry.DocumentId == deck.Id &&
+                    (deck.Slides.FirstOrDefault(slide => slide.Id == entry.SlideId) is not { } current ||
+                     !entry.Matches(deck, current)));
+            }
         }
 
         internal RecordedPresentationPage Acquire(PresentationDocument deck, Slide slide, Func<RecordedPresentationPage> record)
@@ -28,11 +57,8 @@ public static partial class DocumentOutput
             var key = (deck.Id, slide.Id, false);
             lock (_sync)
             {
-                if (!_disposed && _entries.TryGetValue(key, out var existing) && existing.Value.Matches(deck, slide))
-                {
-                    Touch(existing);
-                    return existing.Value.Drawing!;
-                }
+                if (!_disposed && _entries.TryGet(key, out var existing, entry => entry.Matches(deck, slide)))
+                    return existing.Drawing!;
 
                 var recorded = record();
                 _recorded++;
@@ -44,8 +70,8 @@ public static partial class DocumentOutput
         internal GraphicsSlideScene? PeekGraphics(PresentationDocument deck, Slide slide)
         {
             lock (_sync)
-                return !_disposed && _entries.TryGetValue((deck.Id, slide.Id, true), out var entry) && entry.Value.Matches(deck, slide)
-                    ? entry.Value.Graphics : null;
+                return !_disposed && _entries.TryGet((deck.Id, slide.Id, true), out var entry, item => item.Matches(deck, slide), peek: true)
+                    ? entry.Graphics : null;
         }
 
         internal void UseGraphics(PresentationDocument deck, Slide slide, GraphicsSlideScene scene, CancellationToken token)
@@ -54,21 +80,10 @@ public static partial class DocumentOutput
             var key = (deck.Id, slide.Id, true);
             lock (_sync)
             {
-                if (!_disposed && _entries.TryGetValue(key, out var existing) && existing.Value.Matches(deck, slide))
-                {
-                    Touch(existing);
-                    return;
-                }
+                if (!_disposed && _entries.TryGet(key, out _, entry => entry.Matches(deck, slide))) return;
                 _recorded++;
                 if (!_disposed) Remember(deck, slide, key, scene.EstimatedDrawingBytes, null, scene);
             }
-        }
-
-        private void Touch(LinkedListNode<Entry> node)
-        {
-            _recency.Remove(node);
-            _recency.AddFirst(node);
-            _reused++;
         }
 
         private void Remember(PresentationDocument deck, Slide slide, (Guid, Guid, bool) key, long drawingBytes,
@@ -84,22 +99,8 @@ public static partial class DocumentOutput
                 (drawing is null ? 0 : 4L * pair.Asset.PixelWidth * pair.Asset.PixelHeight)) +
                 vector.Sum(pair => (long)pair.Asset.Bytes.Length);
 
-            if (_entries.TryGetValue(key, out var replaced)) Remove(replaced);
-            if (bytes > MaximumBytes) return;
-            while (_recency.Last is { } last && (_entries.Count >= MaximumPages || _bytes + bytes > MaximumBytes))
-                Remove(last);
-
-            var entry = new Entry(key, deck.Width, deck.Height, slide.Objects, slide.InheritedArtwork, raster, vector, drawing, graphics, bytes);
-            _entries.Add(key, _recency.AddFirst(entry));
-            _bytes += bytes;
-        }
-
-        private void Remove(LinkedListNode<Entry> node)
-        {
-            var entry = node.Value;
-            _entries.Remove(entry.Key);
-            _recency.Remove(node);
-            _bytes -= entry.Bytes;
+            var entry = new Entry(deck.Id, slide.Id, deck.Width, deck.Height, slide.Objects, slide.InheritedArtwork, raster, vector, drawing, graphics);
+            _entries.Store(key, entry, bytes);
         }
 
         public ValueTask DisposeAsync()
@@ -107,14 +108,14 @@ public static partial class DocumentOutput
             lock (_sync)
             {
                 _disposed = true;
-                while (_recency.Last is { } last) Remove(last);
+                _entries.Clear();
             }
             return ValueTask.CompletedTask;
         }
 
-        private sealed record Entry((Guid Document, Guid Slide, bool Managed) Key, double Width, double Height,
+        private sealed record Entry(Guid DocumentId, Guid SlideId, double Width, double Height,
             ImmutableArray<SlideObject> Objects, ImmutableArray<SlideObject> Artwork, (Guid Id, RasterAsset Asset)[] Assets, (Guid Id, SlideVisualAsset Asset)[] VisualAssets,
-            RecordedPresentationPage? Drawing, GraphicsSlideScene? Graphics, long Bytes)
+            RecordedPresentationPage? Drawing, GraphicsSlideScene? Graphics)
         {
             internal bool Matches(PresentationDocument deck, Slide slide) => Width == deck.Width && Height == deck.Height && Objects == slide.Objects &&
                 Artwork == slide.InheritedArtwork &&

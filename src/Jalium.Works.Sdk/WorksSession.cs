@@ -49,14 +49,13 @@ public sealed class WorksSession : IAsyncDisposable
 
     public Guid DocumentId { get; }
     public DocumentKind Kind { get; }
-    internal (long Recorded, long Reused, int Retained, long EstimatedBytes) GetPresentationRenderStatistics()
+    internal DocumentOutput.PresentationPageCache GetPresentationCache()
     {
         lock (_gate)
         {
             EnsureOpen();
-            var statistics = (_presentationPages ?? throw WorksSdk.Error("DOCUMENT_KIND_MISMATCH", "render-statistics",
-                "当前会话不是演示文稿。", "使用演示文稿会话。")).Statistics;
-            return (statistics.RecordedPages, statistics.ReusedPages, statistics.RetainedPages, statistics.EstimatedRetainedBytes);
+            return _presentationPages ?? throw WorksSdk.Error("DOCUMENT_KIND_MISMATCH", "render-statistics",
+                "当前会话不是演示文稿。", "使用演示文稿会话。");
         }
     }
     public DocumentFormat? SourceFormat
@@ -542,6 +541,7 @@ public sealed class WorksSession : IAsyncDisposable
             if (_closing)
                 return;
             _snapshots[snapshot.Revision] = snapshot;
+            if (snapshot.Document is PresentationDocument deck) _presentationPages?.InvalidateChanged(deck);
             var (origin, targets) = DocumentSession.GetNotification(snapshot) ?? (_origin, _targets);
             _changes[snapshot.Revision] = new WorksChange(snapshot.Revision, targets, origin, DateTimeOffset.UtcNow);
             while (_snapshots.Count > HistoryWindow + 1)

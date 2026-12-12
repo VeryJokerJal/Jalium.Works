@@ -14,6 +14,8 @@ public partial class PowerPointEditor : DocumentPane
 {
     private readonly PresentationTools _tools;
     private readonly RasterImageStore _images = new();
+    /// <summary>Decoded pictures shared by the slide canvas and its thumbnails.</summary>
+    public IRasterImageCache ImageCache => _images;
     private SlideStage? _stage;
     private SlideReviewPane? _reviewPane;
     private SlideCommentsPane? _commentsPane;

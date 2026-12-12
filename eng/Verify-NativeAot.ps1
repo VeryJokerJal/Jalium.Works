@@ -318,6 +318,12 @@ exec "$1"
     $sampleLock = if ($IsWindows) { 'packages.aot.lock.json' } else { 'packages.linux.aot.lock.json' }
     Set-LocalPackageHashes (Join-Path $sampleProject $sampleLock) $hashes $version
     $sample = Publish-NativeApplication $sampleProject 'Jalium.Works.Sdk.Headless'
+    $cacheEvidence = & $sample '--verify-render-caches'
+    $cacheExitCode = $LASTEXITCODE
+    $cacheEvidence | Out-Host
+    if ($cacheExitCode -ne 0 -or $cacheEvidence -notcontains 'WORKS_RENDER_CACHE_OK') {
+        throw 'The native rendering cache lifecycle check failed.'
+    }
     if ($IsLinux) {
         $evidence = & $sample '--source-pdf-png'
         $evidence | Out-Host

@@ -223,6 +223,18 @@ def verify_page_caret(application, output, window):
     expect_clipboard("1")
     signal_phase(application, "digit")
     read_phase(output, "WORD_DIRECTION_CARET_OK")
+    for action in ("Toggle", "Save", "Clear", "Standard"):
+        name, x, y = read_phase(output, "WORD_CACHE_BUTTON")
+        if name != action:
+            raise RuntimeError(f"Expected cache action {action}, got {name}")
+        xdotool("mousemove", "--window", window, x, y, "click", 1)
+        time.sleep(.18)
+        signal_phase(application, "cache-" + name)
+    read_phase(output, "WORD_CACHE_ESCAPE")
+    xdotool("key", "--clearmodifiers", "Escape")
+    time.sleep(.15)
+    signal_phase(application, "cache-close")
+    read_phase(output, "WORD_PREVIEW_CACHE_OK")
 
 
 def verify(desktop, temporary_root, expected_dpi):

@@ -38,7 +38,8 @@ public static partial class DocumentOutput
     }
 
     internal static DecodedRaster RasterizeWordPreviewPage(WordPreviewScene scene, long revision, int pageNumber,
-        double dpi, CancellationToken token) => PageRenderer.RasterizeWordPreviewPage(scene, revision, pageNumber, dpi, token);
+        double dpi, CancellationToken token, PreviewGlyphCache.Frame? glyphCache = null) =>
+        PageRenderer.RasterizeWordPreviewPage(scene, revision, pageNumber, dpi, token, glyphCache);
 
     internal const string WordPreviewPngRenderer = "works-png-word-preview-1";
     internal const string WordPrintPngRenderer = "works-png-word-print-1";
@@ -58,10 +59,10 @@ public static partial class DocumentOutput
     private sealed partial class PageRenderer
     {
         internal static DecodedRaster RasterizeWordPreviewPage(WordPreviewScene scene, long revision, int pageNumber,
-            double dpi, CancellationToken token)
+            double dpi, CancellationToken token, PreviewGlyphCache.Frame? glyphCache)
         {
             var page = PreparePreviewPng(scene, revision, new(pageNumber, dpi));
-            using var raster = ReplayPageRaster(page, token);
+            using var raster = ReplayPageRaster(page, token, glyphCache: glyphCache);
             return new(page.Receipt.PixelWidth, page.Receipt.PixelHeight,
                 PngPageWriter.RenderManagedPixels(page.Receipt, raster.DrawTile, token), page.Background >> 24 != 255);
         }

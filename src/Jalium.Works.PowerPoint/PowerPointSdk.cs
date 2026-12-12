@@ -69,8 +69,29 @@ public static partial class PowerPointSdk
     public static PresentationRenderStatistics GetPageRenderStatistics(WorksSession session)
     {
         ArgumentNullException.ThrowIfNull(session);
-        var (recorded, reused, retained, estimatedBytes) = session.GetPresentationRenderStatistics();
+        var (recorded, reused, retained, estimatedBytes) = session.GetPresentationCache().Statistics;
         return new(recorded, reused, retained, estimatedBytes);
+    }
+
+    /// <summary>Inspects retained scene memory, reuse, evictions and invalidations in one presentation session.</summary>
+    public static RenderCacheStatistics GetPageCacheStatistics(WorksSession session)
+    {
+        ArgumentNullException.ThrowIfNull(session);
+        return session.GetPresentationCache().CacheStatistics;
+    }
+
+    /// <summary>Applies new limits immediately. The default is 32 scenes and 48 MiB per session.</summary>
+    public static void ConfigurePageCache(WorksSession session, RenderCacheBudget budget)
+    {
+        ArgumentNullException.ThrowIfNull(session);
+        session.GetPresentationCache().Configure(budget);
+    }
+
+    /// <summary>Releases cached scenes while keeping the document and active exports intact.</summary>
+    public static void ClearPageCache(WorksSession session)
+    {
+        ArgumentNullException.ThrowIfNull(session);
+        session.GetPresentationCache().Clear();
     }
 
     public static Task<WorksSession> OpenAsync(string path, CancellationToken cancellationToken = default) =>

@@ -46,7 +46,7 @@ public sealed partial class WordPagePreview
     {
         PngPageWriter.ValidateOptions(options);
         ValidatePageNumber(options.PageNumber);
-        return UsePageAsync(options.PageNumber, (page, cancellation) => render(page.Scene, cancellation), token);
+        return UsePageAsync(options.PageNumber, (page, _, cancellation) => render(page.Scene, cancellation), token);
     }
 
     /// <summary>Saves a physical page PNG after the complete output has been written.</summary>
@@ -69,11 +69,11 @@ public sealed partial class WordPagePreview
         ValidatePageNumber(pageNumber);
         ArgumentOutOfRangeException.ThrowIfLessThan(maximumWidth, 1);
         ArgumentOutOfRangeException.ThrowIfLessThan(maximumHeight, 1);
-        return UsePageAsync(pageNumber, (page, token) =>
+        return UsePageAsync(pageNumber, (page, ticket, token) =>
         {
             var scene = page.Scene;
             double dpi = PrintDpi(scene.Width, scene.Height, maximumWidth, maximumHeight);
-            return Task.FromResult(DocumentOutput.RasterizeWordPreviewPage(scene, Revision, pageNumber, dpi, token));
+            return Task.FromResult(Rasterize(page, dpi, ticket, token));
         }, cancellationToken);
     }
 
