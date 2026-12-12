@@ -396,6 +396,50 @@ public partial class WorksWindow
                 await Until(() => ((WorkbookDocument)workbook.Snapshot.Document).Sheets.Length == beforeReport, "undo analysis report");
                 Console.WriteLine("EXCEL_ANALYSIS_OK");
 
+                workbook.Execute(new SetCells(sheet.Id, ImmutableDictionary<CellAddress, Cell?>.Empty
+                    .Add(new(0, 9), new("预算 Ａ１２", CellValueKind.Text)).Add(new(1, 9), new("批次 Ｂ３", CellValueKind.Text))
+                    .Add(new(2, 9), new("=\"Ｃ４\""))));
+                var extensionTab = _model.ActiveTab!;
+                long beforeExtension = workbook.Snapshot.Revision;
+                string Entry(int row) => ((WorkbookDocument)workbook.Snapshot.Document).Sheets.Single(s => s.Id == sheet.Id).Cells[new(row, 9)].Input;
+                await Show();
+                await Search("text width", "全角英数转半角");
+                await Press("Return");
+                await Until(() => extensionTab.ExtensionPane is { IsVisible: true } pane &&
+                    LifetimePart<TextBlock>(pane, "PART_ReviewBefore")?.Text == "预算 Ａ１２" &&
+                    LifetimePart<TextBlock>(pane, "PART_ReviewAfter")?.Text == "预算 A12", "preview object extension");
+                var reviewPane = extensionTab.ExtensionPane!;
+                await Click(reviewPane, button => button.AccessibleName == "下一项扩展修改", "browse extension changes");
+                await Until(() => LifetimePart<TextBlock>(reviewPane, "PART_ReviewAfter")?.Text == "批次 B3", "review second proposal");
+                await Click(reviewPane, button => button.AccessibleName == "上一项扩展修改", "return to first proposed change");
+                await Until(() => LifetimePart<TextBlock>(reviewPane, "PART_ReviewAfter")?.Text == "预算 A12", "review first proposal again");
+                if (workbook.Snapshot.Revision != beforeExtension) throw new InvalidOperationException("Preview mutated the workbook.");
+                await Click(reviewPane, button => button.AccessibleName == "取消扩展修改", "cancel extension proposal");
+                await Until(() => extensionTab.ExtensionPane is null, "close extension preview");
+                if (workbook.Snapshot.Revision != beforeExtension) throw new InvalidOperationException("Cancel mutated the workbook.");
+                await Show();
+                await Search("text width", "全角英数转半角");
+                await Press("Return");
+                await Until(() => extensionTab.ExtensionPane is { IsVisible: true }, "reopen extension");
+                await Click(extensionTab.ExtensionPane!, button => button.AccessibleName == "应用扩展修改", "apply object edits");
+                await Until(() => extensionTab.ExtensionPane is null && Entry(0) == "预算 A12" && Entry(1) == "批次 B3", "apply two literal changes");
+                if (workbook.Snapshot.Revision != beforeExtension + 1 || Entry(2) != "=\"Ｃ４\"")
+                    throw new InvalidOperationException("The extension touched a formula or committed more than one revision.");
+                await Press("ctrl+z");
+                await Until(() => Entry(0) == "预算 Ａ１２" && Entry(1) == "批次 Ｂ３", "undo extension edits");
+                await Show();
+                await Search("text width", "全角英数转半角");
+                await Press("Return");
+                await Until(() => extensionTab.ExtensionPane is { IsVisible: true }, "open proposal before concurrent edit");
+                var stale = extensionTab.ExtensionPane!;
+                workbook.Execute(new SetCells(sheet.Id, ImmutableDictionary<CellAddress, Cell?>.Empty
+                    .Add(new(0, 9), new("已更新", CellValueKind.Text))));
+                await Until(() => LifetimePart<TextBlock>(stale, "PART_ReviewStatus")?.Text.Contains("文档已更新") == true &&
+                    FindButton(stale, button => button.AccessibleName == "应用扩展修改" && !button.IsEnabled) is not null, "disable stale approval");
+                await Click(stale, button => button.AccessibleName == "取消扩展修改", "close stale proposal");
+                await Until(() => extensionTab.ExtensionPane is null && Entry(0) == "已更新", "keep concurrent edit");
+                Console.WriteLine("WORKS_OBJECT_REVIEW_OK");
+
                 await Show();
                 await Search("new powerpoint", "新建演示文稿");
                 await Press("Return");

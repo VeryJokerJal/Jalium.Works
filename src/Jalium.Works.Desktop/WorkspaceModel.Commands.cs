@@ -44,6 +44,8 @@ internal sealed partial class WorkspaceModel
         {
             yield return Action("file.save", tab.SaveLabel, "文件", "\uE74E", "保存 save", tab.SaveCommand, "Ctrl+S");
             yield return Action("edit.find", "查找", "编辑", "\uE721", "搜索 find search", tab.FindCommand, "Ctrl+F");
+            if (tab.Kind != DocumentKind.Pdf)
+                yield return Action("edit.text-width", "全角英数转半角", "编辑", "\uE8AB", "全角 半角 字母 数字 扩展 规范化 text width normalize", tab.NormalizeTextWidth);
             if (tab.ExportVisibility == Visibility.Visible)
                 yield return Action("file.export-pdf", "导出 PDF", "文件", "\uEA90", "输出 export pdf", tab.ExportCommand);
             foreach (var item in tab.Editor.GetEditorCommands())

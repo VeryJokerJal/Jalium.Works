@@ -362,4 +362,65 @@
       </ControlTemplate>
     </Setter>
   </Style>
+  <Style TargetType="{x:Type works:WorksExtensionReviewPane}">
+    <Setter Property="Template">
+      <ControlTemplate TargetType="{x:Type works:WorksExtensionReviewPane}">
+        <Border x:Name="PART_ReviewSurface" Background="{DynamicResource Works.Surface}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="1,0,0,0">
+          <DockPanel Margin="19,15,19,17" LastChildFill="True">
+            <DockPanel DockPanel.Dock="Top" LastChildFill="True" Margin="0,0,0,16">
+              <works:WorkButton DockPanel.Dock="Right" Style="{StaticResource Works.IconButton}" Width="32" Height="32" Icon="&#xE711;"
+                                Command="{Binding Dismiss}" ToolTip="关闭预览" AccessibleName="关闭扩展预览" />
+              <Border DockPanel.Dock="Left" Width="4" Height="19" CornerRadius="2" Margin="0,0,9,0" VerticalAlignment="Center"
+                      Background="{DynamicResource Works.Accent}" />
+              <TextBlock Text="检查修改" Style="{StaticResource Works.SectionTitle}" FontSize="18" VerticalAlignment="Center" />
+            </DockPanel>
+            <StackPanel DockPanel.Dock="Bottom" Margin="0,12,0,0">
+              <TextBlock x:Name="PART_ReviewStatus" Text="{Binding Status}" Style="{StaticResource Works.SecondaryText}" Margin="1,0,0,10"
+                         TextWrapping="Wrap" automation:AutomationProperties.LiveSetting="Polite" />
+              <Grid Visibility="{Binding ChangeVisibility}">
+                <Grid.ColumnDefinitions><ColumnDefinition Width="110" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                <works:WorkButton Content="取消" Command="{Binding Dismiss}" Style="{StaticResource Works.Outline}" Height="37"
+                                  HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" Margin="0,0,8,0" AccessibleName="取消扩展修改" />
+                <works:WorkButton Grid.Column="1" Content="{Binding ApplyLabel}" Command="{Binding Apply}" Style="{StaticResource Works.Primary}" Height="37"
+                                  HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" AccessibleName="应用扩展修改" />
+              </Grid>
+            </StackPanel>
+            <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+              <StackPanel Margin="0,0,3,0">
+                <TextBlock Text="{Binding Title}" Style="{StaticResource Works.SectionTitle}" TextWrapping="Wrap" FontSize="16" />
+                <TextBlock Text="{Binding Source}" Style="{StaticResource Works.SecondaryText}" Margin="0,4,0,0" />
+                <TextBlock Text="{Binding Summary}" Style="{StaticResource Works.BodyText}" TextWrapping="Wrap" Margin="0,10,0,0" />
+                <StackPanel Visibility="{Binding ChangeVisibility}">
+                  <Border Height="1" Background="{DynamicResource Works.Line}" Margin="0,17,0,12" />
+                  <DockPanel LastChildFill="True">
+                    <works:WorkButton DockPanel.Dock="Right" Style="{StaticResource Works.IconButton}" Icon="&#xE76C;" Height="30" Width="30"
+                                      Command="{Binding Next}" AccessibleName="下一项扩展修改" />
+                    <TextBlock DockPanel.Dock="Right" Text="{Binding Position}" Margin="4,0" Style="{StaticResource Works.SecondaryText}" VerticalAlignment="Center" />
+                    <works:WorkButton DockPanel.Dock="Right" Style="{StaticResource Works.IconButton}" Icon="&#xE76B;" Height="30" Width="30"
+                                      Command="{Binding Previous}" AccessibleName="上一项扩展修改" />
+                    <TextBlock x:Name="PART_ReviewLocation" Text="{Binding Location}" Style="{StaticResource Works.BodyText}" FontWeight="SemiBold"
+                               VerticalAlignment="Center" TextTrimming="CharacterEllipsis" ToolTip="{Binding Location}" />
+                  </DockPanel>
+                  <Border Background="{DynamicResource Works.Paper}" CornerRadius="9" Padding="14,12,14,14" Margin="0,9,0,0">
+                    <StackPanel>
+                      <TextBlock Text="原内容" Style="{StaticResource Works.GroupLabel}" />
+                      <TextBlock x:Name="PART_ReviewBefore" Text="{Binding Before}" Style="{StaticResource Works.BodyText}"
+                                 FontSize="16" TextWrapping="Wrap" Margin="0,6,0,0" />
+                    </StackPanel>
+                  </Border>
+                  <Border Background="{DynamicResource Works.GreenTint}" CornerRadius="9" Padding="14,12,14,14" Margin="0,8,0,0">
+                    <StackPanel>
+                      <TextBlock Text="{Binding Action}" Style="{StaticResource Works.GroupLabel}" Foreground="{DynamicResource Works.Accent}" />
+                      <TextBlock x:Name="PART_ReviewAfter" Text="{Binding After}" Style="{StaticResource Works.BodyText}" FontWeight="SemiBold"
+                                 Foreground="{DynamicResource Works.Accent}" FontSize="16" TextWrapping="Wrap" Margin="0,6,0,0" />
+                    </StackPanel>
+                  </Border>
+                </StackPanel>
+              </StackPanel>
+            </ScrollViewer>
+          </DockPanel>
+        </Border>
+      </ControlTemplate>
+    </Setter>
+  </Style>
 </ResourceDictionary>

@@ -10,13 +10,14 @@ using Jalium.Works.Output;
 
 namespace Jalium.Works.Sdk;
 
-public sealed class WorksSession : IAsyncDisposable
+public sealed partial class WorksSession : IAsyncDisposable
 {
     private const int HistoryWindow = 64;
     private const int IdempotencyWindow = 4096;
     private readonly object _gate = new();
     private readonly object _calculationGate = new();
     private DocumentSession? _session;
+    private readonly bool _ownsSession;
     private readonly ImmutableArray<CompatibilityNotice> _compatibility;
     private readonly DocumentOutput.PresentationPageCache? _presentationPages;
     private readonly CancellationTokenSource _lifetime = new();
@@ -30,14 +31,13 @@ public sealed class WorksSession : IAsyncDisposable
     private bool _cancelIssued;
     private AggregateException? _closeFailure;
     private int _operations;
-    private string _origin = "Host";
-    private ImmutableArray<Guid> _targets = [];
     private WorkbookCalculation? _calculation;
     private long _calculationRevision = -1;
 
-    internal WorksSession(DocumentSession session)
+    internal WorksSession(DocumentSession session, bool ownsSession = true)
     {
         _session = session;
+        _ownsSession = ownsSession;
         var initial = session.Snapshot;
         DocumentId = initial.Document.Id;
         Kind = initial.Document.Kind;
@@ -129,7 +129,8 @@ public sealed class WorksSession : IAsyncDisposable
                 new(WorksOperation.Render, WorksSupport.Limited, "固定页面 PDF 布局与逻辑视口"),
                 new(WorksOperation.Edit, Engine.IsReadOnly ? WorksSupport.ViewOnly : WorksSupport.Limited, "类型化文档编辑事务"),
                 new(WorksOperation.Calculate, Kind == DocumentKind.Workbook ? WorksSupport.Limited : WorksSupport.Unsupported, "工作簿公式子集"),
-                new(WorksOperation.Execute, WorksSupport.Unsupported, "宏、外部查询和脚本"),
+                new(WorksOperation.Execute, Kind == DocumentKind.Pdf ? WorksSupport.Unsupported : WorksSupport.Limited,
+                    Kind == DocumentKind.Pdf ? "不执行活动内容" : "仅支持宿主静态注册的可信扩展，不执行宏、外部查询和脚本"),
                 new(WorksOperation.Export, WorksSupport.Limited, "兼容报告与固定修订 PDF 导出"),
                 new(WorksOperation.RoundTrip, Compatibility.Any(notice => notice.Impact == CompatibilityImpact.PotentialLoss)
                     ? WorksSupport.Preserved : WorksSupport.Limited, "源包未变时可逐字节复制")
@@ -178,8 +179,6 @@ public sealed class WorksSession : IAsyncDisposable
             try
             {
                 var batch = new EditBatch(request.Edits);
-                _origin = request.Origin;
-                _targets = batch.Targets;
                 var result = Engine.Execute(new EditCommand(request.IdempotencyKey, DocumentId, request.BaseRevision,
                     request.ActorId, batch, request.Origin));
                 _commands[request.IdempotencyKey] = (digest, result);
@@ -192,7 +191,6 @@ public sealed class WorksSession : IAsyncDisposable
             {
                 throw WorksSdk.Fault(error, "commands");
             }
-            finally { _origin = "Host"; _targets = []; }
         }
     }
 
@@ -489,7 +487,12 @@ public sealed class WorksSession : IAsyncDisposable
                 var earliest = _snapshots.Keys.First();
                 if (afterRevision < earliest || afterRevision > latest)
                     throw WorksSdk.Error("CHANGE_WINDOW_MISSED", "changes", "游标不在可续订窗口中。", "从最新快照重新开始订阅。");
-                changes = _changes.Where(pair => pair.Key > afterRevision).Select(pair => pair.Value).ToArray();
+                // Commits release the engine lock before notifying observers. Another editor can
+                // therefore publish N+1 before N. Never advance the cursor past a missing event.
+                var contiguous = new List<WorksChange>();
+                for (long next = afterRevision + 1; _changes.TryGetValue(next, out var change); next++)
+                    contiguous.Add(change);
+                changes = contiguous.ToArray();
                 pending = _changed.Task;
             }
             if (changes.Length == 0)
@@ -542,14 +545,16 @@ public sealed class WorksSession : IAsyncDisposable
                 return;
             _snapshots[snapshot.Revision] = snapshot;
             if (snapshot.Document is PresentationDocument deck) _presentationPages?.InvalidateChanged(deck);
-            var (origin, targets) = DocumentSession.GetNotification(snapshot) ?? (_origin, _targets);
+            var (origin, targets) = DocumentSession.GetNotification(snapshot) ?? ("Host", ImmutableArray<Guid>.Empty);
             _changes[snapshot.Revision] = new WorksChange(snapshot.Revision, targets, origin, DateTimeOffset.UtcNow);
             while (_snapshots.Count > HistoryWindow + 1)
             {
-                long first = _snapshots.Keys.First();
-                _snapshots.Remove(first);
-                _changes.Remove(first + 1);
+                _snapshots.Remove(_snapshots.Keys.First());
             }
+            // A late event may arrive after the corresponding revision aged out of the window.
+            long earliest = _snapshots.Keys.First();
+            while (_changes.Count != 0 && _changes.Keys.First() <= earliest)
+                _changes.Remove(_changes.Keys.First());
             var ready = _changed;
             _changed = NewSignal();
             ready.TrySetResult();
@@ -568,7 +573,7 @@ public sealed class WorksSession : IAsyncDisposable
         {
             if (_closing)
                 return new ValueTask(_closed.Task);
-            Engine.EndSdkEditing();
+            if (_ownsSession) Engine.EndSdkEditing();
             _closing = true;
             Engine.Changed -= Committed;
             _snapshots.Clear();

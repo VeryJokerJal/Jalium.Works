@@ -336,6 +336,8 @@
                               HorizontalAlignment="Stretch" VerticalAlignment="Stretch" />
             <ContentPresenter Grid.Column="1" Content="{Binding PresencePane}" Visibility="{Binding PresenceVisibility}"
                               HorizontalAlignment="Stretch" VerticalAlignment="Stretch" />
+            <ContentPresenter Grid.Column="1" Content="{Binding ExtensionPane}" Visibility="{Binding ExtensionVisibility}"
+                              Width="372" HorizontalAlignment="Stretch" VerticalAlignment="Stretch" />
           </Grid>
           <Border Grid.Row="3" Background="{DynamicResource Works.Surface}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,1,0,0" Padding="14,0,12,0">
             <DockPanel LastChildFill="True">

@@ -80,12 +80,33 @@ public partial class WorksWindow
             throw new InvalidOperationException("The Word template did not display the bound SDK document.");
         var bold = editor.GetEditorCommands().Single(item => item.Id == "word.bold");
         var text = LifetimePart<RichTextBox>(editor, "PART_Text")!;
+        long beforeFormat = first.GetSnapshot().Revision;
         text.Focus();
         text.Selection.Select(text.Document.ContentStart, text.Document.ContentEnd);
         if (!bold.TryExecute() || !WordSdk.GetDocument(first).Paragraphs[0].Runs.Any(run => run.Format.Bold) ||
             !first.Undo() || WordSdk.GetDocument(first).Paragraphs[0].Runs.Any(run => run.Format.Bold))
             throw new InvalidOperationException("The SDK command did not format and undo the selected text.");
         await LifetimeIdleAsync();
+
+        using (var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(8)))
+        await using (var events = first.SubscribeChanges(beforeFormat, deadline.Token).GetAsyncEnumerator())
+        {
+            if (!await events.MoveNextAsync() || events.Current.Origin == "Host" || events.Current.Targets.IsEmpty ||
+                !await events.MoveNextAsync() || events.Current.Origin != "Undo")
+                throw new InvalidOperationException("The Word command and its undo did not reach the SDK event stream.");
+            var objects = first.GetObjects();
+            var paragraph = objects.Read(WorksObjectKind.Paragraph).Items[0];
+            var plan = first.PrepareObjects(objects, [WorksObjectEdit.ReplaceRange(paragraph, 0, 7, "Reviewed")], Guid.NewGuid(), "host");
+            if (!first.ApplyObjects(plan).Changed || !await events.MoveNextAsync() || events.Current.Origin != "Objects" ||
+                !events.Current.Targets.Contains(paragraph.Key.Id))
+                throw new InvalidOperationException("An SDK paragraph edit missed the common event stream.");
+            await LifetimeIdleAsync();
+            if (!DisplaysWord(editor, "Reviewed first session") || !first.Undo())
+                throw new InvalidOperationException("The bound Word editor did not adopt the SDK change.");
+            await LifetimeIdleAsync();
+            if (!DisplaysWord(editor, "Updated first session")) throw new InvalidOperationException("Undo did not restore the bound editor.");
+        }
+        Console.WriteLine("WORKS_OBJECT_EDITOR_EVENTS_OK");
 
         // The old close callback is queued while the host attaches a replacement.
         Task.Run(() => first.DisposeAsync().AsTask()).GetAwaiter().GetResult();

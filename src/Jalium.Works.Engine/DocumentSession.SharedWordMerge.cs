@@ -46,7 +46,7 @@ public sealed partial class DocumentSession
             updated = _snapshot = new(_snapshot.Revision + 1, working);
             _sharedMergeRevision = updated.Revision;
         }
-        Changed?.Invoke(this, updated);
+        NotifyChange(updated, "SharedMerge", []);
         return true;
     }
 }

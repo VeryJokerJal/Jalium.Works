@@ -1702,6 +1702,80 @@ PPTX 在母版或版式对应的部件中保存原生图片和嵌入关系。放
 
 PPTX 使用原生组合、成员坐标及图片关系。JWORK 保存带有主题绑定的组合。ODP 保存嵌套的背景图形及其解析后的位置和颜色，转换时按对应的背景样式生成母版。基础文本、矩形、椭圆、线条与受支持的嵌入图片可用作组合成员。
 
+## 文档对象与扩展
+
+从 `WorksSession.GetObjects(apiVersion: 1)` 取得当前修订的只读视图。宿主可以指定保留窗口内的 `revision` 来查看旧内容。对象包含标识、所属容器、位置、角色和文本。每个视图独立签发对象，即使版本相同，也不能混用两个视图的对象。
+
+下面的例子把编号、单价和计算式放进同一行。以等号开头的编号仍然是文本，只有 `SetFormula` 会创建公式。
+
+```csharp
+using Jalium.Works.Engine;
+using Jalium.Works.Sdk;
+
+await using var session = WorksSdk.Create(DocumentKind.Workbook);
+var view = session.GetObjects(apiVersion: 1);
+var sheet = view.Read(WorksObjectKind.Worksheet).Items[0];
+var cells = view.ReadCells(sheet.Key.Id, new(new(0, 0), new(0, 2)));
+var batch = session.PrepareObjects(view, [
+    WorksObjectEdit.SetText(cells[0], "=A-17"),
+    WorksObjectEdit.SetNumber(cells[1], 21),
+    WorksObjectEdit.SetFormula(cells[2], "=B1*2")
+], Guid.NewGuid(), "billing");
+
+// 此时文档尚未变化。宿主可先向用户展示 batch.Changes。
+var result = session.ApplyObjects(batch);
+Console.WriteLine(result.Revision);
+session.Undo();
+```
+
+| 文档 | 可读取的内容 | 可提交的修改 |
+| --- | --- | --- |
+| Word | 正文段落、表格和单元格中的段落 | 整段文本或同一段落中互不重叠的片段，遵守修订跟踪和编辑保护 |
+| Excel | 工作表、已存储的单元格和指定区域中的空格子 | 工作表名称、文本、有限数字、逻辑值、公式、清空内容 |
+| PowerPoint | 幻灯片、备注、组合内的对象和表格单元格 | 幻灯片可见性、备注、文本框、矩形、椭圆和表格中的文字 |
+
+`Read` 可以按类型、容器和文字筛选，每页最多 256 项。用返回的 `NextOffset` 继续查询，批量扫描可直接用 `EnumerateObjects`。`ReadCells` 的行列从零开始，每次最多 4,096 格，按行返回。单元格给出存储的输入值。活动筛选可能需要计算行的可见性，不会写回计算结果或刷新外部链接。受工作表保护的隐藏公式始终遮蔽。Word 的 `ReplaceRange` 以原始段落的 UTF-16 偏移和长度定位，不能截断代理对。
+
+每批上限为 1,024 项和 1,048,576 个 UTF-16 代码单元。`PrepareObjects` 用编辑器的命令校验整批修改，`ApplyObjects` 在原会话提交，沿用 `SubscribeChanges` 和撤销历史。在幂等窗口内重试时重用同一份批次。遇到修订冲突应重新读取和确认。预览与取消都不会产生修订。
+
+### 注册扩展与核对修改
+
+下面是宿主注册内置「全角英数转半角」并在确认后提交的完整示例。
+
+```csharp
+using Jalium.Works.Engine;
+using Jalium.Works.Sdk;
+
+await using var session = WorksSdk.FromDocument(new TextDocument(Guid.NewGuid(),
+    [TextParagraph.Create("订单 Ａ１２，批次 ｂ０３")], new PageSetup()));
+using var registration = WorksTextWidthExtension.Register(session);
+var preview = await registration.PreviewAsync(Guid.NewGuid(), "reviewer");
+Console.WriteLine(preview.Summary);
+if (preview.Batch is { } batch)
+{
+    foreach (var edit in batch.Changes)
+        Console.WriteLine($"{edit.Target.Label}  {edit.Start}  →  {edit.Value}");
+    Console.WriteLine("输入 y 应用本批修改");
+    if (Console.ReadLine() == "y") session.ApplyObjects(batch);
+}
+```
+
+图形宿主可以将 `preview` 交给 `Jalium.Works.Sdk.UI.WorksExtensionReviewPane.Preview`。控件通过 `ApplyRequested` 和 `DismissRequested` 通知宿主，模板可替换。文档变化时调用 `InvalidatePreview` 禁用提交并提示用户重新检查，关闭预览时释放注册。桌面端用 `Ctrl+Shift+P` 搜索「全角英数转半角」即可试用。命令扫描整个文档，跳过公式、含隐藏文字的 Word 段落和隐藏的工作表、行列、幻灯片及对象。
+
+自定义实现用 `RegisterExtension(manifest, handler, granted, limits)` 静态注册。清单声明扩展标识、版本、对象 API 版本、文档类型、来源格式、是否接受新文档、允许访问的对象类型和权限。宿主独立决定授权。缺少读取权限、版本不兼容、文档不匹配或请求超出授权时，注册会被拒绝。读取公式、写入公式、写入单元格值、修改工作表名和访问隐藏内容分别授权。另存为其他格式后，应用原批次时会重新检查来源格式。
+
+未授予 `IncludeHidden` 时，包含隐藏文字的 Word 段落会整段跳过，确保返回文本的偏移与原文一致。Excel 枚举会跳过隐藏、折叠和筛选掉的行列，按坐标请求包含隐藏内容的矩形范围会拒绝整个请求。演示文稿按页、组合与子对象的可见性逐级过滤。
+
+回调只接收筛选后的视图和取消令牌，返回含说明及修改列表的 `WorksExtensionProposal`。回调结束后视图失效，已取得的文本仍是普通字符串。默认限时 10 秒、256 项和 65,536 个 UTF-16 代码单元。一次注册同时只运行一个回调。异常、超时和撤销授权都会阻止未批准的结果写入。扩展修改的事件来源为 `Extension/<扩展标识>`。
+
+只应在进程内注册宿主信任的代码。该接口不提供文件、网络或进程隔离，也不动态加载任意程序集。忽略取消的代码可以继续占用资源，宿主会丢弃其迟到结果。宏和脚本不在此接口范围内。
+
+### 共享对象修改
+
+有编辑权限的共享连接可用 `OpenEditingSessionAsync` 打开保留对象标识的快照。为每个参与方创建各自的 `WorksSharedDraft`，调用 `draft.SynchronizeAsync(connection, session, token)` 提交本地修改或接收对端修订。收到的修订会进入订阅流。撤销后再次同步可以向其他参与方提交恢复的内容。共享链接的权限和服务端并发检查仍然有效。
+
+参见 [无窗口对象与双会话同步示例](../samples/Jalium.Works.Sdk.Headless/DocumentObjectsExample.cs)，其中包含 XLSX 保存重开、组合撤销、共享修改和撤销同步。
+
 ## 会话和数据交付
 
 - `OpenAsync` 通过容器内容识别 OOXML 和 PDF。流参数的文件名提示用于识别 TXT、CSV 和 TSV。流从当前位置读取，所有权留给宿主。

@@ -117,6 +117,7 @@ internal static class RemoteExample
         await VerifyProtectedEditingAsync(client, token);
         await VerifyFixedArrayCommandsAsync(client, token);
         var shared = new WorksSharedDocumentClient(http, credentials);
+        await DocumentObjectsExample.RunRemoteAsync(client, shared, endpoint, token);
         await VerifySharedReviewAsync(client, shared, endpoint, token);
         if (Guid.TryParse(Environment.GetEnvironmentVariable("JALIUM_WORKS_SAMPLE_INBOX_RECIPIENT"), out var recipient) &&
             Environment.GetEnvironmentVariable("JALIUM_WORKS_SAMPLE_INBOX_TOKEN") is { Length: > 0 } receiverToken)

@@ -28,7 +28,7 @@ public class EditorFrame : ContentControl
     }
 }
 
-internal sealed class DocumentTab : Bindable, IDisposable
+internal sealed partial class DocumentTab : Bindable, IDisposable
 {
     private WorkspaceModel _workspace;
     private bool _current;
@@ -79,6 +79,7 @@ internal sealed class DocumentTab : Bindable, IDisposable
         }
         TogglePresence = new(() =>
         {
+            CloseExtension();
             _presenceVisible = !_presenceVisible;
             if (_presenceVisible) _reviewVisible = false;
             NotifySidebars();
@@ -91,11 +92,13 @@ internal sealed class DocumentTab : Bindable, IDisposable
         }
         ToggleReview = new(() =>
         {
+            CloseExtension();
             _reviewVisible = !_reviewVisible;
             if (_reviewVisible) _presenceVisible = false;
             NotifySidebars();
         }, () => ReviewPane is not null);
 
+        NormalizeTextWidth = new(() => _ = _workspace.Run(PreviewWidthAsync), () => !Busy && !Session.IsReadOnly && Kind != DocumentKind.Pdf);
         HomeCommand = new(() => _workspace.GoHome());
         ReadingFullScreenCommand = new(() => _workspace.Window.ToggleReadingFullScreen());
         SelectCommand = new(() => _workspace.SelectTab(this));
@@ -278,6 +281,8 @@ internal sealed class DocumentTab : Bindable, IDisposable
 
         void Apply()
         {
+            if (ExtensionPane?.Preview is { } preview && eventArgs.Revision > preview.Revision)
+                ExtensionPane.InvalidatePreview("文档已更新，请关闭后重新预览。");
             Presence?.RefreshSurface();
             RefreshStorageState();
         }
@@ -347,12 +352,15 @@ internal sealed class DocumentTab : Bindable, IDisposable
 
     private void Requery()
     {
+        NormalizeTextWidth.Requery();
         CloseCommand.Requery(); SaveCommand.Requery(); SaveAsCommand.Requery(); SavePasswordCommand.Requery(); UndoCommand.Requery();
         RedoCommand.Requery(); ExportCommand.Requery(); ValidatePdfCommand.Requery(); PreviewCommand.Requery();
     }
 
     public void Dispose()
     {
+        CloseExtension();
+        _extensionRequest.Dispose();
         Document.Release(this, Presence?.CloseAsync() ?? Task.CompletedTask);
         Session.Changed -= OnSessionChanged;
         Editor.StatusChanged -= OnViewState;

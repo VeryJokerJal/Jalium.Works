@@ -724,7 +724,7 @@ public sealed partial class DocumentSession
             RememberCommand(command.CommandId);
         }
         if (result.Changed)
-            Changed?.Invoke(this, updated);
+            NotifyChange(updated, command.Origin, result.Targets);
         return result;
     }
 

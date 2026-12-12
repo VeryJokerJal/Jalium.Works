@@ -237,7 +237,8 @@ exec "$1"
             $lifetimeEvidence = & timeout --kill-after=8s 90s xvfb-run --auto-servernum '--server-args=-screen 0 1920x1080x24 -dpi 96' bash -c $lifetimeProbe editor-lifetime $desktop $lifetimeProfile
             $lifetimeExitCode = $LASTEXITCODE
             $lifetimeEvidence | Out-Host
-            if ($lifetimeExitCode -ne 0 -or $lifetimeEvidence -notcontains 'WORKS_SDK_EDITOR_LIFETIME_DESKTOP_OK') {
+            if ($lifetimeExitCode -ne 0 -or $lifetimeEvidence -notcontains 'WORKS_SDK_EDITOR_LIFETIME_DESKTOP_OK' -or
+                $lifetimeEvidence -notcontains 'WORKS_OBJECT_EDITOR_EVENTS_OK') {
                 throw 'The native Linux SDK editor lifetime check failed.'
             }
             $commandProfile = Join-Path $work 'command-profile'
@@ -261,6 +262,7 @@ JALIUM_WORKS_VERIFY_COMMANDS=restart "$1"
                 $commandEvidence -notcontains 'EXCEL_REFERENCE_INTERSECTION_OK' -or
                 $commandEvidence -notcontains 'EXCEL_SOLVER_OK' -or
                 $commandEvidence -notcontains 'EXCEL_ANALYSIS_OK' -or
+                $commandEvidence -notcontains 'WORKS_OBJECT_REVIEW_OK' -or
                 $commandEvidence -notcontains 'COMMAND_SEARCH_RESTART_OK') {
                 throw 'The native Linux command search, shortcut or Excel formula verification failed.'
             }
@@ -361,6 +363,7 @@ JALIUM_WORKS_VERIFY_COMMANDS=restart "$1"
     $sampleEvidence | Out-Host
     if ($sampleExitCode -ne 0 -or !(Test-Path -LiteralPath $pdf -PathType Leaf) -or
         $sampleEvidence -notcontains 'WORKS_EXCEL_PRINT_SCOPE_OK' -or
+        $sampleEvidence -notcontains 'WORKS_DOCUMENT_OBJECTS_OK' -or
         $sampleEvidence -notcontains 'WORKS_EXCEL_SORT_PREFLIGHT_OK' -or
         $sampleEvidence -notcontains 'WORKS_WORD_EAST_ASIAN_TYPOGRAPHY_OK' -or
         $sampleEvidence -notcontains 'WORKS_WORD_PARAGRAPH_TABS_OK' -or

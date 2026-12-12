@@ -227,6 +227,7 @@ await TextNavigationExample.RunAsync(token);
 await SlideTableExample.RunAsync(token);
 await TextPictureExample.RunAsync(token);
 await StructuredEditingExample.RunAsync(token);
+await DocumentObjectsExample.RunAsync(token);
 await VerifyConditionalVisualsAsync(token);
 await VerifyComplexTextAsync(token);
 await VerifyWordOutlineAsync(token);
