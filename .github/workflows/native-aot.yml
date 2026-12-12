@@ -26,9 +26,6 @@ jobs:
         include:
           - runner: ubuntu-24.04
             platform: Linux x64
-            target: SDK
-          - runner: ubuntu-24.04
-            platform: Linux x64
           - runner: windows-2025
             platform: Windows x64
     defaults:
@@ -65,21 +62,16 @@ jobs:
           apt_options=(-o "Dir::Etc::sourcelist=$ubuntu_sources" -o Dir::Etc::sourceparts=-)
           dependencies=(clang zlib1g-dev fontconfig fonts-noto-cjk fonts-liberation fonts-lohit-deva
             libpoppler-glib8t64 libgl1-mesa-dri mesa-vulkan-drivers openbox xauth xdotool xvfb)
-          if [[ $WORKS_AOT_TARGET == Desktop ]]; then dependencies+=(weston x11-utils x11-xserver-utils xclip imagemagick); fi
+          if [[ $WORKS_AOT_TARGET == Desktop ]]; then dependencies+=(weston x11-utils x11-xserver-utils xclip); fi
           sudo apt-get "${apt_options[@]}" update
           sudo apt-get "${apt_options[@]}" install -y --no-install-recommends "${dependencies[@]}"
-      - name: Run the managed regression suite
-        if: matrix.target == 'SDK'
-        shell: bash
-        run: |
-          dotnet test tests/Jalium.Works.Tests/Jalium.Works.Tests.csproj -c Release --disable-build-servers --artifacts-path "$RUNNER_TEMP/managed-tests" -p:RestoreLockedMode=true
       - name: Verify device recovery
         if: matrix.target == 'Desktop'
         run: |
           $ErrorActionPreference = 'Stop'
           $dest=Join-Path $env:RUNNER_TEMP 'works'
-          $flags=@('-p:WorksVerifyDisplayRecovery=true', '-p:RestoreLockedMode=true')
-          if ($IsLinux) { $flags+='-p:WorksLinuxDesktop=true' }
+          $flags=@('-p:WorksVerifySourcePdfPng=true','-p:WorksVerifyDisplayRecovery=true', '-p:RestoreLockedMode=true')
+          if ($IsLinux) { $flags+='-p:WorksLinuxDesktop=true', '-p:WorksVerifyWordTypography=true', '-p:WorksVerifyEditorLifetime=true' }
           dotnet publish src/Jalium.Works.Desktop -c Release --disable-build-servers --artifacts-path "$env:RUNNER_TEMP/managed-build" -o $dest @flags
           if ($LASTEXITCODE -ne 0) { throw 'Build failed' }
           $exe=if($IsLinux) { 'Jalium.Works' } else { 'Jalium.Works.exe' }

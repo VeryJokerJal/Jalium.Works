@@ -19,6 +19,16 @@ public partial class WorksWindow
     [LibraryImport("jalium.native.core", EntryPoint = "jalium_render_target_debug_remove_device")]
     private static partial int RemoveTestDevice(nint target);
 
+    [LibraryImport(X11Library)]
+    private static partial nint XGetImage(nint display, nuint window, int x, int y, uint width, uint height,
+        nuint planeMask, int format);
+
+    [LibraryImport(X11Library)]
+    private static partial nuint XGetPixel(nint image, int x, int y);
+
+    [LibraryImport(X11Library)]
+    private static partial int XDestroyImage(nint image);
+
     protected override void OnRender(RenderTarget target)
     {
         base.OnRender(target);
@@ -80,7 +90,7 @@ public partial class WorksWindow
                         throw new InvalidOperationException("Two consecutive device losses did not select software rendering.");
                 }
             }
-            else if (OperatingSystem.IsLinux()) await VerifySelectedLineAsync();
+            else if (OperatingSystem.IsLinux()) VerifySelectedLine();
 
             body.Selection.Text = "校验通过";
             if (!editor.TryCommitPendingInput()) throw new InvalidOperationException("Could not edit the recovered document.");
@@ -158,7 +168,7 @@ public partial class WorksWindow
                     throw new InvalidOperationException("The editor, selection or document changed during display recovery.");
             }
 
-            async Task VerifySelectedLineAsync()
+            void VerifySelectedLine()
             {
                 // Read just the first line from the private Xvfb window. Check for ink, the
                 // selection background and paper so a stale blank surface cannot pass.
@@ -166,23 +176,29 @@ public partial class WorksWindow
                 var point = body.TranslatePoint(start.TopLeft, this);
                 int x = Math.Max(0, (int)(point.X * DpiScale) - 12);
                 int y = Math.Max(0, (int)(point.Y * DpiScale) - 24);
-                var info = new ProcessStartInfo("import") { UseShellExecute = false, RedirectStandardOutput = true };
-                foreach (var value in new[] { "-window", Handle.ToString(System.Globalization.CultureInfo.InvariantCulture),
-                    "-crop", $"200x66+{x}+{y}", "-depth", "8", "rgb:-" }) info.ArgumentList.Add(value);
-                using var child = Process.Start(info)!;
-                using var pixels = new MemoryStream();
-                await child.StandardOutput.BaseStream.CopyToAsync(pixels);
-                await child.WaitForExitAsync();
-                if (child.ExitCode != 0 || pixels.Length != 200 * 66 * 3)
-                    throw new InvalidOperationException("Could not read the displayed document line from X11.");
-                byte[] bytes = pixels.GetBuffer();
+                var display = XOpenDisplay(0);
+                if (display == 0) throw new InvalidOperationException("Could not connect to the private X11 display.");
                 int ink = 0, highlight = 0, paper = 0;
-                for (int i = 0; i < pixels.Length; i += 3)
+                nint image = 0;
+                try
                 {
-                    int r = bytes[i], g = bytes[i + 1], b = bytes[i + 2];
-                    if (g < 145 && r < 145 && b < 145) ink++;
-                    if (g > 160 && g > r + 12 && g > b + 6) highlight++;
-                    if (r > 248 && g > 248 && b > 248) paper++;
+                    const int width = 200, height = 66, zPixmap = 2;
+                    image = XGetImage(display, (nuint)Handle, x, y, width, height, nuint.MaxValue, zPixmap);
+                    if (image == 0) throw new InvalidOperationException("Could not read the displayed document line from X11.");
+                    for (int row = 0; row < height; row++)
+                    for (int column = 0; column < width; column++)
+                    {
+                        uint rgb = (uint)XGetPixel(image, column, row);
+                        uint r = (rgb >> 16) & 255, g = (rgb >> 8) & 255, b = rgb & 255;
+                        if (g < 145 && r < 145 && b < 145) ink++;
+                        if (g > 160 && g > r + 12 && g > b + 6) highlight++;
+                        if (r > 248 && g > 248 && b > 248) paper++;
+                    }
+                }
+                finally
+                {
+                    if (image != 0) _ = XDestroyImage(image);
+                    _ = XCloseDisplay(display);
                 }
                 Console.WriteLine($"DISPLAY_LINE {CurrentRenderBackend} at={x},{y} ink={ink} highlight={highlight} paper={paper}");
                 if (ink < 45 || highlight < 300 || paper < 1500)
@@ -222,7 +238,7 @@ public partial class WorksWindow
                     _model.LastDisplayIncident!.Change != WorksDisplayChange.SoftwareFallback)
                     throw new InvalidOperationException("Workspace diagnostics do not match the active rendering target.");
                 Console.WriteLine($"DISPLAY_RECORD {_model.LastDisplayIncident!.Change} {_model.LastDisplayIncident.After}");
-                if (OperatingSystem.IsLinux()) await VerifySelectedLineAsync();
+                if (OperatingSystem.IsLinux()) VerifySelectedLine();
             }
         }
         catch (Exception error) { Console.Error.WriteLine($"Display verification failed: {error}"); }
