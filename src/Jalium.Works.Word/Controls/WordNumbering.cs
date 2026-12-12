@@ -360,11 +360,12 @@ public partial class WordEditor
         var slot = new InlineUIContainer(new Border
         {
             Child = image, Width = (picture.Width + gap) * DipsPerPoint, Height = picture.Height * DipsPerPoint,
-            Padding = new Thickness(0, 0, gap * DipsPerPoint, 0),
+            Padding = layout.RightToLeft == true ? new Thickness(gap * DipsPerPoint, 0, 0, 0) : new Thickness(0, 0, gap * DipsPerPoint, 0),
             IsHitTestVisible = false
         });
+        string side = layout.RightToLeft == true ? "right" : "left";
         Css.SetStyle(slot, FormattableString.Invariant(
-            $"display: inline-block; margin-left: {-shift * DipsPerPoint}px"));
+            $"display: inline-block; margin-{side}: {-shift * DipsPerPoint}px"));
         slot.SetValue(MarkerTextProperty, marker.Text);
         paragraph.Inlines.Insert(0, slot);
     }

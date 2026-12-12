@@ -18,6 +18,7 @@ public sealed partial class WordPageView
     private Guid _typingGroup;
     private DateTime _lastInput;
     private double? _preferredX;
+    private bool? _lineEntryForward;
 
     internal WordEditor? EditingHost { get; set; }
     internal bool HasInputComposition => _editing && _editComposition?.IsComposing == true;
@@ -82,6 +83,7 @@ public sealed partial class WordPageView
         _editing = false;
         _editPoint = _committingCaret = null;
         _selectPageEdge = false;
+        _lineEntryForward = null;
         _typingFormat = null;
         _editComposition?.Cancel();
         ResetInput();
@@ -196,6 +198,7 @@ public sealed partial class WordPageView
         _selectionFocus = null;
         _selectPageEdge = _editPoint is null;
         _trailingEdge = false;
+        _lineEntryForward = null;
         if (_committingCaret is null) EndTyping();
         _layoutRequest.Cancel();
         _pageRequest.Cancel();
@@ -212,8 +215,10 @@ public sealed partial class WordPageView
     {
         if (!_editing || _textLayout is not { } layout) return;
         var caret = _selectPageEdge ? layout.PageEdge(_trailingEdge, _preferredX) :
-            _editPoint is { } point ? layout.GetCaret(point) : layout.PageEdge(trailing: false);
+            _editPoint is not { } point ? layout.PageEdge(trailing: false) :
+            _lineEntryForward is { } forward ? layout.EnterLine(point, forward) : layout.GetCaret(point);
         _selectPageEdge = false;
+        _lineEntryForward = null;
         caret ??= layout.PageEdge(trailing: false);
         if (caret is null) return;
         _selectionAnchor ??= caret.Position;
@@ -385,6 +390,12 @@ public sealed partial class WordPageView
                 MoveEditCaret(caret, extend, vertical);
                 return;
             }
+            if (key is Key.Left or Key.Right)
+            {
+                if (layout.AdjacentLine(visual, right: forward) is { } adjacent)
+                    MoveEditCaret(adjacent.Position, extend, adjacent.Forward);
+                return;
+            }
         }
         if (vertical)
             NavigateWhileEditing(_page + (forward ? 1 : -1), extend, trailing: !forward);
@@ -392,16 +403,18 @@ public sealed partial class WordPageView
             MoveEditCaret(next, extend);
     }
 
-    private void MoveEditCaret(TextRangePoint point, bool extend)
+    private void MoveEditCaret(TextRangePoint point, bool extend, bool? enterForward = null)
     {
         if (_snapshot is not { } snapshot) return;
-        if (_textLayout?.GetCaret(point) is { } visible)
+        var target = enterForward is { } forward ? _textLayout?.EnterLine(point, forward) : _textLayout?.GetCaret(point);
+        if (target is { } visible)
         {
             MoveEditCaret(visible, extend, keepX: false);
             return;
         }
         BeginCaretMove(point, extend, keepX: false);
         _selectPageEdge = false;
+        _lineEntryForward = enterForward;
         _ = LoadAsync(snapshot, _page, point, refreshEdit: true);
     }
 
@@ -421,6 +434,7 @@ public sealed partial class WordPageView
         _multipleSelection = null;
         _typingFormat = null;
         _editPoint = point;
+        _lineEntryForward = null;
         _typingGroup = Guid.Empty;
         if (!keepX) _preferredX = null;
     }

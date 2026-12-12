@@ -69,7 +69,7 @@ internal static partial class OpenDocumentText
             string? style = RegisterBlock("paragraph", _resolver.StyleFor(paragraph), paragraph.Id,
                 ParagraphProperties(paragraph.Layout,
                     paragraph.ExplicitAlignment || paragraph.Alignment != ParagraphAlignment.Left ? paragraph.Alignment : null,
-                    paragraph.Pagination), paragraph.Pagination?.PageBreakBefore);
+                    paragraph.Pagination, inheritedDirection: inherited.ParagraphLayout?.RightToLeft), paragraph.Pagination?.PageBreakBefore);
             int? outline = paragraph.OutlineLevel ?? inherited.OutlineLevel ?? (paragraph.Role switch
             {
                 ParagraphRole.Heading => 1, ParagraphRole.Subheading => 2, _ => null
@@ -88,7 +88,8 @@ internal static partial class OpenDocumentText
                 yield return new XElement(Style + "style", Attribute(Style + "name", style.Id), Attribute(Style + "display-name", style.Name),
                     Attribute(Style + "family", "paragraph"), Attribute(Style + "parent-style-name", style.BasedOn),
                     style.Properties?.OutlineLevel > 0 ? Attribute(Style + "default-outline-level", style.Properties.OutlineLevel) : null,
-                    ParagraphProperties(StyleLayout(style.Properties), style.Properties?.Alignment, style.Properties?.Pagination),
+                    ParagraphProperties(StyleLayout(style.Properties), style.Properties?.Alignment, style.Properties?.Pagination,
+                        inheritedDirection: _resolver.Resolve(style.Id).ParagraphLayout?.RightToLeft),
                     CharacterProperties(style.Properties));
             foreach (var style in _sheet.CharacterStyles)
                 yield return new XElement(Style + "style", Attribute(Style + "name", style.Id), Attribute(Style + "display-name", style.Name),
@@ -136,7 +137,7 @@ internal static partial class OpenDocumentText
         {
             var inherited = _resolver.ForParagraph(new TextParagraph(Guid.Empty, []) { StyleId = paragraph.StyleId });
             string? format = _bandStyles.Register("paragraph", paragraph.StyleId,
-                ParagraphProperties(paragraph.Layout, paragraph.Alignment, null));
+                ParagraphProperties(paragraph.Layout, paragraph.Alignment, null, inheritedDirection: inherited.ParagraphLayout?.RightToLeft));
             return new XElement(Text + "p", Attribute(Text + "style-name", format), paragraph.Parts.SelectMany(BandPart));
 
             IEnumerable<object> BandPart(RunningTextPart part)
@@ -225,15 +226,19 @@ internal static partial class OpenDocumentText
     }
 
     private static XElement? ParagraphProperties(TextParagraphLayout? layout, ParagraphAlignment? alignment,
-        TextParagraphPagination? page, double? defaultTab = null)
+        TextParagraphPagination? page, double? defaultTab = null, bool? inheritedDirection = null)
     {
+        bool rtl = (layout?.RightToLeft ?? inheritedDirection) == true;
         var properties = new XElement(Style + "paragraph-properties",
+            Attribute(Style + "writing-mode", layout?.RightToLeft switch { true => "rl-tb", false => "lr-tb", null => null }),
             Attribute(Fo + "text-align", alignment switch
             {
-                ParagraphAlignment.Left => "start", ParagraphAlignment.Right => "end", ParagraphAlignment.Center => "center",
+                ParagraphAlignment.Start => "start", ParagraphAlignment.End => "end",
+                ParagraphAlignment.Left => "left", ParagraphAlignment.Right => "right", ParagraphAlignment.Center => "center",
                 ParagraphAlignment.Justify => "justify", _ => null
             }),
-            LengthAttribute(Fo + "margin-left", layout?.LeftIndent), LengthAttribute(Fo + "margin-right", layout?.RightIndent),
+            LengthAttribute(Fo + "margin-left", rtl ? layout?.RightIndent : layout?.LeftIndent),
+            LengthAttribute(Fo + "margin-right", rtl ? layout?.LeftIndent : layout?.RightIndent),
             LengthAttribute(Fo + "text-indent", layout?.FirstLineIndent), LengthAttribute(Fo + "margin-top", layout?.SpaceBefore),
             LengthAttribute(Fo + "margin-bottom", layout?.SpaceAfter), LengthAttribute(Style + "tab-stop-distance", defaultTab),
             Attribute(Fo + "break-before", page?.PageBreakBefore is { } split ? split ? "page" : "auto" : null),

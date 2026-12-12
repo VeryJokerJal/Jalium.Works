@@ -27,7 +27,10 @@ public sealed partial class WordParagraphRuler : Control
     public static readonly DependencyProperty LeftIndentProperty = Measure(nameof(LeftIndent));
     public static readonly DependencyProperty FirstLineIndentProperty = Measure(nameof(FirstLineIndent));
     public static readonly DependencyProperty RightIndentProperty = Measure(nameof(RightIndent));
+    public static readonly DependencyProperty RightToLeftProperty = DependencyProperty.Register(nameof(RightToLeft),
+        typeof(bool), typeof(WordParagraphRuler), new PropertyMetadata(false, (sender, _) => ((WordParagraphRuler)sender).PositionHandles()));
 
+    public bool RightToLeft { get => (bool)GetValue(RightToLeftProperty)!; set => SetValue(RightToLeftProperty, value); }
     public double BodyWidth { get => (double)GetValue(BodyWidthProperty)!; set => SetValue(BodyWidthProperty, value); }
     public double LeftIndent { get => (double)GetValue(LeftIndentProperty)!; set => SetValue(LeftIndentProperty, value); }
     public double FirstLineIndent { get => (double)GetValue(FirstLineIndentProperty)!; set => SetValue(FirstLineIndentProperty, value); }
@@ -82,6 +85,8 @@ public sealed partial class WordParagraphRuler : Control
     private void TrackResized(object sender, SizeChangedEventArgs e) => PositionHandles();
 
     private double Scale => Math.Max(1, _track?.ActualWidth ?? 1) / Math.Max(1, Finite(BodyWidth));
+    private double Mirror(double points) => RightToLeft ? BodyWidth - points : points;
+    private double LogicalDelta(double delta) => RightToLeft ? -delta : delta;
 
     private void PositionHandles()
     {
@@ -94,7 +99,7 @@ public sealed partial class WordParagraphRuler : Control
         {
             if (thumb is null || _track is null) return;
             double hitWidth = double.IsFinite(thumb.Width) ? thumb.Width : 16;
-            Canvas.SetLeft(thumb, Math.Clamp(Finite(points) * Scale, 0, Math.Max(0, _track.ActualWidth)) - hitWidth / 2);
+            Canvas.SetLeft(thumb, Math.Clamp(Finite(Mirror(points)) * Scale, 0, Math.Max(0, _track.ActualWidth)) - hitWidth / 2);
         }
     }
 
@@ -117,7 +122,7 @@ public sealed partial class WordParagraphRuler : Control
     private void Drag(object sender, DragDeltaEventArgs e)
     {
         var handle = Handle(sender);
-        _offset += e.HorizontalChange / Scale;
+        _offset += LogicalDelta(e.HorizontalChange) / Scale;
         Change(handle, _original + (handle == WordParagraphRulerHandle.Right ? -_offset : _offset));
     }
 
@@ -141,7 +146,7 @@ public sealed partial class WordParagraphRuler : Control
             var handle = Handle(sender);
             double amount = Keyboard.Modifiers.HasFlag(ModifierKeys.Shift) ? 6 : 1;
             if ((e.Key == Key.Left) != (handle == WordParagraphRulerHandle.Right)) amount = -amount;
-            Change(handle, Value(handle) + amount);
+            Change(handle, Value(handle) + LogicalDelta(amount));
             e.Handled = true;
         }
     }

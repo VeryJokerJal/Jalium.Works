@@ -5,14 +5,29 @@ namespace Jalium.Works.Engine;
 
 internal static partial class OpenXmlFormat
 {
-    private static bool IsWordParagraphLayout(string name) => name is "tabs" or "spacing" or "ind";
+    private static bool IsWordParagraphLayout(string name) => name is "tabs" or "spacing" or "ind" or "bidi";
 
     private static TextParagraphLayout? ReadWordParagraphLayout(XElement? properties, ref bool unsupported, bool numberingLevel = false)
     {
         var ind = Child(properties, "ind");
         var space = Child(properties, "spacing");
         var tabList = Child(properties, "tabs");
-        if (ind is null && space is null && tabList is null) return null;
+        var direction = Child(properties, "bidi");
+        if (ind is null && space is null && tabList is null && direction is null) return null;
+        bool? rightToLeft = null;
+        if (direction is not null)
+        {
+            rightToLeft = Attr(direction, "val") switch
+            {
+                null or "1" or "true" or "on" => true,
+                "0" or "false" or "off" => false,
+                _ => null
+            };
+            if (rightToLeft is null || direction.HasElements ||
+                direction.Attributes().Any(attribute => !attribute.IsNamespaceDeclaration && attribute.Name.LocalName != "val") ||
+                properties!.Elements(direction.Name).Skip(1).Any())
+                unsupported = true;
+        }
         if (ind?.Attributes().Any(attribute => !attribute.IsNamespaceDeclaration && attribute.Name.LocalName is not
             ("left" or "start" or "right" or "end" or "firstLine" or "hanging")) == true ||
             space?.Attributes().Any(attribute => !attribute.IsNamespaceDeclaration && attribute.Name.LocalName is not
@@ -72,6 +87,7 @@ internal static partial class OpenXmlFormat
 
         var layout = new TextParagraphLayout(left, right, first, before, after, leading)
         {
+            RightToLeft = rightToLeft,
             Tabs = tabs.Values.OrderBy(stop => stop.Position).ToImmutableArray()
         };
         return layout == TextParagraphLayout.Empty ? null : layout;
@@ -94,6 +110,9 @@ internal static partial class OpenXmlFormat
         if (unsupported) notices.Add(Loss("DOC-TAB-INTERVAL", part, "无法使用原生默认制表位间距。"));
         return value;
     }
+
+    private static XElement? WriteWordDirection(TextParagraphLayout? layout) =>
+        layout?.RightToLeft is { } rtl ? StyleProperty("bidi", rtl ? "1" : "0") : null;
 
     private static XElement? WriteWordTabs(TextParagraphLayout? layout) => layout is null || layout.Tabs.IsEmpty ? null :
         new XElement(W + "tabs", layout.Tabs.OrderBy(stop => stop.Position).Select(stop => new XElement(W + "tab",

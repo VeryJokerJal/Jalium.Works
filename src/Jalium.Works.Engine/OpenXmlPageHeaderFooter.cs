@@ -282,7 +282,7 @@ internal static partial class OpenXmlFormat
     {
         var properties = new XElement(W + "pPr",
             paragraph.StyleId is { } style ? new XElement(W + "pStyle", new XAttribute(W + "val", style)) : null,
-            WriteWordTabs(paragraph.Layout), WriteWordSpacing(paragraph.Layout), WriteWordParagraphIndent(paragraph.Layout),
+            WriteWordTabs(paragraph.Layout), WriteWordDirection(paragraph.Layout), WriteWordSpacing(paragraph.Layout), WriteWordParagraphIndent(paragraph.Layout),
             WriteWordStyleAlignment(paragraph.Alignment));
         return new XElement(W + "p", properties.HasElements ? properties : null,
             paragraph.Parts.Select(part => part.Kind == RunningField.Text

@@ -12,7 +12,7 @@ public static partial class DocumentOutput
         private static string WordDecimalSymbol(string? language) => TextTabStop.DecimalSymbol(language);
 
         private static GlyphPiece SetWordTab(GlyphPiece span, WordTabLayout tabs, List<ComplexCluster> clusters, WordGlyph[]? spacing,
-            UnicodeBidi? bidi, int at, float x, float limit, float pictureHeight)
+            UnicodeBidi? bidi, bool rightToLeft, int at, float x, float limit, float pictureHeight)
         {
             float absolute = tabs.Origin() + x;
             var stop = TextTabStop.Next(tabs.Stops, absolute, tabs.Interval);
@@ -54,6 +54,7 @@ public static partial class DocumentOutput
                     if (spacing is not null && index + 1 < end) field += spacing[index + 1].GapBefore;
                 }
             }
+            if (rightToLeft && !float.IsNaN(decimalAt)) decimalAt = field - decimalAt;
             float offset = (float)stop.FieldOffset(field, float.IsNaN(decimalAt) ? null : decimalAt);
             return span with
             {

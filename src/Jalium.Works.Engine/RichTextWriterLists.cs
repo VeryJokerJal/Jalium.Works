@@ -108,7 +108,7 @@ internal static partial class RichTextFormat
                 Word(_output, "s", id);
             WriteLevelText(level);
             if (level.MarkerFont is { Length: > 0 } font) Word(_output, "f", Font(font));
-            if (level.ParagraphAlignment is { } alignment) Word(_output, AlignmentCode(alignment));
+            if (level.ParagraphAlignment is { } alignment) Word(_output, AlignmentCode(alignment, level.Layout?.RightToLeft));
             WriteLayout(TextNumbering.LevelLayout(level), null);
             _output.Append('}');
         }

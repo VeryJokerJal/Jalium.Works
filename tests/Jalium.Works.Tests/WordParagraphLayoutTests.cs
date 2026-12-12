@@ -204,6 +204,212 @@ public sealed class WordParagraphLayoutTests
     }
 
     [Fact]
+    public async Task DirectionOverridesInheritIndependentlyOfAlignmentAndSurviveBothNativeFormats()
+    {
+        var inherited = TextParagraph.Create("ABC שלום 12") with { StyleId = "Report" };
+        var ltr = TextParagraph.Create(inherited.Text) with
+        {
+            StyleId = "Report", Layout = new(SpaceBefore: 6) { Tabs = [new(80)] }
+        };
+        var cell = TextParagraph.Create("ABC سعر 42");
+        var source = Document(inherited, ltr) with
+        {
+            Styles = new([new("Normal", "Normal"), new("Base", "RTL", "Normal",
+                new(Alignment: ParagraphAlignment.Start) { ParagraphLayout = new(LeftIndent: 18) { RightToLeft = true } }),
+                new("Report", "Report", "Base", new() { ParagraphLayout = new(FirstLineIndent: 6) })], "Normal"),
+            Tables = [new(Guid.NewGuid(), ltr.Id, [210], [new(Guid.NewGuid(), [new(Guid.NewGuid(), [cell])])])]
+        };
+        await using var session = WordSdk.FromDocument(source);
+        long revision = session.GetSnapshot().Revision;
+        Assert.True(WordSdk.GetEffectiveParagraphLayout(session, inherited.Id).RightToLeft);
+        Assert.True(WordSdk.SetParagraphDirection(session, ltr.Id, false, revision).Changed);
+        Assert.Throws<WorksSdkException>(() => WordSdk.SetParagraphDirection(session, cell.Id, true, revision));
+        Assert.False(WordSdk.SetParagraphDirection(session, ltr.Id, false).Changed);
+        Assert.True(WordSdk.SetParagraphDirection(session, ltr.Id, null).Changed);
+        Assert.True(WordSdk.GetEffectiveParagraphLayout(session, ltr.Id).RightToLeft);
+        Assert.Equal(ltr.Layout, WordSdk.GetDocument(session).Paragraphs[1].Layout);
+        Assert.True(session.Undo());
+        Assert.False(WordSdk.GetEffectiveParagraphLayout(session, ltr.Id).RightToLeft);
+        Assert.True(WordSdk.SetParagraphDirection(session, cell.Id, true).Changed);
+        foreach (var format in new[] { EngineFormat.Docx, EngineFormat.Works })
+        {
+            using var stream = new MemoryStream();
+            await session.SaveCopyAsync(stream, format);
+            if (format == EngineFormat.Docx)
+            {
+                using var file = WordprocessingDocument.Open(new MemoryStream(stream.ToArray()), false);
+                Assert.Empty(new OpenXmlValidator(global::DocumentFormat.OpenXml.FileFormatVersions.Office2019).Validate(file));
+                stream.Position = 0;
+                using var package = new ZipArchive(stream, ZipArchiveMode.Read, leaveOpen: true);
+                using var body = package.GetEntry("word/document.xml")!.Open();
+                var xml = XDocument.Load(body);
+                var ns = xml.Root!.Name.Namespace;
+                Assert.Equal(new[] { "0", "1" }, xml.Descendants(ns + "bidi").Select(e => (string?)e.Attribute(ns + "val")));
+            }
+            stream.Position = 0;
+            await using var reopened = await WordSdk.OpenAsync(stream, new WorksOpenOptions("directions" + DocumentStore.Extension(format)));
+            Assert.Empty(reopened.Compatibility);
+            var document = WordSdk.GetDocument(reopened);
+            var first = document.Paragraphs[0];
+            var second = document.Paragraphs[1];
+            var inCell = document.Tables[0].Rows[0].Cells[0].Paragraphs[0];
+            Assert.Null(first.Layout?.RightToLeft);
+            Assert.True(WordSdk.GetEffectiveParagraphLayout(reopened, first.Id).RightToLeft);
+            Assert.False(WordSdk.GetEffectiveParagraphLayout(reopened, second.Id).RightToLeft);
+            Assert.Equal(6, second.Layout?.SpaceBefore);
+            Assert.Equal(80, Assert.Single(second.Layout!.Tabs).Position);
+            Assert.True(inCell.Layout?.RightToLeft);
+            var page = await WordSdk.GetPageTextLayoutAsync(reopened, 1);
+            var left = Assert.Single(page.GetSelectionBounds(new(second.Id, 0), new(second.Id, 1)));
+            var right = Assert.Single(page.GetSelectionBounds(new(first.Id, 0), new(first.Id, 3)));
+            Assert.InRange(left.X, 59.9, 60.1);
+            Assert.InRange(right.Right, 299.9, 300.1);
+            Assert.True(right.X > Assert.Single(page.GetSelectionBounds(new(first.Id, 4), new(first.Id, 5))).Right);
+            Assert.True(Assert.Single(page.GetSelectionBounds(new(inCell.Id, 0), new(inCell.Id, 1))).X >
+                Assert.Single(page.GetSelectionBounds(new(inCell.Id, 4), new(inCell.Id, 5))).X);
+            Assert.Equal(inherited.Text, page.GetSelectionText(new(first.Id, first.Text.Length), new(first.Id, 0)));
+        }
+    }
+
+    [Theory]
+    [InlineData(ParagraphAlignment.Start, true)]
+    [InlineData(ParagraphAlignment.End, false)]
+    [InlineData(ParagraphAlignment.Left, false)]
+    [InlineData(ParagraphAlignment.Right, true)]
+    [InlineData(ParagraphAlignment.Justify, true)]
+    public async Task RightToLeftParagraphResolvesPhysicalAndLogicalEdgesOnEveryLine(ParagraphAlignment alignment, bool onRight)
+    {
+        var row = TextParagraph.Create("ABC 123\nABC 123") with
+        {
+            Layout = new(LeftIndent: 20, RightIndent: 8, FirstLineIndent: 12) { RightToLeft = true },
+            Alignment = alignment, ExplicitAlignment = alignment == ParagraphAlignment.Left
+        };
+        await using var session = WordSdk.FromDocument(Document(row));
+        var page = await WordSdk.GetPageTextLayoutAsync(session, 1);
+        var first = Assert.Single(page.GetSelectionBounds(new(row.Id, 0), new(row.Id, 7)));
+        var second = Assert.Single(page.GetSelectionBounds(new(row.Id, 8), new(row.Id, 15)));
+        Assert.InRange(Math.Abs(onRight ? first.Right - 292 : first.X - 44), 0, .1);
+        Assert.InRange(Math.Abs(onRight ? second.Right - 304 : second.X - 44), 0, .1);
+        Assert.True(first.Y < second.Y);
+    }
+
+    [Fact]
+    public async Task RtlDecimalTabMeasuresTheSeparatorFromTheRightEdgeAndKeepsTheSourceNumbers()
+    {
+        var row = TextParagraph.Create("سعر\t123.50") with
+        {
+            Layout = new(LeftIndent: 12) { RightToLeft = true, Tabs = [new(136, TextTabAlignment.Decimal, TextTabLeader.Dot)] }
+        };
+        await using var session = WordSdk.FromDocument(Document(row));
+        var page = await WordSdk.GetPageTextLayoutAsync(session, 1);
+        var dot = Assert.Single(page.GetSelectionBounds(new(row.Id, 7), new(row.Id, 8)));
+        Assert.InRange(dot.X, 187.9, 188.1);
+        var label = Assert.Single(page.GetSelectionBounds(new(row.Id, 0), new(row.Id, 3)));
+        Assert.InRange(label.Right, 311.9, 312.1);
+        Assert.Equal(row.Text, page.GetSelectionText(new(row.Id, 0), new(row.Id, row.Text.Length)));
+        var output = await DocumentOutput.RenderPdfAsync(session.GetSnapshot(), "RTL amount");
+        using var pdf = PdfDocument.Open(output.Bytes);
+        Assert.InRange(Assert.Single(pdf.GetPage(1).Letters, glyph => glyph.Value == ".").StartBaseLine.X, 187.5, 188.5);
+    }
+
+    [Fact]
+    public async Task ListDirectionAppliesOnlyToTheChosenInstanceAndCanBeOverriddenInTheBody()
+    {
+        var level = new TextListLevel(0, TextListFormat.Decimal, "%1.");
+        var style = new TextListStyle(Guid.NewGuid(), [level]);
+        var list = new TextListInstance(Guid.NewGuid(), style.Id, []);
+        var other = new TextListInstance(Guid.NewGuid(), style.Id, []);
+        var first = TextParagraph.Create("Revenue 123") with { Numbering = new(list.Id, 0) };
+        var second = TextParagraph.Create("Expenses 45") with
+            { Numbering = new(list.Id, 0), Layout = new() { RightToLeft = false } };
+        var peer = TextParagraph.Create("Unrelated") with { Numbering = new(other.Id, 0) };
+        await using var session = WordSdk.FromDocument(Document(first, second, peer) with
+            { ListStyles = [style], Lists = [list, other], IgnoreHangingIndentForNumberingTab = true });
+        var geometry = new TextParagraphLayout(LeftIndent: 42, FirstLineIndent: -24)
+            { RightToLeft = true, Tabs = [new(54, TextTabAlignment.Number)] };
+        Assert.True(WordSdk.SetListLevelLayout(session, list.Id, 0, geometry, ParagraphAlignment.Start).Changed);
+        using var stream = new MemoryStream();
+        await session.SaveCopyAsync(stream, EngineFormat.Docx);
+        stream.Position = 0;
+        await using var reopened = await WordSdk.OpenAsync(stream, new WorksOpenOptions("direction-list.docx"));
+        Assert.Empty(reopened.Compatibility);
+        var rows = WordSdk.GetDocument(reopened).Paragraphs;
+        Assert.True(WordSdk.GetEffectiveParagraphLayout(reopened, rows[0].Id).RightToLeft);
+        Assert.False(WordSdk.GetEffectiveParagraphLayout(reopened, rows[1].Id).RightToLeft);
+        Assert.Null(WordSdk.GetEffectiveParagraphLayout(reopened, rows[2].Id).RightToLeft);
+        var page = await WordSdk.GetPageTextLayoutAsync(reopened, 1);
+        var right = Assert.Single(page.GetSelectionBounds(new(rows[0].Id, 0), new(rows[0].Id, rows[0].Text.Length)));
+        var left = Assert.Single(page.GetSelectionBounds(new(rows[1].Id, 0), new(rows[1].Id, 1)));
+        Assert.InRange(right.Right, 269.9, 270.1);
+        Assert.InRange(left.X, 89.9, 90.1);
+        Assert.True(WordSdk.SetParagraphDirection(reopened, rows[1].Id, null).Changed);
+        Assert.True(WordSdk.GetEffectiveParagraphLayout(reopened, rows[1].Id).RightToLeft);
+    }
+
+    [Theory]
+    [InlineData(EngineFormat.Html)]
+    [InlineData(EngineFormat.Rtf)]
+    [InlineData(EngineFormat.Odt)]
+    public async Task InterchangeFormatsKeepOppositeDirectionsAndAsymmetricMargins(EngineFormat format)
+    {
+        var first = TextParagraph.Create("ABC שלום 12") with
+        {
+            Alignment = ParagraphAlignment.Start,
+            Layout = new(LeftIndent: 22, RightIndent: 9, FirstLineIndent: 3) { RightToLeft = true }
+        };
+        var second = TextParagraph.Create("سعر 34 XYZ") with
+        {
+            Alignment = ParagraphAlignment.Start,
+            Layout = new(LeftIndent: 13, RightIndent: 7) { RightToLeft = false }
+        };
+        await using var session = WordSdk.FromDocument(Document(first, second));
+        using var stream = new MemoryStream();
+        await session.SaveCopyAsync(stream, format, allowLoss: true);
+        stream.Position = 0;
+        await using var opened = await WordSdk.OpenAsync(stream, new WorksOpenOptions("direction" + DocumentStore.Extension(format)));
+        var document = WordSdk.GetDocument(opened);
+        var rows = document.Paragraphs;
+        Assert.Equal(new[] { first.Text, second.Text }, rows.Select(p => p.Text));
+        var rtl = WordSdk.GetEffectiveParagraphLayout(opened, rows[0].Id);
+        var ltr = WordSdk.GetEffectiveParagraphLayout(opened, rows[1].Id);
+        Assert.True(rtl.RightToLeft);
+        Assert.False(ltr.RightToLeft);
+        Assert.Equal(22, rtl.LeftIndent);
+        Assert.Equal(9, rtl.RightIndent);
+        Assert.Equal(13, ltr.LeftIndent);
+        Assert.Equal(7, ltr.RightIndent);
+        var page = await WordSdk.GetPageTextLayoutAsync(opened, 1);
+        double right = document.Page.Width - document.Page.Right - 25;
+        var edge = Assert.Single(page.GetSelectionBounds(new(rows[0].Id, 0), new(rows[0].Id, 3)));
+        Assert.InRange(Math.Abs(edge.Right - right), 0, .1);
+        Assert.Equal(rows[1].Text, page.GetSelectionText(new(rows[1].Id, rows[1].Text.Length), new(rows[1].Id, 0)));
+    }
+
+    [Fact]
+    public async Task HtmlResolvesNestedDirectionAndPhysicalMarginsAfterTheFullDeclaration()
+    {
+        const string html = """
+            <!doctype html><html><body><div dir="rtl">
+              <p style="margin-left:3pt; margin-right:15pt">ABC שלום</p>
+              <p style="margin-right:7pt; margin-left:20pt; direction:ltr; text-align:end">RTL override</p>
+              <p dir="auto">Natural text</p>
+            </div></body></html>
+            """;
+        using var input = new MemoryStream(System.Text.Encoding.UTF8.GetBytes(html));
+        await using var word = await WordSdk.OpenAsync(input, new WorksOpenOptions("mixed.html"));
+        var rows = WordSdk.GetDocument(word).Paragraphs;
+        Assert.Equal(3, rows.Length);
+        Assert.True(rows[0].Layout?.RightToLeft);
+        Assert.Equal(15, rows[0].Layout?.LeftIndent);
+        Assert.Equal(3, rows[0].Layout?.RightIndent);
+        Assert.False(rows[1].Layout?.RightToLeft);
+        Assert.Equal(20, rows[1].Layout?.LeftIndent);
+        Assert.Equal(7, rows[1].Layout?.RightIndent);
+        Assert.Equal(ParagraphAlignment.End, rows[1].Alignment);
+        Assert.Null(rows[2].Layout?.RightToLeft);
+    }
+
+    [Fact]
     public async Task HangingIndentAndExactLeadingPositionEachLine()
     {
         var body = TextParagraph.Create("LINE\nLINE") with

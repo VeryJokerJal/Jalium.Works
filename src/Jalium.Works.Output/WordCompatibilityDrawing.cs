@@ -47,11 +47,14 @@ public static partial class DocumentOutput
             }
             try
             {
-                foreach (var position in line.BarPositions)
+                foreach (var bar in line.BarPositions)
+                {
+                    float position = line.FromStart(bar, width);
                     if (position >= Math.Min(0, line.Indent) && position <= width - Math.Min(0, line.RightIndent))
                         Fill(canvas, FixedPageRect.Create(x + position - .3f, y + line.Before, .6f, line.LineHeight), 0xff4d5f55);
+                }
                 if (line.Label is { } marker)
-                    DrawFragment(marker, x + line.MarkerX, y + baselineOffset - marker.Ascent, marker.Width, ParagraphAlignment.Left, label: true);
+                    DrawFragment(marker, x + line.FromStart(line.MarkerX, width, marker.Width), y + baselineOffset - marker.Ascent, marker.Width, ParagraphAlignment.Left, label: true);
                 var body = line.PlaceBody(x, y, width, baselineOffset);
                 DrawFragment(line.Body, body.Left, body.Top, body.Width, line.Alignment, label: false);
             }

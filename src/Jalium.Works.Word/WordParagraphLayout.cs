@@ -31,6 +31,21 @@ public static partial class WordSdk
         ApplyParagraphLayout(session, new SetTextParagraphLayout(paragraphId, layout, alignment, inheritAlignment)
             { RevisionAuthor = "Works SDK", RevisionTime = DateTimeOffset.UtcNow }, expectedRevision);
 
+    /// <summary>Sets the direction of a body or table paragraph without replacing its other direct formatting.
+    /// Pass null to restore direction inheritance.</summary>
+    public static EditResult SetParagraphDirection(WorksSession session, Guid paragraphId, bool? rightToLeft,
+        long? expectedRevision = null)
+    {
+        ArgumentNullException.ThrowIfNull(session);
+        var snapshot = session.GetSnapshot(expectedRevision);
+        if (snapshot.Document is not TextDocument document)
+            throw new ArgumentException("段落书写方向需要文字文档。", nameof(session));
+        var paragraph = TextComments.Paragraphs(document).FirstOrDefault(item => item.Id == paragraphId) ??
+            throw new ArgumentException("找不到要设置的段落。", nameof(paragraphId));
+        var layout = (paragraph.Layout ?? TextParagraphLayout.Empty) with { RightToLeft = rightToLeft };
+        return SetParagraphLayout(session, paragraphId, layout, expectedRevision: snapshot.Revision);
+    }
+
     /// <summary>Sets the document-wide interval for automatic tab stops, in points.</summary>
     public static EditResult SetDefaultTabWidth(WorksSession session, double? width, long? expectedRevision = null) =>
         ApplyParagraphLayout(session, new SetTextDefaultTabWidth(width), expectedRevision);

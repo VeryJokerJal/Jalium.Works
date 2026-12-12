@@ -30,13 +30,14 @@ public partial class WorksWindow
                 Environment.GetEnvironmentVariable("JALIUM_WORKS_DATA") is not { Length: > 0 } profile)
                 throw new InvalidOperationException("The Word tab fixture was not opened in its workspace.");
             string path = Path.Combine(Path.GetFullPath(profile), "word-paragraph-tabs.docx");
-            if (tab.Session.Path != path || original.Paragraphs.Length != 9 ||
+            if (tab.Session.Path != path || original.Paragraphs.Length != 11 ||
                 original.Paragraphs[0].Text != WordTabVerificationText || original.Paragraphs[1].Text != WordTabVerificationText ||
                 original.Paragraphs[0].Layout?.Tabs.SequenceEqual([WordTabStartingStop]) != true ||
                 original.Paragraphs[1].Layout is not null || original.Paragraphs[2].Text != "Unchanged paragraph" ||
                 original.Paragraphs[3].Text != "Fee\tMay\t12,50" || original.Paragraphs[3].Proofing?.Language != "de-DE" ||
                 original.Paragraphs[4].Text != "A\t\tB" ||
-                original.Paragraphs[6].Text != "Name\tשלום\tערך 12.30" || original.Paragraphs[8].Text != "Tax\tسعر 345.60")
+                original.Paragraphs[6].Text != "Name\tשלום\tערך 12.30" || original.Paragraphs[8].Text != "Tax\tسعر 345.60" ||
+                original.Paragraphs[9].Layout?.RightToLeft != false || original.Paragraphs[10].Layout?.RightToLeft != true)
                 throw new InvalidOperationException("Expected a fresh copy of the Word tab fixture.");
 
             if (editor.Template?.FindName("PART_DocumentFontSurface", editor) is not Border fontSurface)
@@ -103,6 +104,7 @@ public partial class WorksWindow
             UpdateLayout();
             VerifyContinuousTabStops(editor, moved);
             VerifyContinuousAmount(editor, "12,50");
+            await VerifyDirectionEditAsync(editor, tab.Session, ruler);
 
             var save = DocumentStore.PreflightSave(tab.Session, path);
             if (save is not { IsOriginal: true, State: SavePreflightState.Ready or SavePreflightState.PreservesSource } ||
@@ -164,6 +166,46 @@ public partial class WorksWindow
             Console.Error.WriteLine($"Word paragraph tab verification failed: {error}");
         }
         Application.Current!.Shutdown(exitCode);
+    }
+
+    private async Task VerifyDirectionEditAsync(WordEditor editor, DocumentSession session, WordParagraphRuler ruler)
+    {
+        SelectParagraph(editor, 9);
+        await Jalium.UI.Threading.Dispatcher.Yield(DispatcherPriority.ContextIdle);
+        ExecuteWordTypographyCommand(editor, "PART_ParagraphGeometryTab");
+        await Jalium.UI.Threading.Dispatcher.Yield(DispatcherPriority.ContextIdle);
+        UpdateLayout();
+        var rtl = WordTypographyPart<WorkButton>(editor, "PART_ParagraphDirectionRtl");
+        var ltr = WordTypographyPart<WorkButton>(editor, "PART_ParagraphDirectionLtr");
+        var initial = session.Snapshot;
+        var original = ((TextDocument)initial.Document).Paragraphs[9];
+        if (!ltr.IsCurrent || rtl.IsCurrent || ruler.RightToLeft || original.Layout is not { } layout)
+            throw new InvalidOperationException("The paragraph direction did not initialize from the explicit LTR override.");
+        var marker = FindWordTabMarker(ruler) ?? throw new InvalidOperationException("Missing direction test tab stop.");
+        double before = WordTabDipPoint(marker).X;
+        Console.WriteLine($"WORD_DIRECTION_RTL {WordTabPoint(rtl)}");
+        await AwaitWordTabGestureAsync("rtl");
+        UpdateLayout();
+        double after = WordTabDipPoint(marker).X;
+        if (session.Snapshot.Revision != initial.Revision || !rtl.IsCurrent || ltr.IsCurrent || !ruler.RightToLeft ||
+            after <= before + 60 || marker.Stop.Position != 72)
+            throw new InvalidOperationException($"Changing the direction did not mirror the ruler draft: {before}, {after}.");
+        var apply = WordTypographyPart<WorkButton>(editor, "PART_ApplyParagraphFormat");
+        Console.WriteLine($"WORD_DIRECTION_APPLY {WordTabPoint(apply)}");
+        await AwaitWordTabGestureAsync("apply");
+        var changed = ((TextDocument)session.Snapshot.Document).Paragraphs[9];
+        if (session.Snapshot.Revision != initial.Revision + 1 ||
+            changed != (original with { Layout = layout with { RightToLeft = true } }))
+            throw new InvalidOperationException("Applying RTL changed more than the paragraph direction.");
+        if (!session.Undo()) throw new InvalidOperationException("The RTL paragraph could not be undone.");
+        await Jalium.UI.Threading.Dispatcher.Yield(DispatcherPriority.ContextIdle);
+        if (((TextDocument)session.Snapshot.Document).Paragraphs[9] != original || !session.Redo())
+            throw new InvalidOperationException("Undo failed to restore explicit LTR or the redo history.");
+        await Jalium.UI.Threading.Dispatcher.Yield(DispatcherPriority.ContextIdle);
+        UpdateLayout();
+        if (((TextDocument)session.Snapshot.Document).Paragraphs[9] != changed || !rtl.IsCurrent || !ruler.RightToLeft)
+            throw new InvalidOperationException("Redo did not restore the paragraph and ruler direction.");
+        Console.WriteLine("WORD_DIRECTION_EDIT_OK");
     }
 
     private static void VerifyContinuousTabStops(WordEditor editor, TextTabStop moved)
@@ -249,7 +291,7 @@ public partial class WorksWindow
         var body = WordTypographyPart<WordTextCanvas>(editor, "PART_Text");
         var rows = body.Document.Blocks.OfType<Paragraph>().ToArray();
         double origin = rows[0].ContentStart.GetCharacterRect(LogicalDirection.Forward).Left;
-        for (int index = 5; index < 9; index++)
+        for (int index = 5; index < 11; index++)
         {
             var source = document.Paragraphs[index];
             var from = new TextRangePoint(source.Id, 0);
@@ -259,6 +301,8 @@ public partial class WorksWindow
                 throw new InvalidOperationException("Reopening or selecting a tabbed field changed the logical text.");
         }
 
+        if (rows[9].FlowDirection != FlowDirection.RightToLeft || rows[10].FlowDirection != FlowDirection.RightToLeft)
+            throw new InvalidOperationException("The editable paragraphs did not receive the RTL layout.");
         CheckFields("editor", Editable);
         CheckFields("page", Fixed);
         Console.WriteLine("WORD_FIELD_LAYOUT_OK");
@@ -296,6 +340,15 @@ public partial class WorksWindow
             var next = box(7, reflowRow.LastIndexOf('\t') + 1);
             var arabic = box(8, document.Paragraphs[8].Text.IndexOf('\t') + 1);
             double center = (first.Right + last.X) / 2;
+            var latin = box(9, 2);
+            var hebrew = box(9, 4);
+            var price = box(10, 0);
+            var radix = box(10, 7);
+            double column = document.Page.Width - document.Page.Left - document.Page.Right;
+            Console.WriteLine(FormattableString.Invariant($"WORD_DIRECTION_LAYOUT {view} column={column:F2} latin={latin.Right:F2} hebrew={hebrew.Right:F2} price={price.Right:F2} radix={radix.X:F2}"));
+            if (latin.X <= hebrew.Right || Math.Abs(latin.Right - column + 24) > 1 ||
+                Math.Abs(price.Right - column + 12) > 1 || Math.Abs(radix.X - column + 136) > 1)
+                throw new InvalidOperationException($"The {view} did not use the right edge for mixed text, indentation and the decimal tab.");
             Console.WriteLine(FormattableString.Invariant($"WORD_FIELD_LAYOUT {view} gap={gap:F2} amount={amount.X:F2} center={center:F2} decimal={point.X:F2} first={left.X:F2} next={next.X:F2} right={arabic.Right:F2}"));
             if (gap is < 0 or > .25 || Math.Abs(prefix.Y - word.Y) > .25 || amount.Y <= word.Y || Math.Abs(amount.X - 410) > 1)
                 throw new InvalidOperationException($"A long wrapped field changed the tab or next decimal stop in the {view}.");
@@ -346,11 +399,11 @@ public partial class WorksWindow
         var document = (TextDocument)snapshot.Document;
         body.Focus();
         await Jalium.UI.Threading.Dispatcher.Yield(DispatcherPriority.ContextIdle);
-        foreach (int index in new[] { 6, 8, 7 })
+        foreach (int index in new[] { 6, 8, 7, 10 })
         {
             var row = body.Document.Blocks.OfType<Paragraph>().ElementAt(index);
             var anchor = index == 6 ? row.ContentStart : row.ContentEnd;
-            body.Selection.Select(anchor, index == 7 ? row.ContentStart : anchor);
+            body.Selection.Select(anchor, index is 7 or 10 ? row.ContentStart : anchor);
             Console.WriteLine($"WORD_FIELD_COPY {index}");
             await AwaitWordTabGestureAsync("copied");
             if (body.Selection.Text != document.Paragraphs[index].Text || session.Snapshot.Revision != snapshot.Revision)
@@ -366,7 +419,8 @@ public partial class WorksWindow
         UpdateLayout();
         var view = WordTypographyPart<WordPageView>(editor, "PART_PageView");
         var snapshot = session.Snapshot;
-        var row = ((TextDocument)snapshot.Document).Paragraphs[8];
+        var rows = ((TextDocument)snapshot.Document).Paragraphs;
+        var row = rows[8];
         Jalium.UI.Controls.Image? image = null;
         for (int attempt = 0; attempt < 200; attempt++)
         {
@@ -403,13 +457,28 @@ public partial class WorksWindow
         CheckSelection(5, 5);
         Console.WriteLine("WORD_FIELD_CARET_OK");
 
-        void CheckSelection(int start, int end)
+        // The first and last visual positions in "ABC שלום 12" are not
+        // offsets 0 and Length, because both edge runs are left-to-right.
+        foreach (var (gesture, index, offset) in new[] { ("enter", 9, 3), ("end", 9, 9),
+            ("home", 9, 3), ("next", 10, 0), ("back", 9, 9) })
+        {
+            Console.WriteLine($"WORD_DIRECTION_CARET {gesture}");
+            await AwaitWordTabGestureAsync(gesture);
+            CheckSelection(offset, offset, index);
+        }
+        Console.WriteLine("WORD_DIRECTION_SELECT");
+        await AwaitWordTabGestureAsync("digit");
+        CheckSelection(9, 10, 9);
+        Console.WriteLine("WORD_DIRECTION_CARET_OK");
+
+        void CheckSelection(int start, int end, int index = 8)
         {
             var actual = view.TextSelection(snapshot);
-            if (actual is not { } range || range.Start != new TextRangePoint(row.Id, start) ||
-                range.End != new TextRangePoint(row.Id, end) || range.Focus != range.End ||
+            var expected = rows[index];
+            if (actual is not { } range || range.Start != new TextRangePoint(expected.Id, start) ||
+                range.End != new TextRangePoint(expected.Id, end) || range.Focus != range.End ||
                 session.Snapshot.Revision != snapshot.Revision)
-                throw new InvalidOperationException($"Expected an unchanged Arabic field with selection {start}..{end}, got {actual}.");
+                throw new InvalidOperationException($"Expected an unchanged row {index} with selection {start}..{end}, got {actual}.");
         }
 
         static void InvokeButton(DependencyObject root, string name)
@@ -561,7 +630,10 @@ public partial class WorksWindow
         using var part = package.GetEntry("word/document.xml")!.Open();
         var paragraphs = XDocument.Load(part).Root!.Element(word + "body")!.Elements(word + "p").ToArray();
         int position = (int)Math.Round(stop.Position * 20, MidpointRounding.AwayFromZero);
-        if (paragraphs.Length != 9 || paragraphs[2].Element(word + "pPr")?.Element(word + "tabs") is not null ||
+        if (paragraphs.Length != 11 || paragraphs[2].Element(word + "pPr")?.Element(word + "tabs") is not null ||
+            (string?)paragraphs[9].Element(word + "pPr")?.Element(word + "bidi")?.Attribute(word + "val") != "1" ||
+            (string?)paragraphs[9].Element(word + "pPr")?.Element(word + "jc")?.Attribute(word + "val") != "start" ||
+            paragraphs[10].Element(word + "pPr")?.Element(word + "bidi") is null ||
             paragraphs.Skip(3).Take(5).Any(paragraph => paragraph.Elements(word + "r").Elements(word + "tab").Count() != 2) ||
             paragraphs[8].Elements(word + "r").Elements(word + "tab").Count() != 1)
             throw new InvalidDataException("The saved document changed the other paragraph's tab settings.");

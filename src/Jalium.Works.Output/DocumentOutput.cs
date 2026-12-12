@@ -938,13 +938,16 @@ public static partial class DocumentOutput
                 if (line.ClipLineBox)
                     clip = clip with { Top = Math.Max(clip.Top, y + line.Before), Bottom = Math.Min(clip.Bottom, y + line.Before + line.LineHeight) };
                 foreach (var bar in line.BarPositions)
-                    if (x + bar >= clip.Left && x + bar <= clip.Right)
-                        nativeOutput.DrawTabBar(x + bar, Math.Max(clip.Top, y + line.Before), Math.Min(clip.Bottom, y + line.Height - line.After));
+                {
+                    float position = x + line.FromStart(bar, width);
+                    if (position >= clip.Left && position <= clip.Right)
+                        nativeOutput.DrawTabBar(position, Math.Max(clip.Top, y + line.Before), Math.Min(clip.Bottom, y + line.Height - line.After));
+                }
                 if (line.Label is { } marker)
                 {
                     foreach (var span in marker.Spans)
                         if (!nativeOutput.TryReserveText(span.Text)) return;
-                    nativeOutput.DrawLine(marker, x + line.MarkerX, y + ascent - marker.Ascent, marker.Width,
+                    nativeOutput.DrawLine(marker, x + line.FromStart(line.MarkerX, width, marker.Width), y + ascent - marker.Ascent, marker.Width,
                         ParagraphAlignment.Left, clip.Left, clip.Top, clip.Width, clip.Bottom);
                     if (line.SeparateMarker && marker.Spans.LastOrDefault() is { Font: not null } style &&
                         nativeOutput.TryReserveText(" "))
@@ -952,7 +955,7 @@ public static partial class DocumentOutput
                         // Keep the suffix in the exported text without adding to the list indentation.
                         var space = new GlyphPiece(" ", 0, style.Font, style.Color, false);
                         var separator = new TextLine([space], 0, marker.Ascent, marker.Height, 0, true);
-                        nativeOutput.DrawLine(separator, x + line.MarkerX + marker.Width, y + ascent - marker.Ascent, 1,
+                        nativeOutput.DrawLine(separator, x + line.FromStart(line.MarkerX + marker.Width, width), y + ascent - marker.Ascent, 1,
                             ParagraphAlignment.Left, clip.Left, clip.Top, clip.Width, clip.Bottom);
                     }
                 }
@@ -1645,6 +1648,7 @@ public static partial class DocumentOutput
             TextLine? label = null;
             bool separateMarker = false;
             var layout = TextStyleResolver.Layout(paragraph, style, marker);
+            bool rtl = layout.RightToLeft == true;
             float subsequentIndent = (float)(layout.LeftIndent ?? 0);
             float firstIndent = subsequentIndent + (float)(layout.FirstLineIndent ?? 0);
             float right = (float)(layout.RightIndent ?? 0);
@@ -1687,10 +1691,12 @@ public static partial class DocumentOutput
                 Math.Max(1, available - indent - right), size, pictureHeight,
                 variableWidth ? MeasureWidth : null, alignment: alignment,
                 typography: paragraph.Typography, punctuationCompression: context.Document.PunctuationCompression,
-                characterGrid: characterGrid, tabs: tabs))
+                characterGrid: characterGrid, tabs: tabs, rightToLeft: layout.RightToLeft))
             {
-                yield return new(body, alignment, indent, label, markerX, paragraph.Id, separateMarker,
-                    right, layout.LineSpacing, Bars: bars);
+                var lineAlignment = rtl && alignment == ParagraphAlignment.Justify && (body.EndsParagraph || body.JustificationSlots == 0)
+                    ? ParagraphAlignment.Right : alignment;
+                yield return new(body, lineAlignment, rtl ? right : indent, label, markerX, paragraph.Id, separateMarker,
+                    rtl ? indent : right, layout.LineSpacing, Bars: bars, RightToLeft: rtl);
                 label = null;
             }
 
@@ -2495,7 +2501,7 @@ public static partial class DocumentOutput
         }
         private readonly record struct ParagraphLine(TextLine Body, ParagraphAlignment Alignment, float Indent, TextLine? Label,
             float MarkerX, Guid ParagraphId, bool SeparateMarker = false, float RightIndent = 0, TextLineSpacing? Leading = null,
-            float Before = 0, float After = 0, ImmutableArray<float> Bars = default)
+            float Before = 0, float After = 0, ImmutableArray<float> Bars = default, bool RightToLeft = false)
         {
             private float NaturalAscent => Math.Max(Body.Ascent, Label?.Ascent ?? 0);
             private float NaturalHeight => Label is { } label
@@ -2513,6 +2519,8 @@ public static partial class DocumentOutput
                 Math.Max(0, (LineHeight - NaturalHeight) / 2);
             internal float Height => Before + LineHeight + After;
             internal ImmutableArray<float> BarPositions => Bars.IsDefault ? [] : Bars;
+            internal float FromStart(float position, float width, float extent = 0) =>
+                RightToLeft ? width - position - extent : position;
             internal (float Left, float Top, float Width) PlaceBody(float x, float y, float width, float ascent) =>
                 (x + Indent, y + ascent - Body.Ascent, Math.Max(1, width - Indent - RightIndent));
         }

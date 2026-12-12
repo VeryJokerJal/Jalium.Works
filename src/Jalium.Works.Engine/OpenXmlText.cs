@@ -872,6 +872,7 @@ internal static partial class OpenXmlFormat
             ParagraphFlag("kinsoku", paragraph.Typography?.UseKinsoku),
             ParagraphFlag("autoSpaceDE", paragraph.Typography?.SpaceLatin),
             ParagraphFlag("autoSpaceDN", paragraph.Typography?.SpaceDigits),
+            WriteWordDirection(paragraph.Layout),
             ParagraphFlag("snapToGrid", paragraph.Typography?.SnapToGrid),
             WriteWordSpacing(paragraph.Layout),
             WriteWordParagraphIndent(paragraph.Layout, paragraph.Numbering));

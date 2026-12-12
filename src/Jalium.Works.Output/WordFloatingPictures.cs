@@ -285,7 +285,7 @@ public static partial class DocumentOutput
                 float bodyHeight = (float)(setup.Height - setup.Top - setup.Bottom);
                 foreach (var line in WordLines(fragment.Pieces, area.Width, flow.Points, bodyHeight, measureFloating: true,
                     alignment: flow.Paragraph.Alignment, typography: flow.Paragraph.Typography,
-                    punctuationCompression: document.PunctuationCompression, characterGrid: area.Grid))
+                    punctuationCompression: document.PunctuationCompression, characterGrid: area.Grid, rightToLeft: flow.Layout.RightToLeft))
                 {
                     var placement = GetWordLinePlacement(area.Grid, flow.Paragraph.Typography, area.Top, y, line.Height, line.Ascent);
                     y += placement.Advance;
@@ -328,8 +328,8 @@ public static partial class DocumentOutput
 
         private static (double Start, double Length) ParagraphPictureArea(TextParagraphLayout layout, float left, float width)
         {
-            double indent = layout.LeftIndent ?? 0;
-            return (left + indent, Math.Max(1, width - indent - (layout.RightIndent ?? 0)));
+            double start = layout.LeftIndent ?? 0, end = layout.RightIndent ?? 0;
+            return (left + (layout.RightToLeft == true ? end : start), Math.Max(1, width - start - end));
         }
 
         private static float Coordinate((double Start, double Length) basis, double objectSize, double offset, TextPictureAlignment alignment) =>

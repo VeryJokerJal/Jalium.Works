@@ -25,11 +25,14 @@ public static partial class DocumentOutput
         private IEnumerable<TextLine> ComplexLines(IReadOnlyList<TextPiece> pieces, float width, float defaultPoints,
             float pictureHeight, Func<float>? lineWidth, bool measureFloating, bool chineseLayout = false,
             TextTypography? typography = null, TextPunctuationCompression? compression = null, TextDocumentGrid? characterGrid = null,
-            WordTabLayout? tabs = null)
+            WordTabLayout? tabs = null, bool? rightToLeft = null)
         {
             foreach (var paragraph in ComplexParagraphs(pieces, tabs is not null))
             {
-                var bidi = UnicodeBidi.Open(paragraph.Text);
+                var bidi = UnicodeBidi.Open(paragraph.Text, rightToLeft switch
+                {
+                    true => 1, false => 0, null => UnicodeBidi.AutomaticParagraphLevel
+                });
                 var clusters = ShapeClusters(paragraph, bidi?.Levels);
                 if (clusters.Count == 0)
                 {
@@ -74,7 +77,7 @@ public static partial class DocumentOutput
                         if (tabs is not null && cluster.Span.Text == "\t")
                             clusters[end] = cluster = cluster with
                             {
-                                Span = SetWordTab(cluster.Span, tabs, clusters, spacing, bidi, end, advance + gap, width, pictureHeight)
+                                Span = SetWordTab(cluster.Span, tabs, clusters, spacing, bidi, rightToLeft == true, end, advance + gap, width, pictureHeight)
                             };
                         advance += cluster.Span.Advance(0) + gap;
                         if (end > start && advance > width) break;
@@ -483,7 +486,8 @@ public static partial class DocumentOutput
             var last = clusters[^1];
             var visual = bidi?.LineRuns(clusters[0].Start, last.Start + last.Length);
             var (order, rightToLeft) = VisualClusterOrder(clusters, visual);
-            return new(spans, width, ascent, ascent + descent + 1, slots, endsParagraph, new(clusters, order, rightToLeft));
+            return new(spans, width, ascent, ascent + descent + 1, slots, endsParagraph,
+                new(clusters, order, rightToLeft, bidi?.ParagraphRightToLeft == true));
         }
 
         private static (int[] Order, bool[]? RightToLeft) VisualClusterOrder(ComplexCluster[] clusters, UnicodeBidi.VisualRun[]? runs)
@@ -588,7 +592,7 @@ public static partial class DocumentOutput
         private readonly record struct PositionedGlyph(ushort Id, Vector2 Position, float Advance);
         private sealed record ComplexCluster(int Start, int Length, GlyphPiece Span, PositionedGlyph[]? Glyphs);
 
-        private sealed record ComplexLine(ComplexCluster[] Clusters, int[] VisualOrder, bool[]? RightToLeft)
+        private sealed record ComplexLine(ComplexCluster[] Clusters, int[] VisualOrder, bool[]? RightToLeft, bool ParagraphRightToLeft)
         {
             public float[] Offsets(float expansion)
             {

@@ -206,6 +206,7 @@ internal static partial class RichTextFormat
                     paragraph = paragraph with { Outline = item.Number is >= 0 and <= 8 ? item.Number + 1 : 0 };
                     break;
                 case "ql" or "qr" or "qc" or "qj": paragraph = paragraph with { Alignment = Alignment(item.Word) }; break;
+                case "rtlpar" or "ltrpar": paragraph = paragraph with { Layout = layout with { RightToLeft = item.Word == "rtlpar" } }; break;
                 case "fi" when measure is { } first && TextParagraphLayout.ValidIndent(first): paragraph = paragraph with { Layout = layout with { FirstLineIndent = first } }; break;
                 case "li" when measure is { } left && TextParagraphLayout.ValidIndent(left): paragraph = paragraph with { Layout = layout with { LeftIndent = left } }; break;
                 case "ri" when measure is { } right && TextParagraphLayout.ValidIndent(right): paragraph = paragraph with { Layout = layout with { RightIndent = right } }; break;

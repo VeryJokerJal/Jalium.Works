@@ -16,7 +16,8 @@ internal readonly record struct TextHtmlStyle(TextFormat Text, ParagraphAlignmen
         {
             Width = Dimension(node.Attribute("width"), points, ref incomplete),
             Height = Dimension(node.Attribute("height"), points, ref incomplete),
-            Layout = Layout?.LineSpacing is { } spacing ? new(LineSpacing: spacing) : null,
+            Layout = Layout?.LineSpacing is not null || Layout?.RightToLeft is not null
+                ? new(LineSpacing: Layout.LineSpacing) { RightToLeft = Layout.RightToLeft } : null,
             BreakBefore = null
         };
         style = node.Name switch
@@ -33,6 +34,8 @@ internal readonly record struct TextHtmlStyle(TextFormat Text, ParagraphAlignmen
         };
         if (node.Attribute("align") is { } alignment)
             style = style.SetAlignment(alignment.ToLowerInvariant(), ref incomplete);
+        if (node.Attribute("dir") is { } direction)
+            style = style.SetDirection(direction.Trim().ToLowerInvariant(), ref incomplete);
         if (node.Attribute("bgcolor") is { } background)
             style = style with { Fill = Color(background, ref incomplete) };
         if (node.Attribute("color") is { } color)
@@ -115,6 +118,9 @@ internal readonly record struct TextHtmlStyle(TextFormat Text, ParagraphAlignmen
                 case "text-align":
                     style = style.SetAlignment(lower, ref incomplete);
                     break;
+                case "direction":
+                    style = style.SetDirection(lower, ref incomplete);
+                    break;
                 case "white-space":
                     style = style with { Preformatted = lower is "pre" or "pre-wrap" or "break-spaces" };
                     incomplete |= lower is not ("normal" or "nowrap" or "pre" or "pre-wrap" or "break-spaces");
@@ -162,7 +168,22 @@ internal readonly record struct TextHtmlStyle(TextFormat Text, ParagraphAlignmen
                     break;
             }
         }
+        // CSS margins are physical. Resolve them once after the winning direction,
+        // including declarations that follow a margin shorthand.
+        if (style.Layout is { RightToLeft: true } layout)
+            style = style with { Layout = layout with { LeftIndent = layout.RightIndent, RightIndent = layout.LeftIndent } };
         return style;
+    }
+
+    private TextHtmlStyle SetDirection(string value, ref bool incomplete)
+    {
+        if (value is not ("rtl" or "ltr" or "auto"))
+        {
+            incomplete = true;
+            return this;
+        }
+        var layout = (Layout ?? TextParagraphLayout.Empty) with { RightToLeft = value == "auto" ? null : value == "rtl" };
+        return this with { Layout = layout == TextParagraphLayout.Empty ? null : layout };
     }
 
     private TextHtmlStyle ReadMargins(string value, double points, ref bool incomplete)
@@ -206,7 +227,9 @@ internal readonly record struct TextHtmlStyle(TextFormat Text, ParagraphAlignmen
             return this with { ExplicitAlignment = true, Alignment = value switch
             {
                 "center" => ParagraphAlignment.Center,
-                "right" or "end" => ParagraphAlignment.Right,
+                "right" => ParagraphAlignment.Right,
+                "start" => ParagraphAlignment.Start,
+                "end" => ParagraphAlignment.End,
                 "justify" => ParagraphAlignment.Justify,
                 _ => ParagraphAlignment.Left
             } };

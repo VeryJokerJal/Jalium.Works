@@ -57,6 +57,7 @@ internal sealed partial class UnicodeBidi
     }
 
     internal byte[] Levels { get; }
+    internal bool ParagraphRightToLeft => _units[0].ParagraphLevel == 1;
 
     internal static UnicodeBidi? OpenIfBidirectional(string text)
     {

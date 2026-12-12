@@ -52,6 +52,13 @@ public sealed record TextParagraphLayout(
     private readonly ImmutableArray<TextTabStop> _tabs = [];
     public ImmutableArray<TextTabStop> Tabs { get => _tabs; init => _tabs = value.IsDefault ? [] : value; }
 
+    /// <summary>
+    /// True starts the paragraph at the right edge, false at the left.
+    /// Null inherits from the list or style and otherwise uses the text's natural direction.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? RightToLeft { get; init; }
+
     public const double StandardTabWidth = 36;
     internal const int TabLimit = 64;
     internal static TextParagraphLayout Empty { get; } = new();
@@ -74,7 +81,10 @@ public sealed record TextParagraphLayout(
             parent.Tabs.Concat(Tabs).GroupBy(stop => stop.Position).Select(group => group.Last())
                 .OrderBy(stop => stop.Position).ToImmutableArray();
         return new(LeftIndent ?? parent.LeftIndent, RightIndent ?? parent.RightIndent, FirstLineIndent ?? parent.FirstLineIndent,
-            SpaceBefore ?? parent.SpaceBefore, SpaceAfter ?? parent.SpaceAfter, LineSpacing ?? parent.LineSpacing) { Tabs = tabs };
+            SpaceBefore ?? parent.SpaceBefore, SpaceAfter ?? parent.SpaceAfter, LineSpacing ?? parent.LineSpacing)
+        {
+            Tabs = tabs, RightToLeft = RightToLeft ?? parent.RightToLeft
+        };
     }
 
     internal static bool ValidIndent(double value) => double.IsFinite(value) && value is >= -1584 and <= 1584;

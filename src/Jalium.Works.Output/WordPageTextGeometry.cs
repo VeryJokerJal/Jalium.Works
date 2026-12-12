@@ -5,7 +5,8 @@ using Jalium.Works.Engine;
 namespace Jalium.Works.Output;
 
 internal readonly record struct WordTextCluster(int Start, int End, float Left, float Right, bool RightToLeft);
-internal readonly record struct WordTextLineGeometry(Guid ParagraphId, float Top, float Bottom, ImmutableArray<WordTextCluster> Clusters);
+internal readonly record struct WordTextLineGeometry(Guid ParagraphId, float Top, float Bottom,
+    ImmutableArray<WordTextCluster> Clusters, bool RightToLeft = false);
 internal sealed record WordTextPageGeometry(double Width, double Height, ImmutableArray<WordTextLineGeometry> Lines);
 
 public static partial class DocumentOutput
@@ -93,7 +94,8 @@ public static partial class DocumentOutput
 
                 if (clusters.Count == 0 && line.Body.Spans.Count == 0 && left >= clip.Left && left <= clip.Right)
                     clusters.Add(new(line.Body.SourceEnd, line.Body.SourceEnd, left, left, false));
-                if (clusters.Count > 0) _lines.Add(new(line.ParagraphId, top, bottom, clusters.ToImmutable()));
+                if (clusters.Count > 0)
+                    _lines.Add(new(line.ParagraphId, top, bottom, clusters.ToImmutable(), complex?.ParagraphRightToLeft ?? line.RightToLeft));
 
                 void Add(int start, int end, float from, float to, bool rightToLeft)
                 {

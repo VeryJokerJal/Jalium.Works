@@ -48,6 +48,7 @@ public partial class WordEditor
             ApplyPageSetup = new(CommitPageSetup, () => _owner.CanEdit && PageSetupOpen && _layout is not null);
             ClosePane = new(Close, () => IsOpen);
             SelectParagraphLayoutTab = new(SelectFormatTab);
+            SelectParagraphDirection = new(SetFormatDirection, _ => CanSetParagraphLayout);
             ApplyParagraphLayout = new(ApplySelectedParagraphFormat, () => FormatEastAsian ? CanApplyEastAsianTypography : CanSetParagraphLayout);
             ResetParagraphLayout = new(() => ApplyFormat(reset: true), () => CanSetParagraphLayout);
             StoreParagraphTab = new(() => ChangeTab(remove: false), () => CanSetParagraphLayout);

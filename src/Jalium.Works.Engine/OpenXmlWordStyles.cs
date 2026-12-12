@@ -129,8 +129,9 @@ internal static partial class OpenXmlFormat
 
     private static ParagraphAlignment? ReadWordAlignment(string? value) => value switch
     {
-        "left" or "start" => ParagraphAlignment.Left, "center" => ParagraphAlignment.Center,
-        "right" or "end" => ParagraphAlignment.Right, "both" or "distribute" => ParagraphAlignment.Justify, _ => null
+        "start" => ParagraphAlignment.Start, "end" => ParagraphAlignment.End,
+        "left" => ParagraphAlignment.Left, "center" => ParagraphAlignment.Center,
+        "right" => ParagraphAlignment.Right, "both" or "distribute" => ParagraphAlignment.Justify, _ => null
     };
 
     private static int? ReadWordOutline(string? value) => OptionalInt(value) switch
@@ -144,6 +145,7 @@ internal static partial class OpenXmlFormat
     private static XElement? WriteWordStyleAlignment(ParagraphAlignment? alignment) =>
         alignment is { } value ? StyleProperty("jc", value switch
         {
+            ParagraphAlignment.Start => "start", ParagraphAlignment.End => "end",
             ParagraphAlignment.Center => "center", ParagraphAlignment.Right => "right",
             ParagraphAlignment.Justify => "both", _ => "left"
         }) : null;
@@ -172,6 +174,7 @@ internal static partial class OpenXmlFormat
     {
         if (format is null) return numbering is null ? null : new XElement(W + "pPr", numbering);
         var result = new XElement(W + "pPr", WriteWordPagination(format.Pagination), numbering, WriteWordTabs(format.ParagraphLayout),
+            WriteWordDirection(format.ParagraphLayout),
             WriteWordSpacing(format.ParagraphLayout, format.SpaceBefore, format.SpaceAfter), WriteWordParagraphIndent(format.ParagraphLayout),
             WriteWordStyleAlignment(format.Alignment), WriteWordStyleOutline(format.OutlineLevel));
         return result.HasElements ? result : null;

@@ -18,7 +18,7 @@ public abstract record OfficeDocument(Guid Id)
 }
 
 public enum ParagraphRole { Body, Title, Heading, Subheading, Caption }
-public enum ParagraphAlignment { Left, Center, Right, Justify }
+public enum ParagraphAlignment { Left, Center, Right, Justify, Start, End }
 public enum TextPunctuationCompression { None, Punctuation, PunctuationAndKana }
 
 public sealed record TextTypography(bool? UseKinsoku = null, bool? SpaceLatin = null, bool? SpaceDigits = null)

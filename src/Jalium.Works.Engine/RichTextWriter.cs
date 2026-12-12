@@ -112,8 +112,11 @@ internal static partial class RichTextFormat
             if (depth > 0) InTable(depth);
             if (_resolver.StyleFor(paragraph) is { } name && _paragraphStyles.TryGetValue(name, out int style))
                 Word(_output, "s", style);
-            if (paragraph.ExplicitAlignment || paragraph.Alignment != ParagraphAlignment.Left)
-                Word(_output, AlignmentCode(paragraph.Alignment));
+            var paragraphStyle = _resolver.ForParagraph(paragraph);
+            var numbering = _markers.GetValueOrDefault(paragraph.Id);
+            if (paragraph.ExplicitAlignment || paragraph.Alignment != ParagraphAlignment.Left ||
+                (numbering?.ParagraphAlignment ?? paragraphStyle.Alignment) is ParagraphAlignment.Start or ParagraphAlignment.End)
+                Word(_output, AlignmentCode(TextStyleResolver.Alignment(paragraph, paragraphStyle, numbering)));
             if (paragraph.SuppressLineNumbering) Word(_output, "noline");
             int? outline = paragraph.OutlineLevel ?? paragraph.Role switch
             {
@@ -204,7 +207,7 @@ internal static partial class RichTextFormat
 
         private void WriteStyleLayout(TextStyleProperties properties)
         {
-            if (properties.Alignment is { } alignment) Word(_output, AlignmentCode(alignment));
+            if (properties.Alignment is { } alignment) Word(_output, AlignmentCode(alignment, properties.ParagraphLayout?.RightToLeft));
             Outline(properties.OutlineLevel);
             WriteLayout((properties.ParagraphLayout ?? new()) with
             {
@@ -217,6 +220,7 @@ internal static partial class RichTextFormat
         {
             if (layout is not null)
             {
+                if (layout.RightToLeft is { } rtl) Word(_output, rtl ? "rtlpar" : "ltrpar");
                 Measure("li", layout.LeftIndent);
                 Measure("ri", layout.RightIndent);
                 Measure("fi", layout.FirstLineIndent);
@@ -418,7 +422,7 @@ internal static partial class RichTextFormat
                 Word(_output, "plain");
                 if (paragraph.StyleId is { } name && _paragraphStyles.TryGetValue(name, out int style))
                     Word(_output, "s", style);
-                if (paragraph.Alignment is { } alignment) Word(_output, AlignmentCode(alignment));
+                if (paragraph.Alignment is { } alignment) Word(_output, AlignmentCode(alignment, paragraph.Layout?.RightToLeft));
                 WriteLayout(paragraph.Layout, null);
                 var inherited = _resolver.ForParagraph(new TextParagraph(Guid.Empty, []) { StyleId = paragraph.StyleId });
                 foreach (var part in paragraph.Parts)
@@ -495,8 +499,9 @@ internal static partial class RichTextFormat
         }
     }
 
-    private static string AlignmentCode(ParagraphAlignment alignment) => alignment switch
+    private static string AlignmentCode(ParagraphAlignment alignment, bool? rtl = null) => alignment switch
     {
+        ParagraphAlignment.Start => rtl == true ? "qr" : "ql", ParagraphAlignment.End => rtl == true ? "ql" : "qr",
         ParagraphAlignment.Right => "qr", ParagraphAlignment.Center => "qc", ParagraphAlignment.Justify => "qj", _ => "ql"
     };
 

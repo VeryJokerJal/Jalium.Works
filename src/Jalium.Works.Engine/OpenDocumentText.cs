@@ -146,7 +146,7 @@ internal static partial class OpenDocumentText
                 Align(direct[Fo + "text-align"]) ?? ParagraphAlignment.Left)
             {
                 StyleId = named, ExplicitAlignment = Align(direct[Fo + "text-align"]) == ParagraphAlignment.Left,
-                OutlineLevel = level, Layout = ReadLayout(direct, nativeStyle, inheritedName), Pagination = pagination,
+                OutlineLevel = level, Layout = ReadLayout(direct, nativeStyle, inheritedName, effective[Style + "writing-mode"]), Pagination = pagination,
                 Numbering = numbering
             };
             return (format, effective);
@@ -207,7 +207,8 @@ internal static partial class OpenDocumentText
 
     private static ParagraphAlignment? Align(string? value) => value switch
     {
-        "left" or "start" => ParagraphAlignment.Left, "right" or "end" => ParagraphAlignment.Right,
+        "start" => ParagraphAlignment.Start, "end" => ParagraphAlignment.End,
+        "left" => ParagraphAlignment.Left, "right" => ParagraphAlignment.Right,
         "center" => ParagraphAlignment.Center, "justify" => ParagraphAlignment.Justify, _ => null
     };
 

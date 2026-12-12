@@ -49,6 +49,7 @@ public partial class WordEditor
 
         private ParagraphFormatTab _formatTab;
         private bool _ignoreHangingIndentForNumberingTab;
+        private bool? _formatDirection;
         private TextParagraph? _formatParagraph;
         private TextDocument? _formatDocument;
         private long? _formatRevision;
@@ -64,6 +65,7 @@ public partial class WordEditor
         public WorksCommand ToggleParagraphLayout { get; }
         public WorksCommand ClosePane { get; }
         public WorksCommand SelectParagraphLayoutTab { get; }
+        public WorksCommand SelectParagraphDirection { get; }
         public WorksCommand ApplyParagraphLayout { get; }
         public WorksCommand ResetParagraphLayout { get; }
         public WorksCommand StoreParagraphTab { get; }
@@ -105,6 +107,37 @@ public partial class WordEditor
         public string ParagraphSpaceBefore { get => _spaceBefore; set => Set(ref _spaceBefore, value); }
         public string ParagraphSpaceAfter { get => _spaceAfter; set => Set(ref _spaceAfter, value); }
         public int FormatAlignment { get => _alignment; set => Set(ref _alignment, value); }
+        public bool InheritDirection => _formatDirection is null;
+        public bool DirectionLeftToRight => _formatDirection == false;
+        public bool DirectionRightToLeft => _formatDirection == true;
+        private bool FromRight => (_formatDirection ?? _inheritedFormat.RightToLeft) == true;
+        public string StartIndentLabel => FromRight ? "右缩进" : "左缩进";
+        public string EndIndentLabel => FromRight ? "左缩进" : "右缩进";
+        public string DirectionHint => _formatDirection switch
+        {
+            true => "从右侧量取缩进与制表位",
+            false => "从左侧量取缩进与制表位",
+            _ => _inheritedFormat.RightToLeft switch { true => "继承右至左", false => "继承左至右", null => "按文字自动判断" }
+        };
+
+        private void SetFormatDirection(object? choice)
+        {
+            if (!CanSetParagraphLayout || choice is not ("Inherit" or "LTR" or "RTL")) return;
+            _formatDirection = choice switch { "RTL" => true, "LTR" => false, _ => null };
+            NotifyFormatDirection();
+            SetRuler();
+        }
+
+        private void NotifyFormatDirection()
+        {
+            Notify(nameof(InheritDirection));
+            Notify(nameof(DirectionLeftToRight));
+            Notify(nameof(DirectionRightToLeft));
+            Notify(nameof(DirectionHint));
+            Notify(nameof(StartIndentLabel));
+            Notify(nameof(EndIndentLabel));
+        }
+
         public int LeadingRule
         {
             get => _leadingRule;
@@ -192,6 +225,8 @@ public partial class WordEditor
                 var layout = document.GetSectionLayouts()[IndexAtParagraph(document, paragraph.Id)];
                 _formatWidth = layout.Columns.GetColumns(layout.ResolvePage())[0].Width;
                 var direct = selectedLevel is not null ? TextNumbering.LevelLayout(selectedLevel) : paragraph.Layout ?? TextParagraphLayout.Empty;
+                _formatDirection = direct.RightToLeft;
+                NotifyFormatDirection();
                 IndentLeft = Format(direct.LeftIndent);
                 IndentFirst = Format(direct.FirstLineIndent);
                 IndentRight = Format(direct.RightIndent);
@@ -219,6 +254,7 @@ public partial class WordEditor
             Notify(nameof(FormatTargetVisibility));
             Notify(nameof(FormatEmptyVisibility));
             Notify(nameof(CanSetParagraphLayout));
+            SelectParagraphDirection.Requery();
             Notify(nameof(FormatScopeVisibility));
             Notify(nameof(FormatListLevelLabel));
             Notify(nameof(FormatResetLabel));
@@ -246,6 +282,7 @@ public partial class WordEditor
         {
             if (_owner._paragraphRuler is not { } ruler || _formatParagraph is null) return;
             ruler.BodyWidth = _formatWidth;
+            ruler.RightToLeft = FromRight;
             ruler.LeftIndent = Shown(IndentLeft, _inheritedFormat.LeftIndent);
             ruler.FirstLineIndent = Shown(IndentFirst, _inheritedFormat.FirstLineIndent);
             ruler.RightIndent = Shown(IndentRight, _inheritedFormat.RightIndent);
@@ -436,7 +473,8 @@ public partial class WordEditor
             }
             TextLineSpacing? spacing = LeadingRule > 0 && TryMeasure(Leading, out double height)
                 ? new((TextLineSpacingRule)(LeadingRule - 1), height) : null;
-            var layout = new TextParagraphLayout(left, right, first, before, after, spacing) { Tabs = _draftTabStops };
+            var layout = new TextParagraphLayout(left, right, first, before, after, spacing)
+                { Tabs = _draftTabStops, RightToLeft = _formatDirection };
             if (!(list is null ? layout.IsValid : layout.IsValidForNumberingLevel) ||
                 interval is { } width && !TextParagraphLayout.ValidDefaultTab(width))
             {

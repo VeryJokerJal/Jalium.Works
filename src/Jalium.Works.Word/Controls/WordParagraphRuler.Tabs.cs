@@ -125,14 +125,14 @@ public sealed partial class WordParagraphRuler
     {
         thumb.Visibility = points >= 0 && points <= BodyWidth ? Visibility.Visible : Visibility.Collapsed;
         double width = double.IsFinite(thumb.Width) ? thumb.Width : 18;
-        Canvas.SetLeft(thumb, points * TabScale - width / 2);
+        Canvas.SetLeft(thumb, Mirror(points) * TabScale - width / 2);
     }
 
     private void TabTrackPressed(object sender, MouseButtonEventArgs e)
     {
         if (!IsEnabled || e.Handled || _tabTrack is not { ActualWidth: > 0 } track ||
             !ReferenceEquals(e.OriginalSource, track)) return;
-        double position = RoundTabPosition(e.GetPosition(track).X / TabScale);
+        double position = RoundTabPosition(Mirror(e.GetPosition(track).X / TabScale));
         TabAddRequested?.Invoke(this, position);
         FocusTabAt(position);
         e.Handled = true;
@@ -156,7 +156,7 @@ public sealed partial class WordParagraphRuler
     private void ContinueTabDrag(object sender, DragDeltaEventArgs e)
     {
         if (_tabDrag is not { } thumb || !ReferenceEquals(sender, thumb)) return;
-        _tabDragOffset += e.HorizontalChange / TabScale;
+        _tabDragOffset += LogicalDelta(e.HorizontalChange) / TabScale;
         _tabDragPosition = RoundTabPosition(thumb.Stop.Position + _tabDragOffset);
         PositionTabHandle(thumb, _tabDragPosition);
     }
@@ -191,7 +191,7 @@ public sealed partial class WordParagraphRuler
         else if (e.Key is Key.Left or Key.Right && !thumb.IsDragging)
         {
             double step = e.KeyboardModifiers.HasFlag(ModifierKeys.Shift) ? 6 : 1;
-            MoveTab(thumb, RoundTabPosition(thumb.Stop.Position + (e.Key == Key.Left ? -step : step)));
+            MoveTab(thumb, RoundTabPosition(thumb.Stop.Position + LogicalDelta(e.Key == Key.Left ? -step : step)));
         }
         else
             return;

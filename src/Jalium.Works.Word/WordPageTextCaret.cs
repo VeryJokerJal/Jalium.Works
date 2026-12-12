@@ -59,13 +59,13 @@ public sealed partial class WordPageTextLayout
     {
         if (_lines.IsEmpty) return null;
         var line = trailing ? _lines[^1] : _lines[0];
-        return x is { } desired ? NearestOnLine(line, desired) : Edge(line, trailing);
+        return x is { } desired ? NearestOnLine(line, desired) : ReadingEdge(line, trailing);
     }
 
     private WordPageCaret? LineEdge(WordPageCaret from, bool trailing)
     {
         foreach (var line in _lines)
-            if (SameLine(line, from)) return Edge(line, trailing);
+            if (SameLine(line, from)) return ReadingEdge(line, trailing);
         return null;
     }
 
@@ -107,16 +107,49 @@ public sealed partial class WordPageTextLayout
                     return Boundary(line, cluster, right == cluster.RightToLeft);
             }
 
-            // At a soft wrap both lines share a logical position. Switch
-            // affinity before consuming any of the text on the other line.
-            var edge = Edge(line, right);
-            int adjacent = index + (edge.Affinity == WordCaretAffinity.Upstream ? 1 : -1);
+            // A Latin run at either end of an RTL line can put the visual
+            // edge inside the logical range. Use the paragraph's base level
+            // to choose the next line, then enter it in its reading direction.
+            bool forward = right != line.RightToLeft;
+            int adjacent = index + (forward ? 1 : -1);
             if ((uint)adjacent >= (uint)_lines.Length || _lines[adjacent].ParagraphId != line.ParagraphId) return null;
-            var continuation = Edge(_lines[adjacent], !right);
-            return continuation.Position == edge.Position && continuation.Affinity != edge.Affinity ? continuation : null;
+            var neighbor = _lines[adjacent];
+            int start = SourceEdge(forward ? line : neighbor, trailing: true);
+            int end = SourceEdge(forward ? neighbor : line, trailing: false);
+            if (start > end) return null;
+            // Line wrapping can suppress whitespace or a manual line break.
+            // Never skip hidden or clipped text to reach a painted neighbor.
+            if (start < end && !_paragraphs[_paragraphIndices[line.ParagraphId]].Text.AsSpan(start, end - start).IsWhiteSpace())
+                return null;
+            return ReadingEdge(neighbor, trailing: !forward);
         }
         return null;
     }
+
+    internal (TextRangePoint Position, bool Forward)? AdjacentLine(WordPageCaret from, bool right)
+    {
+        foreach (var line in _lines)
+        {
+            if (!SameLine(line, from)) continue;
+            bool forward = right != line.RightToLeft;
+            var boundary = new TextRangePoint(line.ParagraphId, SourceEdge(line, forward));
+            var next = WordTextEditing.Adjacent((TextDocument)_snapshot.Document, boundary, forward);
+            return next is null ? null : (next, forward);
+        }
+        return null;
+    }
+
+    internal WordPageCaret? EnterLine(TextRangePoint position, bool forward)
+    {
+        var caret = GetCaret(position, forward ? WordCaretAffinity.Downstream : WordCaretAffinity.Upstream);
+        return caret is null ? null : LineEdge(caret, trailing: !forward);
+    }
+
+    private static int SourceEdge(WordTextLineGeometry line, bool trailing) =>
+        trailing ? line.Clusters.Max(cluster => cluster.End) : line.Clusters.Min(cluster => cluster.Start);
+
+    private static WordPageCaret ReadingEdge(WordTextLineGeometry line, bool trailing) =>
+        Edge(line, trailing != line.RightToLeft);
 
     private WordPageCaret? MoveVertical(WordPageCaret from, bool down, double x)
     {

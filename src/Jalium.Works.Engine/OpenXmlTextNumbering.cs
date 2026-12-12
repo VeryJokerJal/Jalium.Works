@@ -503,7 +503,7 @@ internal static partial class OpenXmlFormat
             Property("lvlText", level.Pattern),
             level.PictureBullet is { } bullet ? Property("lvlPicBulletId", _pictures.Register(bullet)) : null,
             Property("lvlJc", level.MarkerAlignment switch { TextListAlignment.Right => "right", TextListAlignment.Center => "center", _ => "left" }),
-            new XElement(W + "pPr", WriteWordTabs(layout), WriteWordSpacing(layout), WriteWordParagraphIndent(layout),
+            new XElement(W + "pPr", WriteWordTabs(layout), WriteWordDirection(layout), WriteWordSpacing(layout), WriteWordParagraphIndent(layout),
                 WriteWordStyleAlignment(level.ParagraphAlignment)),
             level.MarkerFont is { Length: > 0 } font ? new XElement(W + "rPr",
                 new XElement(W + "rFonts", new XAttribute(W + "ascii", font), new XAttribute(W + "hAnsi", font))) : null);

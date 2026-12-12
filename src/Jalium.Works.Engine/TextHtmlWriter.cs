@@ -147,6 +147,8 @@ internal static partial class TextHtmlFormat
             token.ThrowIfCancellationRequested();
             var style = _styles.ForParagraph(paragraph);
             var layout = TextStyleResolver.Layout(paragraph, style);
+            bool? direction = paragraph.Layout?.RightToLeft ?? _markers.GetValueOrDefault(paragraph.Id)?.Layout?.RightToLeft ??
+                style.ParagraphLayout?.RightToLeft;
             var pagination = TextStyleResolver.Pagination(paragraph, style);
             int outline = Math.Clamp(paragraph.OutlineLevel ?? style.OutlineLevel ??
                 (paragraph.Role == ParagraphRole.Heading ? 1 : paragraph.Role == ParagraphRole.Subheading ? 2 : 0), 0, 6);
@@ -158,17 +160,18 @@ internal static partial class TextHtmlFormat
                 _ => "p"
             };
             output.Write("<" + tag);
+            if (direction is { } rtl) Attribute("dir", rtl ? "rtl" : "ltr");
             if (paragraph.Role == ParagraphRole.Title) Attribute("data-works-role", "title");
             if (paragraph.Role == ParagraphRole.Caption) Attribute("data-works-role", "caption");
             var css = new StringBuilder("white-space:pre-wrap;");
             var alignment = paragraph.ExplicitAlignment || paragraph.Alignment != ParagraphAlignment.Left
                 ? paragraph.Alignment : style.Alignment ?? ParagraphAlignment.Left;
-            if (alignment != ParagraphAlignment.Left || paragraph.ExplicitAlignment)
+            if (alignment != ParagraphAlignment.Left || paragraph.ExplicitAlignment || style.Alignment is not null)
                 css.Append("text-align:").Append(alignment.ToString().ToLowerInvariant()).Append(';');
             SetLength(css, "margin-top", layout.SpaceBefore);
             SetLength(css, "margin-bottom", layout.SpaceAfter);
-            SetLength(css, "margin-left", layout.LeftIndent);
-            SetLength(css, "margin-right", layout.RightIndent);
+            SetLength(css, "margin-left", direction == true ? layout.RightIndent : layout.LeftIndent);
+            SetLength(css, "margin-right", direction == true ? layout.LeftIndent : layout.RightIndent);
             SetLength(css, "text-indent", layout.FirstLineIndent);
             if (layout.LineSpacing is { } spacing)
                 css.Append("line-height:").Append(Number(spacing.Value)).Append(spacing.Rule == TextLineSpacingRule.Multiple ? ";" : "pt;");

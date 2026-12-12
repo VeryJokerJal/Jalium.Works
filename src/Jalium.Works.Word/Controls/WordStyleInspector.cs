@@ -76,7 +76,7 @@ public sealed class WordStyleInspector : Control
         private Catalog _catalog;
         private string? _saveId;
         private bool _loading;
-        private int _selected = -1, _baseIndex, _alignment, _underline, _bold, _italic, _linkIndex, _fontOrigin, _colorOrigin;
+        private int _selected = -1, _baseIndex, _alignment, _direction, _underline, _bold, _italic, _linkIndex, _fontOrigin, _colorOrigin;
         private string _name = "", _font = "", _size = "", _color = "", _before = "", _after = "", _status = "";
         private TextTheme? _loadedTheme;
         private TextTheme _theme = TextTheme.CreateDefault();
@@ -140,7 +140,8 @@ public sealed class WordStyleInspector : Control
         public string[] ColorOrigins { get; } = ["直接指定或继承", .. ThemeColors.Select(item => item.Label)];
         public string[] PaletteSlots { get; } = ["深色 1", "浅色 1", "深色 2", "浅色 2", "强调色 1", "强调色 2", "强调色 3", "强调色 4",
             "强调色 5", "强调色 6", "超链接", "已访问链接"];
-        public string[] Alignments { get; } = ["继承", "左对齐", "居中", "右对齐", "两端对齐"];
+        public string[] Alignments { get; } = ["继承", "左对齐", "居中", "右对齐", "两端对齐", "对齐行首", "对齐行尾"];
+        public string[] Directions { get; } = ["继承", "从左到右", "从右到左"];
         public string[] FormatOptions { get; } = ["继承", "启用", "关闭"];
         public string Name { get => _name; set { if (Set(ref _name, value)) Save.Requery(); } }
         public string Font { get => _font; set => Set(ref _font, value); }
@@ -150,6 +151,7 @@ public sealed class WordStyleInspector : Control
         public string SpaceAfter { get => _after; set => Set(ref _after, value); }
         public string Status { get => _status; set => Set(ref _status, value); }
         public int AlignmentIndex { get => _alignment; set => Set(ref _alignment, value); }
+        public int DirectionIndex { get => _direction; set => Set(ref _direction, value); }
         public int UnderlineIndex { get => _underline; set => Set(ref _underline, value); }
         public int LinkedIndex { get => _linkIndex; set { if (value >= 0 && value <= _links.Length) Set(ref _linkIndex, value); } }
         public int FontOrigin { get => _fontOrigin; set { if (value is >= 0 and <= 2) Set(ref _fontOrigin, value); } }
@@ -308,6 +310,7 @@ public sealed class WordStyleInspector : Control
             SpaceBefore = Show(format?.ParagraphLayout?.SpaceBefore ?? format?.SpaceBefore);
             SpaceAfter = Show(format?.ParagraphLayout?.SpaceAfter ?? format?.SpaceAfter);
             AlignmentIndex = format?.Alignment is { } alignment ? (int)alignment + 1 : 0;
+            DirectionIndex = format?.ParagraphLayout?.RightToLeft switch { true => 2, false => 1, null => 0 };
             UnderlineIndex = FormatIndex(format?.Underline);
             BoldIndex = FormatIndex(format?.Bold);
             ItalicIndex = FormatIndex(format?.Italic);
@@ -342,10 +345,14 @@ public sealed class WordStyleInspector : Control
             else font = old?.Font;
             var color = ColorOrigin > 0 ? ThemeColors[ColorOrigin - 1].Role : null;
             var themeColor = color is null ? null : color == old?.ThemeColor?.Slot ? old?.ThemeColor : new TextThemeColor(color);
-            var paragraphLayout = old?.ParagraphLayout is { } layout ? layout with { SpaceBefore = null, SpaceAfter = null } : null;
+            var paragraphLayout = IsParagraph ? (old?.ParagraphLayout ?? TextParagraphLayout.Empty) with
+            {
+                SpaceBefore = null, SpaceAfter = null,
+                RightToLeft = DirectionIndex switch { 2 => true, 1 => false, _ => null }
+            } : null;
             var props = new TextStyleProperties(font, points, Blank(Color)?.ToUpperInvariant(),
                 FormatFlag(BoldIndex), FormatFlag(ItalicIndex), FormatFlag(UnderlineIndex),
-                IsParagraph && AlignmentIndex is >= 1 and <= 4 ? (ParagraphAlignment)(AlignmentIndex - 1) : null,
+                IsParagraph && AlignmentIndex >= 1 && AlignmentIndex < Alignments.Length ? (ParagraphAlignment)(AlignmentIndex - 1) : null,
                 IsParagraph ? before : null, IsParagraph ? after : null, old?.OutlineLevel)
             {
                 Fonts = scriptFonts, ThemeColor = themeColor,

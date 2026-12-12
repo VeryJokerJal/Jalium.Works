@@ -252,9 +252,18 @@ internal sealed class TextStyleResolver(TextStyleSheet? sheet)
         return paragraph.Layout?.Overlay(inherited) ?? inherited;
     }
 
-    internal static ParagraphAlignment Alignment(TextParagraph paragraph, TextStyleProperties style, TextListMarker? marker = null) =>
-        paragraph.ExplicitAlignment || paragraph.Alignment != ParagraphAlignment.Left
-            ? paragraph.Alignment : marker?.ParagraphAlignment ?? style.Alignment ?? paragraph.Alignment;
+    internal static ParagraphAlignment Alignment(TextParagraph paragraph, TextStyleProperties style, TextListMarker? marker = null)
+    {
+        var alignment = paragraph.ExplicitAlignment || paragraph.Alignment != ParagraphAlignment.Left
+            ? paragraph.Alignment : marker?.ParagraphAlignment ?? style.Alignment ?? ParagraphAlignment.Start;
+        bool rtl = (paragraph.Layout?.RightToLeft ?? marker?.Layout?.RightToLeft ?? style.ParagraphLayout?.RightToLeft) == true;
+        return alignment switch
+        {
+            ParagraphAlignment.Start => rtl ? ParagraphAlignment.Right : ParagraphAlignment.Left,
+            ParagraphAlignment.End => rtl ? ParagraphAlignment.Left : ParagraphAlignment.Right,
+            _ => alignment
+        };
+    }
 
     internal static bool Flag(bool value, TextFormat format, TextFormatOverride flag, bool fallback) =>
         value || !format.ExplicitOverrides.HasFlag(flag) && fallback;

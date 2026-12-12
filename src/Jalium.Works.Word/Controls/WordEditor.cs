@@ -652,7 +652,8 @@ public partial class WordEditor : DocumentPane
             var currentAlignment = FromAlignment(paragraph.TextAlignment);
             bool alignmentEdited = model.AlignmentEdited || model.ProjectedAlignment != currentAlignment;
             var alignment = !alignmentEdited && previous is not null ? previous.Alignment : currentAlignment;
-            bool explicitlyLeft = alignmentEdited ? alignment == ParagraphAlignment.Left && original.Styles is not null : previous?.ExplicitAlignment == true;
+            bool explicitlyLeft = alignmentEdited ? alignment == ParagraphAlignment.Left &&
+                (original.Styles is not null || paragraph.FlowDirection == FlowDirection.RightToLeft) : previous?.ExplicitAlignment == true;
             model.ProjectedAlignment = currentAlignment;
             model.AlignmentEdited = false;
             paragraphs.Add(previous is not null && previous.Role == model.Role && previous.Alignment == alignment &&
@@ -914,9 +915,14 @@ public partial class WordEditor : DocumentPane
         else paragraph.ClearValue(TextElement.ForegroundProperty);
         double normal = layout?.LeftIndent ?? marker?.TextIndent ?? 0;
         double first = layout?.FirstLineIndent ?? -(marker?.HangingIndent ?? 0);
-        double left = (normal + Math.Min(0, first)) * DipsPerPoint;
-        paragraph.Margin = new Thickness(left, layout?.SpaceBefore * DipsPerPoint ?? style?.SpaceBefore * DipsPerPoint ?? top,
-            (layout?.RightIndent ?? 0) * DipsPerPoint, layout?.SpaceAfter * DipsPerPoint ?? style?.SpaceAfter * DipsPerPoint ?? bottom);
+        if (layout?.RightToLeft is { } direction)
+            paragraph.FlowDirection = direction ? FlowDirection.RightToLeft : FlowDirection.LeftToRight;
+        else
+            paragraph.ClearValue(Block.FlowDirectionProperty);
+        bool rtl = layout?.RightToLeft == true;
+        double start = (normal + Math.Min(0, first)) * DipsPerPoint, end = (layout?.RightIndent ?? 0) * DipsPerPoint;
+        paragraph.Margin = new Thickness(rtl ? end : start, layout?.SpaceBefore * DipsPerPoint ?? style?.SpaceBefore * DipsPerPoint ?? top,
+            rtl ? start : end, layout?.SpaceAfter * DipsPerPoint ?? style?.SpaceAfter * DipsPerPoint ?? bottom);
         var spacing = layout?.LineSpacing;
         paragraph.LineHeight = spacing?.Rule is TextLineSpacingRule.AtLeast or TextLineSpacingRule.Exact
             ? spacing.Value * DipsPerPoint : double.NaN;

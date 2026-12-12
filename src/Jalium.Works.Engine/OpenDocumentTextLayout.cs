@@ -38,7 +38,7 @@ internal static partial class OpenDocumentText
                 if (family == "paragraph")
                     paragraphs.Add(new(_paragraphNames[name], label, parent, StyleProperties(properties) with
                     {
-                        ParagraphLayout = Layout(properties, Tabs(definition)),
+                        ParagraphLayout = Layout(properties, Tabs(definition), _styles.Get("paragraph", name)[Style + "writing-mode"]),
                         Pagination = ReadPagination(properties),
                         Alignment = Align(properties[Fo + "text-align"]),
                         OutlineLevel = Integer(Attr(definition, Style + "default-outline-level")) is > 0 and <= 9 and var level ? level : null
@@ -93,7 +93,7 @@ internal static partial class OpenDocumentText
             static bool? FontFlag(string? value, params string[] active) => value is null ? null : active.Contains(value);
         }
 
-        private TextParagraphLayout? ReadLayout(Properties properties, string? nativeStyle, string? inheritedName)
+        private TextParagraphLayout? ReadLayout(Properties properties, string? nativeStyle, string? inheritedName, string? effectiveMode)
         {
             ImmutableArray<TextTabStop> tabs = [];
             for (int depth = 0; nativeStyle is not null && nativeStyle != inheritedName && depth < 64; depth++)
@@ -106,7 +106,7 @@ internal static partial class OpenDocumentText
                 }
                 nativeStyle = Attr(definition, Style + "parent-style-name");
             }
-            return Layout(properties, tabs);
+            return Layout(properties, tabs, effectiveMode);
         }
 
         private static ImmutableArray<TextTabStop> Tabs(XElement? definition) =>
@@ -145,19 +145,24 @@ internal static partial class OpenDocumentText
         }
     }
 
-    private static TextParagraphLayout? Layout(Properties properties, ImmutableArray<TextTabStop> tabs)
+    private static TextParagraphLayout? Layout(Properties properties, ImmutableArray<TextTabStop> tabs, string? effectiveMode = null)
     {
+        var mode = properties[Style + "writing-mode"];
+        bool rtl = (mode ?? effectiveMode) is "rl-tb" or "rl";
         var margin = properties[Fo + "margin"];
         var line = properties[Fo + "line-height"];
         TextLineSpacing? spacing = Ratio(line) is { } multiple ? new(TextLineSpacingRule.Multiple, multiple) :
             ValidLength(properties[Style + "line-height-at-least"], TextParagraphLayout.ValidSpace) is { } minimum ? new(TextLineSpacingRule.AtLeast, minimum) :
             ValidLength(line, TextParagraphLayout.ValidSpace) is { } exact ? new(TextLineSpacingRule.Exact, exact) : null;
-        var result = new TextParagraphLayout(ValidLength(properties[Fo + "margin-left"] ?? margin, TextParagraphLayout.ValidIndent),
-            ValidLength(properties[Fo + "margin-right"] ?? margin, TextParagraphLayout.ValidIndent),
+        var result = new TextParagraphLayout(ValidLength(properties[Fo + (rtl ? "margin-right" : "margin-left")] ?? margin, TextParagraphLayout.ValidIndent),
+            ValidLength(properties[Fo + (rtl ? "margin-left" : "margin-right")] ?? margin, TextParagraphLayout.ValidIndent),
             ValidLength(properties[Fo + "text-indent"], TextParagraphLayout.ValidIndent),
             ValidLength(properties[Fo + "margin-top"] ?? margin, TextParagraphLayout.ValidSpace),
             ValidLength(properties[Fo + "margin-bottom"] ?? margin, TextParagraphLayout.ValidSpace),
-            spacing is not null && TextParagraphLayout.ValidLeading(spacing) ? spacing : null) { Tabs = tabs };
+            spacing is not null && TextParagraphLayout.ValidLeading(spacing) ? spacing : null)
+        {
+            Tabs = tabs, RightToLeft = mode switch { "rl-tb" or "rl" => true, "lr-tb" or "lr" => false, _ => null }
+        };
         return result == TextParagraphLayout.Empty ? null : result;
     }
 

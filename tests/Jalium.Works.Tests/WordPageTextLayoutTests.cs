@@ -110,6 +110,64 @@ public sealed class WordPageTextLayoutTests
     }
 
     [Fact]
+    public async Task RtlWrapMovesBetweenReadingEdgesEvenWhenTheWholeLineIsLatin()
+    {
+        var text = TextParagraph.Create(new string('W', 72)) with { Layout = new() { RightToLeft = true } };
+        await using var word = WordSdk.FromDocument(new TextDocument(Guid.NewGuid(), [text], new(186, 360, 20, 20, 20, 20)));
+        var page = await WordSdk.GetPageTextLayoutAsync(word, 1);
+        var first = Assert.IsType<WordPageCaret>(page.PageEdge(trailing: false));
+        var end = Assert.IsType<WordPageCaret>(page.MoveCaret(first, WordCaretMovement.LineEnd));
+        Assert.True(first.Bounds.X > end.Bounds.X);
+        Assert.Equal(0, end.Position.Offset);
+        Assert.Equal(first, page.MoveCaret(end, WordCaretMovement.LineStart));
+        Assert.Null(page.MoveCaret(first, WordCaretMovement.Right));
+        Assert.Null(page.AdjacentLine(first, right: true));
+
+        var second = Assert.IsType<WordPageCaret>(page.MoveCaret(end, WordCaretMovement.Left));
+        Assert.True(second.Bounds.Y > end.Bounds.Y && second.Bounds.X > end.Bounds.X);
+        Assert.Equal(end, page.MoveCaret(second, WordCaretMovement.Right));
+        var next = Assert.IsType<WordPageCaret>(page.MoveCaret(second, WordCaretMovement.Left));
+        Assert.Equal("W", page.GetSelectionText(second.Position, next.Position));
+        Assert.Equal(first.Position, page.MoveCaret(second, WordCaretMovement.LineEnd)?.Position);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task MixedRtlEdgesEnterNeighboringParagraphsInTheirOwnDirection(bool pageBreak)
+    {
+        var previous = TextParagraph.Create("Lead");
+        var rtl = TextParagraph.Create("ABC שלום 12") with { Layout = new() { RightToLeft = true } };
+        var following = TextParagraph.Create("سعر 34") with { Pagination = new(PageBreakBefore: pageBreak) };
+        await using var word = WordSdk.FromDocument(new TextDocument(Guid.NewGuid(), [previous, rtl, following], new()));
+        var page = await WordSdk.GetPageTextLayoutAsync(word, 1);
+        var target = pageBreak ? await WordSdk.GetPageTextLayoutAsync(word, 2) : page;
+        var start = Assert.IsType<WordPageCaret>(page.EnterLine(new(rtl.Id, 0), forward: true));
+        var end = Assert.IsType<WordPageCaret>(page.EnterLine(new(rtl.Id, rtl.Text.Length), forward: false));
+        Assert.Equal(3, start.Position.Offset);
+        Assert.True(start.Bounds.X > end.Bounds.X);
+        Assert.Null(page.MoveCaret(start, WordCaretMovement.Right));
+        Assert.Null(page.MoveCaret(end, WordCaretMovement.Left));
+        var before = page.AdjacentLine(start, right: true);
+        Assert.NotNull(before);
+        Assert.False(before.Value.Forward);
+        Assert.Equal(new(previous.Id, previous.Text.Length), before.Value.Position);
+        Assert.Equal(before.Value.Position, page.EnterLine(before.Value.Position, before.Value.Forward)?.Position);
+        var after = page.AdjacentLine(end, right: false);
+        Assert.NotNull(after);
+        Assert.True(after.Value.Forward);
+        Assert.Equal(new(following.Id, 0), after.Value.Position);
+        var arabic = Assert.IsType<WordPageCaret>(target.EnterLine(after.Value.Position, after.Value.Forward));
+        Assert.Equal(after.Value.Position, arabic.Position);
+        Assert.True(arabic.Bounds.X > target.MoveCaret(arabic, WordCaretMovement.LineEnd)!.Bounds.X);
+        var back = target.AdjacentLine(arabic, right: true);
+        Assert.NotNull(back);
+        Assert.Equal(end, page.EnterLine(back.Value.Position, back.Value.Forward));
+        Assert.Equal(rtl.Text + Environment.NewLine + following.Text,
+            target.GetSelectionText(new(rtl.Id, 0), new(following.Id, following.Text.Length)));
+    }
+
+    [Fact]
     public async Task HitTestingUsesMixedDirectionalVisualOrderAndCaretAffinity()
     {
         var paragraph = TextParagraph.Create("ABC אבג 12");

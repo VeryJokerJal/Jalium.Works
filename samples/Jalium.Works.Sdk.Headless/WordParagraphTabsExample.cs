@@ -19,7 +19,11 @@ internal static class WordParagraphTabsExample
         {
             Layout = new() { Tabs = [new(96, TextTabAlignment.Right)] }
         };
-        await using var session = WordSdk.FromDocument(new TextDocument(Guid.NewGuid(), [first, second, mixed, wrapped], new()));
+        var sales = TextParagraph.Create("ABC سعر 123") with
+        {
+            Layout = new(LeftIndent: 18, RightIndent: 9, FirstLineIndent: 6), Alignment = ParagraphAlignment.Start
+        };
+        await using var session = WordSdk.FromDocument(new TextDocument(Guid.NewGuid(), [first, second, mixed, wrapped, sales], new()));
         var initial = await WordSdk.GetPageTextLayoutAsync(session, 1, cancellationToken: token);
         var start = initial.GetSelectionBounds(new(first.Id, 6), new(first.Id, 8)).Single();
 
@@ -31,6 +35,10 @@ internal static class WordParagraphTabsExample
                 throw new InvalidDataException("The tab stop was not applied to the requested paragraph.");
         }
 
+        if (!WordSdk.SetParagraphDirection(session, sales.Id, true, session.GetSnapshot().Revision).Changed ||
+            !session.Undo() || WordSdk.GetEffectiveParagraphLayout(session, sales.Id).RightToLeft.HasValue || !session.Redo())
+            throw new InvalidDataException("Changing paragraph direction did not create one reversible edit.");
+
         foreach (var format in new[] { DocumentFormat.Docx, DocumentFormat.Works })
         {
             using var stream = new MemoryStream();
@@ -40,7 +48,7 @@ internal static class WordParagraphTabsExample
                 new WorksOpenOptions("ruler-proof" + DocumentStore.Extension(format)), token);
             var document = WordSdk.GetDocument(reopened);
             var paragraphs = document.Paragraphs;
-            if (paragraphs.Length != 4 || paragraphs.Take(2).Any(paragraph => paragraph.Layout?.Tabs.SequenceEqual([stop]) != true) ||
+            if (paragraphs.Length != 5 || paragraphs.Take(2).Any(paragraph => paragraph.Layout?.Tabs.SequenceEqual([stop]) != true) ||
                 paragraphs[2].Layout?.Tabs.SequenceEqual(mixed.Layout.Tabs) != true ||
                 paragraphs[3].Layout?.Tabs.SequenceEqual(wrapped.Layout.Tabs) != true)
                 throw new InvalidDataException("Reopening changed the tab stop or its leader.");
@@ -69,8 +77,18 @@ internal static class WordParagraphTabsExample
             if (gap.Width > .15 || page.GetSelectionBounds(new(longRow, 0), new(longRow, wrapped.Text.Length)).Length < 2 ||
                 page.GetSelectionText(new(longRow, 0), new(longRow, wrapped.Text.Length)) != wrapped.Text)
                 throw new InvalidDataException("Wrapping changed a tab or the contents of its field.");
+
+            var rtl = paragraphs[4].Id;
+            var latin = page.GetSelectionBounds(new(rtl, 0), new(rtl, 3)).Single();
+            var arabic = page.GetSelectionBounds(new(rtl, 4), new(rtl, 5)).Single();
+            if (WordSdk.GetEffectiveParagraphLayout(reopened, rtl).RightToLeft != true ||
+                paragraphs[4].Alignment != ParagraphAlignment.Start || latin.X <= arabic.Right ||
+                Math.Abs(latin.Right - (document.Page.Width - document.Page.Right - 24)) > .1 ||
+                page.GetSelectionText(new(rtl, sales.Text.Length), new(rtl, 0)) != sales.Text)
+                throw new InvalidDataException("The RTL paragraph lost its direction, indentation or logical text.");
         }
 
+        Console.WriteLine("WORKS_WORD_DIRECTION_OK");
         Console.WriteLine("WORKS_WORD_PARAGRAPH_TABS_OK");
     }
 }

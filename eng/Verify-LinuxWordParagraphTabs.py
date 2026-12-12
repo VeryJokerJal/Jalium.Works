@@ -55,6 +55,12 @@ def write_fixture(path):
   <w:r><w:t>Key</w:t><w:tab/><w:t>Wide text Wide text Wide text Wide text Wide text Wide text due</w:t><w:tab/><w:t>5.60</w:t></w:r></w:p>
   <w:p><w:pPr><w:tabs><w:tab w:val="right" w:pos="3680"/></w:tabs></w:pPr>
   <w:r><w:t>Tax</w:t><w:tab/><w:t>سعر 345.60</w:t></w:r></w:p>
+  <w:p><w:pPr><w:tabs><w:tab w:val="left" w:pos="1440"/></w:tabs>
+    <w:bidi w:val="0"/><w:ind w:left="360" w:firstLine="120"/><w:jc w:val="start"/></w:pPr>
+  <w:r><w:t>ABC שלום 12</w:t></w:r></w:p>
+  <w:p><w:pPr><w:tabs><w:tab w:val="decimal" w:pos="2720"/></w:tabs>
+    <w:bidi/><w:ind w:left="240"/></w:pPr>
+  <w:r><w:t>سعر</w:t><w:tab/><w:t>123.50</w:t></w:r></w:p>
   <w:sectPr><w:pgSz w:w="12240" w:h="15840"/>
     <w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="720" w:footer="720" w:gutter="0"/>
   </w:sectPr>
@@ -174,6 +180,7 @@ def verify_field_clipboard(application, output):
         ("6", ["shift+End"], "Name\tשלום\tערך 12.30"),
         ("8", ["shift+Home"], "Tax\tسعر 345.60"),
         ("7", [], "Key\t" + "Wide text " * 6 + "due\t5.60"),
+        ("10", [], "سعر\t123.50"),
     ):
         if read_phase(output, "WORD_FIELD_COPY") != [row]:
             raise RuntimeError("Unexpected field clipboard fixture")
@@ -202,6 +209,20 @@ def verify_page_caret(application, output, window):
         time.sleep(.15)
         signal_phase(application, direction.lower())
     read_phase(output, "WORD_FIELD_CARET_OK")
+    for gesture, keys in (
+        ("enter", ["End", "Right"]), ("end", ["End"]), ("home", ["Home"]),
+        ("next", ["End", "Left"]), ("back", ["Right"]),
+    ):
+        if read_phase(output, "WORD_DIRECTION_CARET") != [gesture]:
+            raise RuntimeError("Unexpected mixed paragraph caret gesture")
+        xdotool("key", "--clearmodifiers", *keys)
+        time.sleep(.15)
+        signal_phase(application, gesture)
+    read_phase(output, "WORD_DIRECTION_SELECT")
+    xdotool("key", "--clearmodifiers", "shift+Right", "ctrl+c")
+    expect_clipboard("1")
+    signal_phase(application, "digit")
+    read_phase(output, "WORD_DIRECTION_CARET_OK")
 
 
 def verify(desktop, temporary_root, expected_dpi):
@@ -241,6 +262,12 @@ def verify(desktop, temporary_root, expected_dpi):
             enter_position(window, int(x), int(y), int(store_x), int(store_y), position)
             signal_phase(application, "typed")
 
+            for action in ("rtl", "apply"):
+                x, y = read_phase(output, f"WORD_DIRECTION_{action.upper()}")
+                xdotool("mousemove", "--window", window, x, y, "click", 1)
+                time.sleep(.18)
+                signal_phase(application, action)
+            read_phase(output, "WORD_DIRECTION_EDIT_OK")
             read_phase(output, "WORD_FIELD_LAYOUT_OK")
             read_phase(output, "WORD_FIELD_REFLOW_OK")
             read_phase(output, "WORD_CONTINUOUS_TAB_EDIT_OK")
