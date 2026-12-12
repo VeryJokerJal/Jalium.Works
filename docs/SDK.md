@@ -336,6 +336,52 @@ var results = await session.CalculateAsync(worksheetId, table.Output, cancellati
 
 模拟输入只用于隔离的计算快照。结果格支持格式编辑、查询和复制为值，输入与结果关系可通过桌面面板或命令修改。删除运算表会保留标题及单元格格式，操作可撤销。XLSX 使用原生 `dataTable` 公式区域，JWORK 另外保存缓存来源与修订。ODS、XLS 和分隔文本输出显示值，保存预览会列出差异。 [Excel 模拟运算表布局](https://support.microsoft.com/en-us/excel/calculate-multiple-results-by-using-a-data-table)
 
+### Excel 规划求解
+
+假设产品甲和乙每件分别带来 40 和 30 的收益。第一条生产线还剩 100 小时，做一件甲需 2 小时，乙需 1 小时。第二条生产线还剩 80 小时，做一件甲需 1 小时，乙需 2 小时。用下面这组数据可以核对求解、写入和撤销。
+
+| 单元格 | 填入内容 | 用途 |
+| --- | --- | --- |
+| D8、E8 | 各填 0 | 甲、乙的生产数量 |
+| F8 | `=40*D8+30*E8` | 总收益 |
+| F9、G9 | `=2*D8+E8` 和 100 | 第一条线的用量与上限 |
+| F10、G10 | `=D8+2*E8` 和 80 | 第二条线的用量与上限 |
+
+选中 F8，打开「数据 → 规划求解」，选择「最大值」。把可变单元格设为 `D8:E8`，保留「非负」，添加 `F9:F10 ≤ G9:G10`。点击「开始求解」，应看到甲 40 件、乙 20 件，收益 2200，两条线的用量分别为 100 和 80。「调整条件」保留参数并放弃预览。「写入方案」在一个事务内更新两个输入，按一次 Ctrl+Z 即可恢复。
+
+多块输入区域用逗号分隔。右侧可填固定数字、百分比、单个单元格或与左侧同等大小的区域。对部分变量设置整数或 0/1 限制时，将它们填在单独一条约束的左侧并选择类型。桌面窗格作用于当前工作表。SDK 可将不同可见工作表中的变量、目标和约束放在同一个模型中。
+
+```csharp
+WorksheetFormulaCell At(int row, int col) => new(sheetId, new(row - 1, col - 1));
+var request = new WorkbookSolverRequest(At(8, 6), WorkbookSolverObjective.Maximize,
+    [new(At(8, 4)), new(At(8, 5))],
+    [new(At(9, 6), WorkbookSolverRelation.LessOrEqual, Right: At(9, 7)),
+     new(At(10, 6), WorkbookSolverRelation.LessOrEqual, Right: At(10, 7))],
+    Options: new(Tolerance: 1e-7, TimeLimit: TimeSpan.FromSeconds(5), IncludeReport: true));
+var preview = await ExcelSdk.PreviewSolverAsync(session, request, cancellationToken: token);
+var result = preview.Result;
+if (result.ProvenOptimal && preview.CanApply && confirm)
+    ExcelSdk.ApplySolver(session, preview);
+else
+    preview.Cancel();
+```
+
+预览绑定原会话和修订。应用前会按工作表保护、数据验证和溢出规则复核，再用工作簿引擎检查目标与每条约束。预览期间发生编辑需要重新求解。手动计算工作簿的试算使用重新计算的值，写入后仍遵守原计算模式。
+
+勾选「生成报告工作表」或设置 `IncludeReport: true` 可从 `result.Report` 查看即将插入的工作表。报告记录方法、容差、目标、界、变量范围和约束结果。点击「写入方案」时输入和报告一起落入工作簿，一次撤销即可恢复。报告为静态值，后续编辑不会改写历史结果。若工作簿禁止新增工作表，或新增报告会影响目标、约束的计算值，请取消该选项再求解。当前不保存可再次运行的求解模型。
+
+| 方法 | 结果如何解读 |
+| --- | --- |
+| 自动 | 解析目标和约束的引用链，确认线性后使用线性规划，否则尝试局部搜索。 |
+| 线性规划 | 支持数字、引用、加减、常数缩放、百分比、SUM 及可展开的 SUMPRODUCT。按输入数字的往返十进制表示建立有理数模型。整数和二元变量使用[分支定界](https://kitchingroup.cheme.cmu.edu/discopt/notebooks/tutorial_milp.html)。只有模型最优性已确定且重算通过时，`ProvenOptimal` 才为真。 |
+| 局部搜索 | 在工作簿副本上按单个或成对输入试算。优先满足约束，再改善目标。找到的可行解没有全局最优保证。未找到可行解也不能据此断定无解。 |
+
+`BestBound` 在最大化时给出上界，最小化时给出下界。中途停止时这个界可能仍来自初始松弛。只有 `Assignments` 中的值已通过重算，不能把界当作可写入的方案。指定值模式检查 `TargetReached`。通过 `Checks` 可逐条读取左值、右值和超限量。若已达到预算，先检查 `Status`、`Message` 与 `CanApply`，再决定是否接受已复核的可行解。
+
+单个模型支持最多 32 个变量和 128 条展开后的约束。变量默认下限为 0，传入 `Minimum: null` 可允许负数。绝对容差范围为 1E-10 至 0.01，默认求解 10 秒，最长 60 秒。时钟或随机值依赖、以显示精度计算的工作簿均不接受。极大系数、复杂公式或大型整数模型可能触及计算预算。
+
+[整数生产计划示例](../samples/Jalium.Works.Sdk.Headless/ExcelSolverExample.cs)检查整数最优值、报告保存、XLSX 重开和一次撤销。目标、可变格和约束的术语可参阅 [Microsoft Excel 规划求解说明](https://support.microsoft.com/en-us/excel/define-and-solve-a-problem-by-using-solver)。Works 使用自己的求解器。
+
 ### Excel 方案管理器
 
 `ExcelSdk.SetScenario` 保存工作表内的命名输入集。每个方案最多包含 32 个输入格，可使用数值、布尔值、文本、空白或错误值。添加备注后，方案可通过 `GetScenarios` 查询，也可重命名、编辑输入或删除。

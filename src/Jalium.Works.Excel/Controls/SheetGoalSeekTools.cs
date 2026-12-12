@@ -23,6 +23,7 @@ public partial class ExcelEditor
         internal GoalSeekTools(ExcelEditor owner)
         {
             _owner = owner;
+            Solver = new(owner, PreparePane);
             Toggle = new(TogglePane, () => owner.ActiveSheet is not null);
             UseTarget = new(() => { if (owner._grid is { } grid) Target = grid.Anchor.ToString(); }, () => owner._grid is not null);
             UseInput = new(() => { if (owner._grid is { } grid) Input = grid.Anchor.ToString(); }, () => owner._grid is not null);
@@ -31,6 +32,7 @@ public partial class ExcelEditor
             Cancel = new(() => Reset("已取消试算。工作表没有更改。"), () => _preview is not null || _runningRevision is not null);
         }
 
+        internal SolverTools Solver { get; }
         public WorksCommand Toggle { get; }
         public WorksCommand UseTarget { get; }
         public WorksCommand UseInput { get; }
@@ -55,6 +57,7 @@ public partial class ExcelEditor
 
         internal void Refresh(DocumentSnapshot snapshot)
         {
+            Solver.Refresh(snapshot);
             if (_preview is { } preview && (preview.Snapshot.Revision != snapshot.Revision || preview.Snapshot.Document.Id != snapshot.Document.Id) ||
                 _runningRevision is { } running && running != snapshot.Revision)
                 Reset("工作表已更新，请重新试算。");
@@ -63,6 +66,7 @@ public partial class ExcelEditor
 
         internal void Requery()
         {
+            Solver.Requery();
             Toggle.Requery();
             UseTarget.Requery();
             UseInput.Requery();
@@ -73,6 +77,7 @@ public partial class ExcelEditor
 
         internal void Close()
         {
+            Solver.Close();
             IsOpen = false;
             Reset();
         }
@@ -81,16 +86,23 @@ public partial class ExcelEditor
         {
             if (IsOpen) { Close(); _owner.Activate(); return; }
             if (_owner.ActiveSheet is null || _owner._grid is not { } grid) return;
-            _owner.CommitPendingInput();
+            if (!_owner.TryCommitPendingInput()) return;
+            PreparePane();
+            Target = grid.Anchor.ToString();
+            Input = Desired = "";
+            IsOpen = true;
+        }
+
+        private void PreparePane()
+        {
+            Close();
             var tools = _owner._tools;
             tools.SortOpen = false;
             tools.Names.Close(); tools.Validation.Close(); tools.Conditions.Close(); tools.Filters.Close();
             tools.Tables.Close(); tools.Pivots.Close(); tools.Print.Close(); tools.Cleanup.Close(); tools.Charts.Close();
             tools.CloseAnnotations(); tools.Audit.Close(); tools.Outline.Close(); tools.ArrayFormulas.Close();
             tools.Sparklines.Close(); tools.Scenarios.Close();
-            Target = grid.Anchor.ToString();
-            Input = Desired = "";
-            IsOpen = true;
+            tools.Calculation.Close(); tools.DataTables.Close(); tools.ExternalLinks.Close();
         }
 
         private async Task RunAsync()
@@ -181,12 +193,16 @@ public partial class ExcelEditor
             Requery();
         }
 
-        public void Dispose() => _requests.Dispose();
+        public void Dispose()
+        {
+            Solver.Dispose();
+            _requests.Dispose();
+        }
 
         private static string Value(FormulaValue value) => value.Kind == FormulaValueKind.Blank ? "空白" : value.Display();
         private static string Number(double? value) => value?.ToString("G15", CultureInfo.CurrentCulture) ?? "";
 
-        private static bool TryNumber(string text, out double number)
+        internal static bool TryNumber(string text, out double number)
         {
             var span = text.AsSpan().Trim();
             bool percent = span.EndsWith("%", StringComparison.Ordinal);

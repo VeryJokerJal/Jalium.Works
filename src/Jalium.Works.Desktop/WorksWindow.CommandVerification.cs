@@ -289,6 +289,71 @@ public partial class WorksWindow
                 await Until(() => LifetimePart<Border>(excel, "PART_FormulaAudit")?.IsVisible == false, "close formula audit");
                 if (workbook.Snapshot.Revision != beforeAudit) throw new InvalidOperationException("Inspecting the intersection edited the sheet.");
                 Console.WriteLine("EXCEL_REFERENCE_INTERSECTION_OK");
+                workbook.Execute(new SetCells(sheet.Id, ImmutableDictionary<CellAddress, Cell?>.Empty
+                    .Add(new(6, 3), new("产品甲")).Add(new(6, 4), new("产品乙")).Add(new(6, 5), new("总收益"))
+                    .Add(new(7, 3), new("0")).Add(new(7, 4), new("0")).Add(new(7, 5), new("=40*D8+30*E8"))
+                    .Add(new(8, 5), new("=2*D8+E8")).Add(new(9, 5), new("=D8+2*E8"))
+                    .Add(new(8, 6), new("100")).Add(new(9, 6), new("80"))));
+                var solverRevision = workbook.Snapshot.Revision;
+                await LifetimeIdleAsync();
+                address.Focus();
+                await Press("ctrl+a");
+                await X("type", "--delay", "25", "F8");
+                await Press("Return");
+                await Until(() => field.Text == "=40*D8+30*E8", "select solver objective");
+                await Show();
+                await Search("solver", "规划求解");
+                await Press("Return");
+                var solver = LifetimePart<WorkbookSolverPane>(excel, "PART_SolverPane") ?? throw new InvalidOperationException("Missing solver pane.");
+                await Until(() => solver.IsVisible && LifetimePart<TextBox>(solver, "PART_SolverObjective")?.Text == "F8", "open solver");
+                await EnterSolverField("PART_SolverInputs", "D8:E8");
+                await EnterSolverField("PART_SolverLeft", "F9:F10");
+                await EnterSolverField("PART_SolverRight", "G9:G10");
+                await Click(solver, button => button.AccessibleName == "开始规划求解", "run solver");
+                await Until(() => LifetimePart<TextBlock>(solver, "PART_SolverResultLabel") is { IsVisible: true, Text: "最优解" } &&
+                    LifetimePart<TextBlock>(solver, "PART_SolverResult")?.Text == "2200", "preview optimal allocation");
+                if (workbook.Snapshot.Revision != solverRevision) throw new InvalidOperationException("Preview changed worksheet cells.");
+                await Click(solver, button => button.AccessibleName == "返回求解条件", "discard solver preview");
+                await Until(() => LifetimePart<TextBox>(solver, "PART_SolverInputs") is { IsVisible: true, Text: "D8:E8" }, "preserve model");
+                if (workbook.Snapshot.Revision != solverRevision) throw new InvalidOperationException("Cancelling a solver preview edited cells.");
+                var reportCheck = LifetimePart<CheckBox>(solver, "PART_SolverReport") ?? throw new InvalidOperationException("Missing solver report.");
+                var reportPoint = reportCheck.TranslatePoint(new(10, reportCheck.ActualHeight / 2), this);
+                await X("mousemove", "--window", id, Px(reportPoint.X), Px(reportPoint.Y), "click", "1");
+                await Until(() => reportCheck.IsChecked == true, "request report");
+                int beforeReport = ((WorkbookDocument)workbook.Snapshot.Document).Sheets.Length;
+                await Click(solver, button => button.AccessibleName == "开始规划求解", "solve again");
+                await Until(() => FindButton(solver, button => button.AccessibleName == "写入求解方案" && button.IsEnabled) is not null, "solver confirmation");
+                await Click(solver, button => button.AccessibleName == "写入求解方案", "apply solver");
+                string? SolverInput(int column) => ((WorkbookDocument)workbook.Snapshot.Document).Sheets[0].Cells[new(7, column)].Input;
+                await Until(() => workbook.Snapshot.Revision == solverRevision + 1 && SolverInput(3) == "40" && SolverInput(4) == "20", "atomic solver write");
+                var reportBook = (WorkbookDocument)workbook.Snapshot.Document;
+                if (reportBook.Sheets.Length != beforeReport + 1 || reportBook.Sheets[^1].Cells[new(5, 3)].Input != "2200")
+                    throw new InvalidOperationException("Missing static solver report.");
+                await Click(solver, button => button.AccessibleName == "关闭规划求解", "close solver");
+                await Until(() => !solver.IsVisible, "return to sheet");
+                await Press("ctrl+z");
+                await Until(() => SolverInput(3) == "0" && SolverInput(4) == "0" &&
+                    ((WorkbookDocument)workbook.Snapshot.Document).Sheets.Length == beforeReport, "undo solver inputs and report");
+                Console.WriteLine("EXCEL_SOLVER_OK");
+
+                async Task EnterSolverField(string name, string value)
+                {
+                    await LifetimeIdleAsync();
+                    var box = FindField(solver) ?? throw new InvalidOperationException("Missing solver field " + name);
+                    box.Focus();
+                    await Press("ctrl+a");
+                    await X("type", "--delay", "25", value);
+                    await Until(() => box.Text == value, "edit " + name);
+
+                    TextBox? FindField(DependencyObject node)
+                    {
+                        if (node is TextBox { IsVisible: true } fieldBox && fieldBox.Name == name) return fieldBox;
+                        for (int i = 0; i < VisualTreeHelper.GetChildrenCount(node); i++)
+                            if (FindField(VisualTreeHelper.GetChild(node, i)!) is { } found) return found;
+                        return null;
+                    }
+                }
+
                 await Show();
                 await Search("new powerpoint", "新建演示文稿");
                 await Press("Return");

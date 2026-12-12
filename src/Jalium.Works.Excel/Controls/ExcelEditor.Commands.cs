@@ -30,6 +30,7 @@ public partial class ExcelEditor
             Style("fill", "淡绿填充", "底色 背景 fill", "Fill"),
             new(this, "excel.function-compatibility", "函数兼容性", "公式 检查 版本 服务 function compatibility", _tools.Audit.Functions.Toggle),
             new(this, "excel.formula-audit", "公式审计", "引用 交集 区域 来源 追踪 从属 求值 formula audit intersection", _tools.Audit.Toggle),
+            new(this, "excel.solver", "规划求解", "数据分析 优化 约束 整数 线性 最大化 最小化 solver optimize", _tools.Solver.Toggle),
             new(this, "excel.calculate-sheet", "重算当前工作表", "公式 calculate sheet", _tools.Calculation.RecalculateSheet),
             new(this, "excel.calculate-book", "重算当前工作簿", "公式 calculate workbook", _tools.Calculation.RecalculateWorkbook)
         ];

@@ -263,6 +263,7 @@ await WorksheetFunctionExample.VerifyAsync(token);
 await WorksheetCharactersExample.VerifyAsync(token);
 await WorksheetDiagnosticsExample.VerifyAsync(token);
 await WorksheetIntersectionExample.VerifyAsync(token);
+await ExcelSolverExample.VerifyAsync(token);
 await WorksheetPivotExample.VerifyAsync(token);
 await WorksheetGoalSeekExample.VerifyAsync(token);
 await WorksheetLegacyArrayExample.VerifyAsync(token);

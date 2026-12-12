@@ -74,6 +74,212 @@
       </StackPanel>
     </Border>
   </DataTemplate>
+  <DataTemplate x:Key="Works.SolverRow">
+    <Border Padding="10,8" BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,1,0,0">
+      <Grid>
+        <Grid.ColumnDefinitions>
+          <ColumnDefinition Width="78" /><ColumnDefinition Width="*" /><ColumnDefinition Width="*" />
+        </Grid.ColumnDefinitions>
+        <TextBlock Text="{Binding Label}" Style="{StaticResource Works.BodyText}" TextTrimming="CharacterEllipsis" ToolTip="{Binding Label}" />
+        <TextBlock Grid.Column="1" Text="{Binding Before}" Style="{StaticResource Works.SecondaryText}" VerticalAlignment="Center"
+                   HorizontalAlignment="Right" Margin="5,0,7,0" TextTrimming="CharacterEllipsis" ToolTip="{Binding Before}" />
+        <TextBlock Grid.Column="2" Text="{Binding After}" Style="{StaticResource Works.BodyText}" HorizontalAlignment="Right"
+                   FontWeight="SemiBold" Margin="5,0,0,0" TextTrimming="CharacterEllipsis" ToolTip="{Binding After}" />
+      </Grid>
+    </Border>
+  </DataTemplate>
+  <Style TargetType="{x:Type works:WorkbookSolverPane}">
+    <Setter Property="Template">
+      <ControlTemplate TargetType="{x:Type works:WorkbookSolverPane}">
+        <Border Background="{DynamicResource Works.Surface}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="1,0,0,0">
+          <DockPanel Margin="18,14,18,16" LastChildFill="True">
+            <DockPanel DockPanel.Dock="Top" LastChildFill="True" Margin="0,0,0,15">
+              <sdk:WorkButton DockPanel.Dock="Right" Style="{StaticResource Works.IconButton}" Width="32" Height="32" Icon="&#xE711;"
+                              Command="{Binding Solver.Toggle}" AccessibleName="关闭规划求解" />
+              <Border DockPanel.Dock="Left" Width="4" Height="19" CornerRadius="2" Margin="0,0,9,0"
+                      Background="{DynamicResource Works.Accent}" VerticalAlignment="Center" />
+              <TextBlock Text="规划求解" FontSize="18" Style="{StaticResource Works.SectionTitle}" VerticalAlignment="Center" />
+            </DockPanel>
+            <StackPanel DockPanel.Dock="Bottom" Margin="0,12,0,0">
+              <TextBlock x:Name="PART_SolverStatus" Style="{StaticResource Works.SecondaryText}" TextWrapping="Wrap"
+                         Text="{Binding Solver.Status}" Margin="1,0,1,9" />
+              <sdk:WorkButton Height="37" Style="{StaticResource Works.Primary}" Visibility="{Binding Solver.ModelVisibility}"
+                              Content="开始求解" Command="{Binding Solver.Run}" AccessibleName="开始规划求解"
+                              HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
+              <sdk:WorkButton Height="37" Style="{StaticResource Works.Outline}" Visibility="{Binding Solver.StopVisibility}"
+                              Content="停止计算" Command="{Binding Solver.Back}" AccessibleName="停止规划求解"
+                              HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
+              <Grid Visibility="{Binding Solver.ReportVisibility}">
+                <Grid.ColumnDefinitions><ColumnDefinition Width="2*" /><ColumnDefinition Width="3*" /></Grid.ColumnDefinitions>
+                <sdk:WorkButton Style="{StaticResource Works.Outline}" Command="{Binding Solver.Back}" Content="调整条件"
+                                AccessibleName="返回求解条件" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" Height="37" Margin="0,0,8,0" />
+                <sdk:WorkButton Grid.Column="1" Style="{StaticResource Works.Primary}" Command="{Binding Solver.Accept}" Content="写入方案"
+                                AccessibleName="写入求解方案" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" Height="37" />
+              </Grid>
+            </StackPanel>
+            <Grid>
+              <ScrollViewer Visibility="{Binding Solver.ModelVisibility}" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                <StackPanel Margin="0,0,3,0">
+                  <TextBlock Text="目标公式格" Style="{StaticResource Works.GroupLabel}" Margin="0,0,0,6" />
+                  <DockPanel LastChildFill="True">
+                    <sdk:WorkButton DockPanel.Dock="Right" Style="{StaticResource Works.Outline}" Margin="7,0,0,0" Height="34"
+                                    Content="用选中格" Command="{Binding Solver.UseObjective}" AccessibleName="用选中格设置求解目标" />
+                    <TextBox x:Name="PART_SolverObjective" Style="{StaticResource Works.Field}" Height="34" MaxLength="14" PlaceholderText="F2"
+                             automation:AutomationProperties.Name="规划求解目标公式格"
+                             Text="{Binding Solver.Objective, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
+                  </DockPanel>
+                  <Border Margin="0,8,0,0" Padding="3" CornerRadius="8" Background="{DynamicResource Works.Paper}"
+                          BorderBrush="{DynamicResource Works.Line}" BorderThickness="1">
+                    <UniformGrid Columns="3" HorizontalAlignment="Stretch">
+                      <sdk:WorkButton Height="30" Content="最大值" IsCurrent="{Binding Solver.Maximize}" Command="{Binding Solver.ChooseDirection}"
+                                      AccessibleName="求最大值" CommandParameter="Max" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
+                      <sdk:WorkButton Height="30" Content="最小值" IsCurrent="{Binding Solver.Minimize}" Command="{Binding Solver.ChooseDirection}"
+                                      AccessibleName="求最小值" CommandParameter="Min" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
+                      <sdk:WorkButton Height="30" Content="指定值" IsCurrent="{Binding Solver.MatchTarget}" Command="{Binding Solver.ChooseDirection}"
+                                      AccessibleName="指定求解目标值" CommandParameter="Target" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
+                    </UniformGrid>
+                  </Border>
+                  <TextBox Style="{StaticResource Works.Field}" Margin="0,7,0,0" Height="34" MaxLength="64" PlaceholderText="目标值，例如 100 或 15%"
+                           Visibility="{Binding Solver.TargetVisibility}" automation:AutomationProperties.Name="指定求解目标值"
+                           Text="{Binding Solver.Target, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
+                  <TextBlock Text="可变单元格" Style="{StaticResource Works.GroupLabel}" Margin="0,18,0,6" />
+                  <DockPanel LastChildFill="True">
+                    <sdk:WorkButton DockPanel.Dock="Right" Style="{StaticResource Works.Outline}" Height="34" Margin="7,0,0,0"
+                                    Content="使用选区" Command="{Binding Solver.UseInputs}" AccessibleName="用选区设置可变单元格" />
+                    <TextBox x:Name="PART_SolverInputs" Style="{StaticResource Works.Field}" Height="34" MaxLength="512"
+                             PlaceholderText="B2:D2, F3" automation:AutomationProperties.Name="求解可变单元格区域"
+                             Text="{Binding Solver.Inputs, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
+                  </DockPanel>
+                  <Grid Margin="0,7,0,0">
+                    <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                    <ComboBox Style="{StaticResource Works.ValidationSelect}" Height="33" SelectedIndex="{Binding Solver.Domain, Mode=TwoWay}"
+                              automation:AutomationProperties.Name="默认变量类型">
+                      <ComboBoxItem Style="{StaticResource Works.ValidationOption}" Content="连续数值" />
+                      <ComboBoxItem Style="{StaticResource Works.ValidationOption}" Content="整数" />
+                      <ComboBoxItem Style="{StaticResource Works.ValidationOption}" Content="二元变量 (0 或 1)" />
+                    </ComboBox>
+                    <CheckBox Grid.Column="1" IsChecked="{Binding Solver.Nonnegative, Mode=TwoWay}" Content="非负" Margin="12,0,3,0"
+                              VerticalAlignment="Center" automation:AutomationProperties.Name="变量不得小于零" />
+                  </Grid>
+                  <DockPanel LastChildFill="True" Margin="0,15,0,7">
+                    <sdk:WorkButton DockPanel.Dock="Right" Height="29" Padding="9,0" Content="＋ 添加约束"
+                                    Command="{Binding Solver.AddRule}" AccessibleName="添加求解约束" />
+                    <TextBlock Text="约束条件" Style="{StaticResource Works.GroupLabel}" VerticalAlignment="Center" />
+                  </DockPanel>
+                  <sdk:WorkItemsControl ItemsSource="{Binding Solver.Rules}">
+                    <sdk:WorkItemsControl.ItemTemplate>
+                      <DataTemplate>
+                        <Grid Margin="0,0,0,6">
+                          <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" /><ColumnDefinition Width="95" />
+                            <ColumnDefinition Width="*" /><ColumnDefinition Width="31" />
+                          </Grid.ColumnDefinitions>
+                          <TextBox x:Name="PART_SolverLeft" Style="{StaticResource Works.Field}" Height="34" MaxLength="32"
+                                   PlaceholderText="C4:C6" automation:AutomationProperties.Name="约束单元格或区域"
+                                   Text="{Binding Left, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
+                          <ComboBox Grid.Column="1" Style="{StaticResource Works.ValidationSelect}" MinWidth="0" Height="34" Margin="5,0"
+                                    SelectedIndex="{Binding Kind, Mode=TwoWay}" automation:AutomationProperties.Name="约束关系">
+                            <ComboBoxItem Style="{StaticResource Works.ValidationOption}" Content="≤" />
+                            <ComboBoxItem Style="{StaticResource Works.ValidationOption}" Content="=" />
+                            <ComboBoxItem Style="{StaticResource Works.ValidationOption}" Content="≥" />
+                            <ComboBoxItem Style="{StaticResource Works.ValidationOption}" Content="整数" />
+                            <ComboBoxItem Style="{StaticResource Works.ValidationOption}" Content="0 / 1" />
+                          </ComboBox>
+                          <TextBox x:Name="PART_SolverRight" Grid.Column="2" Style="{StaticResource Works.Field}" Height="34" MaxLength="64"
+                                   PlaceholderText="值或区域" automation:AutomationProperties.Name="约束右侧数值或区域"
+                                   Visibility="{Binding OperandVisibility}" Text="{Binding Right, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
+                          <TextBlock Grid.Column="2" Text="变量类型" VerticalAlignment="Center" Style="{StaticResource Works.SecondaryText}"
+                                     Visibility="{Binding DomainVisibility}" Margin="7,0,0,0" />
+                          <sdk:WorkButton Grid.Column="3" Style="{StaticResource Works.IconButton}" Height="30" Width="28" Icon="&#xE711;"
+                                          Command="{Binding Remove}" AccessibleName="删除求解约束" ToolTip="删除约束" />
+                        </Grid>
+                      </DataTemplate>
+                    </sdk:WorkItemsControl.ItemTemplate>
+                  </sdk:WorkItemsControl>
+                  <TextBlock Style="{StaticResource Works.SecondaryText}" Text="两侧区域大小相同时，按对应位置逐格比较。"
+                             TextWrapping="Wrap" Margin="0,2,0,13" />
+                  <Border BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,1,0,0" Padding="0,8,0,0">
+                    <StackPanel>
+                      <DockPanel LastChildFill="True">
+                        <sdk:WorkButton DockPanel.Dock="Right" Height="30" Padding="6,0" Content="{Binding Solver.OptionsLabel}"
+                                        Command="{Binding Solver.Options}" AccessibleName="展开或收起求解选项" />
+                        <CheckBox x:Name="PART_SolverReport" Content="生成报告工作表" IsChecked="{Binding Solver.IncludeReport, Mode=TwoWay}"
+                                  VerticalAlignment="Center" automation:AutomationProperties.Name="写入方案时生成报告工作表" />
+                      </DockPanel>
+                      <StackPanel Visibility="{Binding Solver.OptionsVisibility}" Margin="0,7,0,1">
+                        <ComboBox Style="{StaticResource Works.ValidationSelect}" Height="34" SelectedIndex="{Binding Solver.Strategy, Mode=TwoWay}"
+                                  automation:AutomationProperties.Name="求解方法">
+                          <ComboBoxItem Style="{StaticResource Works.ValidationOption}" Content="自动选择方法" />
+                          <ComboBoxItem Style="{StaticResource Works.ValidationOption}" Content="线性规划与整数分支定界" />
+                          <ComboBoxItem Style="{StaticResource Works.ValidationOption}" Content="局部搜索（非线性）" />
+                        </ComboBox>
+                        <UniformGrid Columns="2" Margin="0,11,0,0">
+                          <StackPanel Margin="0,0,4,0">
+                            <TextBlock Style="{StaticResource Works.GroupLabel}" Text="容差" Margin="0,0,0,5" />
+                            <TextBox Style="{StaticResource Works.Field}" Height="33" MaxLength="30" automation:AutomationProperties.Name="约束容差"
+                                     Text="{Binding Solver.Tolerance, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
+                          </StackPanel>
+                          <StackPanel Margin="4,0,0,0">
+                            <TextBlock Style="{StaticResource Works.GroupLabel}" Text="时限（秒）" Margin="0,0,0,5" />
+                            <TextBox Style="{StaticResource Works.Field}" Height="33" MaxLength="10" automation:AutomationProperties.Name="求解时间上限"
+                                     Text="{Binding Solver.Seconds, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
+                          </StackPanel>
+                        </UniformGrid>
+                      </StackPanel>
+                    </StackPanel>
+                  </Border>
+                </StackPanel>
+              </ScrollViewer>
+              <ScrollViewer Visibility="{Binding Solver.ReportVisibility}" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                <StackPanel Margin="0,0,3,0">
+                  <Border CornerRadius="10" Background="{DynamicResource Works.GreenTint}" Padding="15,13,15,14">
+                    <StackPanel>
+                      <DockPanel LastChildFill="True">
+                        <TextBlock DockPanel.Dock="Right" Text="{Binding Solver.Method}" Style="{StaticResource Works.SecondaryText}" VerticalAlignment="Center" />
+                        <TextBlock x:Name="PART_SolverResultLabel" Text="{Binding Solver.ResultLabel}" Style="{StaticResource Works.BodyText}"
+                                   Foreground="{DynamicResource Works.Accent}" FontWeight="SemiBold" />
+                      </DockPanel>
+                      <StackPanel Visibility="{Binding Solver.ValuesVisibility}">
+                        <TextBlock Text="{Binding Solver.ResultAddress}" Style="{StaticResource Works.SecondaryText}" Margin="0,13,0,1" TextTrimming="CharacterEllipsis" />
+                        <TextBlock x:Name="PART_SolverResult" Text="{Binding Solver.ResultValue}" Foreground="{DynamicResource Works.Accent}"
+                                   FontSize="28" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" ToolTip="{Binding Solver.ResultValue}" />
+                        <StackPanel Orientation="Horizontal" Margin="0,7,0,0">
+                          <TextBlock Style="{StaticResource Works.SecondaryText}" Text="原值" Margin="0,0,8,0" VerticalAlignment="Center" />
+                          <TextBlock Style="{StaticResource Works.BodyText}" Text="{Binding Solver.InitialValue}" MaxWidth="170" TextTrimming="CharacterEllipsis" />
+                        </StackPanel>
+                      </StackPanel>
+                      <TextBlock Text="{Binding Solver.Bound}" Style="{StaticResource Works.BodyText}" Visibility="{Binding Solver.BoundVisibility}" Margin="0,3,0,0" />
+                    </StackPanel>
+                  </Border>
+                  <StackPanel Visibility="{Binding Solver.ValuesVisibility}">
+                    <TextBlock Text="可变单元格" Style="{StaticResource Works.GroupLabel}" Margin="0,18,0,7" />
+                    <Border BorderBrush="{DynamicResource Works.Line}" BorderThickness="1" CornerRadius="8" Background="{DynamicResource Works.Paper}">
+                      <StackPanel>
+                        <Grid Margin="10,8">
+                          <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="78" /><ColumnDefinition Width="*" /><ColumnDefinition Width="*" />
+                          </Grid.ColumnDefinitions>
+                          <TextBlock Text="位置" Style="{StaticResource Works.SecondaryText}" />
+                          <TextBlock Grid.Column="1" Text="当前" HorizontalAlignment="Right" Style="{StaticResource Works.SecondaryText}" Margin="0,0,7,0" />
+                          <TextBlock Grid.Column="2" Text="方案" HorizontalAlignment="Right" Style="{StaticResource Works.SecondaryText}" />
+                        </Grid>
+                        <ItemsControl ItemsSource="{Binding Solver.Values}" ItemTemplate="{StaticResource Works.SolverRow}" />
+                      </StackPanel>
+                    </Border>
+                  </StackPanel>
+                  <StackPanel Visibility="{Binding Solver.ChecksVisibility}">
+                    <TextBlock Text="约束复核" Style="{StaticResource Works.GroupLabel}" Margin="0,18,0,7" />
+                    <ItemsControl ItemsSource="{Binding Solver.Checks}" ItemTemplate="{StaticResource Works.SolverRow}" />
+                  </StackPanel>
+                  <TextBlock Text="{Binding Solver.Statistics}" Style="{StaticResource Works.SecondaryText}" Margin="0,15,0,0" />
+                </StackPanel>
+              </ScrollViewer>
+            </Grid>
+          </DockPanel>
+        </Border>
+      </ControlTemplate>
+    </Setter>
+  </Style>
   <DataTemplate x:Key="Works.ModelResult">
     <Border Padding="10,7" BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,0,0,1">
       <Grid>
@@ -1531,6 +1737,8 @@
                                     Command="{Binding DataTables.Toggle}" AccessibleName="打开模拟运算表" />
                     <sdk:WorkButton Height="30" Padding="9,0" Content="方案管理器" IsCurrent="{Binding Scenarios.IsOpen}"
                                     Command="{Binding Scenarios.Toggle}" AccessibleName="打开方案管理器" />
+                    <sdk:WorkButton Height="30" Padding="9,0" Content="规划求解" IsCurrent="{Binding Solver.IsOpen}"
+                                    Command="{Binding Solver.Toggle}" AccessibleName="打开规划求解" />
                   </StackPanel>
                 </WrapPanel>
                 <WrapPanel ItemHeight="34" Visibility="{Binding FormulaTools}">
@@ -4087,6 +4295,7 @@
                 </ScrollViewer>
               </DockPanel>
             </Border>
+            <works:WorkbookSolverPane x:Name="PART_SolverPane" DockPanel.Dock="Right" Width="384" Visibility="{Binding Solver.Visibility}" />
             <Border DockPanel.Dock="Right" Width="332" Visibility="{Binding GoalSeek.Visibility}"
                     Background="{DynamicResource Works.Surface}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="1,0,0,0">
               <DockPanel Margin="15,13,15,13" LastChildFill="True">

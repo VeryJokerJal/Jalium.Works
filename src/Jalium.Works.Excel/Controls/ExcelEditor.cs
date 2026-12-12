@@ -101,6 +101,9 @@ public partial class ExcelEditor : DocumentPane, ICellGridEditHost
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(FormulaAuditRow))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(OutlineTools))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(GoalSeekTools))]
+    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(SolverTools))]
+    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(SolverRule))]
+    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(SolverRow))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(WorkbookCalculationTools))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(ArrayFormulaTools))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(DataTableTools))]
@@ -1098,6 +1101,7 @@ public partial class ExcelEditor : DocumentPane, ICellGridEditHost
         public DataModelTools DataModel { get; }
         public OutlineTools Outline { get; }
         public GoalSeekTools GoalSeek { get; }
+        public SolverTools Solver => GoalSeek.Solver;
         public WorkbookCalculationTools Calculation { get; }
         public ArrayFormulaTools ArrayFormulas { get; }
         public DataTableTools DataTables { get; }
