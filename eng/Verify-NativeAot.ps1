@@ -268,6 +268,7 @@ JALIUM_WORKS_VERIFY_COMMANDS=restart "$1"
                 $commandEvidence -notcontains 'WORKS_PROJECT_SCHEDULE_DESKTOP_OK' -or
                 $commandEvidence -notcontains 'WORKS_PROJECT_BOARD_DESKTOP_OK' -or
                 $commandEvidence -notcontains 'WORKS_PROJECT_PORTFOLIO_DESKTOP_OK' -or
+                $commandEvidence -notcontains 'WORKS_PROJECT_MIGRATION_DESKTOP_OK' -or
                 $commandEvidence -notcontains 'WORKS_ACTIVE_TAB_RESIZE_OK' -or
                 $commandEvidence -notcontains 'WORKS_READONLY_SLIDESHOW_EXIT_OK' -or
                 $commandEvidence -notcontains 'COMMAND_SEARCH_RESTART_OK') {
@@ -384,7 +385,8 @@ JALIUM_WORKS_VERIFY_COMMANDS=restart "$1"
     $projectExitCode = $LASTEXITCODE
     $projectEvidence | Out-Host
     if ($projectExitCode -ne 0 -or $projectEvidence -notcontains 'WORKS_PROJECT_SCHEDULE_OK' -or
-        $projectEvidence -notcontains 'WORKS_PROJECT_BOARD_OK') {
+        $projectEvidence -notcontains 'WORKS_PROJECT_BOARD_OK' -or
+        $projectEvidence -notcontains 'WORKS_PROJECT_MIGRATION_OK') {
         throw 'The native Project schedule verification failed.'
     }
     $showEvidence = & $sample '--verify-presentation-protection'

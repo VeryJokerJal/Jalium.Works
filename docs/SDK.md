@@ -112,7 +112,50 @@ await session.UndoAsync(edited.Plan.Revision);
 
 计划值按状态日期当天及此前的分配成本和按工期分摊的固定成本计算。挣值为各任务当前预算乘填报完成比例之和。实际成本和工时优先读取填报值，缺省按完成比例估算。剩余工期按未完成比例向上取整。进度绩效指数为挣值除以计划值，成本绩效指数为挣值除以实际成本，分母为零时返回空值。
 
-`OpenOrCreateAsync` 在首次提交时创建文件。`SaveCopyAsync` 只写入新路径。会话检查项目 ID、修订号和磁盘内容摘要，同目录暂存校验通过后原子替换。撤销和重做最多保存 50 次会话内操作，重新打开文件后从最新修订继续。单计划限制为 16 MiB、3,000 个任务、32 层、1,000 项资源、15,000 条依赖和 25 万个任务或分配工作日。当前不读取 MPP、Project XML 和 Planner。
+`OpenOrCreateAsync` 在首次提交时创建文件。`SaveCopyAsync` 只写入新路径。会话检查项目 ID、修订号和磁盘内容摘要，同目录暂存校验通过后原子替换。撤销和重做最多保存 50 次会话内操作，重新打开文件后从最新修订继续。单计划限制为 16 MiB、3,000 个任务、32 层、1,000 项资源、15,000 条依赖和 25 万个任务或分配工作日。
+
+### 外部计划迁移
+
+预览只读取本地文件，源数据和目标计划均限 16 MiB。也可以将字节交给 `ProjectSdk.PreviewMigration(bytes, ProjectImportFormat.ProjectXml)`。桌面宿主可调用 `ProjectWorkspace.PreviewMigrationAsync`，从 `PendingMigration` 获取同一份报告。
+
+```csharp
+using Jalium.Works.Project;
+
+var review = await ProjectSdk.PreviewMigrationAsync("release.xml");
+foreach (var issue in review.Issues)
+    Console.WriteLine($"{issue.Location} · {issue.Field}  {issue.Message}");
+await review.SaveReportAsync("review.txt");
+if (review.CanSave && review.Issues.All(i => i.Severity != MigrationSeverity.Loss))
+    await review.SaveCopyAsync("release.jplan");
+```
+
+示例只自动保存没有已知损失的计划。宿主可以让用户确认 `Loss` 明细后另存。`Notice` 说明排程差异和采用的默认值。`Blocked` 表示无法生成计划，此时 `Schedule` 为空。两个保存方法都要求新路径，文本报告包含任务或资源标识，分享前请检查。
+
+**Project XML** 使用 [Project 数据交换命名空间](https://learn.microsoft.com/en-us/office-project/xml-data-interchange/saveversion-element?view=project-client-2016)。根据 UID 和大纲级别重建任务层级，每次导入创建独立计划及资源。保留里程碑、进度、说明、固定成本、实际工时与成本、资源及单位分配。按每天工作分钟数向上取整工期，默认每天 480 分钟。按[依赖类型](https://learn.microsoft.com/en-us/office-project/xml-data-interchange/type-element-multiple-parents?view=project-client-2016)转换四种前置关系，将 [LinkLag](https://learn.microsoft.com/en-us/office-project/xml-data-interchange/predecessorlink-element?view=project-client-2016) 换算为工作日后四舍五入。
+
+保留任务基线 0 至 10 的起止日期和成本，以及[固定开始、固定完成和最早开始约束](https://learn.microsoft.com/en-us/office-project/xml-data-interchange/constrainttype-element?view=project-client-2016)。项目、任务和资源可引用[日历及基础日历](https://learn.microsoft.com/en-us/office-project/xml-data-interchange/calendar-element?view=project-client-2016)。按[星期编号](https://learn.microsoft.com/en-us/office-project/xml-data-interchange/daytype-element?view=project-client-2016)映射工作周，合计日内班次时长，保留明确日期范围内的连续例外。每日工时不统一、跨夜班次、重复例外和分时段工作周无法完整表达，按上级日历排程并报告。缺省项目工作周为周一至周五。
+
+报告逐项列出无法保留的基线、约束和资源日历，标出显式宏或 VBA 节点。未随 XML 导出的内容无法检测。禁止 DTD，忽略外部链接和活动内容。暂不读取二进制 MPP，选择 MPP 只返回阻止原因及无法检查的项目。暂不写回原格式。
+
+**Planner JSON** 支持已合并全部分页的 [Microsoft Graph 任务集合](https://learn.microsoft.com/en-us/graph/api/resources/plannertask?view=graph-rest-1.0) `{"value":[...]}`，也接受下列 Works 本地快照。宿主可以把[任务详情](https://learn.microsoft.com/en-us/graph/api/resources/plannertaskdetails?view=graph-rest-1.0)放入对应任务的 `details`。分组和任务列表可用数组或 `value` 包装。
+
+```json
+{
+  "plan": { "id": "launch", "title": "春季发布" },
+  "startDate": "2026-11-02",
+  "buckets": [{ "id": "design", "name": "设计" }],
+  "users": { "user-1": "小乔" },
+  "categoryDescriptions": { "category1": "体验" },
+  "tasks": [{
+    "id": "test", "planId": "launch", "title": "交互验收", "bucketId": "design",
+    "percentComplete": 50, "dueDateTime": "2026-11-06T10:00:00Z",
+    "assignments": { "user-1": {} }, "appliedCategories": { "category1": true },
+    "details": { "checklist": { "a": { "title": "试运行", "isChecked": true } } }
+  }]
+}
+```
+
+按 `orderHint` 的序数顺序排列分组、任务和检查项。计划、任务和指派按源编号稳定映射，同一用户编号在不同导入计划中共享容量。未提供显示名时使用原用户编号。优先级 0 至 10 对应本地 1000 至 0。每项任务先排 1 个工作日，开始时间取原偏移下的当地日期作为最早开始日，到期时间作为截止日期。项目开始日依次取快照指定日期、最早任务开始日和本机当天。未合并的分页、跨计划混用和重复编号会阻止转换。外部附件、讨论和服务端历史不会迁移。
 
 ### 看板与冲刺
 

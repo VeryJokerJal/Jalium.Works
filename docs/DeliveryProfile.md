@@ -6,7 +6,7 @@
 
 0.39.0 的 Word、Excel、PowerPoint、PDF、Notes、Mail 和 Project SDK 分别发布。Windows 图形 NuGet 和 Linux 图形源码构建均内嵌本产品的 Lookless Controls、默认主题和已编译主题资源。宿主可通过各产品的 `CreateTheme()` 或 JALXAML 字典加载主题、替换控件模板，并为编辑器绑定自己的数据。Native AOT 配置覆盖 Windows 和 Linux x64 的桌面、转换 CLI、文档 API 和 SDK 宿主。 [Native AOT 构建与验收](Aot.md)
 
-Project 使用本地 `.jplan` 计划，支持按日排程、分层任务、四种依赖、状态日期、关键路径、基线、资源超配和整项调平。任务看板与甘特图、依赖表、负荷明细共用同一修订。看板支持分组拖放、冲刺、检查清单、附件和活动记录。组合视图根据跨项目依赖、优先级和共享容量模拟计划快照。跨时区排程、拆分任务、远程多人看板、组合持久化和外部计划迁移仍待实现。[排程规则和范围](SDK.md#项目计划与资源排程)
+Project 使用本地 `.jplan` 计划，支持按日排程、分层任务、四种依赖、状态日期、关键路径、基线、资源超配和整项调平。任务看板与甘特图、依赖表、负荷明细共用同一修订。看板支持分组拖放、冲刺、检查清单、附件和活动记录。组合视图根据跨项目依赖、优先级和共享容量模拟计划快照。Project XML 和 Planner 本地 JSON 可预览后转成新计划并导出损失报告。跨时区排程、拆分任务、远程多人看板、组合持久化、二进制 MPP 和外部格式回写仍待实现。[排程规则和范围](SDK.md#项目计划与资源排程)
 
 Linux 桌面使用系统 Poppler GLib 和 Cairo 渲染 PDF 页面。PDF 扫描识别使用 Windows 的系统 OCR。文件空间在 Windows 使用凭据管理器，在 Linux 将访问令牌保留于当前连接。 [Linux 桌面部署](Aot.md#linux-x64-桌面)
 

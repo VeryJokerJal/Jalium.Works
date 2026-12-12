@@ -61,6 +61,22 @@ internal static class ProjectScheduleSample
                 portfolio.Projects.Single(p => p.ProjectId == other.Id).Start != monday.AddDays(3))
                 throw new InvalidDataException("Portfolio visibility or dependency failed.");
             Console.WriteLine("WORKS_PROJECT_BOARD_OK");
+
+            var migration = ProjectSdk.PreviewMigration("""
+                <Project xmlns="http://schemas.microsoft.com/project">
+                  <StartDate>2026-11-02</StartDate><Tasks>
+                    <Task><UID>1</UID><Name>设计</Name><Duration>PT16H0M0S</Duration><ConstraintType>7</ConstraintType></Task>
+                  </Tasks>
+                </Project>
+                """u8.ToArray(), ProjectImportFormat.ProjectXml, token);
+            var mapped = ProjectSdk.PreviewMigration("""
+                {"value":[{"id":"a","planId":"p","title":"任务","assignments":{"worker":{}},"startDateTime":"2026-11-02T00:00:00Z"}]}
+                """u8.ToArray(), ProjectImportFormat.PlannerJson, token);
+            if (migration.Schedule?.Rows.Single().Duration != 2 ||
+                !migration.Issues.Any(i => i.Field == "约束" && i.Severity == MigrationSeverity.Loss) ||
+                mapped.Schedule?.Plan.Resources.Single().Name != "worker")
+                throw new InvalidDataException("Project migration failed.");
+            Console.WriteLine("WORKS_PROJECT_MIGRATION_OK");
         }
         finally { File.Delete(path); }
         Console.WriteLine("WORKS_PROJECT_SCHEDULE_OK");

@@ -11,6 +11,7 @@ namespace Jalium.Works.Project;
 [TemplatePart(Name = "PART_BoardScroll", Type = typeof(ScrollViewer))]
 [TemplatePart(Name = "PART_BoardPreview", Type = typeof(FrameworkElement))]
 [TemplatePart(Name = "PART_BoardMarker", Type = typeof(FrameworkElement))]
+[TemplatePart(Name = "PART_ReviewScroll", Type = typeof(ScrollViewer))]
 public sealed partial class ProjectWorkspace : Control, IDisposable
 {
     private readonly CancellationTokenSource lifetime = new();
@@ -35,6 +36,7 @@ public sealed partial class ProjectWorkspace : Control, IDisposable
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(ProjectLine))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(HandoffLine))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(ShortageLine))]
+    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(ReviewLine))]
     public ProjectWorkspace()
     {
         view = new(this, lifetime.Token);
@@ -220,6 +222,7 @@ public sealed partial class ProjectWorkspace : Control, IDisposable
 
         public void Attach(ProjectSession session)
         {
+            SetMigration(null, "");
             Session = session;
             resourceId = null;
             selected = Schedule.Rows.FirstOrDefault(r => !r.Summary)?.Task.Id;
@@ -258,6 +261,7 @@ public sealed partial class ProjectWorkspace : Control, IDisposable
         private void Switch(int target)
         {
             if (!CanSwitch()) return;
+            SetMigration(null, "");
             if (resourceId is not null && target != 2) resourceId = null;
             if (target == 3)
             {

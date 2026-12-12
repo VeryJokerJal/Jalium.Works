@@ -569,6 +569,46 @@ public partial class WorksWindow
                 await Until(() => Card("正式发布") is null && Card("交互与视觉") is not null, "sprint filter");
                 await Hit("筛选冲刺");
                 await Until(() => Card("正式发布") is not null, "all sprints");
+                var xmlPath = Path.Combine(Path.GetDirectoryName(session.StoragePath!)!, "source.xml");
+                try
+                {
+                    await File.WriteAllTextAsync(xmlPath, """
+                        <Project xmlns="http://schemas.microsoft.com/project">
+                          <Title>春季发布计划</Title><StartDate>2026-11-02</StartDate>
+                          <Tasks>
+                            <Task><UID>1</UID><Name>交互设计</Name><Duration>PT16H0M0S</Duration><PercentComplete>65</PercentComplete>
+                              <Baseline><Number>1</Number><Start>2026-11-02</Start><Finish>2026-11-04</Finish><Cost>6000</Cost></Baseline>
+                            </Task>
+                            <Task><UID>2</UID><Name>验收</Name><Duration>PT8H0M0S</Duration><ConstraintType>7</ConstraintType>
+                              <ConstraintDate>2026-11-12</ConstraintDate><PredecessorLink><PredecessorUID>1</PredecessorUID></PredecessorLink>
+                            </Task>
+                          </Tasks>
+                          <Resources><Resource><UID>1</UID><Name>设计组</Name><CalendarUID>9</CalendarUID></Resource></Resources>
+                        </Project>
+                        """);
+                    await project.PreviewMigrationAsync(xmlPath);
+                    await Until(() => FindButton(project, b => b.AccessibleName == "另存为新计划") is not null, "migration preview");
+                    if (project.PendingMigration?.Schedule?.Rows.Length != 2 ||
+                        project.PendingMigration.Issues.Count(i => i.Severity == MigrationSeverity.Loss) != 2)
+                        throw new InvalidDataException("Project migration report is incomplete.");
+                    await Hit("迁移任务预览");
+                    await Until(() => FindButton(project, b => b.AccessibleName == "迁移任务预览" && b.IsCurrent) is not null, "migration rows");
+                    await Hit("迁移明细");
+                    await Hit("返回原计划");
+                    await Until(() => Card("交互与视觉") is not null, "original board");
+                    await File.WriteAllTextAsync(xmlPath, "<wrong/>");
+                    await project.PreviewMigrationAsync(xmlPath);
+                    await Until(() => FindButton(project, b => b.AccessibleName == "导出迁移报告") is not null, "blocked migration");
+                    if (project.PendingMigration?.CanSave != false ||
+                        FindButton(project, b => b.AccessibleName == "另存为新计划") is not null)
+                        throw new InvalidDataException("A blocked migration offered to save a new plan.");
+                    await Hit("返回原计划");
+                    await Until(() => project.PendingMigration is null && Card("交互与视觉") is not null, "return to board");
+                    if (project.Session != session || session.Current.Plan.Revision != 9)
+                        throw new InvalidDataException("Migration modified the active plan.");
+                    Console.WriteLine("WORKS_PROJECT_MIGRATION_DESKTOP_OK");
+                }
+                finally { File.Delete(xmlPath); }
                 await Hit("看板动态");
                 await Hit("项目甘特图");
                 var board = await ProjectSdk.OpenAsync(session.StoragePath!);

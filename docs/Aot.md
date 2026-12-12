@@ -117,4 +117,6 @@ dotnet publish samples/Jalium.Works.Sdk.Headless -c Release -p:WorksNativeAot=tr
 
 0.39.0 的 `--verify-project-schedule` 在无窗口原生样例中验证工作日历、基线、撤销与重开，以及看板移动、检查清单、附件完整性、受限项目和跨项目交付日期，分别输出 `WORKS_PROJECT_SCHEDULE_OK` 和 `WORKS_PROJECT_BOARD_OK`。Linux X11 原生命令验证在 `ProjectWorkspace` 中实际编辑任务、调平资源、取消及提交拖动、筛选冲刺、填写跨项目依赖，验证后重新打开来源文件。检查标记为 `WORKS_PROJECT_SCHEDULE_DESKTOP_OK`、`WORKS_PROJECT_BOARD_DESKTOP_OK` 和 `WORKS_PROJECT_PORTFOLIO_DESKTOP_OK`。项目包布局检查覆盖两个目标的程序集引用、主题、模板和控件归属。
 
+同一原生样例还会转换 Project XML 和 Planner 本地任务集合，检查工期、约束丢失提示和指派，成功时输出 `WORKS_PROJECT_MIGRATION_OK`。Linux X11 桌面在看板上打开迁移预览，切换任务与报告，检查无效文件不会提供另存入口，并核对返回时的原计划和修订号。成功时输出 `WORKS_PROJECT_MIGRATION_DESKTOP_OK`。
+
 0.38.0 增加 `--tasks-workspace-sample <目录>` 与 `--excel-external-link-sample <目录>`。样例分别验证邮件与待办共享完成状态、跨夏令时推进和重启后提醒去重，以及 XLSX 外链离线结果、显式刷新、版本保留和断开撤销。`eng/Verify-ServiceBackup.ps1` 用已发布的服务和工作进程执行停机备份与恢复，然后通过 HTTP 比对历史版本、共享权限、文件制品和审计记录。

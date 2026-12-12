@@ -319,11 +319,83 @@
     </Border>
   </DataTemplate>
 
+  <DataTemplate x:Key="Project.ReviewLine">
+    <Border BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,0,0,1" Padding="4,12">
+      <DockPanel>
+        <Grid Width="68" DockPanel.Dock="Right" VerticalAlignment="Center" Margin="14,0,0,0">
+          <Border Background="{DynamicResource Works.GreenTint}" Padding="6,4" CornerRadius="6" Visibility="{Binding Info}">
+            <TextBlock Text="{Binding Badge}" Style="{StaticResource Project.Label}" HorizontalAlignment="Center"
+                       Foreground="{DynamicResource Works.Green}" />
+          </Border>
+          <Border Background="{DynamicResource Works.OrangeTint}" Padding="6,4" CornerRadius="6" Visibility="{Binding Warning}">
+            <TextBlock Text="{Binding Badge}" Style="{StaticResource Project.Label}" HorizontalAlignment="Center"
+                       Foreground="{DynamicResource Works.Orange}" />
+          </Border>
+        </Grid>
+        <TextBlock DockPanel.Dock="Left" Text="{Binding Location}" Width="144" Margin="0,0,16,0" VerticalAlignment="Top"
+                   TextWrapping="Wrap" Style="{StaticResource Works.SecondaryText}" />
+        <StackPanel>
+          <TextBlock Text="{Binding Title}" Style="{StaticResource Works.BodyText}" TextWrapping="Wrap" FontWeight="SemiBold" />
+          <TextBlock Text="{Binding Detail}" Style="{StaticResource Works.SecondaryText}" TextWrapping="Wrap" Margin="0,4,0,0" />
+        </StackPanel>
+      </DockPanel>
+    </Border>
+  </DataTemplate>
   <Style TargetType="{x:Type project:ProjectWorkspace}">
     <Setter Property="Template">
       <ControlTemplate TargetType="{x:Type project:ProjectWorkspace}">
         <Border x:Name="PART_EditorSurface" Background="{DynamicResource Works.Paper}" Padding="18,16,18,12">
-          <DockPanel LastChildFill="True">
+          <Grid>
+          <DockPanel Visibility="{Binding ReviewVisibility}" IsEnabled="{Binding Ready}" MaxWidth="1160">
+            <DockPanel DockPanel.Dock="Top" Margin="0,0,0,15">
+              <sdk:WorkButton DockPanel.Dock="Right" Style="{StaticResource Works.Primary}" Content="另存为新计划" AccessibleName="另存为新计划"
+                              Visibility="{Binding SaveVisibility}" Command="{Binding SaveMigration}" Margin="9,0,0,0" />
+              <sdk:WorkButton DockPanel.Dock="Right" Style="{StaticResource Works.Outline}" Content="导出报告" AccessibleName="导出迁移报告"
+                              Command="{Binding ExportReport}" />
+              <sdk:WorkButton DockPanel.Dock="Left" Style="{StaticResource Works.IconButton}" Icon="&#xE72B;" AccessibleName="返回原计划"
+                              ToolTip="返回原计划" Command="{Binding DismissReview}" Margin="0,0,10,0" />
+              <StackPanel VerticalAlignment="Center">
+                <TextBlock Text="迁移预览" Style="{StaticResource Works.SectionTitle}" />
+                <TextBlock Text="{Binding ImportFile}" Style="{StaticResource Works.SecondaryText}" TextTrimming="CharacterEllipsis" Margin="0,3,10,0" />
+              </StackPanel>
+            </DockPanel>
+            <TextBlock DockPanel.Dock="Bottom" Text="{Binding Message}" Style="{StaticResource Works.SecondaryText}"
+                       Margin="4,10,4,0" TextWrapping="Wrap" />
+            <Border Background="{DynamicResource Works.Surface}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="1"
+                    Padding="18,16,18,8" CornerRadius="12">
+              <DockPanel>
+                <Border DockPanel.Dock="Top" Background="{DynamicResource Works.Selection}" Padding="17,14" CornerRadius="9" Margin="0,0,0,13">
+                  <DockPanel>
+                    <TextBlock DockPanel.Dock="Right" Text="{Binding ReviewWarnings}" Style="{StaticResource Works.BodyText}"
+                               Foreground="{DynamicResource Works.Accent}" VerticalAlignment="Center" Margin="14,0,0,0" FontWeight="SemiBold" />
+                    <StackPanel>
+                      <TextBlock Text="{Binding ReviewHeading}" Style="{StaticResource Works.SectionTitle}" FontSize="17" TextTrimming="CharacterEllipsis" />
+                      <TextBlock Text="{Binding ReviewCounts}" Style="{StaticResource Works.BodyText}" TextWrapping="Wrap" Margin="0,6,0,0" />
+                    </StackPanel>
+                  </DockPanel>
+                </Border>
+                <DockPanel DockPanel.Dock="Top" Margin="0,0,0,6">
+                  <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                    <sdk:WorkButton Style="{StaticResource Project.SmallIcon}" Icon="&#xE76B;" Command="{Binding PreviousReview}"
+                                    AccessibleName="迁移明细上一页" IsEnabled="{Binding PreviousEnabled}" />
+                    <TextBlock Text="{Binding ReviewPages}" Style="{StaticResource Project.Label}" Margin="9,0" />
+                    <sdk:WorkButton Style="{StaticResource Project.SmallIcon}" Icon="&#xE76C;" Command="{Binding NextReview}"
+                                    AccessibleName="迁移明细下一页" IsEnabled="{Binding NextEnabled}" />
+                  </StackPanel>
+                  <StackPanel Orientation="Horizontal">
+                    <sdk:WorkButton Style="{StaticResource Project.View}" Content="{Binding ReviewIssues}" AccessibleName="迁移明细"
+                                    IsCurrent="{Binding ShowChecks}" Command="{Binding CheckIssues}" />
+                    <sdk:WorkButton Style="{StaticResource Project.View}" Content="任务预览" AccessibleName="迁移任务预览"
+                                    IsCurrent="{Binding ShowRows}" Visibility="{Binding SaveVisibility}" Command="{Binding ReviewSchedule}" />
+                  </StackPanel>
+                </DockPanel>
+                <ScrollViewer x:Name="PART_ReviewScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                  <sdk:WorkItemsControl ItemsSource="{Binding ReviewLines}" ItemTemplate="{StaticResource Project.ReviewLine}" />
+                </ScrollViewer>
+              </DockPanel>
+            </Border>
+          </DockPanel>
+          <DockPanel LastChildFill="True" Visibility="{Binding EditorVisibility}">
             <DockPanel DockPanel.Dock="Top" Margin="2,0,0,15">
               <sdk:WorkButton DockPanel.Dock="Right" Style="{StaticResource Works.Primary}" Content="添加计划快照" Command="{Binding IncludeProject}"
                               AccessibleName="添加计划快照" Visibility="{Binding PortfolioPanel}" IsEnabled="{Binding Ready}" />
@@ -334,6 +406,8 @@
                                 AccessibleName="重做计划修改" ToolTip="重做计划修改" />
                 <sdk:WorkButton Style="{StaticResource Works.IconButton}" Icon="&#xE792;" Command="{Binding SaveCopy}"
                                 AccessibleName="另存项目副本" ToolTip="另存项目副本" />
+                <sdk:WorkButton Style="{StaticResource Works.IconButton}" Icon="&#xE8B5;" Command="{Binding ImportProject}"
+                                AccessibleName="导入外部计划" ToolTip="导入 Project XML 或 Planner JSON" />
                 <Border Background="{DynamicResource Works.Line}" Width="1" Height="20" Margin="8,0,11,0" />
                 <sdk:WorkButton Style="{StaticResource Works.Outline}" Content="计划设置" AccessibleName="计划设置"
                                 Command="{Binding Settings}" IsCurrent="{Binding SettingsCurrent}" />
@@ -777,12 +851,15 @@
                       <sdk:WorkButton Style="{StaticResource Works.Primary}" Content="新建任务" AccessibleName="新建第一项任务" Command="{Binding Add}" Margin="0,0,8,0" />
                       <sdk:WorkButton Style="{StaticResource Works.Outline}" Content="载入示例计划" AccessibleName="载入示例计划" Command="{Binding Sample}"
                                       Visibility="{Binding SampleAvailable}" />
+                      <sdk:WorkButton Style="{StaticResource Works.Outline}" Content="导入计划" AccessibleName="导入计划" Command="{Binding ImportProject}"
+                                      Margin="8,0,0,0" />
                     </StackPanel>
                   </StackPanel>
                 </Grid>
               </DockPanel>
             </Border>
           </DockPanel>
+          </Grid>
         </Border>
       </ControlTemplate>
     </Setter>
