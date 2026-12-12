@@ -259,6 +259,7 @@ await ExcelQuickFillExample.VerifyAsync(token);
 await ExcelDisplayedPrecisionExample.RunAsync(null, token);
 await ExcelXlsbExample.VerifyAsync(token);
 await WorksheetLambdaExample.VerifyAsync(token);
+await WorksheetFunctionExample.VerifyAsync(token);
 await WorksheetPivotExample.VerifyAsync(token);
 await WorksheetGoalSeekExample.VerifyAsync(token);
 await WorksheetLegacyArrayExample.VerifyAsync(token);

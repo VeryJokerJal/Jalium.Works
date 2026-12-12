@@ -1029,6 +1029,36 @@ var (start, end) = SlideConnectorGeometry.GetEndpoints(connector);
 
 `ExcelSdk.GetSpill(session, sheetId, address, revision)` 返回锚点、范围、行列数、阻塞类型及地址。向溢出目标格写入时整批返回 `SPILL_DESTINATION_READ_ONLY`。支持同工作簿的 `A1#` 和 `@` 引用，单个数组上限 100,000 个结果。函数包括 `FILTER`、`SORT`、`SORTBY`、`UNIQUE`、`SEQUENCE`、`RANDARRAY`、`TAKE`、`DROP`、`HSTACK`、`VSTACK`、`TOROW` 和 `TOCOL`。[溢出示例](../samples/Jalium.Works.Sdk.Headless/WorksheetSpillExample.cs)
 
+#### Excel 函数兼容性
+
+在「公式」中打开「函数兼容性」，或用 Ctrl+Shift+P 搜索同名命令。桌面初始目标为 Excel 2021。「需关注」显示目标版本过旧、本机仅支持部分用法、需要外部服务、暂不计算和未登记的函数。「全部函数」列出本工作簿实际使用的函数。版本标签表示函数首次可用的发行系列，具体渠道和账户仍可能影响可用性。版本与签名参考 [Microsoft Excel 函数目录](https://support.microsoft.com/en-us/excel/excel-functions-alphabetical)、[GROUPBY](https://support.microsoft.com/en-us/excel/functions/groupby-function) 和 [PIVOTBY](https://support.microsoft.com/en-us/excel/functions/pivotby-function)。
+
+在使用 `Jalium.Works.Excel` 和 `Jalium.Works.Engine` 的应用中，可以直接检查会话的指定修订。省略目标版本时 SDK 按 Microsoft 365 检查。
+
+```csharp
+var catalog = ExcelSdk.GetFunctionCatalog();
+var report = ExcelSdk.InspectFunctionCompatibility(session, ExcelFunctionVersion.Excel2021,
+    revision: session.GetSnapshot().Revision, cancellationToken: token);
+foreach (var item in report.Functions.Where(item => item.NeedsAttention))
+    Console.WriteLine($"{item.Name}  {item.Location}  {item.Calls}  {item.Support}");
+var latest = report.ForTarget(ExcelFunctionVersion.Microsoft365);
+```
+
+- `WorkbookFunctionCatalog.Find` 接受规范函数名和文件中的 `_xlfn.` 名称。目录提供签名、版本、服务类别与计算状态。可通过 `catalog.Length` 读取当前目录大小。
+- `RequiresNewerVersion` 只比较目标版本。`ForTarget` 复用检查结果，不重新扫描工作簿。未登记的函数返回 `Unknown`，不推断最低版本。调用次数按公式中的静态调用位置计算，包含可检查的命名公式、验证规则、条件格式和表格列模板。报告会跳过隐藏工作表、隐藏名称、受保护的隐藏公式以及受保护表的规则和模板，并给出跳过数量。检查不会执行公式、发送参数或刷新缓存。
+- `WorkbookFunctionCompatibility.InspectCell` 返回指定可见公式中的首个不可用调用。GROUPBY、PIVOTBY 等保留原式，IMAGE、TRANSLATE、DETECTLANGUAGE 等标记服务不可用。若导入了旧计算结果，请同时查看 `WorkbookCalculation.Inspect` 的 `ImportedStaleValue` 和 `NeedsRecalculation`。
+- `session.PreviewSave(DocumentFormat.Xls)` 与 XLT 预检使用 `XLS-BIFF-EXPORT-FUNCTION` 逐函数列出版本冲突、写入器限制及未登记调用。实际能否写入由旧格式编码器另行检查，无法表达的公式仍会阻止写入。
+
+三个正则函数可离线计算。输入 `=REGEXEXTRACT("Q4-0012","(Q\d)-(\d+)",2)`，当前格与右侧单元格分别显示 Q4 和 0012，提取结果保持文本类型。
+
+| 函数 | 本机行为 |
+| --- | --- |
+| [REGEXTEST](https://support.microsoft.com/en-us/excel/functions/regextest-function) | 测试是否匹配，大小写参数 1 表示忽略大小写。 |
+| [REGEXEXTRACT](https://support.microsoft.com/en-us/excel/functions/regexextract-function) | 模式 0 取首个匹配，1 横向列出全部匹配，2 横向列出首个匹配的捕获组。没有匹配时返回 `#N/A`。 |
+| [REGEXREPLACE](https://support.microsoft.com/en-us/excel/functions/regexreplace-function) | 默认全部替换，正数从头计数，负数从尾计数。替换文本可用 `$1` 等编号引用捕获组。 |
+
+本机采用 .NET 非回溯正则引擎，支持 Excel 所用 PCRE2 语法的一部分。模式和选项须为标量，输入区域支持测试、替换与逐格提取首个匹配。环视、模式内反向引用、无效参数返回 `#VALUE!`。模式最多 1,024 个 UTF-16 代码单元，单格文本最多 32,767 个。超出计算预算、输出长度或匹配超时时返回 `#LIMIT!`。 [可运行的 Native AOT 示例](../samples/Jalium.Works.Sdk.Headless/WorksheetFunctionExample.cs)
+
 #### Excel 文本公式
 
 可在公式栏输入文本公式，也可通过 SetCells 提交。TEXTBEFORE 和 TEXTAFTER 支持按指定出现次数从头或从尾查找、区分大小写、将文本边界作为分隔符、指定未匹配时的返回值。TEXTJOIN 按行遍历范围或数组，可保留或跳过空值，结果上限为 32,767 个字符。 [TEXTBEFORE](https://support.microsoft.com/en-us/excel/functions/textbefore-function) · [TEXTAFTER](https://support.microsoft.com/en-us/excel/functions/textafter-function) · [TEXTJOIN](https://support.microsoft.com/en-gb/office/textjoin-function-357b449a-ec91-49d0-80c3-0e8fc845691c)

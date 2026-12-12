@@ -89,6 +89,8 @@ public partial class ExcelEditor : DocumentPane, ICellGridEditHost
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(CommentMessageRow))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(WorksheetCleanupCell))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(FormulaAuditTools))]
+    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(FunctionCompatibilityTools))]
+    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(FunctionCompatibilityRow))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(ExternalLinkTools))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(DataConnectionTools))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(DataConnectionTools.RefreshRow))]
@@ -596,6 +598,9 @@ public partial class ExcelEditor : DocumentPane, ICellGridEditHost
         string location = grid.HasMultipleAreas ? $"{grid.AddressCaption(grid.Anchor)}  ·  {selection.Areas.Length:N0} 个区域" : DisplayRangeAddress(selected);
         SetStatus($"{sheet.Name}  ·  {location}" + (selection.CellCount > 1 ? $"  ·  {selection.CellCount:N0} 个单元格" : "")
             + (formulaHidden ? "  ·  公式已隐藏" : !cellUnlocked ? "  ·  单元格已锁定" : "")
+            + (!formulaHidden && (active?.IsFormula == true || fixedArray is not null) && _workbook is { } currentBook &&
+                WorkbookFunctionCompatibility.InspectCell(currentBook, sheet.Id, fixedArray?.Anchor ?? grid.Anchor) is { } unavailable
+                ? $"  ·  {unavailable.Name} · {FunctionStatus(unavailable)}" : "")
             + (stale ? "  ·  原工作簿缓存，需重算" : "")
             + (!stale && reading?.NeedsRecalculation == true ? "  ·  公式结果待重算" : "")
             + (externalStale ? "  ·  外部链接缓存未验证" : "")

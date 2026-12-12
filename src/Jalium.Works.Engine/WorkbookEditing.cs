@@ -111,35 +111,47 @@ public sealed record DeleteWorksheet(Guid SheetId) : DocumentEdit
 public static partial class WorkbookReferences
 {
     private const string FutureFunctionPrefix = "_xlfn.";
-    private static readonly HashSet<string> FutureFunctionNames = new(StringComparer.OrdinalIgnoreCase)
+
+    // Use the reference lexer so that strings, table headers and scoped lambda calls stay untouched.
+    private static IEnumerable<ReferenceToken> FunctionTokens(string formula)
     {
-        "XLOOKUP", "XMATCH", "FILTER", "SORT", "SORTBY", "UNIQUE", "SEQUENCE", "RANDARRAY",
-        "TAKE", "DROP", "HSTACK", "VSTACK", "TOROW", "TOCOL", "LET", "LAMBDA", "MAP", "REDUCE", "SCAN", "ISOMITTED",
-        "TEXTBEFORE", "TEXTAFTER", "TEXTSPLIT", "TEXTJOIN",
-        "COVARIANCE.P", "COVARIANCE.S", "FORECAST.LINEAR", "VAR.P", "VAR.S", "STDEV.P", "STDEV.S",
-        "NORM.DIST", "NORM.S.DIST", "NORM.INV", "NORM.S.INV", "DAYS"
-    };
+        if (!formula.Contains('(')) yield break;
+        var tokens = Scan(formula);
+        var bindings = CopyFormulaBindings(formula, tokens, static _ => true);
+        for (int index = 0; index + 1 < tokens.Count; index++)
+        {
+            var token = tokens[index];
+            if (token.Kind != ReferenceTokenKind.Word || tokens[index + 1].Text != "(" ||
+                index > 0 && (tokens[index - 1].Text == "!" || tokens[index - 1].Kind == ReferenceTokenKind.Bracket) ||
+                bindings?.Any(binding => binding.Shadows(token.Text, index)) == true)
+                continue;
+            yield return token;
+        }
+    }
+
+    internal static IEnumerable<string> FunctionNames(string formula)
+    {
+        foreach (var token in FunctionTokens(formula))
+            yield return WorkbookFunctionCatalog.CanonicalName(token.Text);
+    }
 
     internal static string FutureFunctions(string formula, bool toOpenXml)
     {
         formula = WorkbookCalculation.ConvertArrayReferences(formula, toOpenXml);
         if (toOpenXml) formula = OpenXmlTableRows(formula);
         if (!formula.Contains('(')) return formula;
-        var tokens = Scan(formula);
         var output = new StringBuilder(formula.Length);
         int position = 0;
-        for (int index = 0; index + 1 < tokens.Count; index++)
+        foreach (var token in FunctionTokens(formula))
         {
-            var token = tokens[index];
-            if (token.Kind != ReferenceTokenKind.Word || tokens[index + 1].Text != "(" || index > 0 && tokens[index - 1].Text == "!")
-                continue;
             bool prefixed = token.Text.StartsWith(FutureFunctionPrefix, StringComparison.OrdinalIgnoreCase);
             if (prefixed == toOpenXml)
                 continue;
-            string name = prefixed ? token.Text[FutureFunctionPrefix.Length..] : token.Text;
-            if (name.StartsWith("_xlws.", StringComparison.OrdinalIgnoreCase)) name = name[6..];
-            if (!FutureFunctionNames.Contains(name)) continue;
-            name = name.ToUpperInvariant();
+            if (WorkbookFunctionCatalog.Find(token.Text) is not { UsesFuturePrefix: true } definition) continue;
+            // Preserve the literal import spelling for functions for which only the original formula is available.
+            if (!toOpenXml && definition.Support is WorkbookFunctionSupport.PreserveOnly or WorkbookFunctionSupport.ServiceUnavailable)
+                continue;
+            string name = definition.Name;
             output.Append(formula.AsSpan(position, token.Start - position));
             if (toOpenXml)
             {

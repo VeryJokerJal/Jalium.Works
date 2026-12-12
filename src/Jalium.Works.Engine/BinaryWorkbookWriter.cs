@@ -118,6 +118,16 @@ internal static partial class BinaryWorkbook
                     Add("XLS-BIFF-EXPORT-ERROR", $"{sheet.Name}!{address}", "此错误类型在 Excel 97–2003 中没有对应值。", true);
             }
         }
+        var compatibility = WorkbookFunctionCompatibility.Inspect(book, ExcelFunctionVersion.Excel97To2003);
+        foreach (var function in compatibility.Functions)
+        {
+            if (!function.RequiresNewerVersion && BiffFormula.FindFunction(function.Name, out _)) continue;
+            string reason = function.Definition is not { } definition ? "未登记，无法确认旧版支持情况" :
+                function.RequiresNewerVersion ? $"要求 {WorkbookFunctionCatalog.VersionLabel(definition.MinimumVersion)} 或更高版本" :
+                "当前旧格式写入器不支持此函数";
+            notices.Add(new("XLS-BIFF-EXPORT-FUNCTION", function.Location, CompatibilityImpact.PotentialLoss,
+                $"{function.Name} 共调用 {function.Calls} 次，{reason}。建议保留 XLSX 副本。"));
+        }
         if (!book.LegacyImplicitIntersection && !blocked)
         {
             var calculation = new WorkbookCalculation(book);

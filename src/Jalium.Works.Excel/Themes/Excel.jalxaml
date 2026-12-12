@@ -822,6 +822,45 @@
       </DockPanel>
     </Border>
   </DataTemplate>
+  <DataTemplate x:Key="Works.FunctionCompatibilityItem">
+    <Border BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,0,0,1" Padding="2,12,2,10">
+      <StackPanel>
+        <DockPanel LastChildFill="True">
+          <TextBlock DockPanel.Dock="Right" Style="{StaticResource Works.SecondaryText}" Text="{Binding Count}"
+                     Margin="8,0,0,0" VerticalAlignment="Center" />
+          <TextBlock Style="{StaticResource Works.BodyText}" FontWeight="SemiBold" FontSize="14" Text="{Binding Name}"
+                     TextTrimming="CharacterEllipsis" ToolTip="{Binding Signature}" />
+        </DockPanel>
+        <DockPanel LastChildFill="True" Margin="0,6,0,6">
+          <Border DockPanel.Dock="Left" CornerRadius="4" Padding="7,3" Margin="0,0,9,0" Visibility="{Binding Warning}"
+                  Background="{DynamicResource Works.WarnTint}" ToolTip="目标版本不支持此函数">
+            <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Version}" Foreground="{DynamicResource Works.Warn}"
+                       FontWeight="SemiBold" />
+          </Border>
+          <Border DockPanel.Dock="Left" CornerRadius="4" Padding="7,3" Margin="0,0,9,0" Visibility="{Binding Supported}"
+                  Background="{DynamicResource Works.Soft}" ToolTip="函数版本">
+            <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Version}" FontWeight="SemiBold" />
+          </Border>
+          <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Status}" TextTrimming="CharacterEllipsis"
+                     VerticalAlignment="Center" ToolTip="{Binding Status}" />
+        </DockPanel>
+        <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Signature}" FontFamily="Consolas, Segoe UI"
+                   TextTrimming="CharacterEllipsis" ToolTip="{Binding Signature}" />
+        <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Location}" Visibility="{Binding Source}"
+                   Margin="0,6,0,0" TextTrimming="CharacterEllipsis" ToolTip="{Binding Location}" />
+        <sdk:WorkButton Height="28" Margin="0,5,0,0" Padding="5,0" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch"
+                        Visibility="{Binding Jump}" Command="{Binding Navigate}" CommandParameter="{Binding}"
+                        AccessibleName="{Binding AutomationLabel}" ToolTip="转到第一次使用此函数的位置">
+          <DockPanel LastChildFill="True">
+            <TextBlock DockPanel.Dock="Right" Style="{StaticResource Works.SecondaryText}" Text="定位  →" Margin="8,0,0,0"
+                       Foreground="{DynamicResource Works.Accent}" />
+            <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Location}" Foreground="{DynamicResource Works.Accent}"
+                       TextTrimming="CharacterEllipsis" />
+          </DockPanel>
+        </sdk:WorkButton>
+      </StackPanel>
+    </Border>
+  </DataTemplate>
   <DataTemplate x:Key="Works.FormulaAuditLocation">
     <Border BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,0,0,1">
       <DockPanel LastChildFill="True" Margin="0,1">
@@ -1500,6 +1539,9 @@
                                     AccessibleName="管理命名公式和区域" />
                     <sdk:WorkButton Height="30" Padding="8,0" Content="公式审计" IsCurrent="{Binding Audit.IsOpen}"
                                     Command="{Binding Audit.Toggle}" AccessibleName="公式审计" />
+                    <sdk:WorkButton Height="30" Padding="8,0" Content="函数兼容性" IsCurrent="{Binding Audit.Functions.IsOpen}"
+                                    Command="{Binding Audit.Functions.Toggle}" AccessibleName="检查函数兼容性"
+                                    ToolTip="按 Excel 版本检查函数和外部服务依赖" />
                     <sdk:WorkButton Height="30" Padding="8,0" Content="固定数组" IsCurrent="{Binding ArrayFormulas.IsOpen}"
                                     Command="{Binding ArrayFormulas.Toggle}" AccessibleName="传统数组公式" />
                     <sdk:WorkButton Height="30" Padding="8,0" Content="单变量求解" IsCurrent="{Binding GoalSeek.IsOpen}"
@@ -4401,6 +4443,56 @@
                     </StackPanel>
                     <TextBlock Style="{StaticResource Works.BodyText}" Text="跨工作簿引用" FontWeight="SemiBold" Margin="0,0,0,5" />
                     <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding ExternalLinks.Dependencies}" TextWrapping="Wrap" />
+                  </StackPanel>
+                </ScrollViewer>
+              </DockPanel>
+            </Border>
+            <Border x:Name="PART_FunctionCompatibility" DockPanel.Dock="Right" Width="356" Visibility="{Binding Audit.Functions.Visibility}"
+                    Background="{DynamicResource Works.Surface}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="1,0,0,0">
+              <DockPanel Margin="16,14,16,12" LastChildFill="True">
+                <StackPanel DockPanel.Dock="Top">
+                  <DockPanel LastChildFill="True">
+                    <sdk:WorkButton DockPanel.Dock="Right" Style="{StaticResource Works.IconButton}" Width="29" Height="31"
+                                    Icon="&#xE711;" Command="{Binding Audit.Functions.Toggle}" AccessibleName="关闭函数兼容性" />
+                    <TextBlock Style="{StaticResource Works.SectionTitle}" Text="函数兼容性" FontSize="17" VerticalAlignment="Center" />
+                  </DockPanel>
+                  <DockPanel LastChildFill="True" Margin="0,12,0,11">
+                    <TextBlock DockPanel.Dock="Left" Style="{StaticResource Works.BodyText}" Text="目标版本"
+                               Margin="0,0,14,0" VerticalAlignment="Center" />
+                    <ComboBox x:Name="PART_FunctionVersion" Height="34" ItemsSource="{Binding Audit.Functions.Targets}"
+                              SelectedIndex="{Binding Audit.Functions.TargetIndex, Mode=TwoWay}"
+                              automation:AutomationProperties.Name="选择目标 Excel 版本" />
+                  </DockPanel>
+                  <Border Background="{DynamicResource Works.Selection}" CornerRadius="8" Padding="12,11">
+                    <StackPanel>
+                      <TextBlock x:Name="PART_FunctionSummary" Style="{StaticResource Works.BodyText}" Text="{Binding Audit.Functions.Summary}"
+                                 FontWeight="SemiBold" Foreground="{DynamicResource Works.Accent}" />
+                      <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Audit.Functions.Detail}"
+                                 TextWrapping="Wrap" Margin="0,5,0,0" />
+                    </StackPanel>
+                  </Border>
+                  <UniformGrid Columns="2" Margin="0,12,0,3">
+                    <sdk:WorkButton Height="32" Margin="0,0,3,0" Content="需关注" Command="{Binding Audit.Functions.ShowAttention}"
+                                    IsCurrent="{Binding Audit.Functions.AttentionSelected}" />
+                    <sdk:WorkButton Height="32" Margin="3,0,0,0" Content="全部函数" Command="{Binding Audit.Functions.ShowAll}"
+                                    IsCurrent="{Binding Audit.Functions.AllSelected}" />
+                  </UniformGrid>
+                </StackPanel>
+                <StackPanel DockPanel.Dock="Bottom" Margin="0,9,0,0">
+                  <UniformGrid Columns="3" Margin="0,0,0,8" Visibility="{Binding Audit.Functions.Paging}">
+                    <sdk:WorkButton Content="上一页" Height="30" Command="{Binding Audit.Functions.Previous}" />
+                    <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Audit.Functions.Page}"
+                               VerticalAlignment="Center" HorizontalAlignment="Center" />
+                    <sdk:WorkButton Content="下一页" Height="30" Command="{Binding Audit.Functions.Next}" />
+                  </UniformGrid>
+                  <TextBlock Style="{StaticResource Works.SecondaryText}" Text="检查不会改写公式或连接外部服务。" TextWrapping="Wrap" />
+                </StackPanel>
+                <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                  <StackPanel Margin="0,0,7,0">
+                    <sdk:WorkItemsControl ItemsSource="{Binding Audit.Functions.Rows}" ItemTemplate="{StaticResource Works.FunctionCompatibilityItem}"
+                                          automation:AutomationProperties.Name="工作簿函数兼容性结果" />
+                    <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Audit.Functions.Empty}"
+                               Margin="3,16,3,0" TextWrapping="Wrap" />
                   </StackPanel>
                 </ScrollViewer>
               </DockPanel>

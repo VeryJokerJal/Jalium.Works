@@ -51,6 +51,7 @@ public partial class ExcelEditor
         internal FormulaAuditTools(ExcelEditor owner)
         {
             _owner = owner;
+            Functions = new(owner, PreparePanel);
             Toggle = new(TogglePanel, () => CanInspect);
             InspectSelection = new(() =>
             {
@@ -72,6 +73,7 @@ public partial class ExcelEditor
             });
         }
 
+        public FunctionCompatibilityTools Functions { get; }
         public WorksCommand Toggle { get; }
         public WorksCommand InspectSelection { get; }
         public WorksCommand ToggleFormulaDisplay { get; }
@@ -113,6 +115,7 @@ public partial class ExcelEditor
 
         internal void Close()
         {
+            Functions.Close();
             IsOpen = false;
             _requests.Cancel();
             _loading = false;
@@ -126,6 +129,7 @@ public partial class ExcelEditor
         public void Dispose()
         {
             Close();
+            Functions.Dispose();
             _requests.Dispose();
         }
 
@@ -141,6 +145,14 @@ public partial class ExcelEditor
         private void TogglePanel()
         {
             if (IsOpen) { Close(); _owner.Activate(); return; }
+            PreparePanel();
+            IsOpen = true;
+            RefreshSelection(force: true);
+        }
+
+        private void PreparePanel()
+        {
+            Close();
             var tools = _owner._tools;
             tools.SortOpen = false;
             tools.Names.Close();
@@ -148,6 +160,15 @@ public partial class ExcelEditor
             tools.Conditions.Close();
             tools.Filters.Close();
             tools.Tables.Close();
+            tools.Pivots.Close();
+            tools.Slicers.Close();
+            tools.ExternalLinks.Close();
+            tools.DataConnections.Close();
+            tools.ArrayFormulas.Close();
+            tools.GoalSeek.Close();
+            tools.Calculation.Close();
+            tools.DataTables.Close();
+            tools.Scenarios.Close();
             tools.Print.Close();
             tools.Protection.Close();
             tools.Cleanup.Close();
@@ -156,13 +177,12 @@ public partial class ExcelEditor
             tools.Outline.Close();
             tools.CloseAnnotations();
             _owner.CommitPendingInput();
-            IsOpen = true;
-            RefreshSelection(force: true);
         }
 
         internal void RefreshSelection(bool force = false, bool keepTarget = false)
         {
             RefreshCommands();
+            Functions.Refresh();
             if (!IsOpen || _navigating || _owner._calculation is not { } calculation ||
                 _owner.ActiveSheet is not { } sheet || _owner._grid is not { } grid || _owner._workbook is not { } workbook) return;
             var target = keepTarget && _target is { } selected && workbook.Sheets.Any(item => item.Id == selected.SheetId)

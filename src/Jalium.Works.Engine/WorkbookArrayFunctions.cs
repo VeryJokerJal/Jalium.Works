@@ -4,10 +4,11 @@ public sealed partial class WorkbookCalculation
 {
     private sealed partial record Function
     {
-        private bool IsArrayFunction => Name is "SEQUENCE" or "FILTER" or "SORT" or "SORTBY" or "UNIQUE" or "RANDARRAY" or
+        private bool IsArrayFunction => IsRegexFunction || Name is "SEQUENCE" or "FILTER" or "SORT" or "SORTBY" or "UNIQUE" or "RANDARRAY" or
             "TAKE" or "DROP" or "HSTACK" or "VSTACK" or "TOROW" or "TOCOL" or "MAP" or "SCAN" or "TRANSPOSE" or "MMULT" or "TEXTSPLIT";
 
-        internal override bool MayReturnArray => IsArrayFunction || IsNamedCall || HasCalendarArrayArguments || IndexMayReturnArray ||
+        internal override bool MayReturnArray => IsRegexFunction ? RegexMaySpill :
+            IsArrayFunction || IsNamedCall || HasCalendarArrayArguments || IndexMayReturnArray ||
             LookupMayReturnArray || HasTextExtractionArrayArguments ||
             Name is "LET" or "REDUCE" ||
             IsInformationFunction && Arguments.Count == 1 && (Arguments[0].MayReturnArray || Arguments[0] is RangeExpression or StructuredTableReference) ||
@@ -78,6 +79,7 @@ public sealed partial class WorkbookCalculation
             "TRANSPOSE" => TransposeArray(context),
             "MMULT" => MultiplyMatrix(context),
             "TEXTSPLIT" => SplitText(context),
+            _ when IsRegexFunction => RegexText(context),
             _ => ArrayResult.Failure("#NAME?")
         };
 

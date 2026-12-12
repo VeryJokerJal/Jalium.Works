@@ -1,10 +1,12 @@
 #if WORKS_VERIFY_EDITOR_LIFETIME
+using System.Collections.Immutable;
 using System.Diagnostics;
 using System.Globalization;
 using Jalium.UI;
 using Jalium.UI.Controls;
 using Jalium.UI.Media;
 using Jalium.Works.Engine;
+using Jalium.Works.Excel;
 using Jalium.Works.Word;
 
 namespace Jalium.Works.Desktop;
@@ -141,6 +143,34 @@ public partial class WorksWindow
                 await Until(() => FrozenRows() == 1 && workbook.CanUndo, "freeze top row");
                 await Press("ctrl+z");
                 await Until(() => FrozenRows() == 0 && workbook.CanRedo, "undo freeze");
+                var excel = (ExcelEditor)_model.ActiveTab!.Editor;
+                var sheet = ((WorkbookDocument)workbook.Snapshot.Document).Sheets[0];
+                workbook.Execute(new SetCells(sheet.Id, ImmutableDictionary<CellAddress, Cell?>.Empty
+                    .Add(new(2, 1), new("=TRANSLATE(\"annual report\",\"en\",\"zh\")"))
+                    .Add(new(3, 1), new("=REGEXEXTRACT(\"Q4-035\",\"[0-9]+\",1)"))
+                    .Add(new(4, 1), new("=GROUPBY(A1:A3,C1:C3,SUM)"))
+                    .Add(new(5, 1), new("=SUM(1,2)"))));
+                var revision = workbook.Snapshot.Revision;
+                await Show();
+                await Search("function compatibility", "函数兼容性");
+                await Press("Return");
+                string? Summary() => LifetimePart<TextBlock>(excel, "PART_FunctionSummary")?.Text;
+                await Until(() => Summary() == "3 种函数需要更高版本", "Excel version report");
+                await Click(excel, button => button.Content is "全部函数", "show all functions");
+                await Until(() => FindButton(excel, button => button.Content is "全部函数" && button.IsCurrent) is not null,
+                    "include supported functions");
+                await Click(excel, button => button.Content is "需关注", "filter functions");
+                await Until(() => FindButton(excel, button => button.Content is "需关注" && button.IsCurrent) is not null,
+                    "filter supported functions");
+                var version = LifetimePart<ComboBox>(excel, "PART_FunctionVersion") ?? throw new InvalidOperationException("Missing target selector");
+                version.SelectedIndex = 0;
+                await Until(() => Summary() == "未发现已知的版本冲突", "change target to Microsoft 365");
+                await Click(excel, button => button.AccessibleName?.StartsWith("TRANSLATE ·", StringComparison.Ordinal) == true, "first incompatible cell");
+                await Until(() => LifetimePart<TextBox>(excel, "PART_Address")?.Text == "B3", "navigate to B3");
+                await Click(excel, button => button.AccessibleName == "关闭函数兼容性", "close compatibility report");
+                await Until(() => LifetimePart<Border>(excel, "PART_FunctionCompatibility")?.IsVisible == false, "close version report");
+                if (workbook.Snapshot.Revision != revision) throw new InvalidOperationException("Inspecting functions changed workbook content.");
+                Console.WriteLine("EXCEL_FUNCTION_COMPATIBILITY_OK");
                 await Show();
                 await Search("new powerpoint", "新建演示文稿");
                 await Press("Return");

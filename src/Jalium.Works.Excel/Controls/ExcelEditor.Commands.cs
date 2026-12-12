@@ -28,6 +28,7 @@ public partial class ExcelEditor
             Style("date", "日期格式", "数字 date", "Date"),
             Style("general", "常规格式", "数字 general", "General"),
             Style("fill", "淡绿填充", "底色 背景 fill", "Fill"),
+            new(this, "excel.function-compatibility", "函数兼容性", "公式 检查 版本 服务 function compatibility", _tools.Audit.Functions.Toggle),
             new(this, "excel.calculate-sheet", "重算当前工作表", "公式 calculate sheet", _tools.Calculation.RecalculateSheet),
             new(this, "excel.calculate-book", "重算当前工作簿", "公式 calculate workbook", _tools.Calculation.RecalculateWorkbook)
         ];
