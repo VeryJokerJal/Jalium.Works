@@ -13,6 +13,8 @@ internal static class PresentationReconciliation
     {
         if (basis.Id != draft.Id || basis.Id != head.Id)
             throw new EditConflictException("演示文稿的合并基线不一致。");
+        if (basis.IsEditRestricted || draft.IsEditRestricted || head.IsEditRestricted)
+            throw new EditConflictException("演示文稿已限制编辑，不能合并更改。");
 
         var size = Pick((basis.Width, basis.Height), (draft.Width, draft.Height), (head.Width, head.Height), "页面尺寸");
         var design = Pick(basis.Design, draft.Design, head.Design, "主题、母版和版式", Same);

@@ -52,7 +52,31 @@ internal sealed partial class WorkspaceModel
             ? destinations[picker.SelectedIndex].Format : null;
     }
 
-    private void StartInitialSlideShow(string path)
+    internal async Task<PresentationPublishDestination?> SelectFinalCopyAsync(DocumentTab tab, PresentationPublishRequest request)
+    {
+        var format = request.SuggestedFormat;
+        if (OperatingSystem.IsLinux())
+        {
+            var formats = PresentationDestinations.Where(option => option.Format is DocumentFormat.Ppsx or DocumentFormat.Ppsm).ToArray();
+            if (await SelectOfficeSaveFormatAsync(formats, format, "发布只读放映副本") is not { } choice) return null;
+            format = choice;
+        }
+        if (tab.Workspace != this || tab.Session.Snapshot.Document.Id != request.DocumentId) return null;
+        var target = PowerPointEditor.PickFinalCopyDestination(_window, tab.Session.Path, format, singleFormat: OperatingSystem.IsLinux());
+        if (target is null) return null;
+        var path = Path.GetFullPath(target.Path);
+        if (FindOpenTab(path) is not null || _group.PendingPaths.Contains(path))
+            throw new IOException("目标文件已打开或正在保存，请选择其他文件名。");
+        if (!target.Overwrite && File.Exists(path))
+        {
+            if (await Prompt("替换文件", $"「{Path.GetFileName(path)}」已存在。", "替换", null, "取消",
+                defaultButton: ContentDialogButton.Close) != ContentDialogResult.Primary) return null;
+            return new(path, true);
+        }
+        return target;
+    }
+
+    internal void StartInitialSlideShow(string path)
     {
         if (FindOpenTab(Path.GetFullPath(path)) is not { Editor: PowerPointEditor editor } tab ||
             tab.Session.SourceFormat is not (DocumentFormat.Ppsx or DocumentFormat.Ppsm)) return;

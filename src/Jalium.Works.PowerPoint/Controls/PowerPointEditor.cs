@@ -31,6 +31,7 @@ public partial class PowerPointEditor : DocumentPane
     static PowerPointEditor() => DefaultStyleKeyProperty.OverrideMetadata(typeof(PowerPointEditor), new FrameworkPropertyMetadata(typeof(PowerPointEditor)));
 
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(PresentationTools))]
+    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(ProtectionTools))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(SearchTools))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(SlideSearchRow))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(SlideThumbnail))]
@@ -172,6 +173,7 @@ public partial class PowerPointEditor : DocumentPane
         _show?.Dispose();
         _tools.Sections.Reset();
         _tools.PageSize.Close();
+        _tools.Protection.Close();
         _tools.CustomShows.Close();
         _tools.ZoomNavigation.Close();
         _tools.Review.Close();
@@ -664,6 +666,9 @@ public partial class PowerPointEditor : DocumentPane
             ChangeSlide(slide with { Background = value });
     }
 
+    /// <summary>True while this editor has a live slideshow or rehearsal window.</summary>
+    public bool IsPresenting => _show is not null;
+
     /// <summary>Starts the default named show or presents the current slide in full screen.</summary>
     public void StartSlideShow() => Present(split: false);
 
@@ -763,6 +768,7 @@ public partial class PowerPointEditor : DocumentPane
             ReadingOrder = new ReadingOrderTools(owner);
             Sections = new(owner);
             PageSize = new(owner);
+            Protection = new(owner);
             CustomShows = new(owner);
             ZoomNavigation = new(owner);
             Search = new(owner);
@@ -873,6 +879,7 @@ public partial class PowerPointEditor : DocumentPane
         private List<SlideThumbnail> Slides { get; } = [];
         public SectionTools Sections { get; }
         public PageSizeTools PageSize { get; }
+        public ProtectionTools Protection { get; }
         public CustomShowTools CustomShows { get; }
         public ZoomTools ZoomNavigation { get; }
         public SlideTableTools Table { get; }
@@ -1020,6 +1027,7 @@ public partial class PowerPointEditor : DocumentPane
         {
             Notify(nameof(IsReadOnly));
             Notify(nameof(IsEditable));
+            Protection.Refresh();
             Table.Requery();
             ToggleReviewCommand.Requery();
             ToggleCommentsCommand.Requery();

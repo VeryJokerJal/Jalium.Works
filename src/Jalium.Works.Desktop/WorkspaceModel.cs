@@ -336,7 +336,7 @@ internal sealed partial class WorkspaceModel : Bindable, IDisposable
         if (Application.Current is WorksApplication application)
         {
             foreach (var file in application.InitialFiles)
-                await Run(() => activeWindow.OpenPathAsync(file));
+                await Run(() => activeWindow.OpenPathAsync(file, autoShow: application.InitialFiles.Length == 1));
             if (application.InitialFiles is [var show]) activeWindow.StartInitialSlideShow(show);
         }
     }
@@ -562,7 +562,7 @@ internal sealed partial class WorkspaceModel : Bindable, IDisposable
             await Run(() => OpenPathAsync(file));
     }
 
-    internal async Task OpenPathAsync(string path, bool activate = true, bool remember = true)
+    internal async Task OpenPathAsync(string path, bool activate = true, bool remember = true, bool autoShow = false)
     {
         if (_group.Quitting || _group.Restoring && remember || _window.IsClosingWorkspace) return;
         path = Path.GetFullPath(path);
@@ -611,7 +611,7 @@ internal sealed partial class WorkspaceModel : Bindable, IDisposable
             return;
         try
         {
-            if (await OpenOfficeSessionAsync(path, allowPrompt: activate) is not { } session) return;
+            if (await OpenOfficeSessionAsync(path, allowPrompt: activate, autoShow: autoShow) is not { } session) return;
             AddSession(session, Path.GetFileNameWithoutExtension(path), activate);
             if (remember)
             {

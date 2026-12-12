@@ -9,6 +9,8 @@ public static partial class DocumentStore
             capture.Snapshot.Document is not PresentationDocument presentation)
             throw new NotSupportedException("请从原生 PowerPoint 模板（POTX 或 POTM）创建文稿。");
 
+        if (presentation.IsEditRestricted)
+            throw new UnauthorizedAccessException("此模板已限制编辑，不能用于创建可编辑文稿。");
         var notices = template.Notices;
         if (presentation.VbaProject is not null)
             notices = notices.Add(new("PPT-TEMPLATE-VBA", "VBA 项目", CompatibilityImpact.Information,

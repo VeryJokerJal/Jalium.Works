@@ -418,6 +418,11 @@ public sealed partial class WorksSession : IAsyncDisposable
         Start(token => DocumentStore.WriteCompactPresentationCopyAsync(Engine, output, format, revision, allowLoss, token),
             cancellationToken, "save");
 
+    internal Task<WriteReceipt> SaveFinalPresentationAsync(Stream output, DocumentFormat format, long revision,
+        bool allowLoss, string? password, CancellationToken cancellationToken) =>
+        Start(token => DocumentStore.WriteFinalPresentationAsync(Engine, output, format, revision, allowLoss, password, token),
+            cancellationToken, "save");
+
     public Task<PdfArtifact> ExportAsync(Stream output, string title, long? revision = null, bool allowLoss = false,
         CancellationToken cancellationToken = default)
         => ExportCoreAsync(output, title, revision, allowLoss, null, cancellationToken);

@@ -928,7 +928,7 @@ PowerPointSdk.SetRichTextWithPictures(session, slideId, shapeId,
 
 ### PowerPoint 文件格式与模板
 
-`PowerPointSdk.OpenAsync` 从主部件的内容类型识别 PPTX、POTX、PPSX、PPTM、POTM 和 PPSM。`WorksSession.SourceFormat` 返回识别结果。通过 `SaveAsync(path)` 或 `SaveCopyAsync(stream, format)` 写入对应的原生包。Linux 桌面在选择保存位置前选择文件类型。将单个 PPSX 或 PPSM 交给桌面程序启动会进入放映，退出放映后可编辑文件。
+`PowerPointSdk.OpenAsync` 从主部件的内容类型识别 PPTX、POTX、PPSX、PPTM、POTM 和 PPSM。`WorksSession.SourceFormat` 返回识别结果。通过 `SaveAsync(path)` 或 `SaveCopyAsync(stream, format)` 写入对应的原生包。Linux 桌面在选择保存位置前选择文件类型。将单个 PPSX 或 PPSM 交给桌面程序启动会进入只读放映，退出放映后仍以只读方式浏览。手动打开普通放映文件可继续编辑。
 
 在工作区的「模板」页选择「从本地模板新建」可以用 POTX 或 POTM 创建独立文稿。`PowerPointSdk.CreateFromTemplateAsync(path)` 与 `CreateFromTemplate(templateSession)` 生成新文档标识，继承页面、版式和主题。POTM 的 VBA 项目随原模板保留，符合 PowerPoint 的模板实例行为。 [Microsoft PowerPoint 文件格式](https://learn.microsoft.com/en-us/office/compatibility/xml-file-name-extension-reference-for-office)
 
@@ -940,6 +940,40 @@ await draft.SaveCopyAsync(show, DocumentFormat.Ppsx);
 ```
 
 PPTM、POTM、PPSM 和 JWORK 保留识别到的 `vbaProject.bin` 字节。Works 将部件作为数据处理。转换为无宏格式时，`PreviewSave` 报告 `EXPORT-PPT-VBA`，调用方确认后可传入 `allowLoss: true`。未知 VBA 关系、附加签名和源包未建模的动作会出现在兼容报告中。 [VBA 项目部件](https://learn.microsoft.com/en-us/openspecs/office_standards/ms-offmacro/3a702445-ddfa-4eba-9f4c-a2d02bbb452a)
+
+### 放映保护与最终版副本
+
+`PowerPointSdk.OpenForShowAsync` 提供文件路径和输入流两个重载。该会话可以查询放映顺序和讲者备注、展示、打印及导出。引擎拒绝编辑、撤销、重做及覆盖原文件。可用 `PowerPointSdk.GetProtection` 查询当前状态。
+
+| 字段 | 含义 |
+| --- | --- |
+| `IsReadOnly` | 当前会话是否限制修改，包括宿主要求的只读、文件属性和文稿本身的限制 |
+| `IsSlideShowFile` | 源包的实际类型为 PPSX 或 PPSM |
+| `IsMarkedAsFinal` | 文稿带有[最终版标记](https://learn.microsoft.com/en-us/office/vba/api/powerpoint.presentation.final)，在 Works 中只读打开。标记本身不提供加密 |
+| `HasOpenPassword` | 原文件有打开密码。传入正确的打开密码后，其他修改限制仍然生效 |
+| `HasModificationPassword` | 源包含有 [PowerPoint 修改校验信息](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.presentation.modificationverifier?view=openxml-3.0.1)。当前只读打开，可另存同格式原包，不支持修改密码解锁或移除此限制 |
+| `SignatureStatus` | 按源包检查 OOXML 或 ODP 文档签名痕迹。返回 `PresentUnverified`、`NoneDetected` 或 `NotInspected`。不验证签名有效性、签名人或证书信任，也不代表 VBA 签名状态 |
+
+发布前用当前修订调用 `PreviewFinalCopy` 核对兼容性。新副本默认使用 PPSX，也可指定 PPSM、PPTX 或 PPTM。需要保留支持的 VBA 项目时使用启用宏的格式。调用方可以通过 `password` 设置打开密码，已加密稿件默认沿用原打开密码。输出仍包含原稿中支持的备注与批注，请在分发前检查内容。
+
+```csharp
+await using var author = await PowerPointSdk.OpenAsync("Briefing.pptx");
+long revision = author.GetSnapshot().Revision;
+var preview = PowerPointSdk.PreviewFinalCopy(author, revision);
+if (!preview.RequiresConfirmation)
+{
+    using var output = new MemoryStream();
+    await PowerPointSdk.SaveFinalCopyAsync(author, output, revision);
+    output.Position = 0;
+    await using var show = await PowerPointSdk.OpenForShowAsync(output, new("Briefing.ppsx"));
+    var state = PowerPointSdk.GetProtection(show);
+    Console.WriteLine(state.IsReadOnly && state.IsMarkedAsFinal);
+}
+```
+
+写副本不切换原稿路径，不清空撤销记录。原稿修订已变化时返回 `REVISION_CONFLICT`。签名等内容可能丢失时，先展示预检提示，用户确认后再传入 `allowLoss: true`。JWORK 保留最终版标记。转为 ODP 前需要确认该标记会丢失。 [无窗口示例](../samples/Jalium.Works.Sdk.Headless/PresentationProtectionSample.cs)
+
+嵌入 `PowerPointEditor` 时可通过 `SelectFinalCopyAsync` 接入宿主的文件选择器。回调收到原稿标识、修订和建议格式，返回 `PresentationPublishDestination` 或返回 `null` 取消。只有用户已确认替换文件时才将 `Overwrite` 设为 `true`。控件会重新核对修订并原子写入 PPSX 或 PPSM。
 
 ### PowerPoint 原包保存
 

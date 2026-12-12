@@ -104,6 +104,7 @@ public partial class PowerPointEditor
         {
             if (_open) { Close(); return; }
             if (_owner.CurrentSlide is null) return;
+            _owner._tools.Protection.Close();
             _open = true;
             _mode = PresentationResizeMode.Fit;
             LoadDraft(_source);

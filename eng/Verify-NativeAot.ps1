@@ -264,6 +264,9 @@ JALIUM_WORKS_VERIFY_COMMANDS=restart "$1"
                 $commandEvidence -notcontains 'EXCEL_ANALYSIS_OK' -or
                 $commandEvidence -notcontains 'WORKS_OBJECT_REVIEW_OK' -or
                 $commandEvidence -notcontains 'WORKS_ADMINISTRATION_DESKTOP_OK' -or
+                $commandEvidence -notcontains 'WORKS_PRESENTATION_PROTECTION_DESKTOP_OK' -or
+                $commandEvidence -notcontains 'WORKS_ACTIVE_TAB_RESIZE_OK' -or
+                $commandEvidence -notcontains 'WORKS_READONLY_SLIDESHOW_EXIT_OK' -or
                 $commandEvidence -notcontains 'COMMAND_SEARCH_RESTART_OK') {
                 throw 'The native Linux command search, shortcut or Excel formula verification failed.'
             }
@@ -373,6 +376,13 @@ JALIUM_WORKS_VERIFY_COMMANDS=restart "$1"
         $sampleEvidence -notcontains 'WORKS_PRESENTATION_TABLE_CLIPBOARD_OK' -or
         $sampleEvidence -notcontains 'WORKS_SHEET_TO_SLIDE_TABLE_OK' -or
         $sampleEvidence -notcontains 'WORKS_SLIDE_NATIVE_TABLE_PASTE_OK') { throw 'The headless SDK verification failed.' }
+
+    $showEvidence = & $sample '--verify-presentation-protection'
+    $showExitCode = $LASTEXITCODE
+    $showEvidence | Out-Host
+    if ($showExitCode -ne 0 -or $showEvidence -notcontains 'WORKS_PRESENTATION_PROTECTION_OK') {
+        throw 'The native PowerPoint protection verification failed.'
+    }
 
     $wordEditingEvidence = & $sample '--word-editing-protection-sample' (Join-Path $work 'word-editing-protection')
     $wordEditingExitCode = $LASTEXITCODE

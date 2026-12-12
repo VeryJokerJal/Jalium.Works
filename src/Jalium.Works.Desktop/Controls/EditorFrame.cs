@@ -53,6 +53,8 @@ internal sealed partial class DocumentTab : Bindable, IDisposable
             _ => throw new ArgumentOutOfRangeException()
         };
         Editor.Report = workspace.Inform;
+        if (Editor is PowerPointEditor slides)
+            slides.SelectFinalCopyAsync = request => _workspace.SelectFinalCopyAsync(this, request);
         if (Editor is ExcelEditor excel) excel.WorkbookWindowId = workbookWindowId;
         Editor.Session = Session;
         if (Editor is WordEditor word)
@@ -380,6 +382,7 @@ internal sealed partial class DocumentTab : Bindable, IDisposable
             reader.TextCopySaved -= OpenPdfCopy;
             reader.ExternalLinkRequested -= OpenPdfLink;
         }
+        if (Editor is PowerPointEditor slides) slides.SelectFinalCopyAsync = null;
         Editor.Dispose();
         if (PresentationPages is { } pages)
             _ = pages.DisposeAsync();

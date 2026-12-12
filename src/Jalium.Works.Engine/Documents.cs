@@ -858,6 +858,15 @@ public sealed record Slide(Guid Id, string? Background, ImmutableArray<SlideObje
 public sealed record PresentationDocument(Guid Id, ImmutableArray<Slide> Slides, double Width = 960, double Height = 540)
     : OfficeDocument(Id)
 {
+    /// <summary>PowerPoint's final flag is an editing preference, independent of encryption.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool IsMarkedAsFinal { get; init; }
+    /// <summary>A modification verifier exists in the original package. Its contents stay in the source.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool HasModificationPassword { get; init; }
+    [JsonIgnore]
+    public bool IsEditRestricted => IsMarkedAsFinal || HasModificationPassword;
+
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public PresentationDesign? Design { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]

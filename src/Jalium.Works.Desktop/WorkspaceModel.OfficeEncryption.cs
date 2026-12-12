@@ -1,3 +1,4 @@
+using Jalium.UI;
 using Jalium.UI.Controls;
 using Jalium.UI.Threading;
 using Jalium.Works.Engine;
@@ -6,9 +7,15 @@ namespace Jalium.Works.Desktop;
 
 internal sealed partial class WorkspaceModel
 {
-    private async Task<DocumentSession?> OpenOfficeSessionAsync(string path, bool allowPrompt)
+    private async Task<DocumentSession?> OpenOfficeSessionAsync(string path, bool allowPrompt, bool autoShow = false)
     {
-        try { return await DocumentStore.OpenAsync(path, _lifetime.Token); }
+        // The layout may restore the launch file before the command line is processed.
+        autoShow |= _group.Restoring && Application.Current is WorksApplication { InitialFiles: [var launch] } &&
+            string.Equals(Path.GetFullPath(path), Path.GetFullPath(launch),
+                OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal);
+        Task<DocumentSession> Open(string? password) =>
+            DocumentStore.OpenFileAsync(path, password, _lifetime.Token, readOnlySlideShows: autoShow);
+        try { return await Open(null); }
         catch (OfficePasswordRequiredException)
         {
             if (!allowPrompt)
@@ -21,7 +28,7 @@ internal sealed partial class WorkspaceModel
         string error = "";
         while (await RequestOfficePasswordAsync("打开受保护的文档", Path.GetFileName(path), error, confirm: false) is { } password)
         {
-            try { return await DocumentStore.OpenProtectedAsync(path, password, _lifetime.Token); }
+            try { return await Open(password); }
             catch (OfficePasswordIncorrectException rejected) { error = rejected.Message; }
         }
         return null;

@@ -9,6 +9,7 @@ namespace Jalium.Works.Desktop;
 public partial class WorkspaceControl : Control
 {
     private WorkItemsControl? _tabItems;
+    private bool _tabResizePending;
     internal CommandPalette? Palette => GetTemplateChild("PART_CommandPalette") as CommandPalette;
     static WorkspaceControl() => DefaultStyleKeyProperty.OverrideMetadata(typeof(WorkspaceControl), new FrameworkPropertyMetadata(typeof(WorkspaceControl)));
 
@@ -16,9 +17,32 @@ public partial class WorkspaceControl : Control
     {
         CancelTabDrag();
         HideTabDragPreview();
+        if (_tabScroll is not null) _tabScroll.ScrollChanged -= OnTabViewportChanged;
         base.OnApplyTemplate();
         _tabItems = GetTemplateChild("PART_OpenTabs") as WorkItemsControl;
         BindTabDragParts();
+        if (_tabScroll is not null) _tabScroll.ScrollChanged += OnTabViewportChanged;
+    }
+
+    private void OnTabViewportChanged(object sender, ScrollChangedEventArgs e)
+    {
+        // An offset change belongs to the user or drag auto-scroll. Only a narrower viewport needs correction.
+        if (e.ViewportWidthChange >= 0 || _tabResizePending || _tabDrag is not null || _incomingTabPanel is not null) return;
+        _tabResizePending = true;
+        Dispatcher.BeginInvoke(() =>
+        {
+            _tabResizePending = false;
+            if (_tabDrag is not null || _incomingTabPanel is not null ||
+                _tabScroll is not { IsVisible: true, ViewportWidth: > 0, ScrollableWidth: > 0 } scroll ||
+                DataContext is not WorkspaceModel { ActiveTab: { } active } ||
+                TabContainer(active) is not { ActualWidth: > 0 } item) return;
+
+            double left = item.TranslatePoint(default, scroll).X;
+            double excess = left + item.ActualWidth - scroll.ViewportWidth;
+            double shift = left < 0 ? left : Math.Max(0, excess);
+            if (Math.Abs(shift) > 0.25)
+                scroll.ScrollToHorizontalOffset(Math.Clamp(scroll.HorizontalOffset + shift, 0, scroll.ScrollableWidth));
+        });
     }
 
     internal void RevealTab(DocumentTab tab, bool restoreFocus = false) => Dispatcher.BeginInvoke(() =>

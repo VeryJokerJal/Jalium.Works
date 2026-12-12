@@ -63,7 +63,9 @@ internal static partial class OpenXmlFormat
             _ when format.IsWorkbookPackage() => ReadWorkbook(package, root, main, notices, format, inspector),
             _ when format.IsPresentationPackage() => ReadPresentation(package, root, main, notices, out presentationLayout) with
             {
-                VbaProject = ReadPresentationVba(package, root, format, notices)
+                VbaProject = ReadPresentationVba(package, root, format, notices),
+                HasModificationPassword = HasPresentationVerifier(main),
+                IsMarkedAsFinal = ReadPresentationFinalFlag(package, notices)
             },
             _ => throw new NotSupportedException()
         };
@@ -118,7 +120,7 @@ internal static partial class OpenXmlFormat
                 case PresentationDocument presentation: WritePresentation(package, presentation, format); break;
                 default: throw new NotSupportedException();
             }
-            package.Complete();
+            package.Complete(document is PresentationDocument { IsMarkedAsFinal: true });
         }
         if (stream.Length > DocumentStore.MaximumFileBytes)
             throw new InvalidDataException("输出超过文档文件容量。");
@@ -537,10 +539,21 @@ internal static partial class OpenXmlFormat
             return filename;
         }
 
-        internal void Complete()
+        internal void Complete(bool markAsFinal)
         {
             Add("jalium/identities.xml", _identities);
-            Relationships("", ("rId1", "officeDocument", _main ?? throw new InvalidOperationException()), ("rId2", IdentityRelationship, "jalium/identities.xml"));
+            var parts = new List<(string Id, string Type, string Target)>
+            {
+                ("rId1", "officeDocument", _main ?? throw new InvalidOperationException()),
+                ("rId2", IdentityRelationship, "jalium/identities.xml")
+            };
+            if (markAsFinal)
+            {
+                const string custom = "docProps/custom.xml";
+                Add(custom, PresentationFinalProperties(), "application/vnd.openxmlformats-officedocument.custom-properties+xml");
+                parts.Add(("rId3", "custom-properties", custom));
+            }
+            Relationships("", parts, []);
             Add("[Content_Types].xml", _types);
         }
 

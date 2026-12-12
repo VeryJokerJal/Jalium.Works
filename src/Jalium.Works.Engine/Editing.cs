@@ -200,6 +200,8 @@ public abstract record DocumentEdit
         // Sorting retains its checked region for the explicit cell changes.
         if (document is WorkbookDocument workbook && this is not SortRows) WorksheetProtectionPolicy.CheckCommand(workbook, this);
         if (document is TextDocument text) TextEditingProtectionPolicy.CheckCommand(text, this);
+        if (document is PresentationDocument { IsEditRestricted: true })
+            throw new UnauthorizedAccessException("演示文稿已限制编辑。");
         var result = Apply(document);
         if (this is TextSectionFormatEdit formatting && document is TextDocument original && result is TextDocument formatted)
             result = TextSectionFormatRevisions.Track(original, formatted, formatting);
@@ -580,10 +582,12 @@ public sealed partial class DocumentSession
         if (document is WorkbookDocument workbook) _worksheetTabs = WorksheetTabs.Normalize(workbook, workbook.TabSelection);
         _savedDocument = (path is null && source is null) || recovered ? null : document;
         _path = path;
-        _source = source;
+        _source = source is not null && document is PresentationDocument && !notices.IsDefaultOrEmpty &&
+            notices.Any(n => n.Code is "OOXML-SIGNATURE" or "ODP-SIGNATURE")
+            ? source with { HasPresentationSignature = true } : source;
         _protection = protection;
         _displayName = displayName;
-        IsReadOnly = readOnly;
+        IsReadOnly = readOnly || document is PresentationDocument { IsEditRestricted: true };
         IsRecovered = recovered;
         Notices = notices.IsDefault ? [] : notices;
     }

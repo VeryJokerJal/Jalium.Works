@@ -935,89 +935,160 @@
       <ControlTemplate TargetType="{x:Type works:PowerPointEditor}">
         <Grid x:Name="PART_EditorSurface" Background="{DynamicResource Works.Paper}">
           <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /><RowDefinition Height="*" /></Grid.RowDefinitions>
-          <Border Background="{DynamicResource Works.Paper}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,0,0,1" Padding="14,4">
-            <DockPanel LastChildFill="True">
-              <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Top" Margin="8,1,0,0">
-                <ComboBox Style="{StaticResource Works.DocumentReadingThemePicker}" Margin="0,0,8,0"
-                          SelectedIndex="{Binding ReadingTheme, RelativeSource={RelativeSource TemplatedParent}, Converter={StaticResource Works.DocumentReadingThemeIndex}, Mode=TwoWay}"
-                          automation:AutomationProperties.Name="幻灯片阅读主题">
-                  <ComboBoxItem Content="原色" /><ComboBoxItem Content="暗色" /><ComboBoxItem Content="高对比" />
-                </ComboBox>
-                <sdk:WorkButton Style="{StaticResource Works.Outline}" Content="▷  放映" Command="{Binding PlayCommand}" Height="31" />
-                <sdk:WorkButton Style="{StaticResource Works.Outline}" Content="窗口放映" Command="{Binding PlayWindowCommand}"
-                                Height="31" Margin="5,0,0,0" />
-                <sdk:WorkButton Style="{StaticResource Works.Outline}" Content="演讲者视图" Command="{Binding PresenterCommand}"
-                                Height="31" Margin="5,0,0,0" />
-                <sdk:WorkButton Style="{StaticResource Works.Outline}" Content="自定义放映" Command="{Binding CustomShows.Toggle}"
-                                Height="31" Margin="5,0,0,0" />
-                <sdk:WorkButton Style="{StaticResource Works.Outline}" Content="排练计时" Command="{Binding RehearseCommand}"
-                                Height="31" Margin="5,0,0,0" automation:AutomationProperties.Name="打开排练计时" />
-              </StackPanel>
-              <WrapPanel x:Name="PowerPointRibbon" ItemHeight="34">
-                <StackPanel Style="{StaticResource Works.ToolbarGroup}">
-                  <sdk:WorkButton Height="30" Content="+ 新建幻灯片" Command="{Binding NewCommand}" />
-                  <sdk:WorkButton Height="30" Content="复制" Command="{Binding DuplicateCommand}" />
-                  <sdk:WorkButton Height="30" Content="删除" Command="{Binding DeleteCommand}" />
-                  <sdk:WorkButton Height="30" Content="{Binding HiddenLabel}" Command="{Binding HiddenCommand}" />
-                  <sdk:WorkButton Height="30" Content="查找" Icon="&#xE721;" Command="{Binding Search.Find}" AccessibleName="查找演示文稿（Ctrl+F）" />
-                  <sdk:WorkButton Style="{StaticResource Works.IconButton}" Icon="&#xE74A;" Command="{Binding EarlierCommand}" automation:AutomationProperties.Name="前移幻灯片" ToolTip="前移幻灯片" />
-                  <sdk:WorkButton Style="{StaticResource Works.IconButton}" Icon="&#xE74B;" Command="{Binding LaterCommand}" automation:AutomationProperties.Name="后移幻灯片" ToolTip="后移幻灯片" />
+          <StackPanel>
+            <Border Background="{DynamicResource Works.Surface}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,0,0,1" Padding="14,5">
+              <DockPanel LastChildFill="True">
+                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Top" Margin="8,1,0,0">
+                  <ComboBox Style="{StaticResource Works.DocumentReadingThemePicker}" Margin="0,0,8,0"
+                            SelectedIndex="{Binding ReadingTheme, RelativeSource={RelativeSource TemplatedParent}, Converter={StaticResource Works.DocumentReadingThemeIndex}, Mode=TwoWay}"
+                            automation:AutomationProperties.Name="幻灯片阅读主题">
+                    <ComboBoxItem Content="原色" /><ComboBoxItem Content="暗色" /><ComboBoxItem Content="高对比" />
+                  </ComboBox>
+                  <sdk:WorkButton Style="{StaticResource Works.Primary}" Content="▷  放映" Command="{Binding PlayCommand}" Height="31" />
+                  <sdk:WorkButton Style="{StaticResource Works.Outline}" Content="窗口放映" Command="{Binding PlayWindowCommand}"
+                                  Height="31" Margin="5,0,0,0" />
+                  <sdk:WorkButton Style="{StaticResource Works.Outline}" Content="演讲者视图" Command="{Binding PresenterCommand}"
+                                  Height="31" Margin="5,0,0,0" />
+                  <sdk:WorkButton Style="{StaticResource Works.Outline}" Content="自定义放映" Command="{Binding CustomShows.Toggle}"
+                                  Height="31" Margin="5,0,0,0" />
+                  <sdk:WorkButton Style="{StaticResource Works.Outline}" Content="排练计时" Command="{Binding RehearseCommand}"
+                                  Height="31" Margin="5,0,0,0" Visibility="{Binding Protection.EditableVisibility}"
+                                  automation:AutomationProperties.Name="打开排练计时" />
                 </StackPanel>
-                <StackPanel Style="{StaticResource Works.ToolbarGroup}">
-                  <sdk:WorkButton Height="30" Content="切换" IsCurrent="{Binding Transitions.IsOpen}" Command="{Binding ToggleTransitionCommand}"
+                <Grid>
+                  <WrapPanel ItemHeight="34" Visibility="{Binding Protection.ReadOnlyVisibility}">
+                    <StackPanel Style="{StaticResource Works.ToolbarGroup}">
+                      <sdk:WorkButton Style="{StaticResource Works.Nav}" Accent="{DynamicResource Works.Accent}" Icon="&#xE72E;" Height="30" Content="{Binding Protection.Heading}" Command="{Binding Protection.Toggle}"
+                                      IsCurrent="{Binding Protection.IsOpen}" AccessibleName="查看放映保护" />
+                      <sdk:WorkButton Height="30" Icon="&#xE721;" Content="查找" Command="{Binding Search.Find}" AccessibleName="查找只读演示文稿" />
+                      <sdk:WorkButton Height="30" Content="批注" Command="{Binding ToggleCommentsCommand}" IsCurrent="{Binding Comments.IsOpen}"
+                                      AccessibleName="查看幻灯片批注" />
+                    </StackPanel>
+                  </WrapPanel>
+                  <WrapPanel x:Name="PowerPointRibbon" ItemHeight="34" Visibility="{Binding Protection.EditableVisibility}">
+                    <StackPanel Style="{StaticResource Works.ToolbarGroup}">
+                      <sdk:WorkButton Height="30" Style="{StaticResource Works.Nav}" Content="新建幻灯片" Icon="&#xE710;" AccessibleName="新建幻灯片" Accent="{DynamicResource Works.Accent}" Command="{Binding NewCommand}" />
+                      <sdk:WorkButton Height="30" Content="复制" Command="{Binding DuplicateCommand}" />
+                      <sdk:WorkButton Height="30" Content="删除" Command="{Binding DeleteCommand}" />
+                      <sdk:WorkButton Height="30" Content="{Binding HiddenLabel}" Command="{Binding HiddenCommand}" />
+                      <sdk:WorkButton Style="{StaticResource Works.IconButton}" Icon="&#xE74A;" Command="{Binding EarlierCommand}" automation:AutomationProperties.Name="前移幻灯片" ToolTip="前移幻灯片" />
+                      <sdk:WorkButton Style="{StaticResource Works.IconButton}" Icon="&#xE74B;" Command="{Binding LaterCommand}" automation:AutomationProperties.Name="后移幻灯片" ToolTip="后移幻灯片" />
+                    </StackPanel>
+                    <StackPanel Style="{StaticResource Works.ToolbarGroup}">
+                      <sdk:WorkButton Height="30" Content="查找" Icon="&#xE721;" Command="{Binding Search.Find}" AccessibleName="查找演示文稿（Ctrl+F）" />
+                      <sdk:WorkButton Height="30" Content="检查" IsCurrent="{Binding Review.IsOpen}" Command="{Binding ToggleReviewCommand}"
+                                      automation:AutomationProperties.Name="检查演示文稿" />
+                      <sdk:WorkButton Style="{StaticResource Works.Nav}" Accent="{DynamicResource Works.Accent}" Height="30" Icon="&#xE8D7;" Content="放映保护" Command="{Binding Protection.Toggle}"
+                                      IsCurrent="{Binding Protection.IsOpen}" AccessibleName="查看放映保护" />
+                      <sdk:WorkButton Height="30" Content="批注" IsCurrent="{Binding Comments.IsOpen}" Command="{Binding ToggleCommentsCommand}"
+                                      automation:AutomationProperties.Name="审阅幻灯片批注" />
+                      <sdk:WorkButton Height="30" Content="阅读顺序" IsCurrent="{Binding ReadingOrder.IsOpen}" Command="{Binding ToggleReadingOrderCommand}"
+                                      automation:AutomationProperties.Name="编辑阅读顺序" />
+                    </StackPanel>
+                  </WrapPanel>
+                </Grid>
+              </DockPanel>
+            </Border>
+            <Border Background="{DynamicResource Works.Paper}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,0,0,1"
+                    Visibility="{Binding Protection.EditableVisibility}" Padding="12,3">
+              <WrapPanel ItemHeight="34" x:Name="PART_AuthorStrip">
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,6,0">
+                  <sdk:WorkButton Height="30" Padding="9,0" Content="切换" IsCurrent="{Binding Transitions.IsOpen}" Command="{Binding ToggleTransitionCommand}"
                                   automation:AutomationProperties.Name="幻灯片切换设置" />
-                  <sdk:WorkButton Height="30" Content="检查" IsCurrent="{Binding Review.IsOpen}" Command="{Binding ToggleReviewCommand}"
-                                  automation:AutomationProperties.Name="检查演示文稿" />
-                  <sdk:WorkButton Height="30" Content="批注" IsCurrent="{Binding Comments.IsOpen}" Command="{Binding ToggleCommentsCommand}"
-                                  automation:AutomationProperties.Name="审阅幻灯片批注" />
-                  <sdk:WorkButton Height="30" Content="动画" IsCurrent="{Binding Animations.IsOpen}" Command="{Binding ToggleAnimationsCommand}"
+                  <sdk:WorkButton Height="30" Padding="9,0" Content="动画" IsCurrent="{Binding Animations.IsOpen}" Command="{Binding ToggleAnimationsCommand}"
                                   automation:AutomationProperties.Name="编辑对象动画" />
-                  <sdk:WorkButton Height="30" Content="阅读顺序" IsCurrent="{Binding ReadingOrder.IsOpen}" Command="{Binding ToggleReadingOrderCommand}"
-                                  automation:AutomationProperties.Name="编辑阅读顺序" />
                 </StackPanel>
-                <StackPanel Style="{StaticResource Works.ToolbarGroup}">
-                  <sdk:WorkButton Height="30" Content="布局" IsCurrent="{Binding Layout.LayoutOpen}" Command="{Binding ToggleLayoutCommand}"
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,6,0">
+                  <Border Background="{DynamicResource Works.Line}" Width="1" Height="17" Margin="0,0,6,0" />
+                  <sdk:WorkButton Height="30" Padding="9,0" Content="布局" IsCurrent="{Binding Layout.LayoutOpen}" Command="{Binding ToggleLayoutCommand}"
                                   automation:AutomationProperties.Name="打开布局和选择窗格" />
-                  <sdk:WorkButton Height="30" Content="母版与主题" IsCurrent="{Binding Layout.DesignOpen}" Command="{Binding ToggleDesignCommand}"
+                  <sdk:WorkButton Height="30" Padding="9,0" Content="母版与主题" IsCurrent="{Binding Layout.DesignOpen}" Command="{Binding ToggleDesignCommand}"
                                   automation:AutomationProperties.Name="编辑幻灯片母版和主题" />
-                  <sdk:WorkButton Height="30" Content="页面尺寸" IsCurrent="{Binding PageSize.IsOpen}" Command="{Binding PageSize.Toggle}"
+                  <sdk:WorkButton Height="30" Padding="9,0" Content="页面尺寸" IsCurrent="{Binding PageSize.IsOpen}" Command="{Binding PageSize.Toggle}"
                                   AccessibleName="设置幻灯片页面尺寸" />
                 </StackPanel>
-                <StackPanel Style="{StaticResource Works.ToolbarGroup}">
-                  <sdk:WorkButton Height="30" Content="文本框" Command="{Binding ObjectCommand}" CommandParameter="Text" />
-                  <sdk:WorkButton Height="30" Content="矩形" Command="{Binding ObjectCommand}" CommandParameter="Rectangle" />
-                  <sdk:WorkButton Height="30" Content="椭圆" Command="{Binding ObjectCommand}" CommandParameter="Ellipse" />
-                  <sdk:WorkButton Height="30" Content="线条" Command="{Binding ObjectCommand}" CommandParameter="Line" />
-                  <sdk:WorkButton Height="30" Content="连接线" Command="{Binding ConnectorCommand}"
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,6,0">
+                  <Border Background="{DynamicResource Works.Line}" Width="1" Height="17" Margin="0,0,6,0" />
+                  <sdk:WorkButton Height="30" Padding="9,0" Content="文本框" Command="{Binding ObjectCommand}" CommandParameter="Text" />
+                  <sdk:WorkButton Height="30" Padding="9,0" Content="矩形" Command="{Binding ObjectCommand}" CommandParameter="Rectangle" />
+                  <sdk:WorkButton Height="30" Padding="9,0" Content="椭圆" Command="{Binding ObjectCommand}" CommandParameter="Ellipse" />
+                  <sdk:WorkButton Height="30" Padding="9,0" Content="线条" Command="{Binding ObjectCommand}" CommandParameter="Line" />
+                  <sdk:WorkButton Height="30" Padding="9,0" Content="连接线" Command="{Binding ConnectorCommand}"
                                   IsCurrent="{Binding ConnectorPlacing}" AccessibleName="绘制连接线"
                                   ToolTip="依次选择起点和终点。按住 Alt 可暂时取消吸附。" />
-                  <ComboBox Height="30" Width="96" Margin="2,0,4,0" SelectedIndex="{Binding ConnectorKindIndex, Mode=TwoWay}"
+                  <ComboBox Height="30" MinHeight="30" Width="122" MinWidth="0" Padding="7,0" Margin="2,0,4,0" SelectedIndex="{Binding ConnectorKindIndex, Mode=TwoWay}"
                             automation:AutomationProperties.Name="连接线路径">
                     <ComboBoxItem Content="直线" />
                     <ComboBoxItem Content="单折线" />
                     <ComboBoxItem Content="双折线" />
                   </ComboBox>
-                  <sdk:WorkButton Height="30" Content="图片" Command="{Binding ImageCommand}" />
-                  <sdk:WorkButton Height="30" Content="缩放导航" IsCurrent="{Binding ZoomNavigation.IsOpen}"
+                </StackPanel>
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,6,0">
+                  <Border Background="{DynamicResource Works.Line}" Width="1" Height="17" Margin="0,0,6,0" />
+                  <sdk:WorkButton Height="30" Padding="9,0" Content="图片" Command="{Binding ImageCommand}" />
+                  <sdk:WorkButton Height="30" Padding="9,0" Content="缩放导航" IsCurrent="{Binding ZoomNavigation.IsOpen}"
                                   Command="{Binding ZoomNavigation.Toggle}" AccessibleName="打开缩放导航" />
-                  <sdk:WorkButton Height="30" Content="三维模型" Command="{Binding ModelCommand}" automation:AutomationProperties.Name="插入幻灯片三维模型" />
-                  <sdk:WorkButton Height="30" Content="表格" Command="{Binding ObjectCommand}" CommandParameter="Table"
+                  <sdk:WorkButton Height="30" Padding="9,0" Content="三维模型" Command="{Binding ModelCommand}" automation:AutomationProperties.Name="插入幻灯片三维模型" />
+                </StackPanel>
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,6,0">
+                  <Border Background="{DynamicResource Works.Line}" Width="1" Height="17" Margin="0,0,6,0" />
+                  <sdk:WorkButton Height="30" Padding="9,0" Content="表格" Command="{Binding ObjectCommand}" CommandParameter="Table"
                                   automation:AutomationProperties.Name="插入幻灯片表格" />
-                  <sdk:WorkButton Height="30" Content="图表" Command="{Binding ObjectCommand}" CommandParameter="Chart"
+                  <sdk:WorkButton Height="30" Padding="9,0" Content="图表" Command="{Binding ObjectCommand}" CommandParameter="Chart"
                                   automation:AutomationProperties.Name="插入幻灯片图表" />
-                  <sdk:WorkButton Height="30" Content="粘贴图表" Command="{Binding PasteChartCommand}"
+                  <sdk:WorkButton Height="30" Padding="9,0" Content="粘贴图表" Command="{Binding PasteChartCommand}"
                                   AccessibleName="粘贴可编辑图表" ToolTip="粘贴工作表图表（Ctrl+V）" />
-                  <sdk:WorkButton Height="30" Content="公式" Command="{Binding InsertEquationCommand}" IsCurrent="{Binding Equations.IsOpen}"
+                  <sdk:WorkButton Height="30" Padding="9,0" Content="公式" Command="{Binding InsertEquationCommand}" IsCurrent="{Binding Equations.IsOpen}"
                                   automation:AutomationProperties.Name="插入幻灯片公式" />
                 </StackPanel>
-                <StackPanel Style="{StaticResource Works.ToolbarGroup}">
-                  <sdk:WorkButton Height="30" Content="嵌入媒体" Icon="&#xE768;" Command="{Binding EmbedMediaCommand}" />
-                  <sdk:WorkButton Height="30" Content="链接媒体" Command="{Binding LinkMediaCommand}" />
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,6,0">
+                  <Border Background="{DynamicResource Works.Line}" Width="1" Height="17" Margin="0,0,6,0" />
+                  <sdk:WorkButton Height="30" Padding="9,0" Content="嵌入媒体" Icon="&#xE768;" Command="{Binding EmbedMediaCommand}" />
+                  <sdk:WorkButton Height="30" Padding="9,0" Content="链接媒体" Command="{Binding LinkMediaCommand}" />
                 </StackPanel>
               </WrapPanel>
-            </DockPanel>
-          </Border>
+            </Border>
+          </StackPanel>
           <StackPanel Grid.Row="1">
+            <Border Visibility="{Binding Protection.PanelVisibility}" Background="{DynamicResource Works.Surface}"
+                    BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,0,0,1" Padding="16,12"
+                    automation:AutomationProperties.Name="放映保护和文档签名">
+              <DockPanel LastChildFill="True">
+                <sdk:WorkButton DockPanel.Dock="Right" Style="{StaticResource Works.IconButton}" Icon="&#xE711;"
+                                Height="30" Width="30" Margin="10,0,0,0" VerticalAlignment="Top"
+                                Command="{Binding Protection.Dismiss}" AccessibleName="关闭放映保护" />
+                <sdk:WorkButton DockPanel.Dock="Right" Style="{StaticResource Works.Primary}" Height="35" Padding="14,4"
+                                Margin="14,0,0,0" VerticalAlignment="Center" Content="{Binding Protection.PublishLabel}"
+                                Visibility="{Binding Protection.EditableVisibility}" Command="{Binding Protection.Publish}"
+                                AccessibleName="发布只读放映副本" />
+                <Border DockPanel.Dock="Left" Background="{DynamicResource Works.Paper}" BorderBrush="{DynamicResource Works.Line}"
+                        BorderThickness="1" CornerRadius="10" Padding="14,12" Margin="0,0,20,0" MinWidth="184" VerticalAlignment="Center">
+                  <StackPanel Orientation="Horizontal">
+                    <Border Width="38" Height="38" CornerRadius="11" Background="{DynamicResource Works.Selection}"
+                            Margin="0,0,12,0" VerticalAlignment="Center">
+                      <sdk:WorkGlyph Text="&#xE8D7;" FontSize="22" Foreground="{DynamicResource Works.Accent}" />
+                    </Border>
+                    <StackPanel VerticalAlignment="Center">
+                      <TextBlock Style="{StaticResource Works.GroupLabel}" Text="{Binding Protection.FileType}" />
+                      <TextBlock x:Name="PART_ProtectionHeading" Style="{StaticResource Works.SectionTitle}" Text="{Binding Protection.Heading}" FontSize="16" Margin="0,3,0,0" />
+                    </StackPanel>
+                  </StackPanel>
+                </Border>
+                <StackPanel VerticalAlignment="Center">
+                  <WrapPanel>
+                    <StackPanel Orientation="Horizontal" Margin="0,0,24,0">
+                      <TextBlock Style="{StaticResource Works.GroupLabel}" Text="密码" VerticalAlignment="Center" Margin="0,0,10,0" />
+                      <TextBlock x:Name="PART_ProtectionPassword" Style="{StaticResource Works.BodyText}" Text="{Binding Protection.PasswordStatus}" FontWeight="SemiBold" />
+                    </StackPanel>
+                    <StackPanel Orientation="Horizontal">
+                      <TextBlock Style="{StaticResource Works.GroupLabel}" Text="签名" VerticalAlignment="Center" Margin="0,0,10,0" />
+                      <TextBlock x:Name="PART_ProtectionSignature" Style="{StaticResource Works.BodyText}" Text="{Binding Protection.SignatureStatus}" FontWeight="SemiBold" />
+                    </StackPanel>
+                  </WrapPanel>
+                  <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Protection.Description}" TextWrapping="Wrap" Margin="0,8,0,0" />
+                </StackPanel>
+              </DockPanel>
+            </Border>
             <Border Visibility="{Binding PageSize.PanelVisibility}" Background="{DynamicResource Works.Surface}"
                     BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,0,0,1" Padding="14,10">
               <Grid>
@@ -1078,6 +1149,7 @@
               <DockPanel LastChildFill="True">
                 <DockPanel DockPanel.Dock="Top" Margin="13,9,9,6">
                   <sdk:WorkButton DockPanel.Dock="Right" Content="分节" Height="27" Padding="8,0"
+                                  Visibility="{Binding Protection.EditableVisibility}"
                                   IsCurrent="{Binding Sections.IsOpen}" Command="{Binding Sections.Toggle}"
                                   AccessibleName="管理幻灯片分节" />
                   <TextBlock Style="{StaticResource Works.GroupLabel}" Text="幻灯片" VerticalAlignment="Center" />
@@ -1658,8 +1730,8 @@
                   <TextBlock Style="{StaticResource Works.GroupLabel}" Text="演讲备注" Margin="0,11,0,6" />
                   <TextBox x:Name="PART_DeckNotes" Style="{StaticResource Works.Field}" Text="{Binding Notes, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" IsReadOnly="{Binding IsReadOnly}"
                            AcceptsReturn="True" TextWrapping="Wrap" Height="86" Padding="6" VerticalContentAlignment="Top"
-                           PlaceholderText="添加备注" automation:AutomationProperties.Name="演讲备注" />
-                  <StackPanel Orientation="Horizontal" Margin="0,10,0,0">
+                           PlaceholderText="{Binding Protection.NotesPrompt}" automation:AutomationProperties.Name="演讲备注" />
+                  <StackPanel Orientation="Horizontal" Margin="0,10,0,0" Visibility="{Binding Protection.EditableVisibility}">
                     <sdk:WorkButton Style="{StaticResource Works.Primary}" Content="应用" Command="{Binding ApplyCommand}" Height="32" />
                     <sdk:WorkButton Content="删除对象" Command="{Binding DeleteObjectCommand}" Visibility="{Binding ObjectGeometryVisibility}" Height="32" />
                   </StackPanel>

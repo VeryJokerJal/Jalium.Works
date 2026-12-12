@@ -7,6 +7,7 @@ using Jalium.UI.Controls;
 using Jalium.UI.Media;
 using Jalium.Works.Engine;
 using Jalium.Works.Excel;
+using Jalium.Works.PowerPoint;
 using Jalium.Works.Sdk;
 using Jalium.Works.Word;
 
@@ -454,6 +455,7 @@ public partial class WorksWindow
                 await Until(() => SlideCount() == before + 1, "duplicate slide");
                 await Press("ctrl+z");
                 await Until(() => SlideCount() == before, "undo duplicate");
+                await CheckProtection(deck);
                 await Show();
                 await Search("switch tab", tab.ViewTitle);
                 await Press("Return");
@@ -473,6 +475,108 @@ public partial class WorksWindow
             exitCode = 0;
 
             string Px(double x) => Math.Round(x * DpiScale).ToString(CultureInfo.InvariantCulture);
+
+            async Task CheckProtection(DocumentSession deck)
+            {
+                var editor = (PowerPointEditor)_model.ActiveTab!.Editor;
+                var snapshot = deck.Snapshot;
+                await Click(editor, b => b.AccessibleName == "查看放映保护", "open protection");
+                await Until(() => FindButton(editor, b => b.AccessibleName == "发布只读放映副本" && b.IsEnabled) is not null &&
+                    LifetimePart<TextBlock>(editor, "PART_ProtectionHeading")?.Text == "可编辑原稿", "author protection panel");
+                string path = Path.Combine(Path.GetTempPath(), $"works-show-{Guid.NewGuid():N}.ppsx");
+                var originalPicker = editor.SelectFinalCopyAsync;
+                int selections = 0;
+                try
+                {
+                    editor.SelectFinalCopyAsync = request =>
+                    {
+                        if (request.DocumentId != snapshot.Document.Id || request.Revision != snapshot.Revision ||
+                            request.SuggestedFormat != DocumentFormat.Ppsx)
+                            throw new InvalidOperationException("The publishing request described the wrong draft.");
+                        return Task.FromResult<PresentationPublishDestination?>(++selections == 1 ? null : new(path));
+                    };
+                    bool Ready() => FindButton(editor, b => b.AccessibleName == "发布只读放映副本" && b.IsEnabled) is not null;
+                    await Click(editor, b => b.AccessibleName == "发布只读放映副本", "cancel publication");
+                    await Until(() => selections == 1 && Ready(), "publication cancelled");
+                    if (File.Exists(path)) throw new InvalidOperationException("Cancelling the picker wrote a file.");
+                    await Click(editor, b => b.AccessibleName == "发布只读放映副本", "publish final copy");
+                    await Until(() => selections == 2 && File.Exists(path) && Ready(), "publication finished");
+                    await Click(editor, b => b.AccessibleName == "关闭放映保护", "close protection");
+                    await Until(() => FindButton(editor, b => b.AccessibleName == "发布只读放映副本") is null, "collapse protection");
+                    await _model.OpenPathAsync(path, remember: false);
+                    await Until(() => _model.ActiveTab?.Session is { IsReadOnly: true, SourceFormat: DocumentFormat.Ppsx },
+                        "open final slideshow");
+                    var viewing = _model.ActiveTab!;
+                    var reader = (PowerPointEditor)viewing.Editor;
+                    await Click(reader, b => b.AccessibleName == "查看放映保护", "check read-only protection");
+                    await Until(() => LifetimePart<TextBlock>(reader, "PART_ProtectionHeading") is { IsVisible: true, Text: "最终版 · 只读" } &&
+                        LifetimePart<TextBlock>(reader, "PART_ProtectionSignature")?.Text == "未检测到文档签名" &&
+                        LifetimePart<TextBlock>(reader, "PART_ProtectionPassword")?.Text == "未检测到密码" &&
+                        FindButton(reader, b => b.AccessibleName == "查找只读演示文稿" && b.IsEnabled) is not null, "read-only toolbar");
+                    if (FindButton(reader, b => b.AccessibleName is "发布只读放映副本" or "管理幻灯片分节" ||
+                        b.Content is "排练计时" or "新建幻灯片" or "应用") is not null ||
+                        LifetimePart<TextBox>(reader, "PART_DeckNotes") is not { IsReadOnly: true, PlaceholderText: "此页无演讲备注" })
+                        throw new InvalidOperationException("A read-only presentation offered authoring controls.");
+                    var rail = LifetimePart<ScrollViewer>(WorkspaceView, "PART_TabScroll")!;
+                    var tabs = LifetimePart<WorkItemsControl>(WorkspaceView, "PART_OpenTabs")!;
+                    string previousWidth = Px(ActualWidth), previousHeight = Px(ActualHeight);
+                    bool Fits()
+                    {
+                        if (tabs.ItemContainerGenerator.ContainerFromItem(viewing) is not FrameworkElement item) return false;
+                        double x = item.TranslatePoint(default, rail).X;
+                        return rail.ScrollableWidth > 0 && x >= -1 && x + item.ActualWidth <= rail.ViewportWidth + 1;
+                    }
+                    try
+                    {
+                        await X("windowsize", id, Px(990), Px(700));
+                        await Until(() => ActualWidth < 1010 && Fits(), "fit active slideshow tab after resize");
+                        rail.ScrollToHorizontalOffset(0);
+                        await LifetimeIdleAsync();
+                        if (rail.HorizontalOffset > 1 || _model.ActiveTab != viewing)
+                            throw new InvalidOperationException("The tab rail overrode manual scrolling.");
+                        Console.WriteLine("WORKS_ACTIVE_TAB_RESIZE_OK");
+                    }
+                    finally
+                    {
+                        await X("windowsize", id, previousWidth, previousHeight);
+                    }
+                    await Until(() => Px(ActualWidth) == previousWidth, "restore presentation viewport");
+                    await Click(reader, b => b.AccessibleName == "关闭放映保护", "close read-only panel");
+                    await _model.CloseTabAsync(viewing);
+                    // An ordinary, unmarked slideshow should also remain read-only when launched for presentation.
+                    await AtomicFile.WriteAsync(path, true, (stream, token) => DocumentStore.WriteCopyAsync(deck, stream,
+                        DocumentFormat.Ppsx, cancellationToken: token));
+                    await _model.OpenPathAsync(path, remember: false, autoShow: true);
+                    var launched = _model.ActiveTab!;
+                    if (launched.Editor is not PowerPointEditor player || !launched.Session.IsReadOnly ||
+                        launched.Session.Snapshot.Document is not PresentationDocument { IsEditRestricted: false })
+                        throw new InvalidOperationException("The slideshow did not open as an independent read-only session.");
+                    var baseline = launched.Session.Snapshot;
+                    await LifetimeIdleAsync();
+                    _model.StartInitialSlideShow(path);
+                    await Until(() => player.IsPresenting, "launch full-screen slideshow");
+                    await LifetimeIdleAsync();
+                    var audience = (await X("search", "--onlyvisible", "--name", "Jalium Works"))
+                        .Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Single(handle => handle != id);
+                    await X("windowfocus", "--sync", audience);
+                    await Press("Escape");
+                    await Until(() => !player.IsPresenting, "exit full-screen slideshow");
+                    await X("windowfocus", "--sync", id);
+                    if (!launched.Session.IsReadOnly || launched.Session.IsDirty || launched.Session.Snapshot != baseline ||
+                        FindButton(player, b => b.Content is "新建幻灯片" or "排练计时") is not null)
+                        throw new InvalidOperationException("Exiting a slideshow enabled editing or modified the presentation.");
+                    await _model.CloseTabAsync(launched);
+                    Console.WriteLine("WORKS_READONLY_SLIDESHOW_EXIT_OK");
+                    if (!ReferenceEquals(snapshot.Document, deck.Snapshot.Document) || deck.IsReadOnly || snapshot.Revision != deck.Snapshot.Revision)
+                        throw new InvalidOperationException("Publishing modified the source presentation.");
+                    Console.WriteLine("WORKS_PRESENTATION_PROTECTION_DESKTOP_OK");
+                }
+                finally
+                {
+                    editor.SelectFinalCopyAsync = originalPicker;
+                    File.Delete(path);
+                }
+            }
 
             async Task CheckAdministration()
             {

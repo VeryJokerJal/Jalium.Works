@@ -37,7 +37,8 @@ internal sealed record SourceFile(DocumentFormat Format, string Digest, OfficeDo
     ImmutableArray<byte> DetachedBytes = default, int? NativeVersion = null, WorksheetTabSelection? StoredTabs = null,
     ImmutableDictionary<Guid, WorksheetSplitView>? StoredSplits = null, WorkbookWindowChanges? StoredWindows = null,
     WorkbookPackageLayout? WorkbookLayout = null, WordPackageLayout? WordLayout = null,
-    PresentationPackageLayout? PresentationLayout = null, XlsbWorkbookSource? XlsbLayout = null);
+    PresentationPackageLayout? PresentationLayout = null, XlsbWorkbookSource? XlsbLayout = null,
+    bool HasPresentationSignature = false);
 
 internal readonly record struct WorkbookSaveView(WorksheetTabSelection? Tabs, ImmutableDictionary<Guid, WorksheetSplitView> Splits,
     WorkbookWindowChanges? Windows = null);
@@ -103,23 +104,26 @@ public static partial class DocumentStore
     public static Task<DocumentSession> OpenProtectedAsync(string path, string password, CancellationToken cancellationToken = default) =>
         OpenFileAsync(path, password ?? throw new ArgumentNullException(nameof(password)), cancellationToken);
 
-    private static async Task<DocumentSession> OpenFileAsync(string path, string? password, CancellationToken cancellationToken)
+    internal static async Task<DocumentSession> OpenFileAsync(string path, string? password, CancellationToken cancellationToken,
+        bool readOnly = false, bool readOnlySlideShows = false)
     {
         var fullPath = Path.GetFullPath(path);
         var bytes = await ReadFileAsync(fullPath, cancellationToken).ConfigureAwait(false);
-        var session = await Task.Run(() => OpenLoadedFile(fullPath, bytes, password, cancellationToken), cancellationToken).ConfigureAwait(false);
+        var session = await Task.Run(() => OpenLoadedFile(fullPath, bytes, password, cancellationToken,
+            forceReadOnly: readOnly, readOnlySlideShows: readOnlySlideShows), cancellationToken).ConfigureAwait(false);
         cancellationToken.ThrowIfCancellationRequested();
         return session;
     }
 
     private static DocumentSession OpenLoadedFile(string fullPath, byte[] bytes, string? password, CancellationToken token,
-        string? digest = null, long revision = 0)
+        string? digest = null, long revision = 0, bool forceReadOnly = false, bool readOnlySlideShows = false)
     {
         token.ThrowIfCancellationRequested();
         var (document, format, notices, foreign) = Read(bytes, fullPath, password, MaximumFileBytes, token,
             out int? nativeVersion, out var workbookLayout, out var wordLayout, out var presentationLayout,
             out var xlsbLayout, out var protection, localFile: true);
-        bool readOnly = document.Kind == DocumentKind.Pdf || new FileInfo(fullPath).IsReadOnly || xlsbLayout?.ReservedForWriting == true;
+        bool readOnly = forceReadOnly || readOnlySlideShows && format is (DocumentFormat.Ppsx or DocumentFormat.Ppsm) ||
+            document.Kind == DocumentKind.Pdf || new FileInfo(fullPath).IsReadOnly || xlsbLayout?.ReservedForWriting == true;
         return new DocumentSession(document, fullPath, new SourceFile(format, digest ?? Digest(bytes), document, foreign, NativeVersion: nativeVersion,
             WorkbookLayout: workbookLayout, WordLayout: wordLayout, PresentationLayout: presentationLayout, XlsbLayout: xlsbLayout),
             notices, readOnly, revision, cancellationToken: token, protection: protection);
@@ -288,7 +292,8 @@ public static partial class DocumentStore
                 StoredTabs: capture.View.Tabs, StoredSplits: capture.View.Splits, StoredWindows: capture.View.Windows, WorkbookLayout: layout,
                 WordLayout: plan.KeepsSource ? savedWordLayout ?? capture.Source?.WordLayout : null,
                 PresentationLayout: plan.KeepsSource ? capture.Source?.PresentationLayout : null,
-                XlsbLayout: plan.KeepsSource ? capture.Source?.XlsbLayout : null), protection);
+                XlsbLayout: plan.KeepsSource ? capture.Source?.XlsbLayout : null,
+                HasPresentationSignature: plan.ExactCopy && capture.Source?.HasPresentationSignature == true), protection);
             return new WriteReceipt(capture.Snapshot.Revision, format, digest, bytes.Length, true, preview);
         }
         finally
@@ -315,7 +320,7 @@ public static partial class DocumentStore
 
     private static async Task<WriteReceipt> WriteCopyAsync(DocumentSession session, Stream output, DocumentFormat? format,
         bool allowLoss, long? expectedRevision, bool compact, string? password, CancellationToken cancellationToken,
-        SavePreflight? approval = null)
+        SavePreflight? approval = null, bool markAsFinal = false)
     {
         ArgumentNullException.ThrowIfNull(output);
         if (!output.CanWrite)
@@ -324,8 +329,9 @@ public static partial class DocumentStore
         bool passwordRequested = password is not null;
         CheckPreflightBinding(approval, session, capture.Snapshot, null, passwordRequested);
         if (expectedRevision is { } revision && revision != capture.Snapshot.Revision)
-            throw new EditConflictException("文档已变化，请重新确认压缩副本。");
-        var document = compact ? SlidePictureAssets.CompactCopy(capture.Snapshot.Document as PresentationDocument ??
+            throw new EditConflictException("文档已变化，请重新确认副本。");
+        var document = markAsFinal ? FinalPresentation(session, capture.Snapshot, format!.Value, expectedRevision!.Value) :
+            compact ? SlidePictureAssets.CompactCopy(capture.Snapshot.Document as PresentationDocument ??
             throw new InvalidOperationException("当前文档不是演示文稿。")) : capture.Snapshot.Document;
         var (preview, plan) = RequireSavePlan(AssessSave(session, capture, null, format, passwordRequested, document),
             approval, allowLoss);
@@ -453,7 +459,8 @@ public static partial class DocumentStore
             return new(TextEdits: WordBodySave.ForChanges(originalText, text, wordLayout));
         if (format.IsPresentationPackage() && document is PresentationDocument deck && source is
             { Format: var deckFormat, FromExternal: true, Original: PresentationDocument originalDeck, PresentationLayout: { } deckLayout } &&
-            deckFormat == format && !notices.Any(notice => notice.Code is "OOXML-SIGNATURE" or "OOXML-MACRO" or "PPT-PACKAGE-TYPE"))
+            deckFormat == format && originalDeck.IsMarkedAsFinal == deck.IsMarkedAsFinal &&
+            !notices.Any(notice => notice.Code is "OOXML-SIGNATURE" or "OOXML-MACRO" or "PPT-PACKAGE-TYPE"))
         {
             var changes = PresentationPackageEdit.ForChanges(originalDeck, deck, deckLayout, out var dependency);
             return new(PresentationEdits: changes,
@@ -606,6 +613,10 @@ public static partial class DocumentStore
     {
         var notices = ImmutableArray.CreateBuilder<CompatibilityNotice>();
         plan = PlanSourceSave(document, source, format, view, originalNotices);
+        if (document is PresentationDocument { HasModificationPassword: true } && !plan.ExactCopy)
+            throw new NotSupportedException("修改密码只能随原包保留。请以相同格式保存原样副本。");
+        if (document is PresentationDocument { IsMarkedAsFinal: true } && format == DocumentFormat.Odp)
+            notices.Add(new("PPT-FINAL-FLAG", "最终版标记", CompatibilityImpact.PotentialLoss, "ODP 副本不能保留最终版只读标记。"));
         if (plan.TextEdits is { } textEdits)
             return new SavePreview(format, [new("DOC-PACKAGE-PRESERVED", "Word 内容", CompatibilityImpact.Information,
                 textEdits.Settings is not null

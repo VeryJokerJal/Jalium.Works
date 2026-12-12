@@ -9,6 +9,7 @@ public partial class PowerPointEditor
         new(this, "powerpoint.new-slide", "新建幻灯片", "插入 新增 new slide", _tools.NewCommand),
         new(this, "powerpoint.duplicate-slide", "复制当前幻灯片", "副本 duplicate slide", _tools.DuplicateCommand),
         new(this, "powerpoint.play", "全屏放映", "演示 播放 slide show play", _tools.PlayCommand),
+        new(this, "powerpoint.protection", "放映保护", "只读 最终版 发布 密码 签名 presentation protection read only final", _tools.Protection.Toggle),
         new(this, "powerpoint.window", "窗口放映", "演示 播放 window show", _tools.PlayWindowCommand),
         new(this, "powerpoint.presenter", "演讲者视图", "放映 presenter view", _tools.PresenterCommand),
         new(this, "powerpoint.earlier", "前移幻灯片", "排序 上移 move earlier", _tools.EarlierCommand),

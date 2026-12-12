@@ -33,6 +33,8 @@ public sealed partial class DocumentSession
         {
             EnsureWritable();
             if (!ReferenceEquals(_snapshot, expected) || !ReferenceEquals(_savedDocument, expected.Document)) return null;
+            if (accepted is PresentationDocument { IsEditRestricted: true })
+                throw new EditConflictException("演示文稿已限制编辑，请重新以只读方式打开。");
             if (accepted is not (TextDocument or WorkbookDocument or PresentationDocument) ||
                 accepted.Kind != expected.Document.Kind || accepted.Id != expected.Document.Id)
                 throw new InvalidDataException("共享修订不属于当前文档。");
