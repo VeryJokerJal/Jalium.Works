@@ -1,0 +1,138 @@
+#if WORKS_VERIFY_EDITOR_LIFETIME
+using System.Collections.Immutable;
+using Jalium.UI;
+using Jalium.UI.Controls;
+using Jalium.Works.Engine;
+using Jalium.Works.Excel;
+using Jalium.Works.PowerPoint;
+using Jalium.Works.Sdk;
+using Jalium.Works.Word;
+
+namespace Jalium.Works.Desktop;
+
+public partial class WorksWindow
+{
+    private async Task VerifyChartClipboardAsync(string profile)
+    {
+        const string color = "#8059C8";
+        const string description = "发布批次的实际交付数量";
+        string sourcePath = Path.Combine(profile, "发布批次.xlsx");
+        string wordPath = Path.Combine(profile, "发布纪要.docx");
+        string slidesPath = Path.Combine(profile, "发布评审.pptx");
+        var sheet = Worksheet.Create("批次") with
+        {
+            Cells = ImmutableDictionary<CellAddress, Cell>.Empty.Add(new(0, 0), new("阶段")).Add(new(0, 1), new("实际"))
+                .Add(new(1, 0), new("预览")).Add(new(1, 1), new("=12+6"))
+                .Add(new(2, 0), new("试点")).Add(new(2, 1), new("27", CellValueKind.Number))
+                .Add(new(3, 0), new("正式")).Add(new(3, 1), new("42", CellValueKind.Number))
+        };
+        await using (var workbook = ExcelSdk.FromDocument(new WorkbookDocument(Guid.NewGuid(), [sheet])))
+        {
+            var chart = ExcelSdk.CreateChart(workbook, sheet.Id, new(new(0, 0), new(3, 1)), WorksheetChartKind.Column, "发布进度");
+            chart = chart with
+            {
+                Series = [chart.Series[0] with { Formatting = new(color) }],
+                Formatting = new(Description: description)
+            };
+            workbook.ApplyCommands(new(workbook.DocumentId, 0, Guid.NewGuid(), "chart clipboard fixture",
+                [new SetWorksheetChart(sheet.Id, chart.Id, chart)]));
+            await workbook.SaveAsync(sourcePath);
+        }
+
+        var anchor = TextParagraph.Create("以下图表展示发布各阶段的交付数量。");
+        await using (var word = WordSdk.FromDocument(new TextDocument(Guid.NewGuid(),
+            [TextParagraph.Create("发布纪要", ParagraphRole.Title), anchor], new())))
+            await word.SaveAsync(wordPath);
+        await using (var slides = PowerPointSdk.Create())
+            await slides.SaveAsync(slidesPath);
+
+        var excel = await OpenAsync<ExcelEditor>(sourcePath);
+        await OpenInsertAsync(excel);
+        await ClickAsync(excel, "PART_ToggleCharts");
+        await ClickAsync(excel, "PART_CopyWorksheetChart");
+        await WaitAsync(() => ClipboardChart() is { AlternateText: description, Chart.Title: "发布进度" }, "copy the Excel worksheet chart");
+
+        var wordEditor = await OpenAsync<WordEditor>(wordPath);
+        var wordTab = _model.ActiveTab!;
+        await OpenInsertAsync(wordEditor);
+        await WaitAsync(() => Find<WorkButton>(wordEditor, button => button.Content is "图形" && button.IsEnabled) is not null,
+            "open the Word figure tools");
+        Find<WorkButton>(wordEditor, button => button.Content is "图形")!.PerformClick();
+        if (!wordEditor.LocateCompatibilityTarget(new(anchor.Id)))
+            throw new InvalidOperationException("The Word chart paste could not locate its body paragraph.");
+        var initial = wordTab.Session.Snapshot;
+        await ClickAsync(wordEditor, "PART_PasteWordChart");
+        var review = await ReviewAsync();
+        Console.WriteLine("WORKS_CHART_CLIPBOARD_REVIEW_READY");
+        LifetimePart<Button>(review, "PART_CloseButton")!.PerformClick();
+        await WaitAsync(() => FindReview() is null, "cancel the editable chart paste");
+        if (!ReferenceEquals(wordTab.Session.Snapshot, initial))
+            throw new InvalidOperationException("Canceling the Word chart paste changed the document.");
+
+        await ClickAsync(wordEditor, "PART_PasteWordChart");
+        LifetimePart<Button>(await ReviewAsync(), "PART_PrimaryButton")!.PerformClick();
+        await WaitAsync(() => wordTab.Session.Snapshot.Document is TextDocument { Figures: [{ Root.Chart: not null } figure] } &&
+            figure.AnchorParagraphId == anchor.Id && figure.Root.Chart.Series[0] is { Color: color } &&
+            LifetimePart<WordChartDataPane>(wordEditor, "PART_ChartData") is { IsVisible: true }, "insert the reviewed Word chart");
+        await ClickAsync(wordEditor, "PART_CopyWordChart");
+        await WaitAsync(() => ClipboardChart() is { AlternateText: description, Chart.Series.Length: 1, Notices.IsEmpty: true },
+            "copy the editable chart from Word");
+
+        var presentation = await OpenAsync<PowerPointEditor>(slidesPath);
+        var slidesTab = _model.ActiveTab!;
+        await ClickAsync(presentation, "PART_PasteSlideChart");
+        LifetimePart<Button>(await ReviewAsync(), "PART_SecondaryButton")!.PerformClick();
+        await WaitAsync(() => slidesTab.Session.Snapshot.Document is PresentationDocument { Slides: [{ Objects: [{ Chart: { } chart }] }] } &&
+            chart.Series[0].Values.SequenceEqual(new double?[] { 18, 27, 42 }) && chart.Series[0].Color is null,
+            "match the PowerPoint theme and preserve the chart values");
+        await ClickAsync(presentation, "PART_CopySlideChart");
+        await WaitAsync(() => ClipboardChart() is { AlternateText: description } copy && copy.Chart.Series[0].Color is null,
+            "copy the editable chart from PowerPoint");
+        slidesTab.UndoCommand.Execute(null);
+        await WaitAsync(() => slidesTab.Session.Snapshot.Document is PresentationDocument { Slides: [{ Objects.IsEmpty: true }] },
+            "undo the entire presentation chart paste");
+
+        wordEditor = await OpenAsync<WordEditor>(wordPath);
+        await WaitAsync(() => LifetimePart<WordPageView>(wordEditor, "PART_PageView") is { IsVisible: true } page &&
+            Find<WorkButton>(page, button => button.Content is "编辑页面" && button.IsEnabled) is not null, "return to the fixed Word page");
+        var pageView = LifetimePart<WordPageView>(wordEditor, "PART_PageView")!;
+        Find<WorkButton>(pageView, button => button.Content is "编辑页面")!.PerformClick();
+        await WaitAsync(() => pageView.ChartPastePosition is not null, "locate the fixed-page chart insertion point");
+        if (!wordEditor.TryPasteFixedPageChart(pageView)) throw new InvalidOperationException("The fixed Word page did not accept the chart clipboard.");
+        LifetimePart<Button>(await ReviewAsync(), "PART_PrimaryButton")!.PerformClick();
+        await WaitAsync(() => wordTab.Session.Snapshot.Document is TextDocument { Figures.Length: 2 },
+            "paste the presentation chart into the fixed Word page");
+        Console.WriteLine("WORKS_CHART_CLIPBOARD_DESKTOP_OK");
+
+        async Task<T> OpenAsync<T>(string path) where T : DocumentPane
+        {
+            await _model.OpenPathAsync(path, remember: false, autoShow: true);
+            await WaitAsync(() => _model.ActiveTab is { Editor: T } tab && tab.Session.Path == path, $"open {Path.GetFileName(path)}");
+            return (T)_model.ActiveTab!.Editor;
+        }
+
+        async Task OpenInsertAsync(Control editor)
+        {
+            await WaitAsync(() => Find<WorkButton>(editor, button => button.Content is "插入") is not null, "find the insert tab");
+            Find<WorkButton>(editor, button => button.Content is "插入")!.PerformClick();
+        }
+
+        async Task ClickAsync(Control editor, string part)
+        {
+            await WaitAsync(() => LifetimePart<WorkButton>(editor, part) is { IsVisible: true, IsEnabled: true }, $"find {part}");
+            LifetimePart<WorkButton>(editor, part)!.PerformClick();
+        }
+
+        async Task<ContentDialog> ReviewAsync()
+        {
+            await WaitAsync(() => FindReview()?.Content is WorksPasteReview review &&
+                LifetimePart<WorksChartSurface>(review, "PART_ChartPreview") is { IsVisible: true, ActualWidth: > 150 } visual &&
+                visual.Chart is { Title: "发布进度" } chart && chart.Series[0].Values[0] == 18, "render the chart paste preview");
+            return FindReview()!;
+        }
+
+        ContentDialog? FindReview() => Find<ContentDialog>(this, dialog => dialog.Content is WorksPasteReview);
+        WorksChartClipboard? ClipboardChart() => Clipboard.GetDataObject() is { } data ? WorksClipboardHost.ReadChart(data) : null;
+    }
+}
+#endif

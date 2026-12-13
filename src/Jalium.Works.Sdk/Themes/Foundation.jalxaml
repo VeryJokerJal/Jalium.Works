@@ -87,10 +87,18 @@
       <ControlTemplate TargetType="{x:Type works:WorksPasteReview}">
         <StackPanel MinWidth="280" MaxWidth="480">
           <TextBlock Style="{StaticResource Works.BodyText}" Text="{TemplateBinding Summary}" TextWrapping="Wrap" />
+          <Border Background="{DynamicResource Works.Surface}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="1"
+                  CornerRadius="8" Padding="10" Margin="0,12,0,0" Visibility="{TemplateBinding ChartPreviewVisibility}">
+            <works:WorksChartSurface x:Name="PART_ChartPreview" Height="180" Chart="{TemplateBinding ChartPreview}"
+                                     Ink="{DynamicResource Works.Ink}" Muted="{DynamicResource Works.Muted}" Rule="{DynamicResource Works.Line}"
+                                     automation:AutomationProperties.Name="粘贴前的图表预览" />
+          </Border>
           <Border Background="{DynamicResource Works.Paper}" BorderBrush="{DynamicResource Works.Line}"
                   BorderThickness="1" CornerRadius="8" Margin="0,12,0,0" Padding="12,10"
                   Visibility="{TemplateBinding DetailsVisibility}">
-            <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{TemplateBinding Details}" TextWrapping="Wrap" />
+            <ScrollViewer MaxHeight="150" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+              <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{TemplateBinding Details}" TextWrapping="Wrap" />
+            </ScrollViewer>
           </Border>
         </StackPanel>
       </ControlTemplate>

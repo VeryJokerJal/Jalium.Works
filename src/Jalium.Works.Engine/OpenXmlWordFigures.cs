@@ -101,9 +101,10 @@ internal static partial class OpenXmlFormat
                 notices.Add(Loss("DOC-CHART-SOURCE", part, "图表使用文件内缓存。可选择工作簿重新链接，也可保存为独立的可编辑副本。")
                     with { Targets = [target] });
             var extent = Child(frame, "extent");
+            var properties = Child(frame, "docPr");
             return new TextFigureNode(id, TextFigureKind.Chart,
-                new(0, 0, Point(extent, "cx"), Point(extent, "cy")), Attr(Child(frame, "docPr"), "name") ?? chart.Title)
-            { Chart = chart, ChartSourceUnavailable = cacheOnly };
+                new(0, 0, Point(extent, "cx"), Point(extent, "cy")), Attr(properties, "name") ?? chart.Title)
+            { Chart = chart, ChartSourceUnavailable = cacheOnly, AlternateText = ReadFigureDescription(properties) };
         }
 
         private bool HasUniqueChartReference(XElement chart, string chartPart)
@@ -129,7 +130,8 @@ internal static partial class OpenXmlFormat
                 Point(extent, "cx"), Point(extent, "cy"));
             double rotation = Number(Attr(transform, "rot"), 0) / 60_000d;
             bool flipX = FigureFlag(transform, "flipH"), flipY = FigureFlag(transform, "flipV");
-            string name = Attr(rootLabel ?? Child(source, "cNvPr"), "name") ?? "";
+            var label = rootLabel ?? Child(source, "cNvPr");
+            string name = Attr(label, "name") ?? "";
             var id = package.Identity(key);
             if (group)
             {
@@ -145,6 +147,7 @@ internal static partial class OpenXmlFormat
                 var childExtent = Child(transform, "chExt");
                 return new(id, TextFigureKind.Group, frame, name, rotation, flipX, flipY)
                 {
+                    AlternateText = ReadFigureDescription(label),
                     ChildSpace = new(Point(childOffset, "x", 0), Point(childOffset, "y", 0),
                         Point(childExtent, "cx", frame.Width), Point(childExtent, "cy", frame.Height)),
                     Children = children.ToImmutable()
@@ -181,7 +184,7 @@ internal static partial class OpenXmlFormat
             if (body?.Attributes().Any(attr => !attr.IsNamespaceDeclaration && attr.Name.LocalName is not ("fromWordArt" or "wrap")) == true)
                 figuresLoss("文本框的高级内边距和文字方向随源文件保留。");
             return new(id, kind, frame, name, rotation, flipX, flipY, fill, stroke,
-                Point(line, "w", 1), text, color, size, alignment);
+                Point(line, "w", 1), text, color, size, alignment) { AlternateText = ReadFigureDescription(label) };
         }
 
         private (string Text, string Color, double Size, ParagraphAlignment Alignment) ReadFigureText(XElement? item)
@@ -237,7 +240,7 @@ internal static partial class OpenXmlFormat
             var data = new XElement(A + "graphicData", new XAttribute("uri", native.NamespaceName),
                 model.Chart is { } chart ? WriteChart(key, drawingId, model.Id, chart) : WriteNode(model, key));
             var anchor = WriteWordPictureAnchor(figure.Anchor, extent, [
-                DrawingProperties(WordDrawing + "docPr", drawingId, model.Name),
+                DrawingProperties(WordDrawing + "docPr", drawingId, model.Name, model.AlternateText),
                 new XElement(A + "graphic", data)]);
             return new XElement(W + "r", new XElement(W + "drawing", anchor));
         }
@@ -263,7 +266,7 @@ internal static partial class OpenXmlFormat
                 var space = node.ChildSpace!;
                 transform.Add(new XElement(A + "chOff", Coordinates(space)), new XElement(A + "chExt", Dimensions(space)));
                 return new XElement(WordGroup + (nested ? "grpSp" : "wgp"),
-                    nested ? DrawingProperties(WordGroup + "cNvPr", ++_childId, node.Name) : null,
+                    nested ? DrawingProperties(WordGroup + "cNvPr", ++_childId, node.Name, node.AlternateText) : null,
                     new XElement(WordGroup + "cNvGrpSpPr"), new XElement(WordGroup + "grpSpPr", transform),
                     node.Children.Select((child, index) => WriteNode(child, key + ":" + index, nested: true)));
             }
@@ -271,7 +274,7 @@ internal static partial class OpenXmlFormat
             string preset = node.Kind switch { TextFigureKind.Ellipse => "ellipse", TextFigureKind.Connector => "line", _ => "rect" };
             bool textbox = node.Kind is TextFigureKind.TextBox or TextFigureKind.WordArt;
             return new XElement(WordShape + "wsp",
-                nested ? DrawingProperties(WordShape + "cNvPr", ++_childId, node.Name) : null,
+                nested ? DrawingProperties(WordShape + "cNvPr", ++_childId, node.Name, node.AlternateText) : null,
                 node.Kind == TextFigureKind.Connector ? new XElement(WordShape + "cNvCnPr") :
                     new XElement(WordShape + "cNvSpPr", textbox ? new XAttribute("txBox", 1) : null),
                 new XElement(WordShape + "spPr", transform, new XElement(A + "prstGeom", new XAttribute("prst", preset), new XElement(A + "avLst")),
@@ -295,9 +298,20 @@ internal static partial class OpenXmlFormat
         private static XElement Paint(string? color) => color is null ? new XElement(A + "noFill") :
             new XElement(A + "solidFill", new XElement(A + "srgbClr", new XAttribute("val", ColorValue(color))));
 
-        private static XElement DrawingProperties(XName tag, int id, string name) => new(tag, new XAttribute("id", id), new XAttribute("name", name));
+        private static XElement DrawingProperties(XName tag, int id, string name, string? description = null) =>
+            new(tag, new XAttribute("id", id), new XAttribute("name", name),
+                string.IsNullOrEmpty(description) ? null : new XAttribute("descr", description));
         private static XAttribute[] Coordinates(LogicalBounds frame) => [new("x", Emu(frame.X)), new("y", Emu(frame.Y))];
         private static XAttribute[] Dimensions(LogicalBounds frame) => [new("cx", Emu(frame.Width)), new("cy", Emu(frame.Height))];
+    }
+
+    private static string? ReadFigureDescription(XElement? properties)
+    {
+        const int maximumLength = 2048;
+        string? description = Attr(properties, "descr");
+        return description is { Length: > maximumLength }
+            ? description[..(char.IsHighSurrogate(description[maximumLength - 1]) ? maximumLength - 1 : maximumLength)]
+            : description;
     }
 
     private static double Point(XElement? element, string attribute, double fallback = double.NaN) =>

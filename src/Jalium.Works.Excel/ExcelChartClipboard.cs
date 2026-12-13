@@ -20,9 +20,9 @@ public static partial class ExcelSdk
         var chart = sheet.Charts.FirstOrDefault(item => item.Id == chartId)
             ?? throw new ArgumentException("找不到要复制的工作表图表。", nameof(chartId));
         if (chart.Kind == WorksheetChartKind.Scatter)
-            throw new NotSupportedException("演示文稿暂不支持可编辑的散点图粘贴。");
+            throw new NotSupportedException("此散点图无法复制为可编辑的文档图表。");
         if (chart.Kind is WorksheetChartKind.Bubble or WorksheetChartKind.Radar or WorksheetChartKind.Combo)
-            throw new NotSupportedException("演示文稿暂不支持粘贴可编辑的气泡图、雷达图或组合图。");
+            throw new NotSupportedException("气泡图、雷达图和组合图无法复制为可编辑的文档图表。");
 
         var projection = calculation.CalculateChart(sheetId, chart);
         int count = projection.Series.Max(series => series.Values.Points.Length);
@@ -79,7 +79,7 @@ public static partial class ExcelSdk
 
         if (chart.Series.Any(series => series.Values.Formula is not null || series.Categories?.Formula is not null ||
             series.NameSource?.Formula is not null))
-            notices.Add(new("CHART-LINKS", "演示文稿内将创建独立的可编辑数据。后续工作簿更新不会同步。"));
+            notices.Add(new("CHART-LINKS", "粘贴为独立的可编辑图表，数据取复制时的工作簿结果。"));
         if (chart.DateAxis || differentLabels)
             notices.Add(new("CHART-CATEGORIES", "日期刻度及各系列的不同类别会转换为共用的文本类别轴。"));
         if (projection.HasWarnings || missingValues)
@@ -90,7 +90,7 @@ public static partial class ExcelSdk
             chart.ShowLegend && format is { LegendPosition: not WorksheetChartLegendPosition.Bottom } ||
             format?.DataLabels is { } dataLabels && dataLabels != new WorksheetChartDataLabels(ShowValue: dataLabels.ShowValue) ||
             chart.Series.Any(series => series.Formatting is { } style && (style.LinearTrend is not null || style.ErrorBars is not null || pie && style.Color is not null)))
-            notices.Add(new("CHART-FORMATTING", "自定义刻度、图例位置、趋势线、误差线和高级数据标签会采用演示文稿支持的样式。"));
+            notices.Add(new("CHART-FORMATTING", "自定义刻度、图例位置、趋势线、误差线及高级数据标签将转换为文档图表样式。"));
 
         var layout = new WorksheetGridLayout(sheet, calculation.GetRowVisibility(sheetId), calculation.GetColumnVisibility(sheetId));
         var bounds = layout.ChartBounds(chart.Anchor);

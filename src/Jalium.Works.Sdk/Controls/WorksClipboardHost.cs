@@ -2,6 +2,7 @@ using System.Text;
 using Jalium.UI;
 using Jalium.UI.Controls;
 using Jalium.UI.Input;
+using Jalium.Works.Engine;
 
 namespace Jalium.Works.Sdk.UI;
 
@@ -90,7 +91,8 @@ internal static partial class WorksClipboardHost
         return data.GetData(format, autoConvert: false) as byte[] ?? throw new InvalidDataException("无法读取剪贴板中的 Works 对象。");
     }
 
-    internal static async Task<WorksPasteFormatting?> ConfirmAsync(string title, string summary, IEnumerable<WorksPasteNotice> notices)
+    internal static async Task<WorksPasteFormatting?> ConfirmAsync(string title, string summary, IEnumerable<WorksPasteNotice> notices,
+        SlideChart? chartPreview = null)
     {
         string details = string.Join("\n", notices.Select(item => $"• {item.Message}"));
         var result = await new ContentDialog
@@ -100,7 +102,8 @@ internal static partial class WorksClipboardHost
             {
                 Summary = summary,
                 Details = details,
-                DetailsVisibility = details.Length == 0 ? Visibility.Collapsed : Visibility.Visible
+                DetailsVisibility = details.Length == 0 ? Visibility.Collapsed : Visibility.Visible,
+                ChartPreview = chartPreview
             },
             PrimaryButtonText = "保留源格式",
             SecondaryButtonText = "匹配目标格式",

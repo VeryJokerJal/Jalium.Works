@@ -3213,11 +3213,26 @@ WordSdk.RemoveTableFormula(word, tableId, target);
 
 来自 Word、Excel 或旧版本的通用表格按列宽比例排版，并重新计算行高。单元格图片作为独立对象放在表格下方。原稿图片资源超过 64 个或合计超过 8 MiB，或带原稿格式的编码超过 24 MiB 时，剪贴板会改用通用表格，并在粘贴预览中提示 `SLIDE-TABLE-CAPACITY`。通用数据仍须满足容量限制。 [演示表格往返测试](../tests/Jalium.Works.Tests/PresentationTableClipboardTests.cs)
 
-`ExcelSdk.CopyChart(excel, sheetId, chartId)` 按指定修订计算图表。用 `PowerPointSdk.PreviewPasteChart(deck, slideId, clipboard)` 查看当前幻灯片上的插入位置、类别、系列和转换提示，再调用 `PowerPointSdk.PasteChart`。保留源格式时可携带显式系列颜色。匹配目标格式时应用演示图表默认配色。两种方式都保留可编辑数据，保存 PPTX 时同步写入内嵌工作簿与缓存。跨系列类别差异、工作簿链接和高级图表格式会在预览中列出。散点图、气泡图、雷达图和组合图尚不能粘贴为演示图表。
-
 存在转换提示或内容覆盖时，调用方在用户确认后传入 `acceptChanges: true`。预览绑定目标修订，其他编辑使预览失效时可重新生成。提交后的表格、合并、图片与行高可一次撤销。
 
-`WorksClipboard.EncodeTable` / `DecodeTable` 与 `EncodeChart` / `DecodeChart` 提供自包含的版本化数据。无窗口宿主可直接在会话间传递对象，也可使用 `TableText`、`TableHtml` 和 `ChartText` 提供通用剪贴板表示。Windows 编辑器通过 Jalium 剪贴板和可换肤的确认控件使用同一预览与提交逻辑。 [DOCX、XLSX 与 PPTX 回归用例](../tests/Jalium.Works.Tests/CrossApplicationClipboardTests.cs)
+`WorksClipboard.EncodeTable` / `DecodeTable` 与 `EncodeChart` / `DecodeChart` 提供自包含的版本化数据。无窗口宿主可直接在会话间传递对象，也可使用 `TableText`、`TableHtml` 和 `ChartText` 提供通用剪贴板表示。桌面编辑器通过 Jalium 剪贴板和可替换模板的确认控件使用同一预览与提交逻辑。 [DOCX、XLSX 与 PPTX 回归用例](../tests/Jalium.Works.Tests/CrossApplicationClipboardTests.cs)
+
+### 可编辑图表剪贴板
+
+`ExcelSdk.CopyChart` 读取指定修订的计算结果。`WordSdk.CopyChart` 和 `PowerPointSdk.CopyChart` 复制当前图表数据、尺寸、系列颜色和替代文字。复制已链接的 Word 或 PowerPoint 图表会采用离线缓存，并提示粘贴后产生独立数据副本。
+
+```csharp
+var chart = ExcelSdk.CopyChart(excel, sheetId, chartId);
+var preview = WordSdk.PreviewPasteChart(word, paragraphId, chart);
+WordSdk.PasteChart(word, preview, WorksPasteFormatting.KeepSource, acceptChanges: true);
+var copied = WordSdk.CopyChart(word, preview.FigureId);
+var slidePreview = PowerPointSdk.PreviewPasteChart(deck, slideId, copied);
+PowerPointSdk.PasteChart(deck, slidePreview, WorksPasteFormatting.MatchDestination, acceptChanges: true);
+```
+
+Word 将图表锚定到正文段落，取所在节的栏宽和页高计算插入尺寸。PowerPoint 预览当前幻灯片中的对象尺寸和位置。粘贴预览绑定目标修订，包含尺寸调整、数据来源或样式转换提示。保留源格式会携带显式系列颜色，匹配目标格式会使用默认配色。整次操作可一次撤销。
+
+桌面可从工作表图表、Word 图形或 PowerPoint 工具栏选择「复制图表」，再通过「粘贴图表」或 Ctrl+V 打开实际图表预览。Word 的连续正文与分页编辑均可定位图表粘贴位置。受支持的柱形、条形、折线、面积、饼和环形图在 DOCX 与 PPTX 中保存为可编辑的原生图表，并写入缓存和内嵌工作簿。 [无窗口示例](../samples/Jalium.Works.Sdk.Headless/ChartClipboardExample.cs)
 
 ### Excel 单元格复制粘贴
 

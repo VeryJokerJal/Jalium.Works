@@ -3081,6 +3081,8 @@
               <DockPanel DockPanel.Dock="Top" Margin="0,0,0,8">
                 <sdk:WorkButton DockPanel.Dock="Right" Style="{StaticResource Works.IconButton}" Width="31" Icon="&#xE711;"
                                 Command="{Binding Figures.Toggle}" AccessibleName="关闭图形" />
+                <sdk:WorkButton x:Name="PART_CopyWordChart" DockPanel.Dock="Right" Content="复制图表" Height="28" Margin="0,0,6,0"
+                                Command="{Binding Figures.CopyChart}" Visibility="{Binding Figures.ChartButtonVisibility}" />
                 <TextBlock Style="{StaticResource Works.SectionTitle}" Text="图形" FontSize="18" VerticalAlignment="Center" />
               </DockPanel>
               <WrapPanel DockPanel.Dock="Top" Margin="0,0,0,8">
@@ -3090,6 +3092,8 @@
                 <sdk:WorkButton Content="文本框" Height="31" Padding="7,0" Command="{Binding Figures.Insert}" CommandParameter="TextBox" />
                 <sdk:WorkButton Content="艺术字" Height="31" Padding="7,0" Command="{Binding Figures.Insert}" CommandParameter="WordArt" />
                 <sdk:WorkButton Content="图表" Height="31" Padding="7,0" Command="{Binding Figures.Insert}" CommandParameter="Chart" AccessibleName="插入图表" />
+                <sdk:WorkButton x:Name="PART_PasteWordChart" Content="粘贴图表" Height="31" Padding="7,0" Command="{Binding Figures.PasteChart}"
+                                ToolTip="粘贴可编辑图表（Ctrl+V）" />
               </WrapPanel>
               <TextBlock DockPanel.Dock="Bottom" Style="{StaticResource Works.SecondaryText}" Text="{Binding Figures.Status}" TextWrapping="Wrap"
                          automation:AutomationProperties.LiveSetting="Polite" Margin="0,8,0,0" />

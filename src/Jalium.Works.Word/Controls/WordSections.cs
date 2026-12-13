@@ -12,14 +12,7 @@ public partial class WordEditor
 
     private int CaretSectionIndex(TextDocument document)
     {
-        if (CaretBodyParagraph() is not { } caret) return 0;
-        int index = 0;
-        foreach (var paragraph in document.Paragraphs)
-        {
-            if (paragraph.Id == caret) return index;
-            if (index < document.SectionBreaks.Length && document.SectionBreaks[index].AfterParagraphId == paragraph.Id) index++;
-        }
-        return 0;
+        return CaretBodyParagraph() is { } caret ? Math.Max(0, TextSections.BodySection(document, caret)) : 0;
     }
 
     private sealed partial class SectionTools : Bindable

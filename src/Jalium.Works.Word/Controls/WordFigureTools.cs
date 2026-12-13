@@ -81,6 +81,8 @@ public partial class WordEditor
             }, _ => CanEdit && Selected?.Figure.Root.Kind is not (null or TextFigureKind.Group or TextFigureKind.Connector or TextFigureKind.Chart));
             Locate = new(() => _ = LocateAsync(Selected?.Figure.Root.Id, null), () => Selected is not null);
             OpenChartData = new(() => SetDataOpen(true), () => _owner._chartData is not null && Selected?.Figure.Root.Chart is not null);
+            CopyChart = new(CopySelectedChart, () => Selected?.Figure.Root.Chart is not null);
+            PasteChart = new(owner.PasteChartFromClipboard, () => owner.CanPasteBody);
             ReadChartWorkbook = new(parameter => _ = ReadChartWorkbookAsync(parameter as ChartWorkbookRangeRequest), _ => CanEditChart);
             EmbedChartWorkbook = new(EmbedChartWorkbookCache, () => CanEditChart && Selected?.Figure.Root.Chart?.WorkbookLink is not null);
             StopChartWorkbook = new(CancelChartWorkbookRead, () => _chartWorkbookRead is not null);
@@ -97,6 +99,8 @@ public partial class WordEditor
         public WorksCommand Palette { get; }
         public WorksCommand Locate { get; }
         public WorksCommand OpenChartData { get; }
+        public WorksCommand CopyChart { get; }
+        public WorksCommand PasteChart { get; }
         public ImmutableArray<FigureRow> Rows { get; private set; } = [];
 
         private bool CanEdit => _owner.CanEdit;
@@ -184,6 +188,7 @@ public partial class WordEditor
             Notify(nameof(IsReadOnly)); Notify(nameof(PositionReadOnly)); Notify(nameof(RotationReadOnly));
             Toggle.Requery(); Insert.Requery(); Apply.Requery(); Delete.Requery(); Group.Requery(); Ungroup.Requery();
             Align.Requery(); Layer.Requery(); Palette.Requery(); Locate.Requery(); OpenChartData.Requery();
+            CopyChart.Requery(); PasteChart.Requery();
             UpdateChartPane();
         }
 

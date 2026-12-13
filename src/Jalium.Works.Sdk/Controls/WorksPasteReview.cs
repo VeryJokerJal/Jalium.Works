@@ -1,5 +1,6 @@
 using Jalium.UI;
 using Jalium.UI.Controls;
+using Jalium.Works.Engine;
 
 namespace Jalium.Works.Sdk.UI;
 
@@ -12,6 +13,11 @@ public sealed class WorksPasteReview : Control
         typeof(WorksPasteReview), new PropertyMetadata(""));
     public static readonly DependencyProperty DetailsVisibilityProperty = DependencyProperty.Register(nameof(DetailsVisibility), typeof(Visibility),
         typeof(WorksPasteReview), new PropertyMetadata(Visibility.Collapsed));
+    public static readonly DependencyProperty ChartPreviewVisibilityProperty = DependencyProperty.Register(nameof(ChartPreviewVisibility), typeof(Visibility),
+        typeof(WorksPasteReview), new PropertyMetadata(Visibility.Collapsed));
+    public static readonly DependencyProperty ChartPreviewProperty = DependencyProperty.Register(nameof(ChartPreview), typeof(SlideChart),
+        typeof(WorksPasteReview), new PropertyMetadata(null, (review, change) =>
+            review.SetValue(ChartPreviewVisibilityProperty, UiState.Visible(change.NewValue is SlideChart))));
 
     static WorksPasteReview() => DefaultStyleKeyProperty.OverrideMetadata(typeof(WorksPasteReview),
         new FrameworkPropertyMetadata(typeof(WorksPasteReview)));
@@ -19,4 +25,6 @@ public sealed class WorksPasteReview : Control
     public string Summary { get => (string)GetValue(SummaryProperty)!; set => SetValue(SummaryProperty, value); }
     public string Details { get => (string)GetValue(DetailsProperty)!; set => SetValue(DetailsProperty, value); }
     public Visibility DetailsVisibility { get => (Visibility)GetValue(DetailsVisibilityProperty)!; set => SetValue(DetailsVisibilityProperty, value); }
+    public SlideChart? ChartPreview { get => GetValue(ChartPreviewProperty) as SlideChart; set => SetValue(ChartPreviewProperty, value); }
+    public Visibility ChartPreviewVisibility => (Visibility)GetValue(ChartPreviewVisibilityProperty)!;
 }

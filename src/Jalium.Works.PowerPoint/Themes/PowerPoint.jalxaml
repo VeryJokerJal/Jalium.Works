@@ -1042,8 +1042,10 @@
                                   automation:AutomationProperties.Name="插入幻灯片表格" />
                   <sdk:WorkButton x:Name="PART_InsertChart" Height="30" Padding="9,0" Content="图表" Command="{Binding ObjectCommand}" CommandParameter="Chart"
                                   automation:AutomationProperties.Name="插入幻灯片图表" />
-                  <sdk:WorkButton Height="30" Padding="9,0" Content="粘贴图表" Command="{Binding PasteChartCommand}"
-                                  AccessibleName="粘贴可编辑图表" ToolTip="粘贴工作表图表（Ctrl+V）" />
+                  <sdk:WorkButton x:Name="PART_CopySlideChart" Height="30" Padding="9,0" Content="复制图表" Command="{Binding CopyChartCommand}"
+                                  Visibility="{Binding SelectedChartVisibility}" ToolTip="复制可编辑图表（Ctrl+C）" />
+                  <sdk:WorkButton x:Name="PART_PasteSlideChart" Height="30" Padding="9,0" Content="粘贴图表" Command="{Binding PasteChartCommand}"
+                                  AccessibleName="粘贴可编辑图表" ToolTip="粘贴可编辑图表（Ctrl+V）" />
                   <sdk:WorkButton Height="30" Padding="9,0" Content="公式" Command="{Binding InsertEquationCommand}" IsCurrent="{Binding Equations.IsOpen}"
                                   automation:AutomationProperties.Name="插入幻灯片公式" />
                 </StackPanel>

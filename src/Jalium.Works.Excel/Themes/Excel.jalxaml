@@ -5124,6 +5124,8 @@
                   <sdk:WorkButton DockPanel.Dock="Right" Height="31" Padding="7,0" Margin="6,0,3,0"
                                   x:Name="PART_ChartFormatting" Content="{Binding Charts.FormattingToggleLabel}" Command="{Binding Charts.ToggleFormatting}"
                                   IsCurrent="{Binding Charts.FormattingOpen}" AccessibleName="切换图表格式与分析" />
+                  <sdk:WorkButton x:Name="PART_CopyWorksheetChart" DockPanel.Dock="Right" Height="31" Padding="7,0"
+                                  Content="复制图表" Command="{Binding Charts.Copy}" Visibility="{Binding Charts.CopyVisibility}" />
                   <TextBlock Style="{StaticResource Works.SectionTitle}" Text="工作表图表" FontSize="17" VerticalAlignment="Center" />
                 </DockPanel>
                 <StackPanel DockPanel.Dock="Bottom" Margin="0,9,0,0">

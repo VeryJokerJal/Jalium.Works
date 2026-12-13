@@ -81,6 +81,18 @@ internal static class TextSections
 {
     internal const int MaximumBreaks = 4096;
 
+    internal static int BodySection(TextDocument document, Guid paragraphId)
+    {
+        int section = 0;
+        foreach (var paragraph in document.Paragraphs)
+        {
+            if (paragraph.Id == paragraphId) return section;
+            if (section < document.SectionBreaks.Length && document.SectionBreaks[section].AfterParagraphId == paragraph.Id)
+                section++;
+        }
+        return -1;
+    }
+
     internal static ImmutableArray<TextSectionLayout> Resolve(TextDocument document)
     {
         bool even = document.HeaderFooter?.DifferentEvenPages == true;

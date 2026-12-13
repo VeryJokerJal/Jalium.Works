@@ -21,6 +21,7 @@ public sealed partial class WordPageView
     private bool? _lineEntryForward;
 
     internal WordEditor? EditingHost { get; set; }
+    internal TextRangePoint? ChartPastePosition => _editing ? _editPoint : null;
     internal bool HasInputComposition => _editing && _editComposition?.IsComposing == true;
 
     private bool CanBeginEditing => !_disposed && _editInput is not null && _printJob is null &&
@@ -344,6 +345,7 @@ public sealed partial class WordPageView
     {
         try
         {
+            if (EditingHost?.TryPasteFixedPageChart(this) == true) return;
             if (Clipboard.GetText() is { Length: > 0 } text) ApplyText(text);
         }
         catch (Exception error) when (error is not OutOfMemoryException) { _tools.Message = error.Message; }

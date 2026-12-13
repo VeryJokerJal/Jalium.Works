@@ -313,6 +313,25 @@ public static partial class WorksClipboard
         chart.Chart.Validate();
     }
 
+    internal static WorksChartClipboard CopyChartSnapshot(SlideChart chart, LogicalBounds bounds, string alternateText)
+    {
+        var copy = new WorksChartClipboard(chart with { WorkbookLink = null }, Math.Max(1, bounds.Width),
+            Math.Max(1, bounds.Height), alternateText,
+            chart.WorkbookLink is null ? [] : [new("CHART-LINKS", "粘贴为独立的可编辑图表，使用原图表的缓存数据。")]);
+        Validate(copy);
+        return copy;
+    }
+
+    internal static SlideChart FormatPastedChart(SlideChart chart, WorksPasteFormatting formatting) => formatting switch
+    {
+        WorksPasteFormatting.KeepSource => chart,
+        WorksPasteFormatting.MatchDestination => chart with
+        {
+            Series = chart.Series.Select(item => item with { Color = null }).ToImmutableArray()
+        },
+        _ => throw new ArgumentOutOfRangeException(nameof(formatting))
+    };
+
     internal static bool ValidColor(string? color) =>
         color is null || color.Length == 7 && color[0] == '#' && color.AsSpan(1).IndexOfAnyExcept("0123456789abcdefABCDEF") < 0;
 

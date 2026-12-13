@@ -29,11 +29,9 @@ public sealed class SlideChartPastePreview
 
     internal SetSlides ToEdit(WorksPasteFormatting formatting, bool acceptChanges)
     {
-        if (!Enum.IsDefined(formatting)) throw new ArgumentOutOfRangeException(nameof(formatting));
+        var chart = WorksClipboard.FormatPastedChart(Chart, formatting);
         if (RequiresConfirmation && !acceptChanges)
             throw new InvalidOperationException("请确认粘贴预览中的图表转换。");
-        var chart = formatting == WorksPasteFormatting.KeepSource ? Chart :
-            Chart with { Series = Chart.Series.Select(item => item with { Color = null }).ToImmutableArray() };
         var item = new SlideObject(ObjectId, SlideObjectKind.Chart, Bounds, AlternateText: _source.AlternateText) { Chart = chart };
         var deck = (PresentationDocument)Snapshot.Document;
         return new(deck.Slides.Replace(_slide, _slide with { Objects = _slide.Objects.Add(item) }));
@@ -42,6 +40,22 @@ public sealed class SlideChartPastePreview
 
 public static partial class PowerPointSdk
 {
+    /// <summary>Copies a chart's editable data at the requested revision.</summary>
+    public static WorksChartClipboard CopyChart(WorksSession session, Guid slideId, Guid chartId, long? revision = null) =>
+        CopyChart(GetDocument(session, revision), slideId, chartId);
+
+    internal static WorksChartClipboard CopyChart(PresentationDocument document, Guid slideId, Guid chartId)
+    {
+        var (_, slide) = SlideObjectTree.RequireSlide(document, slideId);
+        var item = SlideObjectTree.Find(slide.Objects, chartId)?.Projected;
+        if (item?.Chart is not { } chart) throw new ArgumentException("找不到要复制的演示图表。", nameof(chartId));
+        var copy = WorksClipboard.CopyChartSnapshot(chart, item.Bounds, item.AlternateText);
+        return item.Rotation % 360 == 0 && !item.FlipHorizontal && !item.FlipVertical ? copy : copy with
+        {
+            Notices = copy.Notices.Add(new("CHART-PLACEMENT", "图表按正向粘贴，使用目标页的对象定位。"))
+        };
+    }
+
     public static SlideChartPastePreview PreviewPasteChart(WorksSession session, Guid slideId, WorksChartClipboard source,
         long? revision = null) => PreviewPasteChart(session.GetSnapshot(revision), slideId, source);
 

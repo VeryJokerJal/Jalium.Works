@@ -92,7 +92,7 @@ public partial class PowerPointEditor : DocumentPane
             _stage.RemoveRequested -= DeleteObject;
             _stage.ClearCellRequested -= ClearTableCell;
             _stage.PasteRequested -= PasteRequested;
-            _stage.CopyTableRequested = null;
+            _stage.CopyObjectRequested = null;
             _stage.CopyPictureRequested -= CopyPictureRequested;
             _stage.DragOver -= PictureDragOver;
             _stage.Drop -= PictureDrop;
@@ -141,7 +141,7 @@ public partial class PowerPointEditor : DocumentPane
             _stage.RemoveRequested += DeleteObject;
             _stage.ClearCellRequested += ClearTableCell;
             _stage.PasteRequested += PasteRequested;
-            _stage.CopyTableRequested = () => TryCopyTable(wholeSelection: true);
+            _stage.CopyObjectRequested = () => TryCopyChart() || TryCopyTable(wholeSelection: true);
             _stage.CopyPictureRequested += CopyPictureRequested;
             _stage.DragOver += PictureDragOver;
             _stage.Drop += PictureDrop;
@@ -239,8 +239,8 @@ public partial class PowerPointEditor : DocumentPane
         if (!e.Handled && e.Key == Key.C && e.KeyboardModifiers == ModifierKeys.Control &&
             _layoutPane?.IsKeyboardFocusWithin == true &&
             e.OriginalSource is WorkButton { DataContext: LayoutTools.ObjectEntry layer } row &&
-            ReferenceEquals(row.Command, layer.Activate) && layer.Id == TableForCopy?.Id)
-            e.Handled = TryCopyTable();
+            ReferenceEquals(row.Command, layer.Activate))
+            e.Handled = layer.Id == ChartForCopy?.Id && TryCopyChart() || layer.Id == TableForCopy?.Id && TryCopyTable();
     }
 
     private void UpdateStage(bool refreshThumbnails)
@@ -865,6 +865,7 @@ public partial class PowerPointEditor : DocumentPane
                 NotifyInspectorMode();
             }, () => owner.Session is not null);
             ToggleChartsCommand = new(owner.ToggleChartPane, () => owner.SelectedObject?.Chart is not null);
+            CopyChartCommand = new(() => _ = owner.TryCopyChart(), () => owner.ChartForCopy is not null);
             PasteChartCommand = new(() => _ = owner.PasteChartAsync(), () => owner.CanEdit && owner.CurrentSlide is not null);
             CopyPictureCommand = new(owner.CopyPicture, () => owner.RasterPicture is not null);
             ToggleReadingOrderCommand = new(owner.ToggleReadingOrder, () => owner._accessibilityPane is not null && owner.CurrentSlide is not null);
@@ -932,6 +933,7 @@ public partial class PowerPointEditor : DocumentPane
         public WorksCommand ToggleCommentsCommand { get; }
         public WorksCommand ToggleAnimationsCommand { get; }
         public WorksCommand ToggleChartsCommand { get; }
+        public WorksCommand CopyChartCommand { get; }
         public WorksCommand PasteChartCommand { get; }
         public WorksCommand CopyPictureCommand { get; }
         public WorksCommand ToggleReadingOrderCommand { get; }
@@ -1034,6 +1036,7 @@ public partial class PowerPointEditor : DocumentPane
             ToggleAnimationsCommand.Requery();
             RehearseCommand.Requery();
             ToggleChartsCommand.Requery();
+            CopyChartCommand.Requery();
             PasteChartCommand.Requery();
             CopyPictureCommand.Requery();
             ToggleReadingOrderCommand.Requery();

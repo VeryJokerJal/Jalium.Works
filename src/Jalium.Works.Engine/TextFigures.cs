@@ -18,6 +18,8 @@ public sealed record TextFigureNode(Guid Id, TextFigureKind Kind, LogicalBounds 
     public ImmutableArray<TextFigureNode> Children { get; init; } = [];
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public SlideChart? Chart { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? AlternateText { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public bool ChartSourceUnavailable { get; init; }
 }
@@ -351,7 +353,8 @@ internal static class TextFigures
     {
         if (node is null || depth > MaximumDepth || ++count > MaximumNodes || node.Id == Guid.Empty || !ids.Add(node.Id) ||
             !Enum.IsDefined(node.Kind) || !ValidBounds(node.Frame, node.Kind == TextFigureKind.Connector) || !double.IsFinite(node.Rotation) ||
-            !XmlText(node.Name, 255) || !XmlText(node.Text, 16_384) || !Color(node.Fill) || !Color(node.Stroke) ||
+            !XmlText(node.Name, 255) || !XmlText(node.Text, 16_384) || !XmlText(node.AlternateText ?? "", 2048) ||
+            !Color(node.Fill) || !Color(node.Stroke) ||
             !Color(node.TextColor) || node.TextColor is null || node.TextSize is not (>= 1 and <= 400) ||
             node.StrokeWidth is not (> 0 and <= 96) || !Enum.IsDefined(node.TextAlignment) || node.Children.IsDefault) Invalid();
         if (node.Kind == TextFigureKind.Chart)

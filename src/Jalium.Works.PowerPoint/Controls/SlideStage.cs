@@ -79,7 +79,7 @@ public partial class SlideStage : Control
     internal event EventHandler? ClearCellRequested;
     internal event EventHandler? PasteRequested;
     internal event EventHandler? CopyPictureRequested;
-    internal Func<bool>? CopyTableRequested { get; set; }
+    internal Func<bool>? CopyObjectRequested { get; set; }
 
     internal (double X, double Y)? ImageDropPosition(DragEventArgs e)
     {
@@ -521,7 +521,7 @@ public partial class SlideStage : Control
             return;
         }
         if (IsKeyboardFocused && e.Key == Key.C && e.KeyboardModifiers == ModifierKeys.Control &&
-            CopyTableRequested?.Invoke() == true)
+            CopyObjectRequested?.Invoke() == true)
         {
             e.Handled = true;
             return;
