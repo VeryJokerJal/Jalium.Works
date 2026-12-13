@@ -255,6 +255,7 @@ await WordMailingExample.RunAsync(null, token);
 await DocumentTemplateExample.VerifyAsync(token);
 await FileSourceExample.VerifyAsync(token);
 await CompatibilityReviewExample.VerifyAsync(token);
+await LinkedChartWorkbookExample.VerifyAsync(token);
 await ExcelChartExample.VerifyAsync(token);
 await ExcelBubbleRadarExample.VerifyAsync(token);
 await ExcelComboChartExample.VerifyAsync(token);

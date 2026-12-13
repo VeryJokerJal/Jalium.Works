@@ -3065,7 +3065,15 @@ PPTX 与 JWORK 保存缩放目标、封面、返回和过渡设置。ODP 写入�
 
 ## 演示图表
 
-`SlideChart` 保存分类、数值系列、系列颜色、标题、数据标签和图例，支持柱形、条形、折线、面积、饼和环。前四种图形支持堆积与百分比堆积。`PowerPointSdk.GetChart` 读取指定修订，`SetChart` 原子更新已有图表并支持撤销。新图表可用含 `SlideChart` 的幻灯片对象加入 `SetSlides`。PPTX 保存可编辑的内嵌 XLSX，另写入同步的图表缓存。外链、组合图和次轴仍待扩展。
+`SlideChart` 保存分类、数值系列、系列颜色、标题、数据标签和图例，支持柱形、条形、折线、面积、饼和环。前四种图形支持堆积与百分比堆积。`PowerPointSdk.GetChart` 读取指定修订，`SetChart` 原子更新已有图表并支持撤销。新图表可用含 `SlideChart` 的幻灯片对象加入 `SetSlides`。普通图表在 PPTX 中保存可编辑的内嵌 XLSX 和同步的图表缓存。
+
+### 链接工作簿图表
+
+`PowerPointSdk.LinkChartWorkbookAsync` 接受调用方明确选定的 Excel 工作簿、工作表名称和矩形区域。首行给出系列名称，首列给出类别，其余列给出系列数据。`RefreshChartWorkbookAsync` 接受调用方选定的工作簿并复用已有直接引用。选择布局相同的文件即可替换来源。读取通过会话的 `SourceAccess` 策略核准，刷新从既定修订开始并在提交前复核该修订。刷新失败时继续使用已保存的数据。
+
+图表的 `WorkbookLink` 包含源关系、引用及 `RefreshedAt`。没有可用时间戳时可显示文件内缓存的状态。`CanRefresh` 表示源引用可以解析为单元格区域。刷新读取直接引用的一行或一列，复杂表达式等来源可以通过重新绑定区域替换。预览、放映和固定版式输出均使用同一份图表快照。`EmbedChartWorkbook` 保留数据并移除链接，绑定、刷新和嵌入均可撤销。 [无窗口示例](../samples/Jalium.Works.Sdk.Headless/LinkedChartWorkbookExample.cs)
+
+PPTX 保存 `c:externalData` 关系、系列引用和图表缓存，JWORK 保存同一份链接和数据模型。可定位的原包图表以相同关系和引用刷新时，保存只更新缓存与更新时间，原生样式和扩展继续随包保留。其他变更在保存预检中报告兼容差异。 [Open XML 图表数据关系](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.drawing.charts.externaldata?view=openxml-3.0.1)
 
 ## Word 表格
 

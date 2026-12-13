@@ -58,6 +58,7 @@ internal static partial class OpenXmlFormat
         var sectionIds = sections.Select(section => section.Id).ToHashSet();
         var comments = new PresentationCommentReader(package, part, notices);
         var mediaReader = new PresentationMediaReader(package, notices);
+        HashSet<string>? uniqueChartParts = null;
         foreach (var (slidePart, slideId) in slideParts)
         {
             package.CheckCancellation();
@@ -96,6 +97,7 @@ internal static partial class OpenXmlFormat
             var nativeConnectionSites = new HashSet<Guid>();
             var uniqueNativeElements = UniquePresentationShapes(tree);
             var sourceShapes = ImmutableDictionary.CreateBuilder<Guid, PresentationSourceShape>();
+            HashSet<string>? uniqueChartRelationships = null;
             int sourceIndex = 0;
             var shapes = ResolvePresentationConnectors(ReadObjects(tree, 0), nativeConnectors, nativeShapeIds, nativeConnectionSites,
                 sourceShapes, slidePart, notices);
@@ -212,7 +214,9 @@ internal static partial class OpenXmlFormat
                     {
                         try
                         {
-                            var chart = ReadSlideChart(package, slidePart, chartElement, shapeIdentity, notices);
+                            string? chartPart = null;
+                            var chart = ReadSlideChart(package, slidePart, chartElement, shapeIdentity,
+                                new(slideId, package.Identity(shapeIdentity)), notices, editable => chartPart = editable);
                             if (chart is null)
                                 throw new InvalidDataException("当前图表类型、数据或关系超出可编辑范围。");
                             chartCells += (long)chart.Categories.Length * (chart.Series.Length + 1);
@@ -220,7 +224,8 @@ internal static partial class OpenXmlFormat
                                 throw new InvalidDataException("演示文稿超出图表数据预算。");
                             AppendShape(items, shape, new SlideObject(package.Identity(shapeIdentity), SlideObjectKind.Chart, bounds,
                                 Rotation: Number(Attr(transform, "rot")) / 60_000)
-                                { Chart = chart, ClickAction = actionReader.Read(shape) }, transform);
+                                { Chart = chart, ClickAction = actionReader.Read(shape) }, transform,
+                                chartCachePart: chartPart is not null && HasUniqueChartReference(chartElement, chartPart) ? chartPart : null);
                         }
                         catch (InvalidDataException error)
                         {
@@ -349,8 +354,19 @@ internal static partial class OpenXmlFormat
                 return items.ToImmutable();
             }
 
+            bool HasUniqueChartReference(XElement chart, string chartPart)
+            {
+                uniqueChartParts ??= package.Parts.SelectMany(source => package.RelatedParts(source, "chart"))
+                    .GroupBy(target => target, StringComparer.OrdinalIgnoreCase).Where(group => group.Count() == 1)
+                    .Select(group => group.Key).ToHashSet(StringComparer.OrdinalIgnoreCase);
+                uniqueChartRelationships ??= (tree?.Descendants(ChartXml + "chart") ?? []).Select(RelationshipId).OfType<string>()
+                    .GroupBy(id => id, StringComparer.Ordinal).Where(group => group.Count() == 1)
+                    .Select(group => group.Key).ToHashSet(StringComparer.Ordinal);
+                return RelationshipId(chart) is { } id && uniqueChartParts.Contains(chartPart) && uniqueChartRelationships.Contains(id);
+            }
+
             void AppendShape(ImmutableArray<SlideObject>.Builder owner, XElement native, SlideObject shape, XElement? transform,
-                bool connectorEditable = false)
+                bool connectorEditable = false, string? chartCachePart = null)
             {
                 var properties = SlideNonVisualProperties(native);
                 var model = ReadShapeAccessibility(properties, shape with
@@ -367,7 +383,8 @@ internal static partial class OpenXmlFormat
                     sourceShapes.TryAdd(model.Id, InspectSourceShape(native, sourceId, model) with
                     {
                         ConnectorEditable = connectorEditable,
-                        NativeConnectionSites = connectionSites
+                        NativeConnectionSites = connectionSites,
+                        ChartCachePart = chartCachePart
                     });
                 if (uint.TryParse(Attr(properties, "id"), System.Globalization.NumberStyles.None,
                        System.Globalization.CultureInfo.InvariantCulture, out uint key) && !ambiguousShapeIds.Contains(key) &&

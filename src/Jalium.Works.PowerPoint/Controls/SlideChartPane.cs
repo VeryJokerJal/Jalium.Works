@@ -60,7 +60,7 @@ public partial class PowerPointEditor
         _tools.NotifyInspectorMode();
     }
 
-    private sealed class ChartTools : Bindable
+    private sealed partial class ChartTools : Bindable
     {
         private const int RowsPerPage = 10;
         private readonly PowerPointEditor _owner;
@@ -81,13 +81,18 @@ public partial class PowerPointEditor
             Dismiss = new(owner.ToggleChartPane);
             Apply = new(ApplyChanges, () => CanEdit);
             Reset = new(() => Load(_source!), () => CanEdit);
-            AddSeries = new(InsertSeries, () => CanEdit && HasAxes && _series.Count < SlideChart.MaximumSeries);
-            RemoveSeries = new(DeleteSeries, () => CanEdit && _series.Count > 1);
-            AddRow = new(InsertCategory, () => CanEdit && _categories.Count < SlideChart.MaximumCategories);
+            AddSeries = new(InsertSeries, () => CanEditData && HasAxes && _series.Count < SlideChart.MaximumSeries);
+            RemoveSeries = new(DeleteSeries, () => CanEditData && _series.Count > 1);
+            AddRow = new(InsertCategory, () => CanEditData && _categories.Count < SlideChart.MaximumCategories);
             PreviousPage = new(() => SetPage(_page - 1), () => _page > 0);
             NextPage = new(() => SetPage(_page + 1), () => (_page + 1) * RowsPerPage < _categories.Count);
             ShowData = new(() => ShowDesignTab(false));
             ShowDesign = new(() => ShowDesignTab(true));
+            ChooseWorkbookRange = new(ToggleWorkbookRange, () => CanEdit);
+            LinkWorkbook = new(() => _ = ChooseWorkbookAsync(bind: true), () => CanEdit);
+            RefreshWorkbook = new(() => _ = ChooseWorkbookAsync(bind: false), () => CanEdit && _source?.WorkbookLink?.CanRefresh == true);
+            EmbedWorkbook = new(EmbedWorkbookCache, () => CanEdit && _source?.WorkbookLink is not null);
+            CancelWorkbookRead = new(() => _workbookRead?.Cancel(), () => _workbookRead is not null);
         }
 
         private WorksheetChartGrouping _grouping;
@@ -102,7 +107,7 @@ public partial class PowerPointEditor
         public Visibility DesignVisibility => UiState.Visible(_design);
         public bool DataTab => !_design;
         public bool DesignTab => _design;
-        public bool CanEdit => _source is not null && _owner.CanEdit;
+        public bool CanEdit => _source is not null && _owner.CanEdit && _workbookRead is null;
         public bool IsReadOnly => !CanEdit;
         public string Summary => $"{_categories.Count} 个类别 · {_series.Count} 个系列";
         public string PageLabel => $"{_page * RowsPerPage + 1}–{Math.Min((_page + 1) * RowsPerPage, _categories.Count)} / {_categories.Count}";
@@ -197,6 +202,8 @@ public partial class PowerPointEditor
 
         internal void Close()
         {
+            _workbookRead?.Cancel();
+            ShowWorkbookRange(false);
             _shape = null;
             _source = null;
             if (Set(ref _open, false, nameof(IsOpen))) Notify(nameof(Visibility));
@@ -213,6 +220,11 @@ public partial class PowerPointEditor
             }
             if (shape.Id != _shape || !ReferenceEquals(_source, chart))
             {
+                if (_shape != shape.Id)
+                {
+                    _workbookRead?.Cancel();
+                    ShowWorkbookRange(false);
+                }
                 _shape = shape.Id;
                 _source = chart;
                 Load(chart);
@@ -224,6 +236,7 @@ public partial class PowerPointEditor
 
         private void Load(SlideChart chart)
         {
+            RefreshWorkbookFields();
             _page = _activeSeries = 0;
             Kind = (int)chart.Kind;
             Grouping = chart.Grouping;
@@ -244,7 +257,7 @@ public partial class PowerPointEditor
 
         private void InsertSeries()
         {
-            if (!CanEdit || !HasAxes || _series.Count >= SlideChart.MaximumSeries) return;
+            if (!CanEditData || !HasAxes || _series.Count >= SlideChart.MaximumSeries) return;
             _series.Add(new SeriesDraft($"系列 {_series.Count + 1}", "", Enumerable.Repeat("", _categories.Count).ToList()));
             _activeSeries = _series.Count - 1;
             RebuildSeriesChoices();
@@ -253,7 +266,7 @@ public partial class PowerPointEditor
 
         private void DeleteSeries()
         {
-            if (!CanEdit || _series.Count <= 1) return;
+            if (!CanEditData || _series.Count <= 1) return;
             _series.RemoveAt(_activeSeries);
             _activeSeries = Math.Min(_activeSeries, _series.Count - 1);
             RebuildSeriesChoices();
@@ -262,7 +275,7 @@ public partial class PowerPointEditor
 
         private void InsertCategory()
         {
-            if (!CanEdit || _categories.Count >= SlideChart.MaximumCategories) return;
+            if (!CanEditData || _categories.Count >= SlideChart.MaximumCategories) return;
             _categories.Add("");
             foreach (var series in _series) series.Values.Add("");
             SetPage((_categories.Count - 1) / RowsPerPage);
@@ -270,7 +283,7 @@ public partial class PowerPointEditor
 
         private void DeleteCategory(int row)
         {
-            if (!CanEdit || _categories.Count <= 1 || (uint)row >= (uint)_categories.Count) return;
+            if (!CanEditData || _categories.Count <= 1 || (uint)row >= (uint)_categories.Count) return;
             _categories.RemoveAt(row);
             foreach (var series in _series) series.Values.RemoveAt(row);
             SetPage(Math.Min(_page, (_categories.Count - 1) / RowsPerPage));
@@ -287,10 +300,10 @@ public partial class PowerPointEditor
             if (Active is not { } series) return;
             int start = _page * RowsPerPage;
             _rows = Enumerable.Range(start, Math.Min(RowsPerPage, _categories.Count - start)).Select(index =>
-                new ChartDataRow(index, _categories[index], series.Values[index], IsReadOnly,
+                new ChartDataRow(index, _categories[index], series.Values[index], DataReadOnly, DataEditVisibility,
                     label => { _categories[index] = label; Message = ""; },
                     value => { series.Values[index] = value; Message = ""; },
-                    new WorksCommand(() => DeleteCategory(index), () => CanEdit && _categories.Count > 1))).ToArray();
+                    new WorksCommand(() => DeleteCategory(index), () => CanEditData && _categories.Count > 1))).ToArray();
             Notify(nameof(Rows));
             Notify(nameof(Summary));
             Notify(nameof(PageLabel));
@@ -316,6 +329,7 @@ public partial class PowerPointEditor
             AddRow.Requery();
             PreviousPage.Requery();
             NextPage.Requery();
+            RequeryWorkbookActions();
         }
 
         private void ApplyChanges()
@@ -354,10 +368,10 @@ public partial class PowerPointEditor
             }
             var chart = new SlideChart((WorksheetChartKind)Kind, Title.Trim(), _categories.ToImmutableArray(), series.MoveToImmutable(),
                 Legend, Labels, HasAxes ? CategoryAxis.Trim() : "", HasAxes ? ValueAxis.Trim() : "")
-            { Grouping = HasAxes ? Grouping : default };
+            { Grouping = HasAxes ? Grouping : default, WorkbookLink = _source?.WorkbookLink };
             try { chart.Validate(); }
             catch (InvalidDataException error) { Message = error.Message + " 颜色格式为 #RRGGBB。"; return; }
-            if (_owner.Execute(new SetSlideChart(slide.Id, id, chart))) Message = "已应用图表数据";
+            if (_owner.Execute(new SetSlideChart(slide.Id, id, chart))) Message = HasWorkbookLink ? "已应用图表样式。" : "已应用图表数据。";
         }
 
         private sealed record SeriesDraft(string InitialName, string InitialColor, List<string> Values)
@@ -366,7 +380,7 @@ public partial class PowerPointEditor
             internal string Color { get; set; } = InitialColor;
         }
 
-        public sealed class ChartDataRow(int index, string label, string value, bool readOnly, Action<string> setLabel,
+        public sealed class ChartDataRow(int index, string label, string value, bool readOnly, Visibility editVisibility, Action<string> setLabel,
             Action<string> setValue, WorksCommand remove) : Bindable
         {
             private string _label = label, _value = value;
@@ -374,6 +388,7 @@ public partial class PowerPointEditor
             public string ValueName => $"第 {index + 1} 行数值";
             public string RemoveName => $"删除第 {index + 1} 行";
             public bool IsReadOnly { get; } = readOnly;
+            public Visibility EditVisibility { get; } = editVisibility;
             public WorksCommand Remove { get; } = remove;
             public string Label { get => _label; set { if (Set(ref _label, value)) setLabel(value); } }
             public string Value { get => _value; set { if (Set(ref _value, value)) setValue(value); } }

@@ -486,7 +486,7 @@
                Text="{Binding Value, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" IsReadOnly="{Binding IsReadOnly}"
                MaxLength="40" automation:AutomationProperties.Name="{Binding ValueName}" />
       <sdk:WorkButton Grid.Column="2" Content="−" Command="{Binding Remove}" Height="29" Padding="2,0"
-                      automation:AutomationProperties.Name="{Binding RemoveName}" />
+                      Visibility="{Binding EditVisibility}" automation:AutomationProperties.Name="{Binding RemoveName}" />
     </Grid>
   </DataTemplate>
 
@@ -518,17 +518,60 @@
           <ScrollViewer Grid.Row="2" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
             <Grid Margin="0,0,3,0">
               <StackPanel Visibility="{Binding DataVisibility}">
+                <Border Background="{DynamicResource Works.Paper}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="1"
+                        CornerRadius="9" Padding="9" Margin="0,0,0,12">
+                  <StackPanel>
+                    <StackPanel Visibility="{Binding WorkbookLinkVisibility}" Margin="0,0,0,7">
+                      <DockPanel LastChildFill="True">
+                        <sdk:WorkGlyph DockPanel.Dock="Left" Text="&#xE71B;" FontSize="13"
+                                       Foreground="{DynamicResource Works.Secondary}" Margin="1,1,8,0" />
+                        <TextBlock x:Name="PART_ChartWorkbookName" Style="{StaticResource Works.BodyText}" FontWeight="SemiBold"
+                                   Text="{Binding WorkbookName}" TextTrimming="CharacterEllipsis" ToolTip="{Binding WorkbookTarget}" />
+                      </DockPanel>
+                      <TextBlock x:Name="PART_ChartWorkbookCache" Text="{Binding WorkbookCache}" Style="{StaticResource Works.SecondaryText}"
+                                 TextWrapping="Wrap" Margin="0,5,0,7" />
+                      <WrapPanel>
+                        <sdk:WorkButton x:Name="PART_RefreshChartWorkbook" Content="刷新缓存…" Command="{Binding RefreshWorkbook}"
+                                        Style="{StaticResource Works.Outline}" Height="29" Padding="8,0" Margin="0,0,4,3"
+                                        Visibility="{Binding WorkbookRefreshVisibility}" ToolTip="从选定的 Excel 工作簿读取相同范围" />
+                        <sdk:WorkButton x:Name="PART_EmbedChartWorkbook" Content="嵌入缓存" Command="{Binding EmbedWorkbook}"
+                                        Height="29" Padding="8,0" Margin="0,0,0,3" ToolTip="保留数据并解除外部工作簿链接" />
+                      </WrapPanel>
+                    </StackPanel>
+                    <sdk:WorkButton Content="{Binding WorkbookLinkAction}" Command="{Binding ChooseWorkbookRange}" Height="28"
+                                    Padding="8,0" HorizontalAlignment="Left" />
+                    <StackPanel Visibility="{Binding WorkbookRangeVisibility}" Margin="0,7,0,0">
+                      <TextBlock Style="{StaticResource Works.SecondaryText}" Text="首行是系列名称，首列是类别。"
+                                 TextWrapping="Wrap" Margin="1,0,0,6" />
+                      <Grid>
+                        <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                        <TextBox Style="{StaticResource Works.Field}" Height="30" MaxLength="31" Margin="0,0,5,0"
+                                 Text="{Binding WorkbookSheet, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                 PlaceholderText="工作表名称" automation:AutomationProperties.Name="链接数据的工作表" />
+                        <TextBox Grid.Column="1" Style="{StaticResource Works.Field}" Height="30" MaxLength="25"
+                                 Text="{Binding WorkbookCells, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                 PlaceholderText="A1:C6" automation:AutomationProperties.Name="链接数据的单元格范围" />
+                      </Grid>
+                      <sdk:WorkButton Content="选取 Excel 工作簿…" Command="{Binding LinkWorkbook}" Style="{StaticResource Works.Primary}"
+                                      Height="30" Margin="0,7,0,0" />
+                    </StackPanel>
+                    <DockPanel Visibility="{Binding WorkbookReadVisibility}" Margin="0,7,0,0">
+                      <sdk:WorkButton DockPanel.Dock="Right" Content="停止" Command="{Binding CancelWorkbookRead}" Height="26" Padding="8,0" />
+                      <TextBlock Text="正在读取工作簿" Style="{StaticResource Works.SecondaryText}" VerticalAlignment="Center" />
+                    </DockPanel>
+                  </StackPanel>
+                </Border>
                 <TextBlock Style="{StaticResource Works.GroupLabel}" Text="数据系列" Margin="0,0,0,5" />
                 <DockPanel LastChildFill="True">
                   <sdk:WorkButton DockPanel.Dock="Right" Content="−" Command="{Binding RemoveSeries}" Width="28" Height="30" Padding="2,0"
-                                  ToolTip="移除所选系列" automation:AutomationProperties.Name="移除所选系列" />
+                                  Visibility="{Binding DataEditVisibility}" ToolTip="移除所选系列" automation:AutomationProperties.Name="移除所选系列" />
                   <sdk:WorkButton DockPanel.Dock="Right" Content="+" Command="{Binding AddSeries}" Width="30" Height="30" Padding="2,0" Margin="4,0,0,0"
-                                  ToolTip="添加数据系列" automation:AutomationProperties.Name="添加数据系列" />
+                                  Visibility="{Binding DataEditVisibility}" ToolTip="添加数据系列" automation:AutomationProperties.Name="添加数据系列" />
                   <ComboBox ItemsSource="{Binding SeriesChoices}" SelectedIndex="{Binding ActiveSeries, Mode=TwoWay}" Height="30"
                             automation:AutomationProperties.Name="选择数据系列" />
                 </DockPanel>
                 <TextBlock Style="{StaticResource Works.SecondaryText}" Text="系列名称" Margin="0,8,0,4" />
-                <TextBox Style="{StaticResource Works.Field}" Height="30" IsReadOnly="{Binding IsReadOnly}" MaxLength="255"
+                <TextBox Style="{StaticResource Works.Field}" Height="30" IsReadOnly="{Binding DataReadOnly}" MaxLength="255"
                          Text="{Binding SeriesName, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" automation:AutomationProperties.Name="系列名称" />
                 <Border Background="{DynamicResource Works.Paper}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="1"
                         CornerRadius="6" Padding="7,7,4,5" Margin="0,12,0,5">
@@ -548,7 +591,7 @@
                   <sdk:WorkButton DockPanel.Dock="Right" Content="‹" Command="{Binding PreviousPage}" Width="27" Height="29" Padding="2,0"
                                   automation:AutomationProperties.Name="上一组图表数据" />
                   <sdk:WorkButton DockPanel.Dock="Left" Style="{StaticResource Works.Outline}" Content="+ 类别" Command="{Binding AddRow}" Height="29"
-                                  automation:AutomationProperties.Name="添加类别" />
+                                  Visibility="{Binding DataEditVisibility}" automation:AutomationProperties.Name="添加类别" />
                   <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding PageLabel}" HorizontalAlignment="Center" VerticalAlignment="Center" />
                 </DockPanel>
               </StackPanel>

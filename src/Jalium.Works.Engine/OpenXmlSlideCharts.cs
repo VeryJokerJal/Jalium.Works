@@ -9,15 +9,18 @@ internal static partial class OpenXmlFormat
 {
     private const string EmbeddedWorkbookMime = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
     private const int MaximumEmbeddedChartBytes = 4 * 1024 * 1024;
+    private const string LinkedChartExtension = "https://works.jalium.app/linked-chart/1";
 
     private static XElement? SlideChartElement(XElement shape) => shape.Name == P + "graphicFrame"
         ? shape.Element(A + "graphic")?.Element(A + "graphicData")?.Element(ChartXml + "chart") : null;
 
     private static SlideChart? ReadSlideChart(PackageReader package, string slidePart, XElement link, string identity,
-        ImmutableArray<CompatibilityNotice>.Builder notices) => ReadEmbeddedOfficeChart(package, slidePart, link, identity, "PPT", notices, out _);
+        CompatibilityTarget target, ImmutableArray<CompatibilityNotice>.Builder notices, Action<string> canUpdateCache) =>
+        ReadEmbeddedOfficeChart(package, slidePart, link, identity, "PPT", notices, out _, target, canUpdateCache);
 
     private static SlideChart? ReadEmbeddedOfficeChart(PackageReader package, string hostPart, XElement link, string identity,
-        string hostCode, ImmutableArray<CompatibilityNotice>.Builder notices, out bool sourceUnavailable)
+        string hostCode, ImmutableArray<CompatibilityNotice>.Builder notices, out bool sourceUnavailable,
+        CompatibilityTarget? chartTarget = null, Action<string>? canUpdateCache = null)
     {
         sourceUnavailable = false;
         if (RelationshipId(link) is not { } id || package.Related(hostPart, "chart", id) is not { } part ||
@@ -31,6 +34,7 @@ internal static partial class OpenXmlFormat
         var plot = chart?.Element(ChartXml + "plotArea");
         var group = plot!.Elements().Single(el => el.Name.Namespace == ChartXml &&
             el.Name.LocalName.EndsWith("Chart", StringComparison.Ordinal));
+        var workbookLink = chartTarget is not null ? ReadLinkedChartWorkbook(package, part, root, model) : null;
         bool reduced = Val(group, "overlap") is { } overlap &&
                 overlap != (model.Grouping == WorksheetChartGrouping.Standard ? "0" : "100") ||
             Val(chart, "dispBlanksAs") is "zero" or "span" || model.DateAxis ||
@@ -38,14 +42,19 @@ internal static partial class OpenXmlFormat
             plot.Elements(ChartXml + "catAx").Count() > 1 ||
             root.Descendants().Any(el => el.Name.Namespace == ChartXml && el.Name.LocalName is
                 "errBars" or "trendline" or "pivotSource" or "dPt" or "multiLvlStrRef" or "manualLayout" or
-                "minorGridlines" or "userShapes" or "logBase" or "majorUnit" or "minorUnit" or "min" or "max" or "extLst") ||
+                "minorGridlines" or "userShapes" or "logBase" or "majorUnit" or "minorUnit" or "min" or "max" ||
+                el.Name == ChartXml + "extLst" && (el.Parent != root || el.Elements().Any(extension => !IsLinkedChartExtension(extension)))) ||
             root.Element(ChartXml + "spPr") is not null ||
             chart?.Element(ChartXml + "title")?.Descendants(ChartXml + "strRef").Any() == true ||
             Val(chart?.Element(ChartXml + "legend"), "legendPos") is { } position && position != "b";
 
         Worksheet? dataSheet = null;
         WorkbookCalculation? calculation = null;
-        if (root.Element(ChartXml + "externalData") is { } external)
+        if (workbookLink is not null)
+        {
+            sourceUnavailable = true;
+        }
+        else if (root.Element(ChartXml + "externalData") is { } external)
         {
             try
             {
@@ -80,6 +89,7 @@ internal static partial class OpenXmlFormat
         var resolved = model.Series.Select(item => (item, Values: ReadSource(item.Values), Categories: ReadSource(item.Categories),
             Names: ReadSource(item.NameSource))).ToArray();
         int count = resolved.Length == 0 ? 0 : resolved.Max(item => Math.Max(item.Values.Length, item.Categories.Length));
+        if (count == 0 && workbookLink is not null) count = 1;
         if (count is < 1 or > SlideChart.MaximumCategories) return null;
         var category = resolved.FirstOrDefault(item => !item.Categories.IsEmpty).Categories;
         if (category.IsDefault) category = [];
@@ -111,10 +121,18 @@ internal static partial class OpenXmlFormat
         }).ToImmutableArray();
         var result = new SlideChart(model.Kind, model.Title, labels, series, model.ShowLegend, showLabels,
             ReadTitle(plot.Element(ChartXml + "catAx") ?? plot.Element(ChartXml + "dateAx")), ReadTitle(plot.Element(ChartXml + "valAx")))
-        { Grouping = model.Grouping };
+        { Grouping = model.Grouping, WorkbookLink = workbookLink };
         result.Validate();
+        if (workbookLink is { CanRefresh: true } && LinkedChartCaches(root, workbookLink) is not null)
+            canUpdateCache?.Invoke(part);
+        if (workbookLink is not null && chartTarget is not null)
+            notices.Add(new("PPT-CHART-LINK", part, CompatibilityImpact.Limited,
+                "此图表使用演示文稿内保存的数据缓存。可在图表数据面板选择工作簿并刷新。")
+                { Targets = [chartTarget] });
         if (reduced)
-            notices.Add(Loss(hostCode + "-CHART-DESIGN", part, "图表的部分样式、轴设置、原始数据公式或外部来源只随原件保留。编辑副本将可见数据写入新嵌入工作簿。"));
+            notices.Add(Loss(hostCode + "-CHART-DESIGN", part, workbookLink is null
+                ? "图表的部分样式、轴设置、原始数据公式或外部来源只随原件保留。编辑副本将可见数据写入新嵌入工作簿。"
+                : "此图表的部分样式或轴设置只能随原件保留。编辑副本将保留数据链接和当前缓存。"));
         return result;
 
         ImmutableArray<FormulaValue> ReadSource(WorksheetChartSource? source)
@@ -132,6 +150,31 @@ internal static partial class OpenXmlFormat
         static string ReadTitle(XElement? axis) =>
             string.Concat(axis?.Element(ChartXml + "title")?.Descendants(A + "t").Select(item => item.Value) ?? []);
     }
+
+    private static SlideChartWorkbookLink? ReadLinkedChartWorkbook(PackageReader package, string part, XElement root,
+        WorksheetChart chart)
+    {
+        if (RelationshipId(root.Element(ChartXml + "externalData")) is not { } id ||
+            SlideChartWorkbookLink.NormalizeTarget(package.ExternalRelationship(part, id, "oleObject") ??
+                package.ExternalRelationship(part, id, "package")) is not { } target)
+            return null;
+
+        DateTimeOffset? refreshedAt = null;
+        var metadata = root.Element(ChartXml + "extLst")?.Elements().FirstOrDefault(IsLinkedChartExtension)?.Element(Id + "linkedChart");
+        if (DateTimeOffset.TryParseExact(Attr(metadata, "refreshedAt"), "O", CultureInfo.InvariantCulture,
+                DateTimeStyles.None, out var timestamp)) refreshedAt = timestamp;
+        var link = new SlideChartWorkbookLink(target,
+            [.. chart.Series.Select(series => new SlideChartWorkbookSeries(series.Values.Formula,
+                series.Categories?.Formula, series.NameSource?.Formula))], refreshedAt);
+        try { link.Validate(chart.Series.Length); }
+        catch (InvalidDataException) { return null; }
+        package.PreserveExternal(part, id);
+        return link;
+    }
+
+    private static bool IsLinkedChartExtension(XElement extension) =>
+        extension.Name == ChartXml + "ext" && Attr(extension, "uri") == LinkedChartExtension &&
+        extension.Elements().Count() == 1 && extension.Element(Id + "linkedChart") is not null;
 
     private static XElement WriteSlideChart(PackageWriter package, SlideObject item, SlideChart chart, int slideNumber,
         int shapeId, XElement? action, List<(string Id, string Type, string Target)> slideRelations)
@@ -176,10 +219,18 @@ internal static partial class OpenXmlFormat
             group.Elements(ChartXml + "ser").Last().AddAfterSelf(new XElement(ChartXml + "dLbls", ChartValue("showVal", 1)));
         AddAxisTitle("catAx", chart.CategoryAxisTitle);
         AddAxisTitle("valAx", chart.ValueAxisTitle);
+        if (chart.WorkbookLink is { } link)
+        {
+            WriteLinkedChartStamp(root, link);
+            package.Relationships(chartPath, [], [("rIdWorkbook", "oleObject", link.Target)]);
+        }
+        else
+        {
+            package.AddEmbeddedPart(directory + "/embeddings/" + workbookName,
+                Write(BuildChartWorkbook(objectId, chart), DocumentFormat.Xlsx, package.Cancellation), EmbeddedWorkbookMime);
+            package.Relationships(chartPath, ("rIdWorkbook", "package", "../embeddings/" + workbookName));
+        }
         package.Add(chartPath, root, ChartMime);
-        package.AddEmbeddedPart(directory + "/embeddings/" + workbookName,
-            Write(BuildChartWorkbook(objectId, chart), DocumentFormat.Xlsx, package.Cancellation), EmbeddedWorkbookMime);
-        package.Relationships(chartPath, ("rIdWorkbook", "package", "../embeddings/" + workbookName));
 
         return chartName;
 
@@ -191,6 +242,71 @@ internal static partial class OpenXmlFormat
                 new XElement(A + "p", new XElement(A + "r", new XElement(A + "t", title))))));
             (axisElement.Element(ChartXml + "majorGridlines") ?? axisElement.Element(ChartXml + "axPos"))!.AddAfterSelf(text);
         }
+    }
+
+    private static void WriteLinkedChartStamp(XElement root, SlideChartWorkbookLink link)
+    {
+        if (link.RefreshedAt is not { } time) return;
+        var extensions = root.Element(ChartXml + "extLst");
+        if (extensions is null)
+        {
+            extensions = new XElement(ChartXml + "extLst");
+            root.Add(extensions);
+        }
+        var metadata = extensions.Elements().FirstOrDefault(IsLinkedChartExtension)?.Element(Id + "linkedChart");
+        if (metadata is null)
+        {
+            metadata = new XElement(Id + "linkedChart");
+            extensions.Add(new XElement(ChartXml + "ext", new XAttribute("uri", LinkedChartExtension), metadata));
+        }
+        metadata.SetAttributeValue("refreshedAt", time.ToString("O", CultureInfo.InvariantCulture));
+    }
+
+    private static List<XElement>? LinkedChartCaches(XElement root, SlideChartWorkbookLink link)
+    {
+        var plots = root.Element(ChartXml + "chart")?.Element(ChartXml + "plotArea")?.Elements()
+            .Where(element => element.Name.Namespace == ChartXml && element.Name.LocalName.EndsWith("Chart", StringComparison.Ordinal))
+            .ToArray();
+        if (plots is not [var plot]) return null;
+        var series = plot.Elements(ChartXml + "ser").ToArray();
+        if (series.Length != link.Series.Length) return null;
+        var caches = new List<XElement>();
+        for (int i = 0; i < series.Length; i++)
+        {
+            var binding = link.Series[i];
+            if (!Add(series[i], "val", "num", binding.Values) || !Add(series[i], "cat", "str", binding.Categories) ||
+                !Add(series[i], "tx", "str", binding.Name)) return null;
+        }
+        return caches;
+
+        bool Add(XElement row, string field, string type, string? formula)
+        {
+            if (formula is null) return true;
+            var reference = row.Element(ChartXml + field)?.Element(ChartXml + (type + "Ref"));
+            if (reference is null || reference.Element(ChartXml + "f")?.Value != formula[1..] ||
+                reference.Element(ChartXml + (type + "Cache")) is not { } cache ||
+                cache.Elements().Any(point => point.Name != ChartXml + "ptCount" &&
+                    point.Name != ChartXml + "formatCode" && point.Name != ChartXml + "pt"))
+                return false;
+            caches.Add(cache);
+            return true;
+        }
+    }
+
+    private static void PatchLinkedChartCache(XElement root, SlideChart chart)
+    {
+        if (chart.WorkbookLink is not { } link || LinkedChartCaches(root, link) is not { } before ||
+            LinkedChartCaches(WriteWorksheetChart(chart.Project(Guid.Empty, workbookReferences: true)), link) is not { } after ||
+            before.Count != after.Count)
+            throw InvalidPresentationPatch();
+        for (int i = 0; i < before.Count; i++)
+        {
+            before[i].Elements().Where(IsPointData).Remove();
+            before[i].Add(after[i].Elements().Where(IsPointData).Select(element => new XElement(element)));
+        }
+        WriteLinkedChartStamp(root, link);
+
+        static bool IsPointData(XElement element) => element.Name == ChartXml + "ptCount" || element.Name == ChartXml + "pt";
     }
 
     private static WorkbookDocument BuildChartWorkbook(Guid id, SlideChart chart)

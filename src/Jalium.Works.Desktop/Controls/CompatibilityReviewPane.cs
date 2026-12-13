@@ -139,6 +139,7 @@ internal sealed class CompatibilityReviewView : Bindable
         "PPT-MODEL3D-POSTER" => "三维模型以预览图显示",
         "PPT-SVG-PREVIEW" or "DOC-SVG-PREVIEW" => "SVG 使用兼容预览",
         "PPT-ANIMATION" => "部分动画无法放映",
+        "PPT-CHART-LINK" => "图表使用工作簿缓存",
         "XLS-DRAWING-PRESERVED" => "绘图随原文件保留",
         "PPT-POSTER-CONVERSION" => "静态图转换",
         _ => notice.Location

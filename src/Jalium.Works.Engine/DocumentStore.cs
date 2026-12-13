@@ -782,7 +782,14 @@ public static partial class DocumentStore
             }
         }
         if (document is PresentationDocument odp && format == DocumentFormat.Odp)
+        {
             OpenDocumentPresentation.Preview(odp, notices);
+            foreach (var slide in odp.Slides)
+                foreach (var chart in SlideObjectTree.All(slide.Objects).Where(item => item.Chart?.WorkbookLink is not null))
+                    notices.Add(new("EXPORT-PPT-CHART-LINK", chart.Chart!.Title, CompatibilityImpact.PotentialLoss,
+                        "ODP 副本使用图表标题。PPTX 和 JWORK 支持保留图表及工作簿链接。")
+                        { Targets = [new(slide.Id, chart.Id)] });
+        }
         if (document is TextDocument odt && format == DocumentFormat.Odt)
             OpenDocumentText.Preview(odt, notices);
         static bool HasCurvedWrap(TextPictureAnchor? anchor) => anchor is { UsesContour: true, Contour: { } contour } &&

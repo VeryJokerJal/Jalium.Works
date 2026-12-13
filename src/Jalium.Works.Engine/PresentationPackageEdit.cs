@@ -12,6 +12,7 @@ internal sealed record PresentationSourceShape(uint NativeId, bool LocalTransfor
 {
     internal bool ConnectorEditable { get; init; }
     internal bool NativeConnectionSites { get; init; }
+    internal string? ChartCachePart { get; init; }
 }
 
 internal sealed record PresentationTextSource(ImmutableArray<int> BlockedParagraphs, bool CanResize)
@@ -55,7 +56,12 @@ internal sealed record PresentationConnectorEdit(SlideConnector Before, SlideCon
 
 internal sealed record PresentationShapeEdit(uint NativeId, PresentationTextEdit? Text,
     ImmutableArray<PresentationCellEdit> Cells, PresentationShapeTransform? Position, string? AlternativeText,
-    PresentationCustomShowActionEdit? CustomShowAction, SlideObject? Name, bool? Hidden, PresentationConnectorEdit? Connector);
+    PresentationCustomShowActionEdit? CustomShowAction, SlideObject? Name, bool? Hidden, PresentationConnectorEdit? Connector)
+{
+    internal PresentationChartCacheEdit? ChartCache { get; init; }
+}
+
+internal sealed record PresentationChartCacheEdit(string Part, SlideChart Chart);
 
 internal sealed record PresentationSlideEdit(string Part, string? NotesPart, PresentationTextEdit? Notes,
     bool? Hidden, ImmutableArray<PresentationShapeEdit> Shapes);
@@ -160,13 +166,26 @@ internal sealed record PresentationPackageEdit(ImmutableArray<PresentationSlideE
         return true;
     }
 
+    private static bool CanReplaceChartCache(SlideChart before, SlideChart after) =>
+        before.WorkbookLink is { } original && after.WorkbookLink is { } updated &&
+        original.Target == updated.Target && original.Series.SequenceEqual(updated.Series) &&
+        before.Series.Length == after.Series.Length && before.Series.Zip(after.Series).All(pair => pair.First.Color == pair.Second.Color) &&
+        after with { Series = before.Series, Categories = before.Categories, WorkbookLink = before.WorkbookLink } == before;
+
     private static bool PlanShape(SlideObject before, SlideObject after, PresentationSourceShape source,
         ImmutableDictionary<Guid, PresentationSourceShape> nativeShapes, out PresentationShapeEdit? edit)
     {
         edit = null;
         var group = after.Group is { } updatedGroup && before.Group is { } originalGroup
             ? updatedGroup with { Children = originalGroup.Children, Name = originalGroup.Name } : after.Group;
-        if (after with { Text = before.Text, RichText = before.RichText, Table = before.Table, Group = group,
+        PresentationChartCacheEdit? chartCache = null;
+        if (before.Chart != after.Chart)
+        {
+            if (source.ChartCachePart is not { } part || before.Chart is not { } original || after.Chart is not { } updated ||
+                !CanReplaceChartCache(original, updated)) return false;
+            chartCache = new(part, updated);
+        }
+        if (after with { Text = before.Text, RichText = before.RichText, Table = before.Table, Group = group, Chart = before.Chart,
                 Bounds = before.Bounds, Rotation = before.Rotation, FlipHorizontal = before.FlipHorizontal,
                 FlipVertical = before.FlipVertical, AlternateText = before.AlternateText, ClickAction = before.ClickAction,
                 Name = before.Name, MorphKey = before.MorphKey, Hidden = before.Hidden, Connector = before.Connector } != before)
@@ -208,8 +227,9 @@ internal sealed record PresentationPackageEdit(ImmutableArray<PresentationSlideE
             before.MorphKey != after.MorphKey ? after : null;
         bool? hidden = before.Hidden != after.Hidden ? after.Hidden : null;
         if (text is not null || !cells.IsEmpty || moved || description is not null || action is not null ||
-            name is not null || hidden is not null || connector is not null)
-            edit = new(source.NativeId, text, cells, moved ? new(before, after) : null, description, action, name, hidden, connector);
+            name is not null || hidden is not null || connector is not null || chartCache is not null)
+            edit = new(source.NativeId, text, cells, moved ? new(before, after) : null, description, action, name, hidden, connector)
+            { ChartCache = chartCache };
         return true;
 
         bool TryReference(SlideConnectorAnchor? previous, SlideConnectorAnchor? current, out PresentationConnectorReference? reference)

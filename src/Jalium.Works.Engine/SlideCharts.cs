@@ -16,6 +16,9 @@ public sealed record SlideChart(WorksheetChartKind Kind, string Title, Immutable
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
     public WorksheetChartGrouping Grouping { get; init; }
 
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public SlideChartWorkbookLink? WorkbookLink { get; init; }
+
     public const int MaximumCategories = 1024;
     public const int MaximumSeries = 12;
     internal const int MaximumDocumentCells = 250_000;
@@ -27,6 +30,7 @@ public sealed record SlideChart(WorksheetChartKind Kind, string Title, Immutable
     public bool HasSameData(SlideChart? other) => other is not null && Kind == other.Kind && Grouping == other.Grouping && Title == other.Title &&
         ShowLegend == other.ShowLegend && ShowDataLabels == other.ShowDataLabels && CategoryAxisTitle == other.CategoryAxisTitle &&
         ValueAxisTitle == other.ValueAxisTitle && Categories.SequenceEqual(other.Categories) && Series.Length == other.Series.Length &&
+        (WorkbookLink?.Matches(other.WorkbookLink) ?? other.WorkbookLink is null) &&
         Series.Zip(other.Series).All(pair => pair.First.Name == pair.Second.Name &&
             string.Equals(pair.First.Color, pair.Second.Color, StringComparison.OrdinalIgnoreCase) &&
             pair.First.Values.SequenceEqual(pair.Second.Values));
@@ -43,6 +47,7 @@ public sealed record SlideChart(WorksheetChartKind Kind, string Title, Immutable
                 series.Color is { } color && (!HasAxes() || !IsHexColor(color)) || series.Values.IsDefault ||
                 series.Values.Length != Categories.Length || series.Values.Any(value => value is { } point && !double.IsFinite(point))))
             throw new InvalidDataException("图表类型、数据、标签或系列颜色无效。");
+        WorkbookLink?.Validate(Series.Length);
     }
 
     internal static bool IsHexColor(string color) => color.Length == 7 && color[0] == '#' && color[1..].All(Uri.IsHexDigit);
@@ -66,17 +71,21 @@ public sealed record SlideChart(WorksheetChartKind Kind, string Title, Immutable
 
     internal WorksheetChartProjection Project(Guid id, bool workbookReferences)
     {
-        var category = new WorksheetChartSource(workbookReferences ? Range(0, 1, Categories.Length) : null,
+        var link = workbookReferences ? WorkbookLink : null;
+        bool embed = workbookReferences && link is null;
+        var category = new WorksheetChartSource(embed ? Range(0, 1, Categories.Length) : null,
             WorksheetChartDataKind.Labels) { Cache = Categories.Select(FormulaValue.String).ToImmutableArray() };
         var series = Series.Select((item, index) =>
         {
-            var values = new WorksheetChartSource(workbookReferences ? Range(index + 1, 1, Categories.Length) : null)
+            var binding = link?.Series[index];
+            var labels = binding is null ? category : category with { Formula = binding.Categories };
+            var values = new WorksheetChartSource(embed ? Range(index + 1, 1, Categories.Length) : binding?.Values)
                 { Cache = item.Values.Select(value => value is { } number ? FormulaValue.Numeric(number) : FormulaValue.Blank).ToImmutableArray() };
-            var name = workbookReferences
-                ? new WorksheetChartSource(Range(index + 1, 0, 0), WorksheetChartDataKind.Labels)
-                    { Cache = [FormulaValue.String(item.Name)] }
-                : null;
-            return new WorksheetChartSeries(StableIds.From(id.ToString("N"), $"series:{index}"), item.Name, values, category, name);
+            string? nameFormula = embed ? Range(index + 1, 0, 0) : binding?.Name;
+            var name = nameFormula is null
+                ? null
+                : new WorksheetChartSource(nameFormula, WorksheetChartDataKind.Labels) { Cache = [FormulaValue.String(item.Name)] };
+            return new WorksheetChartSeries(StableIds.From(id.ToString("N"), $"series:{index}"), item.Name, values, labels, name);
         }).ToImmutableArray();
         var definition = new WorksheetChart(id, Title, Kind, new(default), series, ShowLegend) { Grouping = Grouping };
         return new WorksheetChartProjection(definition, series.Select(item => new WorksheetChartSeriesProjection(
@@ -105,13 +114,12 @@ public sealed record SetSlideChart(Guid SlideId, Guid ObjectId, SlideChart Chart
             throw new InvalidOperationException("当前文档不是演示文稿。");
         int slideIndex = DocumentValidation.IndexOf(deck.Slides, slide => slide.Id == SlideId);
         var slide = deck.Slides[slideIndex];
-        int objectIndex = DocumentValidation.IndexOf(slide.Objects, item => item.Id == ObjectId);
-        var shape = slide.Objects[objectIndex];
-        if (shape.Chart is null || Chart is null)
+        if (SlideObjectTree.Find(slide.Objects, ObjectId) is not { Source.Chart: { } existing } || Chart is null)
             throw new InvalidDataException("找不到幻灯片图表。");
         Chart.Validate();
-        if (Chart.HasSameData(shape.Chart)) return deck;
-        var updated = slide with { Objects = slide.Objects.SetItem(objectIndex, shape with { Chart = Chart }) };
+        if (Chart.HasSameData(existing)) return deck;
+        var objects = SlideObjectTree.Map(slide.Objects, item => item.Id == ObjectId ? item with { Chart = Chart } : item);
+        var updated = slide with { Objects = objects };
         return new SetSlides(deck.Slides.SetItem(slideIndex, updated)).Apply(deck);
     }
 }
