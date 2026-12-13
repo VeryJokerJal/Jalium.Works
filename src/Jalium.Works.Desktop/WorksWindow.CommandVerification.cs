@@ -484,15 +484,28 @@ public partial class WorksWindow
                 await Until(() => _model.CurrentContent is ProjectWorkspace { Session: not null }, "open project");
                 var project = (ProjectWorkspace)_model.CurrentContent;
                 async Task Hit(string name) => await Click(project, button => button.AccessibleName == name, name);
+
+                async Task FocusField(TextBox field, string label)
+                {
+                    // A newly visible inspector can have its bound text before the first arrange.
+                    // Let layout finish, then require the real X11 pointer to reach the field before clicking.
+                    await LifetimeIdleAsync();
+                    await Until(() => field is { IsVisible: true, IsEnabled: true, ActualWidth: > 0, ActualHeight: > 0 },
+                        label + " layout");
+                    var center = field.TranslatePoint(new(field.ActualWidth / 2, field.ActualHeight / 2), this);
+                    await X("mousemove", "--window", id, Px(center.X), Px(center.Y));
+                    await Until(() => field.IsMouseOver, $"{label} pointer at {Px(center.X)}, {Px(center.Y)}");
+                    await X("click", "1");
+                    await Until(() => field.IsKeyboardFocusWithin, label + " focus");
+                }
+
                 await Hit("载入示例计划");
                 await Until(() => project.Session!.Current.Rows.Length == 7 && !project.IsSaving, "project schedule");
                 var session = project.Session!;
                 await Hit("保存基线");
                 await Until(() => session.Current.Plan.Baselines.Length == 1 && !project.IsSaving, "project baseline");
                 var title = LifetimePart<TextBox>(project, "PART_ProjectTaskName") ?? throw new InvalidOperationException("Missing task field");
-                var point = title.TranslatePoint(new(title.ActualWidth / 2, title.ActualHeight / 2), this);
-                await X("mousemove", "--window", id, Px(point.X), Px(point.Y), "click", "1");
-                await Until(() => title.IsKeyboardFocusWithin, "project field focus");
+                await FocusField(title, "project task name");
                 await Press("ctrl+a");
                 await X("type", "--delay", "30", "Design");
                 await Until(() => title.Text == "Design" && project.HasUnappliedChanges, "edit project task");
@@ -507,9 +520,7 @@ public partial class WorksWindow
                 await Click(project, b => b.AccessibleName.StartsWith("编辑资源 设计组 ", StringComparison.Ordinal), "inspect resource");
                 var capacity = LifetimePart<TextBox>(project, "PART_ProjectCapacity") ?? throw new InvalidOperationException("Missing resource capacity");
                 await Until(() => capacity.IsVisible && capacity.Text == "1", "resource editor");
-                point = capacity.TranslatePoint(new(capacity.ActualWidth / 2, capacity.ActualHeight / 2), this);
-                await X("mousemove", "--window", id, Px(point.X), Px(point.Y), "click", "1");
-                await Until(() => capacity.IsKeyboardFocusWithin, "resource capacity focus");
+                await FocusField(capacity, "resource capacity");
                 await Press("ctrl+a");
                 await X("type", "--delay", "30", "2");
                 await Until(() => capacity.Text == "2" && project.HasUnappliedChanges, "edit project capacity");
@@ -640,9 +651,7 @@ public partial class WorksWindow
                     async Task Address(string name, string text)
                     {
                         var field = LifetimePart<TextBox>(project, name) ?? throw new InvalidOperationException(name);
-                        var center = field.TranslatePoint(new(field.ActualWidth / 2, field.ActualHeight / 2), this);
-                        await X("mousemove", "--window", id, Px(center.X), Px(center.Y), "click", "1");
-                        await Until(() => field.IsKeyboardFocusWithin, "handoff focus " + name);
+                        await FocusField(field, "handoff " + name);
                         await X("type", "--delay", "30", text);
                         await Until(() => field.Text == text, "handoff address " + name);
                     }
