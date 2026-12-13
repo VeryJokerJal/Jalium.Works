@@ -8,7 +8,11 @@ namespace Jalium.Works.Engine;
 public enum WorksheetChartKind { Column, Bar, Line, Area, Pie, Doughnut, Scatter, Bubble, Radar, Combo }
 
 /// <summary>A category series drawn as columns, a line or an area on one of the two value axes.</summary>
-public sealed record WorksheetComboSeries(WorksheetChartKind Kind, bool SecondaryAxis = false);
+public sealed record WorksheetComboSeries(WorksheetChartKind Kind, bool SecondaryAxis = false)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public WorksheetChartGrouping Grouping { get; init; }
+}
 public enum WorksheetRadarStyle { Standard, Marker, Filled }
 public sealed record WorksheetBubbleOptions(int ScalePercent = 100, bool ShowNegative = false, bool SizeIsWidth = false);
 public enum WorksheetChartDataKind { Labels, Numbers }
@@ -64,6 +68,16 @@ public sealed record WorksheetChart(Guid Id, string Title, WorksheetChartKind Ki
     public WorksheetBubbleOptions? Bubble { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public WorksheetRadarStyle RadarStyle { get; init; }
+    /// <summary>For combination charts each kind and axis has its own grouping on WorksheetComboSeries.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public WorksheetChartGrouping Grouping { get; init; }
+
+    internal bool HasStackedSeries => Grouping != WorksheetChartGrouping.Standard ||
+        Kind == WorksheetChartKind.Combo && Series.Any(s => s.Combo is { Grouping: not WorksheetChartGrouping.Standard });
+
+    internal bool PercentAxis(bool right) => Kind == WorksheetChartKind.Combo
+        ? Series.Any(s => s.Combo is { Grouping: WorksheetChartGrouping.PercentStacked } group && group.SecondaryAxis == right)
+        : !right && Grouping == WorksheetChartGrouping.PercentStacked;
 
     [JsonIgnore]
     public bool HasSecondaryAxis => Kind == WorksheetChartKind.Combo && Series.Any(s => s?.Combo?.SecondaryAxis == true);
@@ -127,6 +141,16 @@ public sealed record WorksheetChartProjection(WorksheetChart Chart, ImmutableArr
     public WorksheetChartTableView GetDataTable(CultureInfo? culture = null) =>
         new(this, culture ?? CultureInfo.CurrentCulture);
 
+    /// <summary>Returns one segment per source point. Hidden cells, gaps and errors have no segment.</summary>
+    public ImmutableArray<WorksheetChartStackPoint?> GetStackedPoints(int seriesIndex)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(seriesIndex);
+        ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(seriesIndex, Series.Length);
+        if ((Chart.Series[seriesIndex].Combo?.Grouping ?? Chart.Grouping) == WorksheetChartGrouping.Standard)
+            throw new InvalidOperationException("此系列未使用堆积方式。");
+        return [.. WorksheetChartStacking.Calculate(this)[seriesIndex]];
+    }
+
     internal bool IsVisible(WorksheetChartPoint value, WorksheetChartPoint? category) =>
         Chart.IncludeHiddenRows || !value.Hidden && category?.Hidden != true;
 
@@ -162,6 +186,9 @@ public sealed record WorksheetChartProjection(WorksheetChart Chart, ImmutableArr
 
 public static class WorksheetCharts
 {
+    public static bool SupportsStacking(this WorksheetChartKind kind) =>
+        kind is WorksheetChartKind.Column or WorksheetChartKind.Bar or WorksheetChartKind.Line or WorksheetChartKind.Area;
+
     public static bool SupportsDataTable(this WorksheetChartKind kind) =>
         kind is WorksheetChartKind.Column or WorksheetChartKind.Bar or WorksheetChartKind.Line or
             WorksheetChartKind.Area or WorksheetChartKind.Combo;
@@ -276,7 +303,7 @@ internal static class WorkbookCharts
             !Enum.IsDefined(chart.RadarStyle) || chart.Kind != WorksheetChartKind.Radar && chart.RadarStyle != WorksheetRadarStyle.Standard ||
             (chart.Kind is WorksheetChartKind.Pie or WorksheetChartKind.Doughnut && chart.Series.Length > 1) ||
             (chart.DateAxis && (chart.Kind.UsesNumericX() || chart.Kind is WorksheetChartKind.Pie or WorksheetChartKind.Doughnut or WorksheetChartKind.Radar)) ||
-            !ChartFormattingRules.Valid(chart))
+            !ChartFormattingRules.Valid(chart) || !WorksheetChartStacking.Valid(chart))
             return false;
         var seriesIds = new HashSet<Guid> { chart.Id };
         return chart.Series.All(series => series is not null && series.Id != Guid.Empty && seriesIds.Add(series.Id) &&

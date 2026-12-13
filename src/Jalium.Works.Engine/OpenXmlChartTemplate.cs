@@ -44,8 +44,6 @@ internal static partial class OpenXmlFormat
             if (xml.Name != ChartXml + "chartSpace" || xml.Element(ChartXml + "chart")?.Element(ChartXml + "plotArea") is not { } plot ||
                 xml.Element(ChartXml + "pivotSource") is not null || xml.Element(ChartXml + "externalData") is not null)
                 throw new InvalidDataException("模板需要普通的内嵌图表。");
-            if (plot.Descendants(ChartXml + "grouping").Any(g => Attr(g, "val") is not ("standard" or "clustered")))
-                throw new InvalidDataException("暂不支持堆叠图表模板。");
 
             // CRTX stores empty reference placeholders. Strip any actual formulas and caches before
             // sharing the ordinary chart reader. No linked workbooks or preview objects are opened.

@@ -13,6 +13,9 @@ public sealed record SlideChart(WorksheetChartKind Kind, string Title, Immutable
     ImmutableArray<SlideChartSeries> Series, bool ShowLegend = true, bool ShowDataLabels = false,
     string CategoryAxisTitle = "", string ValueAxisTitle = "")
 {
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public WorksheetChartGrouping Grouping { get; init; }
+
     public const int MaximumCategories = 1024;
     public const int MaximumSeries = 12;
     internal const int MaximumDocumentCells = 250_000;
@@ -21,7 +24,7 @@ public sealed record SlideChart(WorksheetChartKind Kind, string Title, Immutable
     private static readonly ConditionalWeakTable<SlideChart, WorksheetChartProjection> DrawingProjections = new();
     public bool HasAxes() => Kind is not (WorksheetChartKind.Pie or WorksheetChartKind.Doughnut);
 
-    public bool HasSameData(SlideChart? other) => other is not null && Kind == other.Kind && Title == other.Title &&
+    public bool HasSameData(SlideChart? other) => other is not null && Kind == other.Kind && Grouping == other.Grouping && Title == other.Title &&
         ShowLegend == other.ShowLegend && ShowDataLabels == other.ShowDataLabels && CategoryAxisTitle == other.CategoryAxisTitle &&
         ValueAxisTitle == other.ValueAxisTitle && Categories.SequenceEqual(other.Categories) && Series.Length == other.Series.Length &&
         Series.Zip(other.Series).All(pair => pair.First.Name == pair.Second.Name &&
@@ -31,6 +34,7 @@ public sealed record SlideChart(WorksheetChartKind Kind, string Title, Immutable
     public void Validate()
     {
         if (!Enum.IsDefined(Kind) || Kind.UsesNumericX() || Kind is WorksheetChartKind.Radar or WorksheetChartKind.Combo ||
+            !Enum.IsDefined(Grouping) || Grouping != WorksheetChartGrouping.Standard && !Kind.SupportsStacking() ||
             !ValidText(Title, 255) || !ValidText(CategoryAxisTitle, 255) || !ValidText(ValueAxisTitle, 255) ||
             Categories.IsDefaultOrEmpty || Categories.Length > MaximumCategories || Categories.Any(label => !ValidText(label, 255)) ||
             Series.IsDefaultOrEmpty || Series.Length > MaximumSeries ||
@@ -74,7 +78,7 @@ public sealed record SlideChart(WorksheetChartKind Kind, string Title, Immutable
                 : null;
             return new WorksheetChartSeries(StableIds.From(id.ToString("N"), $"series:{index}"), item.Name, values, category, name);
         }).ToImmutableArray();
-        var definition = new WorksheetChart(id, Title, Kind, new(default), series, ShowLegend);
+        var definition = new WorksheetChart(id, Title, Kind, new(default), series, ShowLegend) { Grouping = Grouping };
         return new WorksheetChartProjection(definition, series.Select(item => new WorksheetChartSeriesProjection(
             item.Name, Vector(item.Values), Vector(category))).ToImmutableArray(), WorkbookDateSystem.Excel1900);
 

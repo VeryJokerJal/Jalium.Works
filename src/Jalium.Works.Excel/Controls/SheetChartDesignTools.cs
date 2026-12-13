@@ -123,6 +123,7 @@ public partial class ExcelEditor
             BubbleScale = (chart.Bubble?.ScalePercent ?? 100).ToString(CultureInfo.InvariantCulture);
             BubbleMeasure = chart.Bubble?.SizeIsWidth == true ? 1 : 0;
             ShowNegative = chart.Bubble?.ShowNegative == true;
+            _grouping = chart.Grouping;
             _combination = [];
             if (IsCombo) PrepareCombination(chart.Series);
             StageSeries(chart);

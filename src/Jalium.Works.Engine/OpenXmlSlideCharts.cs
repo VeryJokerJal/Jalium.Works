@@ -31,7 +31,8 @@ internal static partial class OpenXmlFormat
         var plot = chart?.Element(ChartXml + "plotArea");
         var group = plot!.Elements().Single(el => el.Name.Namespace == ChartXml &&
             el.Name.LocalName.EndsWith("Chart", StringComparison.Ordinal));
-        bool reduced = Val(group, "grouping") is { } grouping && grouping is not ("standard" or "clustered") ||
+        bool reduced = Val(group, "overlap") is { } overlap &&
+                overlap != (model.Grouping == WorksheetChartGrouping.Standard ? "0" : "100") ||
             Val(chart, "dispBlanksAs") is "zero" or "span" || model.DateAxis ||
             plot.Elements(ChartXml + "valAx").Count() > 1 ||
             plot.Elements(ChartXml + "catAx").Count() > 1 ||
@@ -109,7 +110,8 @@ internal static partial class OpenXmlFormat
                 pie || string.Equals(color, SlideChart.DefaultColor(index), StringComparison.OrdinalIgnoreCase) ? null : color);
         }).ToImmutableArray();
         var result = new SlideChart(model.Kind, model.Title, labels, series, model.ShowLegend, showLabels,
-            ReadTitle(plot.Element(ChartXml + "catAx") ?? plot.Element(ChartXml + "dateAx")), ReadTitle(plot.Element(ChartXml + "valAx")));
+            ReadTitle(plot.Element(ChartXml + "catAx") ?? plot.Element(ChartXml + "dateAx")), ReadTitle(plot.Element(ChartXml + "valAx")))
+        { Grouping = model.Grouping };
         result.Validate();
         if (reduced)
             notices.Add(Loss(hostCode + "-CHART-DESIGN", part, "图表的部分样式、轴设置、原始数据公式或外部来源只随原件保留。编辑副本将可见数据写入新嵌入工作簿。"));

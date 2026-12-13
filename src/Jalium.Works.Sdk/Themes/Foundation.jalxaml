@@ -166,6 +166,91 @@
   </Style>
   <Style TargetType="{x:Type works:WorkButton}" BasedOn="{StaticResource Works.ButtonBase}" />
 
+  <Style x:Key="Works.GroupingChoice" TargetType="{x:Type works:WorkButton}" BasedOn="{StaticResource Works.ButtonBase}">
+    <Setter Property="Height" Value="54" />
+    <Setter Property="HorizontalAlignment" Value="Stretch" />
+    <Setter Property="Margin" Value="3,0" />
+    <Setter Property="Template">
+      <ControlTemplate TargetType="{x:Type works:WorkButton}">
+        <Border x:Name="Plate" CornerRadius="8" Background="{DynamicResource Works.Paper}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="1">
+          <ContentPresenter Content="{TemplateBinding Content}" VerticalAlignment="Center" HorizontalAlignment="Center" />
+        </Border>
+        <ControlTemplate.Triggers>
+          <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Plate" Property="Background" Value="{DynamicResource Works.Hover}" /></Trigger>
+          <Trigger Property="IsCurrent" Value="True">
+            <Setter TargetName="Plate" Property="Background" Value="{DynamicResource Works.Selection}" />
+            <Setter TargetName="Plate" Property="BorderBrush" Value="{DynamicResource Works.Accent}" />
+          </Trigger>
+          <Trigger Property="IsPressed" Value="True"><Setter TargetName="Plate" Property="Opacity" Value="0.78" /></Trigger>
+          <Trigger Property="IsKeyboardFocused" Value="True">
+            <Setter TargetName="Plate" Property="BorderBrush" Value="{DynamicResource Works.Focus}" />
+            <Setter TargetName="Plate" Property="BorderThickness" Value="2" />
+          </Trigger>
+          <Trigger Property="IsEnabled" Value="False"><Setter TargetName="Plate" Property="Opacity" Value="0.52" /></Trigger>
+        </ControlTemplate.Triggers>
+      </ControlTemplate>
+    </Setter>
+  </Style>
+  <Style TargetType="{x:Type works:ChartGroupingPicker}">
+    <Setter Property="Template">
+      <ControlTemplate TargetType="{x:Type works:ChartGroupingPicker}">
+        <UniformGrid Columns="3" Margin="-3,0">
+          <works:WorkButton x:Name="PART_Standard" Style="{StaticResource Works.GroupingChoice}" AccessibleName="普通" ToolTip="各系列独立显示">
+            <StackPanel>
+              <StackPanel Orientation="Horizontal" Height="18" HorizontalAlignment="Center" Margin="0,0,0,4">
+                <Border Background="{DynamicResource Works.Accent}" Width="4" Height="10" VerticalAlignment="Bottom" CornerRadius="1" Margin="2,0,1,0" />
+                <Border Background="{DynamicResource Works.AccentBright}" Width="4" Height="15" VerticalAlignment="Bottom" CornerRadius="1" Margin="0,0,2,0" />
+                <Border Background="{DynamicResource Works.Accent}" Width="4" Height="18" VerticalAlignment="Bottom" CornerRadius="1" Margin="2,0,1,0" />
+                <Border Background="{DynamicResource Works.AccentBright}" Width="4" Height="8" VerticalAlignment="Bottom" CornerRadius="1" Margin="0,0,2,0" />
+                <Border Background="{DynamicResource Works.Accent}" Width="4" Height="12" VerticalAlignment="Bottom" CornerRadius="1" Margin="2,0,1,0" />
+                <Border Background="{DynamicResource Works.AccentBright}" Width="4" Height="17" VerticalAlignment="Bottom" CornerRadius="1" Margin="0,0,2,0" />
+              </StackPanel>
+              <TextBlock Text="普通" HorizontalAlignment="Center" FontSize="12" Foreground="{DynamicResource Works.Ink}" />
+            </StackPanel>
+          </works:WorkButton>
+          <works:WorkButton x:Name="PART_Stacked" Style="{StaticResource Works.GroupingChoice}" AccessibleName="堆积" ToolTip="按系列顺序累加">
+            <StackPanel>
+              <StackPanel Orientation="Horizontal" Height="18" HorizontalAlignment="Center" Margin="0,0,0,4">
+                <StackPanel VerticalAlignment="Bottom" Width="8" Margin="2,0">
+                  <Border Background="{DynamicResource Works.AccentBright}" Height="5" CornerRadius="2,2,0,0" />
+                  <Border Background="{DynamicResource Works.Accent}" Height="8" CornerRadius="0,0,1,1" />
+                </StackPanel>
+                <StackPanel VerticalAlignment="Bottom" Width="8" Margin="2,0">
+                  <Border Background="{DynamicResource Works.AccentBright}" Height="11" CornerRadius="2,2,0,0" />
+                  <Border Background="{DynamicResource Works.Accent}" Height="7" CornerRadius="0,0,1,1" />
+                </StackPanel>
+                <StackPanel VerticalAlignment="Bottom" Width="8" Margin="2,0">
+                  <Border Background="{DynamicResource Works.AccentBright}" Height="7" CornerRadius="2,2,0,0" />
+                  <Border Background="{DynamicResource Works.Accent}" Height="8" CornerRadius="0,0,1,1" />
+                </StackPanel>
+              </StackPanel>
+              <TextBlock Text="堆积" HorizontalAlignment="Center" FontSize="12" Foreground="{DynamicResource Works.Ink}" />
+            </StackPanel>
+          </works:WorkButton>
+          <works:WorkButton x:Name="PART_PercentStacked" Style="{StaticResource Works.GroupingChoice}" AccessibleName="百分比堆积" ToolTip="按类别比较系列占比">
+            <StackPanel>
+              <StackPanel Orientation="Horizontal" Height="18" HorizontalAlignment="Center" Margin="0,0,0,4">
+                <StackPanel VerticalAlignment="Bottom" Width="8" Margin="2,0">
+                  <Border Background="{DynamicResource Works.AccentBright}" Height="6" CornerRadius="2,2,0,0" />
+                  <Border Background="{DynamicResource Works.Accent}" Height="12" CornerRadius="0,0,1,1" />
+                </StackPanel>
+                <StackPanel VerticalAlignment="Bottom" Width="8" Margin="2,0">
+                  <Border Background="{DynamicResource Works.AccentBright}" Height="11" CornerRadius="2,2,0,0" />
+                  <Border Background="{DynamicResource Works.Accent}" Height="7" CornerRadius="0,0,1,1" />
+                </StackPanel>
+                <StackPanel VerticalAlignment="Bottom" Width="8" Margin="2,0">
+                  <Border Background="{DynamicResource Works.AccentBright}" Height="8" CornerRadius="2,2,0,0" />
+                  <Border Background="{DynamicResource Works.Accent}" Height="10" CornerRadius="0,0,1,1" />
+                </StackPanel>
+              </StackPanel>
+              <TextBlock Text="百分比堆积" HorizontalAlignment="Center" FontSize="12" Foreground="{DynamicResource Works.Ink}" />
+            </StackPanel>
+          </works:WorkButton>
+        </UniformGrid>
+      </ControlTemplate>
+    </Setter>
+  </Style>
+
   <Style x:Key="Works.Primary" TargetType="{x:Type works:WorkButton}" BasedOn="{StaticResource Works.ButtonBase}">
     <Setter Property="Background" Value="{DynamicResource Works.Accent}" />
     <Setter Property="Foreground" Value="{DynamicResource Works.OnAccent}" />

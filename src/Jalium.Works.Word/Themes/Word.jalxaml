@@ -194,7 +194,7 @@
             </DockPanel>
           </Border>
           <Border Margin="0,7,0,9" Padding="5" BorderBrush="{DynamicResource Works.Line}" BorderThickness="1" CornerRadius="7">
-            <works:WordChartSurface Height="153" Chart="{Binding Preview}" Ink="{DynamicResource Works.Ink}" Muted="{DynamicResource Works.Muted}"
+            <works:WordChartSurface x:Name="PART_ChartPreview" Height="153" Chart="{Binding Preview}" Ink="{DynamicResource Works.Ink}" Muted="{DynamicResource Works.Muted}"
                                     Rule="{DynamicResource Works.Line}" automation:AutomationProperties.Name="图表预览" />
           </Border>
           <TextBlock Style="{StaticResource Works.SecondaryText}" Visibility="{Binding SourceVisibility}" TextWrapping="Wrap" Margin="0,0,0,8"
@@ -204,6 +204,8 @@
                    PlaceholderText="图表标题" Text="{Binding Title, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" automation:AutomationProperties.Name="图表标题" />
           <ComboBox Height="31" Margin="0,5,0,3" ItemsSource="{Binding Kinds}" SelectedIndex="{Binding Kind, Mode=TwoWay}"
                     IsEnabled="{Binding IsEditable}" automation:AutomationProperties.Name="图表类型" />
+          <sdk:ChartGroupingPicker x:Name="PART_ChartGrouping" Grouping="{Binding Grouping, Mode=TwoWay}" Margin="0,5,0,4" Visibility="{Binding AxesVisibility}"
+                                   IsEnabled="{Binding IsEditable}" automation:AutomationProperties.Name="系列排列方式" />
           <StackPanel Orientation="Horizontal" Margin="0,4,0,5">
             <CheckBox Content="图例" IsChecked="{Binding Legend, Mode=TwoWay}" IsEnabled="{Binding IsEditable}" Margin="0,0,12,0" />
             <CheckBox Content="数据标签" IsChecked="{Binding Labels, Mode=TwoWay}" IsEnabled="{Binding IsEditable}" />
@@ -262,7 +264,7 @@
           </Border>
           <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Message}" TextWrapping="Wrap" Margin="0,6,0,4" automation:AutomationProperties.LiveSetting="Polite" />
           <DockPanel Margin="0,3,0,0">
-            <sdk:WorkButton DockPanel.Dock="Left" Style="{StaticResource Works.Primary}" Content="{Binding ApplyCaption}" Height="32" Command="{Binding Apply}" />
+            <sdk:WorkButton x:Name="PART_ApplyChart" DockPanel.Dock="Left" Style="{StaticResource Works.Primary}" Content="{Binding ApplyCaption}" Height="32" Command="{Binding Apply}" />
             <sdk:WorkButton DockPanel.Dock="Right" Content="还原" Height="32" Command="{Binding Restore}" HorizontalAlignment="Right" />
           </DockPanel>
         </StackPanel>

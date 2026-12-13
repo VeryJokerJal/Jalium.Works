@@ -10,6 +10,16 @@ public static partial class ExcelSdk
         WorksheetChartFormatting? formatting, long? expectedRevision = null) =>
         ChangeChart(session, sheetId, chartId, chart => chart with { Formatting = formatting }, expectedRevision);
 
+    /// <summary>Sets grouping on an ordinary or pivot category chart. Use SetChartCombination for per-group assignments.</summary>
+    public static EditResult SetChartGrouping(WorksSession session, Guid sheetId, Guid chartId,
+        WorksheetChartGrouping grouping, long? expectedRevision = null) =>
+        ChangeChart(session, sheetId, chartId, chart =>
+        {
+            if (!chart.Kind.SupportsStacking()) throw new ArgumentException("请在柱形、条形、面积或折线图上设置堆积方式。", nameof(chartId));
+            if (!Enum.IsDefined(grouping)) throw new ArgumentOutOfRangeException(nameof(grouping));
+            return chart with { Grouping = grouping };
+        }, expectedRevision);
+
     public static EditResult SetChartDataTable(WorksSession session, Guid sheetId, Guid chartId,
         WorksheetChartDataTable? table, long? expectedRevision = null) =>
         ChangeChart(session, sheetId, chartId, chart =>
@@ -63,7 +73,7 @@ public static partial class ExcelSdk
                 throw new ArgumentException("请按系列标识指定所有系列的图形与坐标轴。", nameof(series));
             var result = chart with
             {
-                Kind = WorksheetChartKind.Combo,
+                Kind = WorksheetChartKind.Combo, Grouping = WorksheetChartGrouping.Standard,
                 Series = [.. chart.Series.Select(s => s with { Combo = series[s.Id] })]
             };
             var axis = secondaryValueAxis ?? (result.HasSecondaryAxis ? chart.Formatting?.SecondaryValueAxis : null);

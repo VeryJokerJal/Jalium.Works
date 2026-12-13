@@ -66,9 +66,11 @@ public sealed class WorksheetComboChartTests
     }
 
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task SecondaryFirstImportUsesReferencesAndUnsupportedStackingStaysIntact(bool stacked)
+    [InlineData("standard")]
+    [InlineData("stacked")]
+    [InlineData("percentStacked")]
+    [InlineData("futureGrouping")]
+    public async Task SecondaryFirstImportPreservesGroupingAndKeepsUnknownObjects(string grouping)
     {
         var (book, _, _) = Fixture();
         await using var session = ExcelSdk.FromDocument(book);
@@ -85,7 +87,7 @@ public sealed class WorksheetComboChartTests
             plot.AddFirst(line);
             var right = plot.Elements(C + "valAx").Single(a => Val(a, "axPos") == "r");
             right.Element(C + "axPos")!.SetAttributeValue("val", "l");
-            if (stacked) line.Element(C + "grouping")!.SetAttributeValue("val", "stacked");
+            line.Element(C + "grouping")!.SetAttributeValue("val", grouping);
             using var stream = part.Open();
             stream.SetLength(0);
             xml.Save(stream);
@@ -93,21 +95,30 @@ public sealed class WorksheetComboChartTests
         output.Position = 0;
         await using var restored = await ExcelSdk.OpenAsync(output, new WorksOpenOptions("other.xlsx"));
         var result = ExcelSdk.GetDocument(restored).Sheets[0];
-        if (!stacked)
+        if (grouping != "futureGrouping")
         {
             var actual = Assert.Single(result.Charts);
             Assert.Equal(Margin, actual.Formatting?.SecondaryValueAxis);
             Assert.Equal("Revenue", actual.Formatting?.ValueAxis?.Title);
             Assert.True(actual.Series[1].Combo?.SecondaryAxis);
-            return;
+            Assert.Equal(grouping switch
+            {
+                "stacked" => WorksheetChartGrouping.Stacked,
+                "percentStacked" => WorksheetChartGrouping.PercentStacked,
+                _ => WorksheetChartGrouping.Standard
+            }, actual.Series[1].Combo!.Grouping);
+            Assert.Empty(result.DrawingPassthrough);
         }
-        Assert.Empty(result.Charts);
-        Assert.Single(result.DrawingPassthrough);
+        else
+        {
+            Assert.Empty(result.Charts);
+            Assert.Single(result.DrawingPassthrough);
+        }
         using var saved = new MemoryStream();
         await restored.SaveCopyAsync(saved, Format.Xlsx);
         using var package = new ZipArchive(saved, ZipArchiveMode.Read);
         using var original = package.GetEntry("xl/charts/chart1.xml")!.Open();
-        Assert.Equal("stacked", Val(XElement.Load(original).Descendants(C + "lineChart").Single(), "grouping"));
+        Assert.Equal(grouping, Val(XElement.Load(original).Descendants(C + "lineChart").Single(), "grouping"));
     }
 
     [Fact]

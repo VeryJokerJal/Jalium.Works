@@ -5186,31 +5186,34 @@
                               Padding="9,1,0,1" Margin="1,0,0,11">
                         <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Charts.PreviewHint}" TextWrapping="Wrap" />
                       </Border>
-                      <Border Visibility="{Binding Charts.ComboVisibility}" Padding="12,10" CornerRadius="10" Margin="0,0,0,12"
-                              Background="{DynamicResource Works.Paper}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="1">
-                        <StackPanel>
-                          <Grid>
-                            <Grid.ColumnDefinitions>
-                              <ColumnDefinition Width="*" /><ColumnDefinition Width="10" /><ColumnDefinition Width="102" />
-                            </Grid.ColumnDefinitions>
-                            <StackPanel>
-                              <TextBlock Style="{StaticResource Works.GroupLabel}" Text="数据系列" Margin="0,0,0,5" />
-                              <ComboBox x:Name="PART_ComboSeries" MinWidth="0" Style="{StaticResource Works.ValidationSelect}" ItemContainerStyle="{StaticResource Works.ValidationOption}"
-                                        ItemsSource="{Binding Charts.ComboNames}" SelectedIndex="{Binding Charts.ComboIndex, Mode=TwoWay}"
-                                        Height="34" automation:AutomationProperties.Name="组合图数据系列" />
-                            </StackPanel>
-                            <StackPanel Grid.Column="2">
-                              <TextBlock Style="{StaticResource Works.GroupLabel}" Text="图形" Margin="0,0,0,5" />
-                              <ComboBox x:Name="PART_ComboShape" MinWidth="0" Style="{StaticResource Works.ValidationSelect}" ItemContainerStyle="{StaticResource Works.ValidationOption}"
-                                        SelectedIndex="{Binding Charts.ComboShape, Mode=TwoWay}" Height="34" automation:AutomationProperties.Name="系列图形">
-                                <ComboBoxItem Content="柱形" /><ComboBoxItem Content="折线" /><ComboBoxItem Content="面积" />
-                              </ComboBox>
-                            </StackPanel>
-                          </Grid>
-                          <CheckBox x:Name="PART_ComboRight" Content="使用次坐标轴（右侧）" Margin="0,10,0,0"
-                                    IsChecked="{Binding Charts.ComboRight, Mode=TwoWay}" ToolTip="在“格式与分析”中单独设置右轴刻度与数字格式" />
-                        </StackPanel>
-                      </Border>
+                      <StackPanel Visibility="{Binding Charts.GroupingVisibility}" Margin="0,0,0,12">
+                        <Grid Visibility="{Binding Charts.ComboVisibility}" Margin="0,0,0,9">
+                          <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" /><ColumnDefinition Width="9" /><ColumnDefinition Width="106" />
+                          </Grid.ColumnDefinitions>
+                          <StackPanel>
+                            <TextBlock Style="{StaticResource Works.GroupLabel}" Text="数据系列" Margin="0,0,0,5" />
+                            <ComboBox x:Name="PART_ComboSeries" MinWidth="0" Style="{StaticResource Works.ValidationSelect}" ItemContainerStyle="{StaticResource Works.ValidationOption}"
+                                      ItemsSource="{Binding Charts.ComboNames}" SelectedIndex="{Binding Charts.ComboIndex, Mode=TwoWay}"
+                                      Height="34" automation:AutomationProperties.Name="组合图数据系列" />
+                          </StackPanel>
+                          <StackPanel Grid.Column="2">
+                            <TextBlock Style="{StaticResource Works.GroupLabel}" Text="图形" Margin="0,0,0,5" />
+                            <ComboBox x:Name="PART_ComboShape" MinWidth="0" Style="{StaticResource Works.ValidationSelect}" ItemContainerStyle="{StaticResource Works.ValidationOption}"
+                                      SelectedIndex="{Binding Charts.ComboShape, Mode=TwoWay}" Height="34" automation:AutomationProperties.Name="系列图形">
+                              <ComboBoxItem Content="柱形" /><ComboBoxItem Content="折线" /><ComboBoxItem Content="面积" />
+                            </ComboBox>
+                          </StackPanel>
+                        </Grid>
+                        <DockPanel Margin="0,0,0,6">
+                          <CheckBox x:Name="PART_ComboRight" DockPanel.Dock="Right" Visibility="{Binding Charts.ComboVisibility}" Content="使用右轴"
+                                    IsChecked="{Binding Charts.ComboRight, Mode=TwoWay}" ToolTip="在“格式与分析”中单独设置右轴刻度与数字格式"
+                                    automation:AutomationProperties.Name="使用右侧次坐标轴" />
+                          <TextBlock Text="{Binding Charts.GroupingCaption}" Style="{StaticResource Works.GroupLabel}" VerticalAlignment="Center" />
+                        </DockPanel>
+                        <sdk:ChartGroupingPicker x:Name="PART_ChartGrouping" Grouping="{Binding Charts.Grouping, Mode=TwoWay}"
+                                                 automation:AutomationProperties.Name="系列排列方式" />
+                      </StackPanel>
                       <Border Visibility="{Binding Charts.BubbleVisibility}" Padding="12,10" CornerRadius="10" Margin="0,0,0,12"
                               Background="{DynamicResource Works.Paper}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="1">
                         <StackPanel>

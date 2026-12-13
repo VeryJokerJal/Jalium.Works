@@ -256,6 +256,7 @@ await ExcelChartExample.VerifyAsync(token);
 await ExcelBubbleRadarExample.VerifyAsync(token);
 await ExcelComboChartExample.VerifyAsync(token);
 await ExcelChartTemplateExample.VerifyAsync(token);
+await ExcelChartStackExample.VerifyAsync(token);
 await ExcelChartPrintExample.VerifyAsync(token);
 await ExcelScopedPrintExample.VerifyAsync(token);
 await ExcelTextFormulasExample.VerifyAsync(token);

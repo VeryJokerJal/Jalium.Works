@@ -18,12 +18,15 @@ public sealed class WordChartTests
     private static readonly XNamespace Charts = "http://schemas.openxmlformats.org/drawingml/2006/chart";
     private static readonly XNamespace Workbook = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
 
-    [Fact]
-    public async Task EditsUseStableAnchorAndWriteNativeChartWithEditableEmbeddedWorkbook()
+    [Theory]
+    [InlineData(WorksheetChartGrouping.Standard)]
+    [InlineData(WorksheetChartGrouping.Stacked)]
+    [InlineData(WorksheetChartGrouping.PercentStacked)]
+    public async Task EditsUseStableAnchorAndWriteNativeChartWithEditableEmbeddedWorkbook(WorksheetChartGrouping grouping)
     {
         var (document, figure, original) = CreateChart();
         await using var session = WordSdk.FromDocument(document);
-        var chart = original with { Title = "Forecast review", Series = original.Series.SetItem(0,
+        var chart = original with { Title = "Forecast review", Grouping = grouping, Series = original.Series.SetItem(0,
             original.Series[0] with { Values = [22.5, null, -5, 17] }) };
         var edit = WordSdk.SetChart(session, figure.Root.Id, chart);
         Assert.True(edit.Changed);

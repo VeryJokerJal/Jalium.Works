@@ -38,7 +38,7 @@ internal static partial class OpenXmlFormat
                 "lineChart" => WorksheetChartKind.Line,
                 _ => (WorksheetChartKind?)null
             };
-            if (kind is null || Val(group, "grouping") is not (null or "standard" or "clustered") ||
+            if (kind is null || !Enum.IsDefined(ReadGrouping(group)) ||
                 group.Element(ChartXml + "ser") is null) return false;
             var ids = group.Elements(ChartXml + "axId").Take(3).Select(x => Attr(x, "val")).ToArray();
             if (ids.Length != 2 || !axes.TryGetValue(ids[0] ?? "", out var category) ||
@@ -54,7 +54,9 @@ internal static partial class OpenXmlFormat
             shared ??= category;
             used.Add(value);
             used.Add(category);
-            assignments.Add(group, new(kind.Value, value == secondary));
+            bool secondaryGroup = value == secondary;
+            if (assignments.Values.Any(a => a.Kind == kind && a.SecondaryAxis == secondaryGroup)) return false;
+            assignments.Add(group, new(kind.Value, secondaryGroup) { Grouping = ReadGrouping(group) });
         }
         return used.Count == axes.Count;
 

@@ -46,6 +46,8 @@ internal static partial class OpenDocumentSpreadsheet
                 Loss("EXPORT-ODS-PRINT", location, "按页缩放、重复打印标题、页码起始值及页眉页脚需要源文件保留。");
             foreach (var chart in sheet.Charts)
             {
+                if (MixedGrouping(chart))
+                    Loss("EXPORT-ODS-CHART-GROUPING", $"{location} / {chart.Title}", "组合图使用不同的堆积方式。Works 可保留各组设置，其他 ODS 阅读器可能按普通图表显示。");
                 if (!TryChartAddresses(chart, sheet.Name, out _, out var addresses))
                     Loss("EXPORT-ODS-CHART-SOURCE", $"{location} / {chart.Title}", "只转换绑定到连续工作表区域的图表系列。");
                 else if (chart.Bubble is { } bubble && bubble != new WorksheetBubbleOptions() ||

@@ -31,6 +31,8 @@ public abstract class DocumentPane : Control, IDisposable
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicConstructors, typeof(DocumentReadingEffectConverter))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicConstructors, typeof(DocumentReadingThemeIndexConverter))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicConstructors | DynamicallyAccessedMemberTypes.PublicProperties, typeof(WorkButton))]
+    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicConstructors | DynamicallyAccessedMemberTypes.PublicProperties |
+        DynamicallyAccessedMemberTypes.PublicFields, typeof(ChartGroupingPicker))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicConstructors | DynamicallyAccessedMemberTypes.PublicProperties, typeof(WorkGlyph))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicConstructors | DynamicallyAccessedMemberTypes.PublicProperties, typeof(CellGrid))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicConstructors | DynamicallyAccessedMemberTypes.PublicProperties, typeof(WorkItemsControl))]

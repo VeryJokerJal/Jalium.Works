@@ -26,6 +26,7 @@ public sealed partial class WorksheetChartGeometry
                 continue;
             }
             var pairs = new List<(double X, double Y)>(visible.Length);
+            var segments = new List<WorksheetChartStackPoint?>(visible.Length);
             for (int slot = 0; slot < visible.Length; slot++)
             {
                 int index = visible[slot];
@@ -34,14 +35,16 @@ public sealed partial class WorksheetChartGeometry
                     (numeric && chart.Formatting?.CategoryAxis?.LogarithmicBase is not null && x <= 0) ||
                     (chart.ValueAxisFor(series)?.LogarithmicBase is not null && y <= 0)) continue;
                 pairs.Add((numeric ? x : slot, y));
+                segments.Add(rows[series][index]!.Stack);
             }
             double deviation = style.ErrorBars?.Kind == WorksheetChartErrorKind.StandardDeviation ? StdDev(pairs) : 0;
             var extents = new List<double>(pairs.Count * 2);
             if (style.ErrorBars is { } error)
             {
-                foreach (var (_, y) in pairs)
+                for (int i = 0; i < pairs.Count; i++)
                 {
-                    double size = ErrorSize(error, y, deviation);
+                    double y = segments[i]?.End ?? pairs[i].Y;
+                    double size = ErrorSize(error, pairs[i].Y, deviation, segments[i]);
                     if (error.Direction != WorksheetChartErrorDirection.Plus) extents.Add(Saturated(y - size));
                     if (error.Direction != WorksheetChartErrorDirection.Minus) extents.Add(Saturated(y + size));
                 }
@@ -91,19 +94,25 @@ public sealed partial class WorksheetChartGeometry
         return Saturated(Math.Sqrt(Math.Max(0, sum / (count - 1))) * scale);
     }
 
-    private static double ErrorSize(WorksheetChartErrorBars errors, double value, double deviation) => Saturated(errors.Kind switch
+    private static double ErrorSize(WorksheetChartErrorBars errors, double value, double deviation, WorksheetChartStackPoint? stack)
     {
-        WorksheetChartErrorKind.Percentage => Math.Abs(value) * (errors.Amount / 100),
-        WorksheetChartErrorKind.StandardDeviation => deviation * errors.Amount, _ => errors.Amount
-    });
+        if (errors.Kind == WorksheetChartErrorKind.Percentage)
+        {
+            double width = stack?.Distance(Math.Abs(value)) ?? Math.Abs(value);
+            return Saturated(width * (errors.Amount / 100));
+        }
+        double size = errors.Kind == WorksheetChartErrorKind.StandardDeviation ? Saturated(deviation * errors.Amount) : errors.Amount;
+        return stack?.Distance(size) ?? size;
+    }
 
     private static double Saturated(double value) => Math.Clamp(value, -double.MaxValue, double.MaxValue);
 
     private static void DrawErrorBar(IWorksheetChartDrawing drawing, SeriesAnalysis series, ChartBrush color, double value,
-        ChartPoint endpoint, bool bar, ChartRect plot, Func<double, double> project, double baseline)
+        ChartPoint endpoint, bool bar, ChartRect plot, Func<double, double> project, double baseline, WorksheetChartStackPoint? stack)
     {
         if (series.ErrorBars is not { } errors) return;
-        double size = ErrorSize(errors, value, series.Deviation);
+        double size = ErrorSize(errors, value, series.Deviation, stack);
+        value = stack?.End ?? value;
         if (size <= 0) return;
         double low = errors.Direction == WorksheetChartErrorDirection.Plus ? value : Saturated(value - size);
         double high = errors.Direction == WorksheetChartErrorDirection.Minus ? value : Saturated(value + size);

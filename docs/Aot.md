@@ -4,6 +4,8 @@ Jalium Works 使用 .NET 10 Native AOT 构建 Windows x64 和 Linux x64 的桌�
 
 ## 持续验证
 
+[ExcelChartStackExample](../samples/Jalium.Works.Sdk.Headless/ExcelChartStackExample.cs) 在 Windows 和 Linux 验证正负贡献、零值、双轴堆积、模板、剪贴板及 XLSX 和 JWORK 重开，成功输出 `WORKS_EXCEL_STACK_OK`。Linux X11 从排列选择器切换两种堆积方式，检查预览与源修订隔离、按轴切换和撤销，成功输出 `WORKS_EXCEL_STACK_PANEL_OK`。演示编辑器通过「插入图表」应用并撤销分组设置，Word 图表面板验证预览和提交，成功输出 `WORKS_EMBEDDED_STACK_PANEL_OK`。
+
 [ExcelChartTemplateExample](../samples/Jalium.Works.Sdk.Headless/ExcelChartTemplateExample.cs) 在无窗口 SDK 中导出并载入 CRTX，给第二张图表套用配色和数据表，验证源值重算、撤销重做、XLSX 与 JWORK 回读和 PDF 输出。Windows 和 Linux 的成功标记为 `WORKS_EXCEL_TEMPLATE_TABLE_OK`。Linux X11 通过 Jalium 控件切换色组与数据表边框，在工作簿修订不变时检查模板预览，输出 `WORKS_EXCEL_TEMPLATE_PANEL_OK` 后继续验证提交和撤销。
 
 [ExcelComboChartExample](../samples/Jalium.Works.Sdk.Headless/ExcelComboChartExample.cs) 在 Windows 和 Linux 上用 SDK 将营收、毛利率和计划值分配给三个图形及左右两轴，验证撤销、重做、源值重算、XLSX 与 JWORK 重开、PDF 导出，成功输出 `WORKS_EXCEL_COMBO_AXES_OK`。Linux X11 桌面验证通过默认模板修改系列、切换左右轴、设置右轴标题和上限，预览阶段输出 `WORKS_EXCEL_COMBO_PANEL_OK`，继续验证插入、再次编辑及撤销。

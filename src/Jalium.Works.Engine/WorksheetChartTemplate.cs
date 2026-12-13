@@ -37,6 +37,7 @@ public sealed class WorksheetChartTemplate
     public const int MaximumBytes = 8 * 1024 * 1024;
     internal WorksheetChart Design { get; }
     public WorksheetChartKind Kind => Design.Kind;
+    public WorksheetChartGrouping Grouping => Design.Grouping;
     public int SeriesCount => Design.Series.Length;
     public bool HasUnsupportedStyles { get; }
 
@@ -56,7 +57,7 @@ public sealed class WorksheetChartTemplate
         var clean = new WorksheetChart(Guid.NewGuid(), "", chart.Kind, new(new(default(CellAddress))),
             [.. chart.Series.Select(StripSource)], chart.ShowLegend, DateAxis: chart.DateAxis, Blanks: chart.Blanks)
         {
-            Bubble = chart.Bubble, RadarStyle = chart.RadarStyle,
+            Bubble = chart.Bubble, RadarStyle = chart.RadarStyle, Grouping = chart.Grouping,
             Formatting = chart.Formatting is not { } format ? null : format with
             {
                 CategoryAxis = StripTitle(format.CategoryAxis), ValueAxis = StripTitle(format.ValueAxis),
@@ -105,7 +106,7 @@ public sealed class WorksheetChartTemplate
         };
         var result = chart with
         {
-            Kind = Kind, Bubble = Design.Bubble, RadarStyle = Design.RadarStyle,
+            Kind = Kind, Bubble = Design.Bubble, RadarStyle = Design.RadarStyle, Grouping = Design.Grouping,
             Formatting = format == new WorksheetChartFormatting() ? null : format,
             DateAxis = dates, ShowLegend = Design.ShowLegend, Blanks = Design.Blanks,
             Series = [.. chart.Series.Select((s, i) =>

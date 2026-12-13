@@ -6,7 +6,7 @@ namespace Jalium.Works.Engine;
 internal static partial class OpenXmlFormat
 {
     private static WorksheetChartFormatting? ReadWorksheetChartFormatting(XElement chart, XElement plot, XElement group,
-        WorksheetChartKind kind, bool dates, XElement? secondaryAxis = null)
+        WorksheetChartKind kind, bool dates, XElement? secondaryAxis, Dictionary<XElement, WorksheetComboSeries>? assignments)
     {
         bool pie = kind is WorksheetChartKind.Pie or WorksheetChartKind.Doughnut;
         WorksheetChartAxis? category = null, value = null;
@@ -31,9 +31,19 @@ internal static partial class OpenXmlFormat
         };
         var secondary = ReadAxis(secondaryAxis, defaultGrid: false, fallbackFormat: null, numeric: true, logarithmic: true);
         var table = plot.Element(ChartXml + "dTable");
-        var result = new WorksheetChartFormatting(category, value, labels, legend)
+        // A linked percentage is cached on the axis for other readers. Switching back to a regular
+        // chart must restore the cell format instead of reusing this cached percentage.
+        WorksheetChartAxis? Normalize(WorksheetChartAxis? axis, bool right)
         {
-            SecondaryValueAxis = secondary,
+            bool percent = assignments is null ? !right && ReadGrouping(group) == WorksheetChartGrouping.PercentStacked :
+                assignments.Values.Any(a => a.SecondaryAxis == right && a.Grouping == WorksheetChartGrouping.PercentStacked);
+            if (!percent || axis is not { LinkNumberFormat: true, NumberFormat: "0%" }) return axis;
+            var normalized = axis with { NumberFormat = null };
+            return normalized == new WorksheetChartAxis() ? null : normalized;
+        }
+        var result = new WorksheetChartFormatting(category, Normalize(value, false), labels, legend)
+        {
+            SecondaryValueAxis = Normalize(secondary, true),
             DataTable = table is null ? null : new(TableFlag("showKeys"), TableFlag("showHorzBorder"),
                 TableFlag("showVertBorder"), TableFlag("showOutline"))
         };

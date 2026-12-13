@@ -74,7 +74,8 @@ public static partial class ExcelSdk
         }).ToImmutableArray();
         var format = chart.Formatting;
         var copied = new SlideChart(chart.Kind, OneLine(chart.Title), labels.ToImmutable(), seriesData, chart.ShowLegend,
-            format?.DataLabels?.ShowValue == true, OneLine(format?.CategoryAxis?.Title ?? ""), OneLine(format?.ValueAxis?.Title ?? ""));
+            format?.DataLabels?.ShowValue == true, OneLine(format?.CategoryAxis?.Title ?? ""), OneLine(format?.ValueAxis?.Title ?? ""))
+        { Grouping = chart.Grouping };
 
         if (chart.Series.Any(series => series.Values.Formula is not null || series.Categories?.Formula is not null ||
             series.NameSource?.Formula is not null))

@@ -39,6 +39,7 @@ public partial class ExcelEditor
         {
             Notify(nameof(ComboVisibility));
             Notify(nameof(SourcePickerVisibility));
+            RefreshGrouping();
             RefreshAxisChoices();
             RefreshDesignFields();
             UsePalette.Requery();

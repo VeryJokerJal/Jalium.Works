@@ -60,6 +60,14 @@ internal static partial class OpenXmlFormat
         }
     }
 
+    private static WorksheetChartGrouping ReadGrouping(XElement group) => Val(group, "grouping") switch
+    {
+        null or "standard" or "clustered" => WorksheetChartGrouping.Standard,
+        "stacked" => WorksheetChartGrouping.Stacked,
+        "percentStacked" => WorksheetChartGrouping.PercentStacked,
+        _ => (WorksheetChartGrouping)(-1)
+    };
+
     private static WorksheetChart? ReadWorksheetChart(PackageReader package, XElement space, string file, string identity,
         WorksheetChartAnchor anchor, bool printWithSheet, ImmutableArray<CompatibilityNotice>.Builder notices,
         bool reportWorksheetDesign = true, PivotChartImport? pivotCharts = null)
@@ -122,8 +130,9 @@ internal static partial class OpenXmlFormat
         var items = groups.SelectMany(g => g.Elements(ChartXml + "ser")).Take(maxSeries + 1).ToArray();
         if (items.Length > maxSeries) return null;
         // Series interleaved across chart groups must still use their workbook order and stable IDs.
-        foreach (var item in assignments is null ? items.AsEnumerable() :
-            items.OrderBy(item => SeriesOrder(item, "order")).ThenBy(item => SeriesOrder(item, "idx")))
+        bool ordered = assignments is not null || ReadGrouping(group) != WorksheetChartGrouping.Standard;
+        foreach (var item in ordered ?
+            items.OrderBy(item => SeriesOrder(item, "order")).ThenBy(item => SeriesOrder(item, "idx")) : items.AsEnumerable())
         {
             bool numericX = kind.UsesNumericX();
             if (!TryReadChartSource(item.Element(ChartXml + (numericX ? "yVal" : "val")), out var values, maxPoints, pivot is not null) || values is null ||
@@ -150,12 +159,13 @@ internal static partial class OpenXmlFormat
             Blanks: Val(chart, "dispBlanksAs") == "zero" ? WorksheetChartBlankMode.Zero : WorksheetChartBlankMode.Gap,
             PrintWithSheet: printWithSheet)
         {
-            Bubble = bubble, RadarStyle = radarStyle,
-            Formatting = reportWorksheetDesign ? ReadWorksheetChartFormatting(chart, plot, group, kind, dates, secondaryAxis) : null
+            Bubble = bubble, RadarStyle = radarStyle, Grouping = assignments is null ? ReadGrouping(group) : default,
+            Formatting = reportWorksheetDesign ? ReadWorksheetChartFormatting(chart, plot, group, kind, dates, secondaryAxis, assignments) : null
         };
         if (!WorkbookCharts.Valid(result, pivotImport: pivot is not null)) return null;
         if (pivot is not null) pivotCharts!.Attach(result.Id, pivot with { Paints = ReadPivotChartPaints(chart!, kind) });
-        if (reportWorksheetDesign && (Val(group, "grouping") is { } grouping && grouping is not ("standard" or "clustered") ||
+        if (reportWorksheetDesign && (groups.Any(g => g.Name == ChartXml + "barChart" && Val(g, "overlap") is { } overlap &&
+                overlap != (ReadGrouping(g) == WorksheetChartGrouping.Standard ? "0" : "100")) ||
             Val(group, "scatterStyle") is { } style && style != "marker" ||
             kind == WorksheetChartKind.Bubble && (ChartFlag(group, "bubble3D") ||
                 group.Elements(ChartXml + "ser").Any(s => ChartFlag(s, "bubble3D") || ChartFlag(s, "invertIfNegative"))) ||
@@ -252,11 +262,11 @@ internal static partial class OpenXmlFormat
                 .ThenBy(g => g.Key.Kind switch { WorksheetChartKind.Area => 0, WorksheetChartKind.Column => 1, _ => 2 }))
             {
                 bool right = group.Key.SecondaryAxis;
-                plot.Add(WriteWorksheetChartGroup(projection, group.Key.Kind, group,
+                plot.Add(WriteWorksheetChartGroup(projection, group.Key.Kind, group.Key.Grouping, group,
                     right ? secondaryCategory : categoryAxis, right ? secondaryValue : valueAxis, null));
             }
         }
-        else plot.Add(WriteWorksheetChartGroup(projection, chart.Kind, indices, categoryAxis, valueAxis, pivot));
+        else plot.Add(WriteWorksheetChartGroup(projection, chart.Kind, chart.Grouping, indices, categoryAxis, valueAxis, pivot));
 
         string SourceFormat(bool right) => projection.Series.Where((_, i) =>
             (chart.Series[i].Combo?.SecondaryAxis == true) == right).FirstOrDefault()?.Values.FormatCode ?? "General";
@@ -267,7 +277,7 @@ internal static partial class OpenXmlFormat
             plot.Add(ChartAxis(numericX ? "valAx" : chart.DateAxis ? "dateAx" : "catAx", categoryAxis, valueAxis,
                 horizontal ? "l" : "b", chart.DateAxis ? dateFormat : null, grid: radar, options: format?.CategoryAxis),
                 ChartAxis("valAx", valueAxis, categoryAxis, horizontal ? "b" : "l", null, grid: true,
-                    crossesCategories: !numericX, options: format?.ValueAxis, sourceFormat: SourceFormat(false)));
+                    crossesCategories: !numericX, options: format?.ValueAxis, sourceFormat: SourceFormat(false), percent: chart.PercentAxis(false)));
             if (chart.HasSecondaryAxis)
             {
                 var mirror = (format?.CategoryAxis ?? new()) with
@@ -277,7 +287,7 @@ internal static partial class OpenXmlFormat
                 plot.Add(ChartAxis(chart.DateAxis ? "dateAx" : "catAx", secondaryCategory, secondaryValue,
                         "b", chart.DateAxis ? dateFormat : null, options: mirror, hidden: true),
                     ChartAxis("valAx", secondaryValue, secondaryCategory, "r", null, crossesCategories: true,
-                        options: format?.SecondaryValueAxis, sourceFormat: SourceFormat(true), crossAtMaximum: true));
+                        options: format?.SecondaryValueAxis, sourceFormat: SourceFormat(true), crossAtMaximum: true, percent: chart.PercentAxis(true)));
             }
         }
         if (format?.DataTable is { } table)
@@ -299,7 +309,7 @@ internal static partial class OpenXmlFormat
     }
 
     private static XElement WriteWorksheetChartGroup(WorksheetChartProjection projection, WorksheetChartKind kind,
-        IEnumerable<int> indices, int categoryAxis, int valueAxis, PivotChartOutput? pivot)
+        WorksheetChartGrouping grouping, IEnumerable<int> indices, int categoryAxis, int valueAxis, PivotChartOutput? pivot)
     {
         var chart = projection.Chart;
         var format = chart.Formatting;
@@ -317,7 +327,11 @@ internal static partial class OpenXmlFormat
             WorksheetChartKind.Radar => "radarChart", _ => "barChart"
         }),
             bar ? ChartValue("barDir", horizontal ? "bar" : "col") : null,
-            !pie && !numericX && !radar ? ChartValue("grouping", bar ? "clustered" : "standard") : null,
+            !pie && !numericX && !radar ? ChartValue("grouping", grouping switch
+            {
+                WorksheetChartGrouping.Stacked => "stacked", WorksheetChartGrouping.PercentStacked => "percentStacked",
+                _ => bar ? "clustered" : "standard"
+            }) : null,
             scatter ? ChartValue("scatterStyle", "marker") : null,
             radar ? ChartValue("radarStyle", chart.RadarStyle switch
             {
@@ -357,6 +371,7 @@ internal static partial class OpenXmlFormat
                 ChartValue("showNegBubbles", bubble.ShowNegative ? 1 : 0),
                 ChartValue("sizeRepresents", bubble.SizeIsWidth ? "w" : "area"));
         }
+        if (bar && grouping != WorksheetChartGrouping.Standard) group.Add(ChartValue("overlap", 100));
         if (kind == WorksheetChartKind.Doughnut) group.Add(ChartValue("holeSize", 55));
         if (!pie) group.Add(ChartValue("axId", categoryAxis), ChartValue("axId", valueAxis));
         return group;
@@ -364,7 +379,7 @@ internal static partial class OpenXmlFormat
 
     private static XElement ChartAxis(string kind, int id, int cross, string position, string? format, bool grid = false,
         bool crossesCategories = false, WorksheetChartAxis? options = null, string? sourceFormat = null,
-        bool hidden = false, bool crossAtMaximum = false) => new(ChartXml + kind,
+        bool hidden = false, bool crossAtMaximum = false, bool percent = false) => new(ChartXml + kind,
         ChartValue("axId", id), new XElement(ChartXml + "scaling",
             options?.LogarithmicBase is { } basis ? ChartValue("logBase", basis) : null,
             ChartValue("orientation", options?.Reversed == true ? "maxMin" : "minMax"),
@@ -374,6 +389,7 @@ internal static partial class OpenXmlFormat
         (options?.MajorGridlines ?? grid) ? new XElement(ChartXml + "majorGridlines") : null,
         options?.MinorGridlines == true ? new XElement(ChartXml + "minorGridlines") : null,
         WriteChartTitle(options?.Title),
+        percent && options?.LinkNumberFormat != false ? WriteChartNumbering("0%", linked: true) :
         options is null ? WriteChartNumbering(format, linked: false) :
             WriteChartNumbering(options.NumberFormat, options.LinkNumberFormat, format ?? (options.LinkNumberFormat ? sourceFormat : "General")),
         ChartValue("tickLblPos", options?.ShowTickLabels == false ? "none" : "nextTo"),

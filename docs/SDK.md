@@ -3008,7 +3008,7 @@ PPTX 与 JWORK 保存缩放目标、封面、返回和过渡设置。ODP 写入�
 
 ## 演示图表
 
-`SlideChart` 保存分类、数值系列、系列颜色、标题、数据标签和图例，支持簇状柱形和条形、折线、面积、饼和环。`PowerPointSdk.GetChart` 读取指定修订，`SetChart` 原子更新已有图表并支持撤销。新图表可用含 `SlideChart` 的幻灯片对象加入 `SetSlides`。PPTX 保存可编辑的内嵌 XLSX，另写入同步的图表缓存。外链、组合图和次轴仍待扩展。
+`SlideChart` 保存分类、数值系列、系列颜色、标题、数据标签和图例，支持柱形、条形、折线、面积、饼和环。前四种图形支持堆积与百分比堆积。`PowerPointSdk.GetChart` 读取指定修订，`SetChart` 原子更新已有图表并支持撤销。新图表可用含 `SlideChart` 的幻灯片对象加入 `SetSlides`。PPTX 保存可编辑的内嵌 XLSX，另写入同步的图表缓存。外链、组合图和次轴仍待扩展。
 
 ## Word 表格
 
@@ -3661,7 +3661,7 @@ await ExcelSdk.WriteDelimitedAsync(workbook, sheetId, output,
 - 「海蓝」「松绿」「鸢尾」「陶土」按系列分配颜色，「恢复自动配色」清除显式系列色。趋势线、误差线、数据和引用保持不变。饼图、环形图和透视图不提供这组系列配色。
 - 柱形、条形、折线、面积和组合图支持「在图表下方显示数据表」。图例标记、外框、横线和竖线可分别开关。普通分类图的表头对齐数据点，条形图和日期轴保留独立刻度。小尺寸下会提示放大，过长数值显示为 `###`。SDK 可读取完整内容。
 - 「另存模板」可将当前草稿保存为 `.crtx`。「载入模板」先预览，确认后再应用。模板包含图形、系列样式、坐标轴设置、图例、数据表、标签和支持的分析设置。图表及轴标题、可访问说明、系列名称、工作表引用和缓存不会写入模板。目标图表保留自己的标题、说明、位置、标识和数据来源。自定义数字格式中的文字会作为样式保留。
-- 普通图表的系列样式按位置循环使用，组合图模板要求系列数相同。气泡与散点图需要同类型模板，饼图与环形图需要单个系列。透视图、堆叠结构和外链工作簿模板待支持。模板读取上限为 8 MiB。高级主题、字体、预览图等附加部件不会复制到目标文档，遇到附加样式时可查看 `HasUnsupportedStyles`。
+- 普通图表的系列样式按位置循环使用，组合图模板要求系列数相同。气泡与散点图需要同类型模板，饼图与环形图需要单个系列。模板可携带各组的堆积方式。透视图和外链工作簿模板待支持。模板读取上限为 8 MiB。高级主题、字体、预览图等附加部件不会复制到目标文档，遇到附加样式时可查看 `HasUnsupportedStyles`。
 
 以下示例把图表的配色和数据表保存为可跨工作簿使用的模板，再分别读取显示文本和原始数值。
 
@@ -3692,6 +3692,30 @@ Jalium 宿主可通过 `ExcelEditor.CaptureChartTemplate()` 和 `PreviewChartTem
 
 [可运行示例](../samples/Jalium.Works.Sdk.Headless/ExcelChartTemplateExample.cs) · [Excel 图表数据表](https://support.microsoft.com/en-us/office/excelexp/show-or-hide-a-chart-legend-or-data-table) · [DrawingML 数据表结构](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.drawing.charts.datatable?view=openxml-3.0.1) · [Excel 图表模板](https://support.microsoft.com/en-us/excel/save-a-custom-chart-as-a-template)
 
+### 堆积图与百分比堆积图
+
+柱形、条形、折线和面积图共用 `WorksheetChartGrouping`。在 Excel 的「插入 → 图表」中用「系列排列」切换普通、堆积和百分比堆积。修改后的预览使用当前修订，点击「应用更改」后提交。组合图中，先在「数据系列」选择一列，同一侧坐标轴上同图形的系列会一起切换。把某一列改到另一组时，它继承新组的排列方式。
+
+```csharp
+var revision = excel.GetSnapshot().Revision;
+ExcelSdk.SetChartGrouping(excel, sheetId, chartId,
+    WorksheetChartGrouping.PercentStacked, revision);
+var view = ExcelSdk.CalculateChart(excel, sheetId, chartId);
+foreach (var segment in view.GetStackedPoints(0))
+{
+    if (segment is { } part)
+        Console.WriteLine($"{part.Value}  [{part.Start}, {part.End}]");
+}
+```
+
+- 对两条销售渠道和一条目标线，可以用 `SetChartCombination` 给两个系列指定 `new WorksheetComboSeries(WorksheetChartKind.Column) { Grouping = WorksheetChartGrouping.Stacked }`，另一个指定 `new WorksheetComboSeries(WorksheetChartKind.Line, true)`。同图形、同侧的系列需使用相同的排列方式。堆积组使用线性轴且不支持趋势线。
+- `GetStackedPoints` 只接受使用堆积的系列，索引和源数据点一一对应。隐藏点、错误值及按间断处理的空白返回 `null`。按零处理的空白占用零高度。反向轴只改变投影方向。独立的日期范围按相同的日期序列值累计，普通类别轴按类别位置累计。
+- 柱形、条形以零为起点分别累计正负贡献。折线和面积在前一条曲线上按符号累加。百分比按当前组同一类别中各贡献绝对值之和归一化。整组为零时保持在零点。例如，60、−30 和 10 在百分比堆积柱形图上分别占 0 至 60%、0 至 −30%、60% 至 70%。标签和数据表显示源数值。数值轴默认显示百分比，可指定单独的数字格式。
+- 工作簿保留公式、缓存和各系列标识，CRTX 保存排列设置。ODS 对整张图写入标准的堆积和百分比设置。各组排列不同时，Works 用扩展属性保存组别，导出预览会提示其他阅读器可能按普通图显示。
+- Word 和 PowerPoint 通过 `SlideChart.Grouping` 设置。桌面端的 `Jalium.Works.Sdk.UI.ChartGroupingPicker` 支持双向绑定 `Grouping`。默认模板使用三个 `WorkButton` 部件 `PART_Standard`、`PART_Stacked` 和 `PART_PercentStacked`，可替换外观。Excel 复制到演示文稿时保留支持类型的排列方式和原始数值。
+
+[完整 SDK 示例](../samples/Jalium.Works.Sdk.Headless/ExcelChartStackExample.cs) · [Office 图表类型](https://support.microsoft.com/en-gb/excel/available-chart-types-in-office) · [DrawingML 柱形分组](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.drawing.charts.bargroupingvalues?view=openxml-3.0.1) · [OpenDocument 图表属性](https://docs.oasis-open.org/office/v1.1/OS/OpenDocument-v1.1.pdf#page=686)
+
 ### 组合图与次坐标轴
 
 选中带表头的月份、营收和毛利率三列，打开「图表」，选择「组合图」。默认用柱形绘制营收，用右轴折线绘制毛利率。增加数值列时，最后一个系列默认使用右轴。取消「首列作为类别」后可直接使用两列数值。
@@ -3716,7 +3740,7 @@ ExcelSdk.SetChartCombination(session, sheetId, chart.Id, series, margin, revisio
 - 新建时将 `WorksheetChartKind.Combo` 传给 `ExcelSdk.CreateChart`。每个 `WorksheetChartSeries.Combo` 记录图形及轴归属。`WorksheetChart.HasSecondaryAxis` 由系列计算，`WorksheetChartFormatting.SecondaryValueAxis` 为空时右轴自动定标。
 - `SetChartCombination` 可转换普通柱形、折线、面积图，也可更新现有组合图。须指定全部系列，保留至少一个左轴系列，并使用至少两种图形或分用两侧坐标轴。省略右轴选项时保留现有设置。移除最后一个右轴系列时清除该轴设置。每次成功提交可整体撤销。
 - 普通图表最多 12 个系列，每个系列最多 1,024 个点。组合图共享一条类别轴或日期轴，面积图层位于柱形和折线之后。默认跳过隐藏行，空白可显示为间断或零，错误值始终断开折线。对数轴仅绘制正值。
-- XLSX 用原生图表分组和轴引用存储，按原始系列顺序恢复。JWORK 保存可编辑模型。ODS 支持连续区域、各系列图形、轴归属、标题和常用刻度，显式轴数字格式等会在导出预览中提示简化。透视组合图、堆叠组合及独立的第二条横轴仍待支持。
+- XLSX 用原生图表分组和轴引用存储，按原始系列顺序恢复。JWORK 保存可编辑模型。ODS 支持连续区域、各系列图形、轴归属、标题和常用刻度，显式轴数字格式等会在导出预览中提示简化。透视组合图及独立的第二条横轴仍待支持。
 
 [跨平台示例](../samples/Jalium.Works.Sdk.Headless/ExcelComboChartExample.cs) · [Excel 图表类型](https://support.microsoft.com/en-us/excel/available-chart-types-in-office) · [OOXML 图表结构](https://raw.githubusercontent.com/QtExcel/ecma-376-5th/HEAD/ECMA-376/OfficeOpenXML-XMLSchema-Transitional/dml-chart.xsd)
 

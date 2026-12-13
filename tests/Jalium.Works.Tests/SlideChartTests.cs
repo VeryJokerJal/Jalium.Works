@@ -18,20 +18,25 @@ public sealed class SlideChartTests
     private static readonly XNamespace S = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
 
     [Theory]
-    [InlineData(WorksheetChartKind.Column)]
-    [InlineData(WorksheetChartKind.Bar)]
-    [InlineData(WorksheetChartKind.Line)]
-    [InlineData(WorksheetChartKind.Area)]
-    [InlineData(WorksheetChartKind.Pie)]
-    [InlineData(WorksheetChartKind.Doughnut)]
-    public async Task EditableNativeChartsHaveSynchronizedCacheAndWorkbookAndRoundTrip(WorksheetChartKind kind)
+    [InlineData(WorksheetChartKind.Column, WorksheetChartGrouping.Standard)]
+    [InlineData(WorksheetChartKind.Bar, WorksheetChartGrouping.Standard)]
+    [InlineData(WorksheetChartKind.Line, WorksheetChartGrouping.Standard)]
+    [InlineData(WorksheetChartKind.Area, WorksheetChartGrouping.Standard)]
+    [InlineData(WorksheetChartKind.Pie, WorksheetChartGrouping.Standard)]
+    [InlineData(WorksheetChartKind.Doughnut, WorksheetChartGrouping.Standard)]
+    [InlineData(WorksheetChartKind.Column, WorksheetChartGrouping.Stacked)]
+    [InlineData(WorksheetChartKind.Bar, WorksheetChartGrouping.PercentStacked)]
+    [InlineData(WorksheetChartKind.Line, WorksheetChartGrouping.Stacked)]
+    [InlineData(WorksheetChartKind.Area, WorksheetChartGrouping.PercentStacked)]
+    public async Task EditableNativeChartsHaveSynchronizedCacheAndWorkbookAndRoundTrip(WorksheetChartKind kind,
+        WorksheetChartGrouping grouping)
     {
         var (slide, original) = Create(Chart(kind));
         await using var session = PowerPointSdk.FromDocument(new Deck(Guid.NewGuid(), [slide]));
         var chart = original.Chart!;
         chart = chart with
         {
-            Series = chart.Series.SetItem(0, chart.Series[0] with { Values = [22.5, null, -5, 17] })
+            Grouping = grouping, Series = chart.Series.SetItem(0, chart.Series[0] with { Values = [22.5, null, -5, 17] })
         };
         var edit = PowerPointSdk.SetChart(session, slide.Id, original.Id, chart);
         Assert.Equal(1, edit.Revision);

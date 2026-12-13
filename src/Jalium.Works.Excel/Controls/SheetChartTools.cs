@@ -534,11 +534,22 @@ public partial class ExcelEditor
                 };
             }
             if (IsCombo) chart = ApplyCombination(chart);
-            return chart with
+            chart = chart with
             {
+                Grouping = kind.SupportsStacking() ? _grouping : default,
                 Formatting = ReadFormatting(chart), Bubble = IsBubble ? ReadBubbleOptions() : null,
                 RadarStyle = IsRadar ? (WorksheetRadarStyle)RadarStyle : default
             };
+            foreach (var item in chart.Series)
+            {
+                if ((item.Combo?.Grouping ?? chart.Grouping) == WorksheetChartGrouping.Standard) continue;
+                if (item.Formatting?.LinearTrend is not null)
+                    throw new ArgumentException($"请在“格式与分析”中关闭“{item.Name}”的趋势线，再选择堆积。");
+                var axis = item.Combo?.SecondaryAxis == true ? chart.Formatting?.SecondaryValueAxis : chart.Formatting?.ValueAxis;
+                if (axis?.LogarithmicBase is not null)
+                    throw new ArgumentException("堆积图需要线性坐标轴。请在“格式与分析”中清除对数底数。");
+            }
+            return chart;
         }
 
         private WorksheetChartAnchor AcceptedPlacement(Worksheet sheet, WorksheetChartAnchor old)

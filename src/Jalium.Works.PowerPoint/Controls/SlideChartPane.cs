@@ -90,6 +90,8 @@ public partial class PowerPointEditor
             ShowDesign = new(() => ShowDesignTab(true));
         }
 
+        private WorksheetChartGrouping _grouping;
+        public WorksheetChartGrouping Grouping { get => _grouping; set => Set(ref _grouping, value); }
         public string[] Kinds { get; } = ["柱形图", "条形图", "折线图", "面积图", "饼图", "环形图"];
         public bool IsOpen => _open;
         public Visibility Visibility => UiState.Visible(IsOpen);
@@ -224,6 +226,7 @@ public partial class PowerPointEditor
         {
             _page = _activeSeries = 0;
             Kind = (int)chart.Kind;
+            Grouping = chart.Grouping;
             Title = chart.Title;
             CategoryAxis = chart.CategoryAxisTitle;
             ValueAxis = chart.ValueAxisTitle;
@@ -350,7 +353,8 @@ public partial class PowerPointEditor
                     HasAxes && !string.IsNullOrWhiteSpace(draft.Color) ? draft.Color.Trim().ToUpperInvariant() : null));
             }
             var chart = new SlideChart((WorksheetChartKind)Kind, Title.Trim(), _categories.ToImmutableArray(), series.MoveToImmutable(),
-                Legend, Labels, HasAxes ? CategoryAxis.Trim() : "", HasAxes ? ValueAxis.Trim() : "");
+                Legend, Labels, HasAxes ? CategoryAxis.Trim() : "", HasAxes ? ValueAxis.Trim() : "")
+            { Grouping = HasAxes ? Grouping : default };
             try { chart.Validate(); }
             catch (InvalidDataException error) { Message = error.Message + " 颜色格式为 #RRGGBB。"; return; }
             if (_owner.Execute(new SetSlideChart(slide.Id, id, chart))) Message = "已应用图表数据";

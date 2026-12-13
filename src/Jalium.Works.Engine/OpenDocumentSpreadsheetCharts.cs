@@ -54,10 +54,12 @@ internal static partial class OpenDocumentSpreadsheet
                         Class(item) is "bar" or "line" or "area" && Class(item) != kind ||
                         rightName is not null && Attr(item, Chart + "attached-axis") == rightName);
                 if (combo) type = WorksheetChartKind.Combo;
-                if (axes.Length > (combo && rightName is not null ? 3 : 2) || True(plotStyle[Chart + "stacked"]) || True(plotStyle[Chart + "percentage"]) ||
+                var grouping = True(plotStyle[Chart + "percentage"]) ? WorksheetChartGrouping.PercentStacked :
+                    True(plotStyle[Chart + "stacked"]) ? WorksheetChartGrouping.Stacked : WorksheetChartGrouping.Standard;
+                if (axes.Length > (combo && rightName is not null ? 3 : 2) ||
                     True(plotStyle[Chart + "three-dimensional"]) || source.Element(Chart + "subtitle") is not null ||
                     source.Element(Chart + "footer") is not null)
-                    Loss("ODS-CHART-STYLE", sheet.Name, "堆叠、三维布局、额外坐标轴或副标题需要原件保留。");
+                    Loss("ODS-CHART-STYLE", sheet.Name, "三维布局、额外坐标轴或副标题需要原件保留。");
                 bool numericX = type.Value.UsesNumericX();
                 bool bubble = type == WorksheetChartKind.Bubble;
                 bool dates = !numericX && type is not (WorksheetChartKind.Radar or WorksheetChartKind.Pie or WorksheetChartKind.Doughnut) &&
@@ -101,7 +103,15 @@ internal static partial class OpenDocumentSpreadsheet
                         Loss("ODS-CHART-STYLE", sheet.Name, "单个数据点样式、数据标签或趋势和误差设置需要原件保留。");
                     series.Add(new(Id(null, ChartSeriesKey(chartId, series.Count)), title, values, categories, header)
                         {
-                            Combo = combo ? new(seriesKind!.Value, rightName is not null && axisName == rightName) : null,
+                            Combo = combo ? new(seriesKind!.Value, rightName is not null && axisName == rightName)
+                            {
+                                Grouping = Attr(item, SeriesGrouping) switch
+                                {
+                                    "stacked" => WorksheetChartGrouping.Stacked,
+                                    "percentStacked" => WorksheetChartGrouping.PercentStacked,
+                                    "standard" => WorksheetChartGrouping.Standard, _ => grouping
+                                }
+                            } : null,
                             BubbleSizes = bubble ? main : null, Formatting = color is null ? null : new(Color: color)
                         });
                 }
@@ -141,6 +151,7 @@ internal static partial class OpenDocumentSpreadsheet
                 var chart = new WorksheetChart(chartId, nativeTitle, type.Value, position, series.ToImmutable(),
                     ShowLegend: legend is not null, DateAxis: dates)
                 {
+                    Grouping = combo ? default : grouping,
                     RadarStyle = kind == "filled-radar" ? WorksheetRadarStyle.Filled :
                         kind == "radar" && plotStyle[Chart + "symbol-type"] is "automatic" or "named-symbol"
                             ? WorksheetRadarStyle.Marker : WorksheetRadarStyle.Standard,
@@ -229,6 +240,12 @@ internal static partial class OpenDocumentSpreadsheet
         return true;
     }
 
+    // ODF defines stacking at plot level. Preserve mixed chart groups for Works without changing the source cells.
+    private static readonly XName SeriesGrouping = XName.Get("grouping", "urn:jalium:works:chart:1.0");
+
+    private static bool MixedGrouping(WorksheetChart chart) => chart.Kind == WorksheetChartKind.Combo &&
+        chart.Series.Any(s => s.Combo!.Grouping != chart.Series[0].Combo!.Grouping);
+
     private static string ChartSeriesKey(Guid chart, int index) => $"series:{chart:N}:{index}";
 
     private sealed partial class Writer
@@ -248,9 +265,13 @@ internal static partial class OpenDocumentSpreadsheet
                 WorksheetChartKind.Bubble => "bubble",
                 WorksheetChartKind.Radar => chart.RadarStyle == WorksheetRadarStyle.Filled ? "filled-radar" : "radar", _ => "bar"
             };
+            bool mixed = MixedGrouping(chart);
+            var grouping = mixed ? WorksheetChartGrouping.Standard : chart.Series.FirstOrDefault()?.Combo?.Grouping ?? chart.Grouping;
             var styles = new XElement(Office + "automatic-styles");
             styles.Add(new XElement(Style + "style", Attribute(Style + "name", "Plot"), Attribute(Style + "family", "chart"),
                 new XElement(Style + "chart-properties", Attribute(Chart + "vertical", chart.Kind == WorksheetChartKind.Bar ? "true" : "false"),
+                    grouping != WorksheetChartGrouping.Standard ? Attribute(Chart + "stacked", "true") : null,
+                    grouping == WorksheetChartGrouping.PercentStacked ? Attribute(Chart + "percentage", "true") : null,
                     chart.Kind == WorksheetChartKind.Radar ? Attribute(Chart + "symbol-type",
                         chart.RadarStyle == WorksheetRadarStyle.Marker ? "automatic" : "none") : null)));
             var plot = new XElement(Chart + "plot-area", Attribute(Chart + "style-name", "Plot"));
@@ -272,6 +293,11 @@ internal static partial class OpenDocumentSpreadsheet
                 }
                 string seriesClass = series.Combo is { } combo ? ChartClass(combo.Kind) : kind;
                 plot.Add(new XElement(Chart + "series", Attribute(Chart + "class", "chart:" + seriesClass),
+                    mixed ? Attribute(SeriesGrouping, series.Combo!.Grouping switch
+                    {
+                        WorksheetChartGrouping.PercentStacked => "percentStacked", WorksheetChartGrouping.Stacked => "stacked",
+                        _ => "standard"
+                    }) : null,
                     Attribute(Chart + "style-name", style), Attribute(Chart + "attached-axis", series.Combo?.SecondaryAxis == true ? "secondary-y" : "primary-y"),
                     Attribute(Chart + "values-cell-range-address", binding.Sizes ?? binding.Values), Attribute(Chart + "label-cell-address", binding.Label),
                     binding.Sizes is null ? null : new XElement(Chart + "domain", Attribute(Table + "cell-range-address", binding.Values)),

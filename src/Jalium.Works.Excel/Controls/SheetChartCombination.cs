@@ -12,6 +12,49 @@ public partial class ExcelEditor
         private WorksheetComboSeries[] _combination = [];
         private int _comboIndex;
         private bool _syncCombo;
+        private WorksheetChartGrouping _grouping;
+
+        private WorksheetComboSeries? CurrentGroup => IsCombo ? _combination.ElementAtOrDefault(_comboIndex) : null;
+        public Visibility GroupingVisibility => UiState.Visible(((WorksheetChartKind)Kind).SupportsStacking() || CurrentGroup is not null);
+        public string GroupingCaption => CurrentGroup is { } group
+            ? $"{(group.SecondaryAxis ? "右轴" : "左轴")} · {ShapeName(group.Kind)}系列排列" : "系列排列";
+        private static string ShapeName(WorksheetChartKind kind) => kind switch
+        {
+            WorksheetChartKind.Line => "折线", WorksheetChartKind.Area => "面积", _ => "柱形"
+        };
+
+        public WorksheetChartGrouping Grouping
+        {
+            get => CurrentGroup?.Grouping ?? _grouping;
+            set
+            {
+                if (_syncCombo || !Enum.IsDefined(value) || value == Grouping) return;
+                if (CurrentGroup is { } group)
+                {
+                    for (int i = 0; i < _combination.Length; i++)
+                        if (_combination[i].Kind == group.Kind && _combination[i].SecondaryAxis == group.SecondaryAxis)
+                            _combination[i] = _combination[i] with { Grouping = value };
+                }
+                else if (!IsCombo) _grouping = value;
+                RefreshGrouping();
+                Status = _loaded is not null ? "正在预览系列排列，应用后生效。" : "";
+                QueuePreview();
+            }
+        }
+
+        private void RefreshGrouping()
+        {
+            Notify(nameof(GroupingVisibility));
+            Notify(nameof(GroupingCaption));
+            Notify(nameof(Grouping));
+        }
+
+        private void JoinGroup(WorksheetComboSeries next)
+        {
+            var existing = _combination.FirstOrDefault(s => s.Kind == next.Kind && s.SecondaryAxis == next.SecondaryAxis);
+            _combination[_comboIndex] = existing ?? next;
+            RefreshGrouping();
+        }
 
         private bool IsCombo => (WorksheetChartKind)Kind == WorksheetChartKind.Combo;
         private bool HasRightAxis => IsCombo && _combination.Any(item => item.SecondaryAxis);
@@ -44,10 +87,10 @@ public partial class ExcelEditor
             set
             {
                 if (_syncCombo || !IsCombo || value is < 0 or > 2 || value == ComboShape || _comboIndex >= _combination.Length) return;
-                _combination[_comboIndex] = _combination[_comboIndex] with
+                JoinGroup(_combination[_comboIndex] with
                 {
                     Kind = value switch { 1 => WorksheetChartKind.Line, 2 => WorksheetChartKind.Area, _ => WorksheetChartKind.Column }
-                };
+                });
                 Notify(nameof(ComboShape));
                 Notify(nameof(TrendVisibility));
                 QueuePreview();
@@ -61,7 +104,7 @@ public partial class ExcelEditor
             {
                 if (_syncCombo || !IsCombo || _comboIndex >= _combination.Length || value == ComboRight) return;
                 bool previous = HasRightAxis;
-                _combination[_comboIndex] = _combination[_comboIndex] with { SecondaryAxis = value };
+                JoinGroup(_combination[_comboIndex] with { SecondaryAxis = value });
                 Notify(nameof(ComboRight));
                 if (previous != HasRightAxis) RefreshAxisChoices();
                 QueuePreview();
@@ -74,6 +117,7 @@ public partial class ExcelEditor
             try
             {
                 _comboIndex = index;
+                RefreshGrouping();
                 Notify(nameof(ComboIndex));
                 Notify(nameof(ComboShape));
                 Notify(nameof(ComboRight));
@@ -85,6 +129,7 @@ public partial class ExcelEditor
         private void ResetCombination()
         {
             _comboIndex = 0;
+            _grouping = _loaded?.Grouping ?? default;
             _combination = [];
             _comboNames = [];
             if (_loaded?.Kind == WorksheetChartKind.Combo) PrepareCombination(_draft);

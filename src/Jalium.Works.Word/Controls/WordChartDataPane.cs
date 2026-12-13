@@ -88,6 +88,12 @@ public sealed class WordChartDataPane : Control
             Next = new(() => SetPage(_page + 1), () => (_page + 1) * PageSize < _categories.Count);
         }
 
+        private WorksheetChartGrouping _grouping;
+        public WorksheetChartGrouping Grouping
+        {
+            get => _grouping;
+            set { if (Set(ref _grouping, value)) Notify(nameof(Preview)); }
+        }
         public string[] Kinds { get; } = ChartTypes.Select(type => type.Label).ToArray();
         public DataRow[] Rows { get; private set; } = [];
         public string[] Series { get; private set; } = [];
@@ -100,7 +106,8 @@ public sealed class WordChartDataPane : Control
         public WorksCommand RemoveSeries { get; }
         public WorksCommand Previous { get; }
         public WorksCommand Next { get; }
-        public SlideChart? Preview => _original;
+        public SlideChart? Preview => _original is { } source && HasAxes && source.HasAxes()
+            ? source with { Kind = ChartTypes[_type].Kind, Grouping = Grouping } : _original;
         public string Message { get => _message; set => Set(ref _message, value); }
         public string Summary => $"{_categories.Count} 个类别 · {_series.Count} 个系列";
         public string Pages => $"{_page + 1} / {Math.Max(1, (_categories.Count + PageSize - 1) / PageSize)}";
@@ -121,6 +128,7 @@ public sealed class WordChartDataPane : Control
             {
                 if ((uint)value >= (uint)ChartTypes.Length || !Set(ref _type, value)) return;
                 Notify(nameof(AxesVisibility));
+                Notify(nameof(Preview));
                 Requery();
             }
         }
@@ -199,6 +207,8 @@ public sealed class WordChartDataPane : Control
                 foreach (var item in chart.Series)
                     _series.Add(new(item.Name, item.Color, item.Values.Select(value => value?.ToString("R", CultureInfo.CurrentCulture) ?? "").ToList()));
                 Kind = Array.FindIndex(ChartTypes, type => type.Kind == chart.Kind);
+                Grouping = chart.Grouping;
+                Notify(nameof(Preview));
             }
             Title = _original?.Title ?? ""; CategoryAxis = _original?.CategoryAxisTitle ?? ""; ValueAxis = _original?.ValueAxisTitle ?? "";
             Legend = _original?.ShowLegend ?? true; Labels = _original?.ShowDataLabels == true;
@@ -283,7 +293,8 @@ public sealed class WordChartDataPane : Control
                     items.Add(new(item.Name.Trim(), values.MoveToImmutable(), HasAxes && !string.IsNullOrWhiteSpace(item.Color) ? item.Color.Trim() : null));
                 }
                 var chart = new SlideChart(ChartTypes[_type].Kind, Title.Trim(), _categories.Select(label => label.Trim()).ToImmutableArray(),
-                    items.MoveToImmutable(), Legend, Labels, HasAxes ? CategoryAxis.Trim() : "", HasAxes ? ValueAxis.Trim() : "");
+                    items.MoveToImmutable(), Legend, Labels, HasAxes ? CategoryAxis.Trim() : "", HasAxes ? ValueAxis.Trim() : "")
+                { Grouping = HasAxes ? Grouping : default };
                 chart.Validate();
                 _owner.ApplyRequested?.Invoke(_owner, new(id, chart));
             }

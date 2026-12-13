@@ -27,6 +27,7 @@ public partial class WorksWindow
             await VerifyWordBindingAsync();
             await VerifyCustomFunctionsAsync();
             await VerifyWorksheetChartsAsync();
+            await VerifyEmbeddedChartGroupingAsync();
             await VerifyClosedViewerAsync(new ExcelEditor(), ExcelSdk.Create(),
                 editor => LifetimePart<CellGrid>(editor, "PART_Grid")?.Sheet is not null);
             await VerifyClosedViewerAsync(new PowerPointEditor(), PowerPointSdk.Create(),
@@ -210,6 +211,68 @@ public partial class WorksWindow
         if (!session.Undo()) throw new InvalidOperationException("Missing chart insertion history.");
         Run("PART_ToggleCharts");
         await LifetimeIdleAsync();
+        string[,] distribution =
+        {
+            { "月份", "直营", "合作渠道", "线上" }, { "一月", "48", "22", "30" }, { "二月", "55", "26", "44" },
+            { "三月", "43", "38", "64" }, { "四月", "68", "32", "60" }, { "五月", "75", "33", "92" }
+        };
+        cells.Clear();
+        for (int r = 0; r < distribution.GetLength(0); r++)
+        for (int c = 0; c < distribution.GetLength(1); c++)
+            cells.Add(new(r, c), new Cell(distribution[r, c]));
+        session.ApplyCommands(new(session.DocumentId, session.GetSnapshot().Revision, Guid.NewGuid(), "channel-sales",
+            [new SetCells(sheet.Id, cells.ToImmutable())]));
+        await LifetimeIdleAsync();
+        Part<CellGrid>("PART_Grid").Select(new(0, 0), new(5, 3), scroll: true);
+        Run("PART_ToggleCharts");
+        await LifetimeIdleAsync();
+        var baseRevision = session.GetSnapshot();
+        var picker = Part<Jalium.Works.Sdk.UI.ChartGroupingPicker>("PART_ChartGrouping");
+        void Pick(string name)
+        {
+            var choice = LifetimePart<WorkButton>(picker, name);
+            if (choice is not { IsVisible: true, ActualWidth: > 42 } || choice.Command?.CanExecute(null) != true)
+                throw new InvalidOperationException($"Missing chart grouping button {name}.");
+            choice.Command.Execute(null);
+            if (!choice.IsCurrent) throw new InvalidOperationException("Grouping button selection was not updated.");
+        }
+        Pick("PART_Stacked");
+        await LifetimeIdleAsync();
+        if (preview.Projection is not { Chart.Grouping: WorksheetChartGrouping.Stacked } stack ||
+            stack.GetStackedPoints(2)[4]?.End != 200)
+            throw new InvalidOperationException($"Invalid stacked preview {preview.Projection?.Chart.Grouping}.");
+        Pick("PART_PercentStacked");
+        await LifetimeIdleAsync();
+        if (!ReferenceEquals(baseRevision, session.GetSnapshot()) ||
+            preview.Projection is not { Chart.Grouping: WorksheetChartGrouping.PercentStacked } normalized ||
+            normalized.GetStackedPoints(2)[4]?.End != 1)
+            throw new InvalidOperationException("The percent preview changed the workbook or used raw heights.");
+        Console.WriteLine("WORKS_EXCEL_STACK_PREVIEW_OK");
+        Run("PART_ApplyChart");
+        await LifetimeIdleAsync();
+        if (ExcelSdk.GetDocument(session).Sheets[0].Charts.Single().Grouping != WorksheetChartGrouping.PercentStacked)
+            throw new InvalidOperationException("Stacking was not committed.");
+        kind.SelectedIndex = (int)WorksheetChartKind.Combo;
+        await LifetimeIdleAsync();
+        Part<ComboBox>("PART_ComboSeries").SelectedIndex = 0;
+        await LifetimeIdleAsync();
+        Pick("PART_Stacked");
+        await LifetimeIdleAsync();
+        if (preview.Projection is not { Chart.HasSecondaryAxis: true } grouped ||
+            grouped.Chart.Series[0].Combo?.Grouping != WorksheetChartGrouping.Stacked ||
+            grouped.Chart.Series[1].Combo?.Grouping != WorksheetChartGrouping.Stacked ||
+            grouped.Chart.Series[2].Combo?.Grouping != WorksheetChartGrouping.Standard ||
+            grouped.GetStackedPoints(1)[0]?.End != 70)
+            throw new InvalidOperationException("The combination selection changed an unrelated series group.");
+        Run("PART_ApplyChart");
+        await LifetimeIdleAsync();
+        if (!session.Undo() || ExcelSdk.GetDocument(session).Sheets[0].Charts.Single().Grouping != WorksheetChartGrouping.PercentStacked)
+            throw new InvalidOperationException("A combo group edit did not undo.");
+        await LifetimeIdleAsync();
+        if (!session.Undo()) throw new InvalidOperationException("Stacked chart insertion did not undo.");
+        Run("PART_ToggleCharts");
+        await LifetimeIdleAsync();
+        Console.WriteLine("WORKS_EXCEL_STACK_PANEL_OK");
         string[,] metrics =
         {
             { "月份", "营业收入", "毛利率" }, { "一月", "2300", "0.34" }, { "二月", "2900", "0.42" },
@@ -325,6 +388,62 @@ public partial class WorksWindow
             if (command?.CanExecute(null) != true) throw new InvalidOperationException($"Unavailable chart command {name}.");
             command.Execute(null);
         }
+    }
+
+    private async Task VerifyEmbeddedChartGroupingAsync()
+    {
+        static T Part<T>(Control owner, string name) where T : FrameworkElement =>
+            LifetimePart<T>(owner, name) ?? throw new InvalidOperationException($"Missing chart part {name} on {owner.GetType().Name}.");
+        static void Run(Control owner, string name)
+        {
+            var button = Part<WorkButton>(owner, name);
+            if (button.Command?.CanExecute(button.CommandParameter) != true)
+                throw new InvalidOperationException($"Unavailable chart command {name}.");
+            button.Command.Execute(button.CommandParameter);
+        }
+
+        await using var session = PowerPointSdk.Create();
+        using var editor = new PowerPointEditor { SdkSession = session };
+        Content = editor;
+        await LifetimeIdleAsync();
+        Run(editor, "PART_InsertChart");
+        await LifetimeIdleAsync();
+        var pane = Part<SlideChartPane>(editor, "PART_SlideCharts");
+        Run(pane, "PART_ChartDesign");
+        await LifetimeIdleAsync();
+        var choice = Part<ChartGroupingPicker>(pane, "PART_ChartGrouping");
+        var before = session.GetSnapshot();
+        Run(choice, "PART_Stacked");
+        await LifetimeIdleAsync();
+        if (!choice.IsVisible || !ReferenceEquals(before, session.GetSnapshot()))
+            throw new InvalidOperationException("The PowerPoint chart draft was not isolated.");
+        Run(pane, "PART_ApplyChart");
+        await LifetimeIdleAsync();
+        var chart = PowerPointSdk.GetDocument(session).Slides[0].Objects.Single(s => s.Chart is not null).Chart!;
+        if (chart.Grouping != WorksheetChartGrouping.Stacked || !session.Undo())
+            throw new InvalidOperationException("The PowerPoint chart did not commit its grouping.");
+        await LifetimeIdleAsync();
+
+        var node = new TextFigureNode(Guid.NewGuid(), TextFigureKind.Chart, new(0, 0, 380, 240), "Forecast")
+        {
+            Chart = chart with { Series = chart.Series.Add(new("计划", [30, 32, 40, 48])) }
+        };
+        var word = new WordChartDataPane { Width = 334, CanModify = true, Figure = node };
+        WordChartDataChange? change = null;
+        word.ApplyRequested += (_, request) => change = request;
+        Content = word;
+        await LifetimeIdleAsync();
+        var picker = Part<ChartGroupingPicker>(word, "PART_ChartGrouping");
+        if (picker.Grouping != WorksheetChartGrouping.Stacked) throw new InvalidOperationException("Word ignored the saved grouping.");
+        Run(picker, "PART_PercentStacked");
+        await LifetimeIdleAsync();
+        if (change is not null || Part<WordChartSurface>(word, "PART_ChartPreview").Chart?.Grouping != WorksheetChartGrouping.PercentStacked)
+            throw new InvalidOperationException("Word did not preview the requested grouping.");
+        Run(word, "PART_ApplyChart");
+        if (change?.FigureId != node.Id || change.Chart.Grouping != WorksheetChartGrouping.PercentStacked ||
+            node.Chart.Grouping != WorksheetChartGrouping.Stacked)
+            throw new InvalidOperationException("Word changed the wrong chart.");
+        Console.WriteLine("WORKS_EMBEDDED_STACK_PANEL_OK");
     }
 
     private async Task VerifyCustomFunctionsAsync()
