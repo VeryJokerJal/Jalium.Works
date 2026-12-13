@@ -42,6 +42,7 @@ internal sealed partial class WorkspaceModel
 
         if (ActiveTab is { } tab)
         {
+            yield return Action("file.source", "文件信息", "文件", "\uE946", "来源 格式 只读 file source information", tab.FileSourceCommand);
             yield return Action("file.save", tab.SaveLabel, "文件", "\uE74E", "保存 save", tab.SaveCommand, "Ctrl+S");
             if (CanPublishTemplate(tab))
                 yield return Action("file.save-template", "存为个人模板", "文件", "\uE8A9", "模板 版本 save template", SaveTemplateCommand);
@@ -106,6 +107,8 @@ internal sealed partial class WorkspaceModel
         }
 
         yield return Action("file.open", "打开文件", "文件", "\uE838", "open file", OpenCommand, "Ctrl+O");
+        yield return Action("file.open.local", "浏览本机文件", "文件", "\uE838", "本机 browse local file", BrowseLocalCommand);
+        yield return Action("file.open.link", "打开共享链接", "文件", "\uE71B", "链接 share open link", OpenShareLinkCommand);
         yield return Action("new.word", "新建文字文档", "新建", "\uE8A5", "new word docx", NewTextCommand, "Ctrl+N");
         yield return Action("new.excel", "新建电子表格", "新建", "\uE80A", "工作簿 new excel xlsx", NewSheetCommand);
         yield return Action("new.powerpoint", "新建演示文稿", "新建", "\uE7F8", "幻灯片 new powerpoint pptx", NewDeckCommand);

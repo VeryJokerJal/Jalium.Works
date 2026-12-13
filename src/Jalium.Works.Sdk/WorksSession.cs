@@ -64,6 +64,11 @@ public sealed partial class WorksSession : IAsyncDisposable
     {
         get { lock (_gate) { EnsureOpen(); return Engine.SourceFormat; } }
     }
+    public DocumentSourceInfo SourceInfo
+    {
+        get { lock (_gate) { EnsureOpen(); return Engine.SourceInfo; } }
+    }
+
     public ImmutableArray<CompatibilityNotice> Compatibility => _compatibility;
     private DocumentSession Engine => _session ?? throw WorksSdk.Error("SESSION_CLOSED", "session", "文档会话已关闭。", "打开新的会话。");
     public bool IsDirty

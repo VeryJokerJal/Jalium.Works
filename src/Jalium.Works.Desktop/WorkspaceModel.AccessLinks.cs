@@ -10,11 +10,20 @@ internal sealed partial class WorkspaceModel
     private Task OpenOfflineFileAsync(Stream input, WorksOfflineFile file, CancellationToken token)
     {
         var version = file.Version ?? throw new InvalidOperationException("离线文件尚未下载完成。");
-        return OpenReadOnlySnapshotAsync(input, version.Name, Path.GetFileNameWithoutExtension(file.Name) + " · 离线", token);
+        return OpenReadOnlySnapshotAsync(input, version.Name, Path.GetFileNameWithoutExtension(file.Name) + " · 离线",
+            new(FileOriginKind.Offline, file.Name, file.Account.ServiceAddress.Authority, version.Revision), token);
     }
 
     private Task OpenHistorySnapshotAsync(Stream input, string name, RemoteDocumentVersion version, CancellationToken token) =>
-        OpenReadOnlySnapshotAsync(input, version.Name, $"{Path.GetFileNameWithoutExtension(name)} · 修订 {version.Revision}", token);
+        OpenReadOnlySnapshotAsync(input, version.Name, $"{Path.GetFileNameWithoutExtension(name)} · 修订 {version.Revision}",
+            new(FileOriginKind.History, name, Revision: version.Revision), token);
+
+    internal Task OpenOrganizationSnapshotAsync(Stream input, RemoteDocument document, Uri? service, CancellationToken token)
+    {
+        var version = document.CurrentVersion;
+        return OpenReadOnlySnapshotAsync(input, version.Name, Path.GetFileNameWithoutExtension(document.Name),
+            new(FileOriginKind.Organization, document.Name, service?.Authority, version.Revision), token);
+    }
 
     private async Task OpenConflictCopyAsync(Stream input, string name, RemoteDocumentVersion version, CancellationToken token)
     {
@@ -23,27 +32,30 @@ internal sealed partial class WorkspaceModel
         if (_group.Quitting || _group.Restoring || _group.IsChangingWindows || _window.IsClosingWorkspace)
             throw new InvalidOperationException("工作区暂时无法打开冲突副本。");
         string title = $"{Path.GetFileNameWithoutExtension(name)} · 本地副本";
-        AddSession(new WorkspaceDocument(session, title, Storage.RecoveryPath(Guid.NewGuid())), activate: true);
+        AddSession(new WorkspaceDocument(session, title, Storage.RecoveryPath(Guid.NewGuid()))
+        { Origin = new(FileOriginKind.Conflict, name, Revision: version.Revision) }, activate: true);
     }
 
-    private async Task OpenReadOnlySnapshotAsync(Stream input, string fileName, string title, CancellationToken token)
+    private async Task OpenReadOnlySnapshotAsync(Stream input, string fileName, string title, WorkspaceFileOrigin origin, CancellationToken token)
     {
         var session = await DocumentStore.OpenAsync(input, fileName, readOnly: true, cancellationToken: token);
         token.ThrowIfCancellationRequested();
         if (_group.Quitting || _group.Restoring || _window.IsClosingWorkspace)
             throw new InvalidOperationException("工作区暂时无法打开只读快照。");
-        AddSession(new WorkspaceDocument(session, title, Storage.RecoveryPath(Guid.NewGuid())), activate: true);
+        AddSession(new WorkspaceDocument(session, title, Storage.RecoveryPath(Guid.NewGuid()))
+        { Origin = origin }, activate: true);
     }
 
     internal async Task OpenSearchSnapshotAsync(RemoteFilesWorkspace source, Stream input, RemoteDocument document,
-        RemoteSearchNavigation navigation, CancellationToken token)
+        RemoteSearchNavigation navigation, CancellationToken token, Uri? service = null)
     {
         var version = document.CurrentVersion;
         var session = await DocumentStore.OpenAsync(input, version.Name, readOnly: true, cancellationToken: token);
         token.ThrowIfCancellationRequested();
         if (!ReferenceEquals(CurrentContent, source) || _group.IsChangingWindows || _window.IsClosingWorkspace) return;
         var title = $"{Path.GetFileNameWithoutExtension(document.Name)} · 修订 {version.Revision}";
-        AddSession(new WorkspaceDocument(session, title, Storage.RecoveryPath(Guid.NewGuid())), activate: true);
+        AddSession(new WorkspaceDocument(session, title, Storage.RecoveryPath(Guid.NewGuid()))
+        { Origin = new(FileOriginKind.Organization, document.Name, service?.Authority, version.Revision) }, activate: true);
         if (navigation.Location.Kind == RemoteSearchLocationKind.DocumentName) return;
         _ = _window.Dispatcher.BeginInvoke(() =>
         {
@@ -183,7 +195,11 @@ internal sealed partial class WorkspaceModel
         if (_group.Quitting || _group.Restoring || _window.IsClosingWorkspace)
             throw new InvalidOperationException("工作区暂时无法打开共享预览。");
         string title = Path.GetFileNameWithoutExtension(name) + (preview.Review is null ? " · 共享预览" : " · 共享审阅");
-        var document = new WorkspaceDocument(session, title, Storage.RecoveryPath(Guid.NewGuid())) { SharedPreview = preview };
+        var document = new WorkspaceDocument(session, title, Storage.RecoveryPath(Guid.NewGuid()))
+        {
+            SharedPreview = preview,
+            Origin = new(FileOriginKind.SharedLink, name, preview.Connection.Session.ServiceAddress.Authority, preview.Revision)
+        };
         AddSession(document, activate: true);
     }
 

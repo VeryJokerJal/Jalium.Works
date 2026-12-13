@@ -18,7 +18,7 @@ using Microsoft.Win32;
 
 namespace Jalium.Works.Desktop;
 
-internal enum WorkspacePage { Home, Files, Templates, Settings, Editor, Notes, Mail, Calendar, Contacts, Tasks, RemoteFiles, Project }
+internal enum WorkspacePage { Home, Files, Open, Templates, Settings, Editor, Notes, Mail, Calendar, Contacts, Tasks, RemoteFiles, Project }
 
 internal sealed partial class WorkspaceModel : Bindable, IDisposable
 {
@@ -28,6 +28,7 @@ internal sealed partial class WorkspaceModel : Bindable, IDisposable
     private WorkspaceStorage Storage => _group.Storage;
     private WorkspacePreferences Preferences { get => _group.Preferences; set => _group.Preferences = value; }
     private readonly LibraryControl _library = new();
+    private readonly OpenFileCenter _openFiles = new();
     private readonly TemplateGallery _templates = new();
     private readonly PreferencesControl _preferences = new();
     private string? _tabMenu;
@@ -109,7 +110,9 @@ internal sealed partial class WorkspaceModel : Bindable, IDisposable
         FilterSheetCommand = new(() => Navigate(WorkspacePage.Files, DocumentKind.Workbook));
         FilterDeckCommand = new(() => Navigate(WorkspacePage.Files, DocumentKind.Presentation));
         FilterPdfCommand = new(() => Navigate(WorkspacePage.Files, DocumentKind.Pdf));
-        OpenCommand = new(() => { DismissTabMenu(); _ = Run(() => PickOpenAsync(false)); });
+        OpenCommand = new(ShowOpenCenter);
+        BrowseLocalCommand = new(() => _ = Run(() => PickOpenAsync(false)));
+        OpenShareLinkCommand = new(() => _ = Run(OpenShareLinkAsync));
         OpenPdfCommand = new(() => _ = Run(() => PickOpenAsync(true)));
         NewTextCommand = new(() => NewDocument(DocumentKind.Text));
         NewSheetCommand = new(() => NewDocument(DocumentKind.Workbook));
@@ -176,6 +179,8 @@ internal sealed partial class WorkspaceModel : Bindable, IDisposable
     public WorksCommand FilterDeckCommand { get; }
     public WorksCommand FilterPdfCommand { get; }
     public WorksCommand OpenCommand { get; }
+    public WorksCommand BrowseLocalCommand { get; }
+    public WorksCommand OpenShareLinkCommand { get; }
     public WorksCommand OpenPdfCommand { get; }
     public WorksCommand NewTextCommand { get; }
     public WorksCommand NewSheetCommand { get; }
@@ -192,7 +197,7 @@ internal sealed partial class WorkspaceModel : Bindable, IDisposable
     private CalendarWorkspace CalendarPane => _calendar ??= new CalendarWorkspace { StoragePath = CalendarStoragePath };
     private ContactsWorkspace ContactsPane => _contacts ??= new ContactsWorkspace { StoragePath = CalendarStoragePath };
     private TasksWorkspace TasksPane => _tasks ??= new TasksWorkspace { StoragePath = CalendarStoragePath, OpenMailCommand = OpenTaskMailCommand };
-    private RemoteFilesWorkspace RemoteFilesPane => _remoteFiles ??= new(Storage.Folder, path => Run(() => OpenPathAsync(path)),
+    private RemoteFilesWorkspace RemoteFilesPane => _remoteFiles ??= new(Storage.Folder, OpenOrganizationCopyAsync,
         OpenOfflineFileAsync, OpenOfflineEditingAsync, ApplyOfflineCatalog, ConfirmOfflineRemovalAsync, OpenSharedEditorAsync,
         OpenSharedPreviewAsync, OpenHistorySnapshotAsync, OpenConflictCopyAsync);
 
@@ -226,6 +231,7 @@ internal sealed partial class WorkspaceModel : Bindable, IDisposable
     public object CurrentContent => _page switch
     {
         WorkspacePage.Editor => _active?.Frame ?? (object)_library,
+        WorkspacePage.Open => _openFiles,
         WorkspacePage.Templates => _templates,
         WorkspacePage.Settings => _preferences,
         WorkspacePage.Notes => NotesPane,
@@ -262,7 +268,9 @@ internal sealed partial class WorkspaceModel : Bindable, IDisposable
     public bool HomeCurrent => _page == WorkspacePage.Home;
     public bool FilesCurrent => _page == WorkspacePage.Files && _filter is null;
     public bool TemplatesCurrent => _page == WorkspacePage.Templates;
-    public string SearchHint => TemplatesCurrent ? "搜索模板名称或类型" : "搜索工作区";
+    public bool OpenCenterCurrent => _page == WorkspacePage.Open;
+    public string SearchHint => TemplatesCurrent ? "搜索模板名称或类型" :
+        OpenCenterCurrent ? "搜索最近的文件" : "搜索工作区";
     public bool SettingsCurrent => _page == WorkspacePage.Settings;
     public bool NotesCurrent => _page == WorkspacePage.Notes;
     public bool MailCurrent => _page == WorkspacePage.Mail;
@@ -504,7 +512,7 @@ internal sealed partial class WorkspaceModel : Bindable, IDisposable
         {
             nameof(CurrentContent), nameof(LibraryVisibility), nameof(ProductNavigationVisibility),
             nameof(WelcomeVisibility), nameof(CreateVisibility), nameof(HomeCurrent),
-            nameof(FilesCurrent), nameof(TemplatesCurrent), nameof(SearchHint), nameof(SettingsCurrent), nameof(TextCurrent),
+            nameof(FilesCurrent), nameof(OpenCenterCurrent), nameof(TemplatesCurrent), nameof(SearchHint), nameof(SettingsCurrent), nameof(TextCurrent),
             nameof(SheetCurrent), nameof(DeckCurrent), nameof(PdfCurrent), nameof(NotesCurrent), nameof(MailCurrent),
             nameof(CalendarCurrent), nameof(ContactsCurrent), nameof(TasksCurrent), nameof(ProjectCurrent), nameof(RemoteFilesCurrent), nameof(LibraryHeading)
         }) Notify(name);
@@ -544,10 +552,10 @@ internal sealed partial class WorkspaceModel : Bindable, IDisposable
         Files.Clear();
         foreach (var item in (Preferences.Recents ?? [])
             .Where(item => (!_pinnedOnly || item.Pinned) && (_filter is null || _filter == item.Kind)
-                && (_search.Trim().Length == 0 || item.Path.Contains(_search.Trim(), StringComparison.OrdinalIgnoreCase)))
+                && MatchesRecent(item, _search.Trim()))
             .OrderByDescending(item => item.LastOpened))
         {
-            Files.Add(new FileRow(item, () => _ = Run(() => OpenPathAsync(item.Path)), () => _ = Run(() => TogglePinAsync(item))));
+            Files.Add(new FileRow(item, () => _ = Run(() => OpenRecentAsync(item)), () => _ = Run(() => TogglePinAsync(item))));
         }
         foreach (var name in new[] { nameof(FilesHeading), nameof(EmptyVisibility), nameof(EmptyTitle), nameof(EmptyDetail), nameof(RecentCurrent), nameof(PinsCurrent) })
             Notify(name);
@@ -568,87 +576,6 @@ internal sealed partial class WorkspaceModel : Bindable, IDisposable
     {
         string title = $"未命名{FileAppearance.KindLabel(kind)} {++_untitledSequence}";
         AddSession(DocumentSession.Create(kind), title);
-    }
-
-    private async Task PickOpenAsync(bool pdfOnly)
-    {
-        var picker = new OpenFileDialog
-        {
-            Title = pdfOnly ? "打开 PDF" : "在 Jalium Works 中打开",
-            Filter = pdfOnly ? "PDF 文档 (*.pdf)|*.pdf" :
-                $"支持的文件|{WordFilePatterns};{WorkbookPackageFormat.OpenWorkbookPatterns};{PresentationPatterns};*.pdf;*.jwork;*.csv;*.tsv;*.jnotes;*.jplan;*.eml;*.ics;*.vcf|文字文档和模板|{WordFilePatterns}|工作簿与分隔文本|{WorkbookPackageFormat.OpenWorkbookPatterns};*.csv;*.tsv|演示文稿|{PresentationPatterns}|项目计划 (*.jplan)|*.jplan|笔记 (*.jnotes)|*.jnotes|邮件 (*.eml)|*.eml|日历 (*.ics)|*.ics|联系人 (*.vcf)|*.vcf|任意文件 (*.*)|*.*",
-            Multiselect = true
-        };
-        if (picker.ShowDialog(_window) != true)
-            return;
-        foreach (var file in picker.FileNames.Take(12))
-            await Run(() => OpenPathAsync(file));
-    }
-
-    internal async Task OpenPathAsync(string path, bool activate = true, bool remember = true, bool autoShow = false)
-    {
-        if (_group.Quitting || _group.Restoring && remember || _window.IsClosingWorkspace) return;
-        path = Path.GetFullPath(path);
-        string extension = Path.GetExtension(path).ToLowerInvariant();
-        if (extension is ".eml" or ".jnotes" or ".jplan" or ".ics" or ".vcf" &&
-            _group.Primary is { } personalHost && !ReferenceEquals(personalHost, this))
-        {
-            if (activate) personalHost.Window.Activate();
-            await personalHost.OpenPathAsync(path, activate, remember);
-            return;
-        }
-        if (extension == ".eml")
-        {
-            if (activate) Navigate(WorkspacePage.Mail);
-            await MailPane.ImportFileAsync(path, _lifetime.Token);
-            return;
-        }
-        if (extension == ".jplan")
-        {
-            if (activate) Navigate(WorkspacePage.Project);
-            await ProjectPane.OpenAsync(path, _lifetime.Token);
-            return;
-        }
-        if (extension == ".jnotes")
-        {
-            NotesPane.StoragePath = path;
-            if (activate) Navigate(WorkspacePage.Notes);
-            return;
-        }
-        if (extension == ".ics")
-        {
-            if (activate) Navigate(WorkspacePage.Calendar);
-            await CalendarPane.ImportFileAsync(path, _lifetime.Token);
-            return;
-        }
-        if (extension == ".vcf")
-        {
-            if (activate) Navigate(WorkspacePage.Contacts);
-            await ContactsPane.ImportFileAsync(path, _lifetime.Token);
-            return;
-        }
-        if (FindOpenTab(path) is { } open)
-        {
-            if (activate)
-            {
-                open.Workspace.SelectTab(open);
-                open.Workspace.Window.Activate();
-            }
-            return;
-        }
-        if (!_group.PendingPaths.Add(path))
-            return;
-        try
-        {
-            if (await OpenOfficeSessionAsync(path, allowPrompt: activate, autoShow: autoShow) is not { } session) return;
-            AddSession(session, Path.GetFileNameWithoutExtension(path), activate);
-            if (remember)
-            {
-                Remember(path, session.Snapshot.Document.Kind);
-                await PersistAsync();
-            }
-        }
-        finally { _group.PendingPaths.Remove(path); }
     }
 
     private DocumentTab? FindOpenTab(string path)
@@ -940,7 +867,7 @@ internal sealed partial class WorkspaceModel : Bindable, IDisposable
             }
             tab.Document.Rename(Path.GetFileNameWithoutExtension(path));
             tab.Document.RecoveryRevision = -1;
-            Remember(path, doc.Kind);
+            Remember(tab.Session, tab.Document.Origin);
             bool workspaceRecordUnavailable = false;
             try
             {
@@ -1330,15 +1257,6 @@ internal sealed partial class WorkspaceModel : Bindable, IDisposable
         workbook.Sheets.Select(sheet => (sheet.SplitView, sheet.Viewport))
             .SequenceEqual(previous.Sheets.Select(sheet => (sheet.SplitView, sheet.Viewport)));
 
-    private void Remember(string path, DocumentKind kind)
-    {
-        var history = new List<RecentFile>(Preferences.Recents ?? []);
-        var old = history.FirstOrDefault(item => SamePath(item.Path, path));
-        history.RemoveAll(item => SamePath(item.Path, path));
-        history.Insert(0, new RecentFile(path, kind, DateTimeOffset.Now, old?.Pinned ?? false, old?.Example ?? false));
-        Preferences = Preferences with { Recents = history.Where(item => item.Pinned).Concat(history.Where(item => !item.Pinned).Take(35)).ToList() };
-    }
-
     private Task PersistAsync() => _group.PersistAsync();
 
     internal void PreferencesChanged(WorkspacePreferences previous)
@@ -1446,8 +1364,14 @@ internal sealed partial class WorkspaceModel : Bindable, IDisposable
 internal sealed class FileRow(RecentFile file, Action open, Action pin)
 {
     public string Title => Path.GetFileNameWithoutExtension(file.Path);
-    public string FormatLabel => Path.GetExtension(file.Path).TrimStart('.').ToUpperInvariant();
-    public string LocationLabel => file.Example ? "内置示例" : Path.GetFileName(Path.GetDirectoryName(file.Path)) ?? "此设备";
+    public string FormatLabel => file.Format is { } format ? FileSourceLabels.Format(format) :
+        Path.GetExtension(file.Path).TrimStart('.').ToUpperInvariant();
+    public string LocationLabel => file.Origin?.Label ?? (file.Example ? "内置示例" :
+        Path.GetFileName(Path.GetDirectoryName(file.Path)) is { Length: > 0 } folder ? $"此设备 · {folder}" : "此设备");
+    public string FileName => Path.GetFileName(file.Path);
+    public string SourceTooltip => file.Path + (file.Format is { } actual && DocumentStore.FindFormatForPath(file.Path) != actual
+        ? $"\n实际格式 {FileSourceLabels.Format(actual)}" : "");
+    public Visibility ReadOnlyVisibility => WorkspaceModel.Visible(file.ReadOnly);
     public string TimeLabel => file.LastOpened.LocalDateTime.Date == DateTime.Today
         ? "今天 " + file.LastOpened.LocalDateTime.ToString("HH:mm") : file.LastOpened.LocalDateTime.ToString("yyyy-MM-dd");
     public bool IsPinned => file.Pinned;

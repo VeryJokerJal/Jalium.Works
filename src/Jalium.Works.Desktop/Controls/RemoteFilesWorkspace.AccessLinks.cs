@@ -20,25 +20,31 @@ internal sealed partial class RemoteFilesWorkspace
     internal Task ReconnectAsync(SharedDocumentStorage draft, WorksWindow window, CancellationToken token) =>
         _view.OpenLinkAsync(token, draft, window);
 
-    private async Task<(Uri Link, string? Password)?> ReadLinkAsync(WorksWindow? window)
+    internal Task OpenLinkFromWorkspaceAsync(WorksWindow window) => _view.OpenLinkFromWorkspaceAsync(window);
+
+    private async Task<(Uri Link, string? Password)?> ReadLinkAsync(WorksWindow? window,
+        bool reconnect, string error, Uri? previous, CancellationToken token)
     {
-        var form = new OpenAccessLinkPrompt();
+        var form = new OpenAccessLinkPrompt { Error = error };
         var dialog = new ContentDialog
         {
-            Title = window is null ? "打开共享链接" : "重新连接共享草稿", Content = form,
-            PrimaryButtonText = window is null ? "打开" : "连接",
+            Title = reconnect ? "重新连接共享草稿" : "打开共享链接", Content = form,
+            PrimaryButtonText = reconnect ? "连接" : "打开",
             CloseButtonText = "取消", DefaultButton = ContentDialogButton.Primary
         };
         Uri? link = null;
         string? password = null;
         dialog.Opened += (_, _) => _ = Dispatcher.BeginInvoke(DispatcherPriority.Input, () =>
         {
-            if (dialog.IsVisible) form.FocusAddress();
+            if (dialog.IsVisible) form.FocusInput(previous, retryPassword: previous is not null);
         });
         dialog.PrimaryButtonClick += (_, e) => e.Cancel = !form.TryRead(out link, out password);
+        token.ThrowIfCancellationRequested();
+        using var cancel = token.Register(() => _ = Dispatcher.BeginInvoke(dialog.Hide));
         try
         {
             var choice = await (window is null ? ShowLinkDialogAsync(dialog) : window.ShowContentDialogAsync(dialog));
+            token.ThrowIfCancellationRequested();
             return choice == ContentDialogResult.Primary && link is not null ? (link, password) : null;
         }
         finally { form.Clear(); }
@@ -114,11 +120,38 @@ internal sealed partial class RemoteFilesWorkspace
             return _owner.ShowLinkDialogAsync(dialog);
         }
 
-        private Task OpenLinkAsync(CancellationToken token) => OpenLinkAsync(token, null, null);
+        internal Task OpenLinkFromWorkspaceAsync(WorksWindow? window) =>
+            RunAsync(token => OpenLinkAsync(token, null, window), useTimeout: false);
 
         internal async Task OpenLinkAsync(CancellationToken token, SharedDocumentStorage? resume, WorksWindow? window)
         {
-            if (await _owner.ReadLinkAsync(window) is not { } input) return;
+            string error = "";
+            Uri? previous = null;
+            while (await _owner.ReadLinkAsync(window, resume is not null, error, previous, token) is { } input)
+            {
+                try
+                {
+                    await ResolveLinkAsync(input, resume, token);
+                    return;
+                }
+                catch (WorksSdkException failure) when (LinkRecoveryMessage(failure.Diagnostic.Code) is { } retry)
+                {
+                    error = retry;
+                    previous = failure.Diagnostic.Code == "SHARE_PASSWORD_REQUIRED" ? input.Link : null;
+                }
+            }
+        }
+
+        private static string? LinkRecoveryMessage(string code) => code switch
+        {
+            "SHARE_PASSWORD_REQUIRED" => "请向分享者确认密码，然后重新输入。",
+            "SHARE_UNAVAILABLE" or "SHARE_PERMISSION_DENIED" or "SHARE_SESSION_REQUIRED" =>
+                "此共享链接已失效或当前账户无权访问。请向分享者索取新链接，或连接受邀账户后重试。",
+            _ => null
+        };
+
+        private async Task ResolveLinkAsync((Uri Link, string? Password) input, SharedDocumentStorage? resume, CancellationToken token)
+        {
             bool isFolder = WorksSharedFolderClient.TryGetServiceAddress(input.Link, out var endpoint);
             if (!isFolder && !WorksSharedDocumentClient.TryGetServiceAddress(input.Link, out endpoint)) return;
             if (resume is not null && resume.Draft.ServiceAddress != endpoint)

@@ -40,6 +40,7 @@ public partial class WorksWindow
             Content = workspace;
             await LifetimeIdleAsync();
             await VerifyTemplateGalleryAsync(profile);
+            await VerifyFileSourcesAsync(profile);
             Console.WriteLine("WORKS_SDK_EDITOR_LIFETIME_DESKTOP_OK");
             exitCode = 0;
         }

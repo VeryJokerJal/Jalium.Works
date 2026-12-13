@@ -32,7 +32,7 @@ internal sealed partial class RemoteFilesWorkspace : Control, IDisposable
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(FileRow))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(OfflineRow))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(UploadRow))]
-    public RemoteFilesWorkspace(string workspaceDirectory, Func<string, Task> openCopy,
+    public RemoteFilesWorkspace(string workspaceDirectory, Func<string, WorkspaceFileOrigin, Task> openCopy,
         Func<Stream, WorksOfflineFile, CancellationToken, Task> openOffline,
         Func<WorksOfflineFileCache, WorksOfflineFile, CancellationToken, Task> openOfflineEditing, Action<WorksOfflineCatalog> applyOfflineCatalog,
         Func<WorksOfflineFile, Task<bool>> confirmOfflineRemoval, Func<SharedDocumentConnection, CancellationToken, Task> openSharedEditor,
@@ -102,7 +102,7 @@ internal sealed partial class RemoteFilesWorkspace : Control, IDisposable
         private static readonly TimeSpan OperationTimeout = TimeSpan.FromMinutes(2);
         private readonly RemoteFilesWorkspace _owner;
         private readonly string _copyDirectory;
-        private readonly Func<string, Task> _openCopy;
+        private readonly Func<string, WorkspaceFileOrigin, Task> _openCopy;
         private readonly CancellationToken _lifetime;
         private HttpClient? _http;
         private WorksFileSpaceClient? _files;
@@ -115,7 +115,7 @@ internal sealed partial class RemoteFilesWorkspace : Control, IDisposable
         private FileList _list = FileList.Personal;
         private string _endpoint = "http://127.0.0.1:5184/", _profile = "default", _status = "", _query = "", _newName = "", _fileName = "", _subject = "";
 
-        internal View(RemoteFilesWorkspace owner, string workspaceDirectory, Func<string, Task> openCopy,
+        internal View(RemoteFilesWorkspace owner, string workspaceDirectory, Func<string, WorkspaceFileOrigin, Task> openCopy,
             Func<Stream, WorksOfflineFile, CancellationToken, Task> openOffline,
             Func<WorksOfflineFileCache, WorksOfflineFile, CancellationToken, Task> openOfflineEditing, Action<WorksOfflineCatalog> applyOfflineCatalog,
             Func<WorksOfflineFile, Task<bool>> confirmOfflineRemoval, CancellationToken lifetime)
@@ -142,6 +142,7 @@ internal sealed partial class RemoteFilesWorkspace : Control, IDisposable
             Cancel = new(() => _operation?.Cancel(), () => _operation is not null);
             Refresh = Command(RefreshAsync, () => _files is not null);
             Upload = Command(UploadAsync, () => _files is not null && InFolderView);
+            OpenSnapshot = Command(OpenSnapshotAsync, () => ActiveFile);
             OpenLocal = Command(token => FetchCopyAsync(openInEditor: true, token), () => ActiveFile);
             Download = Command(token => FetchCopyAsync(openInEditor: false, token), () => ActiveFile);
             History = new(() => _ = RunAsync(ShowHistoryAsync, useTimeout: false), () => ActiveFile && _documents is not null && _operation is null);
@@ -165,7 +166,7 @@ internal sealed partial class RemoteFilesWorkspace : Control, IDisposable
             DelegateDocumentLinks = Command(DelegateDocumentLinksAsync, () => OwnActiveFile);
             DelegateFolderLinks = Command(DelegateFolderLinksAsync, () => CurrentFolder?.CanManage == true);
             ReceivedDelegations = Command(OpenReceivedDelegationsAsync, () => _snapshot is { ReceivedLinkDelegations.IsDefaultOrEmpty: false });
-            OpenLink = Command(OpenLinkAsync, () => true);
+            OpenLink = new(() => _ = OpenLinkFromWorkspaceAsync(null), () => _operation is null);
             ChooseMove = new(() =>
             {
                 _choosingDestination = !_choosingDestination;
@@ -190,6 +191,7 @@ internal sealed partial class RemoteFilesWorkspace : Control, IDisposable
         public WorksCommand Cancel { get; }
         public WorksCommand Refresh { get; }
         public WorksCommand Upload { get; }
+        public WorksCommand OpenSnapshot { get; }
         public WorksCommand OpenLocal { get; }
         public WorksCommand Download { get; }
         public WorksCommand History { get; }
@@ -583,6 +585,40 @@ internal sealed partial class RemoteFilesWorkspace : Control, IDisposable
             await StartUploadAsync(dialog.FileName, token);
         }
 
+        private async Task OpenSnapshotAsync(CancellationToken token)
+        {
+            if (_selected is not { TrashedAt: null } file || Window.GetWindow(_owner) is not WorksWindow window) return;
+            var client = _documents ?? throw NotConnected();
+            var document = await client.GetAsync(file.DocumentId, token);
+            var version = document.CurrentVersion;
+            ValidateEditorDownload(version);
+
+            using var content = new MemoryStream((int)version.Bytes);
+            await DownloadVerifiedAsync(client, file.DocumentId, version, content, token);
+            if (!ReferenceEquals(window.Model.CurrentContent, _owner)) return;
+            await RecordOpenedAsync(file.DocumentId, token);
+            if (!ReferenceEquals(window.Model.CurrentContent, _owner)) return;
+            await window.Model.OpenOrganizationSnapshotAsync(content, document, _http?.BaseAddress, token);
+            Status = "已打开组织文件的只读快照。";
+        }
+
+        private static void ValidateEditorDownload(RemoteDocumentVersion version)
+        {
+            if (version.Bytes is < 1 or > DocumentStore.MaximumFileBytes || version.Sha256 is not { Length: 64 })
+                throw new InvalidDataException("文件无法在编辑器中打开。请检查版本记录或使用「下载副本」。");
+        }
+
+        private async Task RecordOpenedAsync(Guid id, CancellationToken token)
+        {
+            try { await ChangeAsync(new MarkRemoteFileOpened(id), token); }
+            catch (WorksSdkException error) when (error.Diagnostic.Code == "FILE_SPACE_REVISION_CONFLICT")
+            {
+                await RefreshAsync(token);
+                if (_snapshot?.Files.Any(value => value.DocumentId == id && value.TrashedAt is null) == true)
+                    await ChangeAsync(new MarkRemoteFileOpened(id), token);
+            }
+        }
+
         private async Task FetchCopyAsync(bool openInEditor, CancellationToken token)
         {
             if (_selected is not { TrashedAt: null } file) return;
@@ -593,6 +629,7 @@ internal sealed partial class RemoteFilesWorkspace : Control, IDisposable
             string path;
             if (openInEditor)
             {
+                ValidateEditorDownload(version);
                 var directory = Path.Combine(_copyDirectory, $"{file.DocumentId:N}-{version.Revision}-{Guid.NewGuid():N}");
                 Directory.CreateDirectory(directory);
                 path = Path.Combine(directory, name);
@@ -608,14 +645,8 @@ internal sealed partial class RemoteFilesWorkspace : Control, IDisposable
             if (openInEditor)
             {
                 await VerifiedCopyAsync(client, file.DocumentId, version, path, token);
-                try { await ChangeAsync(new MarkRemoteFileOpened(file.DocumentId), token); }
-                catch (WorksSdkException error) when (error.Diagnostic.Code == "FILE_SPACE_REVISION_CONFLICT")
-                {
-                    await RefreshAsync(token);
-                    if (_snapshot?.Files.Any(value => value.DocumentId == file.DocumentId && value.TrashedAt is null) == true)
-                        await ChangeAsync(new MarkRemoteFileOpened(file.DocumentId), token);
-                }
-                await _openCopy(path);
+                await RecordOpenedAsync(file.DocumentId, token);
+                await _openCopy(path, new(FileOriginKind.OrganizationCopy, file.Name, _http?.BaseAddress?.Authority, version.Revision));
                 Status = "已打开可独立编辑的本地副本。";
             }
             else
@@ -670,7 +701,7 @@ internal sealed partial class RemoteFilesWorkspace : Control, IDisposable
             Devices.Requery();
             BackToFiles.Requery();
             ShowSearch.Requery();
-            foreach (var action in new[] { Connect, Disconnect, Cancel, Refresh, Upload, OpenLocal, Download, History, Favorite, Rename, Trash, Restore, ChooseMove, Move,
+            foreach (var action in new[] { Connect, Disconnect, Cancel, Refresh, Upload, OpenSnapshot, OpenLocal, Download, History, Favorite, Rename, Trash, Restore, ChooseMove, Move,
                 Parent, Organize, CreateTeam, CreateFolder, RenameFolder, DeleteFolder, AddMember, RemoveMember, Export, ShareRead, ShareEdit, Revoke,
                 ManageLinks, ManageFolderLinks, DelegateDocumentLinks, DelegateFolderLinks, ReceivedDelegations, OpenLink,
                 ToggleOffline, SaveOffline, SyncOffline }) action.Requery();

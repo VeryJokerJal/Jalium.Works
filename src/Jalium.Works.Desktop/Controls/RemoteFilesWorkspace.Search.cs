@@ -59,7 +59,7 @@ internal sealed partial class RemoteFilesWorkspace
             await DownloadVerifiedAsync(client, nav.DocumentId, version, content, token);
             token.ThrowIfCancellationRequested();
             if (!ReferenceEquals(client, _documents) || !ReferenceEquals(window.Model.CurrentContent, _owner)) return;
-            await window.Model.OpenSearchSnapshotAsync(_owner, content, document, nav, token);
+            await window.Model.OpenSearchSnapshotAsync(_owner, content, document, nav, token, _http?.BaseAddress);
         });
     }
 }

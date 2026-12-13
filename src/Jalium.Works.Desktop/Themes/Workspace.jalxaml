@@ -335,6 +335,8 @@
                     <TextBlock Style="{StaticResource Works.GroupLabel}" Text="工作区" Margin="10,0,0,8" />
                     <widgets:WorkButton Style="{StaticResource Works.Nav}" Content="主页" Icon="&#xE80F;" Accent="{DynamicResource Works.Accent}"
                                       Command="{Binding HomeCommand}" IsCurrent="{Binding HomeCurrent}" />
+                    <widgets:WorkButton Style="{StaticResource Works.Nav}" Content="打开文件" Icon="&#xE838;" Accent="{DynamicResource Works.Secondary}"
+                                        Command="{Binding OpenCommand}" IsCurrent="{Binding OpenCenterCurrent}" />
                     <widgets:WorkButton Style="{StaticResource Works.Nav}" Content="所有文件" Icon="&#xE8B7;" Accent="{DynamicResource Works.Secondary}"
                                       Command="{Binding FilesCommand}" IsCurrent="{Binding FilesCurrent}" />
                     <widgets:WorkButton Style="{StaticResource Works.Nav}" Content="模板" Icon="&#xE8A9;" Accent="{DynamicResource Works.Secondary}"
@@ -487,8 +489,8 @@
         <widgets:WorkButton DockPanel.Dock="Right" Margin="0,0,9,0" Style="{StaticResource Works.IconButton}"
                           Icon="{Binding PinIcon}" IsCurrent="{Binding IsPinned}" Command="{Binding PinCommand}"
                           automation:AutomationProperties.Name="{Binding PinLabel}" ToolTip="{Binding PinLabel}" />
-                <widgets:WorkButton Height="46" CornerRadius="0" Padding="13,0,0,0" HorizontalContentAlignment="Stretch"
-                          Command="{Binding OpenCommand}" AccessibleName="{Binding Title}">
+        <widgets:WorkButton Height="46" CornerRadius="0" Padding="13,0,0,0" HorizontalContentAlignment="Stretch"
+                            Command="{Binding OpenCommand}" AccessibleName="{Binding FileName}" ToolTip="{Binding SourceTooltip}">
           <Grid>
             <Grid.ColumnDefinitions>
               <ColumnDefinition Width="2.8*" />
@@ -496,13 +498,16 @@
               <ColumnDefinition Width="1.35*" />
               <ColumnDefinition Width="0.95*" />
             </Grid.ColumnDefinitions>
-            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-              <Border Width="30" Height="29" Background="{Binding Tint}" CornerRadius="6">
+            <Grid VerticalAlignment="Center" Margin="0,0,9,0">
+              <Grid.ColumnDefinitions><ColumnDefinition Width="30" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+              <Border Height="29" Background="{Binding Tint}" CornerRadius="6">
                 <widgets:WorkGlyph Text="{Binding Icon}" Foreground="{Binding Accent}" FontSize="14" />
               </Border>
-              <TextBlock Style="{StaticResource Works.BodyText}" Text="{Binding Title}" FontWeight="Medium"
-                         VerticalAlignment="Center" Margin="9,0,0,0" MaxWidth="235" TextTrimming="CharacterEllipsis" />
-            </StackPanel>
+              <StackPanel Grid.Column="1" Margin="9,0,0,0" VerticalAlignment="Center">
+                <TextBlock Style="{StaticResource Works.BodyText}" Text="{Binding Title}" FontWeight="Medium" TextTrimming="CharacterEllipsis" />
+                <TextBlock Style="{StaticResource Works.SecondaryText}" Text="只读" FontSize="10" Visibility="{Binding ReadOnlyVisibility}" />
+              </StackPanel>
+            </Grid>
             <TextBlock Grid.Column="1" Style="{StaticResource Works.SecondaryText}" VerticalAlignment="Center" Text="{Binding FormatLabel}" />
             <TextBlock Grid.Column="2" Style="{StaticResource Works.SecondaryText}" VerticalAlignment="Center" Text="{Binding LocationLabel}" TextTrimming="CharacterEllipsis" />
             <TextBlock Grid.Column="3" Style="{StaticResource Works.SecondaryText}" VerticalAlignment="Center" Text="{Binding TimeLabel}" TextTrimming="CharacterEllipsis" />
@@ -511,6 +516,75 @@
       </DockPanel>
     </Border>
   </DataTemplate>
+
+  <Style TargetType="{x:Type works:OpenFileCenter}">
+    <Setter Property="Template">
+      <ControlTemplate TargetType="{x:Type works:OpenFileCenter}">
+        <Grid Margin="28,26,28,28" MaxWidth="1250">
+          <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="*" /></Grid.RowDefinitions>
+          <TextBlock Style="{StaticResource Works.SectionTitle}" Text="打开文件" FontSize="27" Margin="0,0,0,24" />
+          <Grid Grid.Row="1">
+            <Grid.ColumnDefinitions><ColumnDefinition Width="0.38*" MinWidth="206" MaxWidth="278" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+            <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Margin="0,0,18,0">
+              <StackPanel>
+                <TextBlock Style="{StaticResource Works.GroupLabel}" Text="选择来源" Margin="1,8,0,13" />
+                <widgets:WorkButton x:Name="PART_BrowseLocal" Style="{StaticResource Works.Tile}" Icon="&#xE838;"
+                                    Content="浏览本机文件" Detail="支持多选" Height="72" Margin="0,0,0,9"
+                                    Tint="{DynamicResource Works.BlueTint}" Accent="{DynamicResource Works.Blue}"
+                                    Command="{Binding BrowseLocalCommand}" AccessibleName="浏览本机文件" />
+                <widgets:WorkButton x:Name="PART_OrganizationFiles" Style="{StaticResource Works.Tile}" Icon="&#xE753;"
+                                    Content="组织文件空间" Detail="团队与共享" Height="72" Margin="0,0,0,9"
+                                    Tint="{DynamicResource Works.GreenTint}" Accent="{DynamicResource Works.Green}"
+                                    Command="{Binding RemoteFilesCommand}" AccessibleName="组织文件空间" />
+                <widgets:WorkButton x:Name="PART_OpenShareLink" Style="{StaticResource Works.Tile}" Icon="&#xE71B;"
+                                    Content="打开共享链接" Detail="文档或文件夹" Height="72"
+                                    Tint="{DynamicResource Works.OrangeTint}" Accent="{DynamicResource Works.Orange}"
+                                    Command="{Binding OpenShareLinkCommand}" AccessibleName="打开共享链接" />
+              </StackPanel>
+            </ScrollViewer>
+            <Grid Grid.Column="1">
+              <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="*" /></Grid.RowDefinitions>
+              <DockPanel Margin="0,0,0,13" LastChildFill="True">
+                <Border DockPanel.Dock="Right" Background="{DynamicResource Works.Surface}" BorderBrush="{DynamicResource Works.Line}"
+                        BorderThickness="1" CornerRadius="8" Padding="2">
+                  <StackPanel Orientation="Horizontal">
+                    <widgets:WorkButton Height="29" Content="最近" IsCurrent="{Binding RecentCurrent}" Command="{Binding RecentCommand}" Padding="12,0" />
+                    <widgets:WorkButton Height="29" Content="固定" IsCurrent="{Binding PinsCurrent}" Command="{Binding PinsCommand}" Padding="12,0" />
+                  </StackPanel>
+                </Border>
+                <TextBlock Style="{StaticResource Works.SectionTitle}" FontSize="18" Text="{Binding FilesHeading}" VerticalAlignment="Center" />
+              </DockPanel>
+              <Border Grid.Row="1" Background="{DynamicResource Works.Surface}" BorderBrush="{DynamicResource Works.Line}"
+                      BorderThickness="1" CornerRadius="13" ClipToBounds="True">
+                <Grid>
+                  <Grid.RowDefinitions><RowDefinition Height="38" /><RowDefinition Height="*" /></Grid.RowDefinitions>
+                  <Border Background="{DynamicResource Works.Rail}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,0,0,1" Padding="13,0,42,0">
+                    <Grid>
+                      <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="2.8*" /><ColumnDefinition Width="1.1*" /><ColumnDefinition Width="1.35*" /><ColumnDefinition Width="0.95*" />
+                      </Grid.ColumnDefinitions>
+                      <TextBlock Style="{StaticResource Works.GroupLabel}" Text="文件" VerticalAlignment="Center" />
+                      <TextBlock Grid.Column="1" Style="{StaticResource Works.GroupLabel}" Text="格式" VerticalAlignment="Center" />
+                      <TextBlock Grid.Column="2" Style="{StaticResource Works.GroupLabel}" Text="来源" VerticalAlignment="Center" />
+                      <TextBlock Grid.Column="3" Style="{StaticResource Works.GroupLabel}" Text="打开时间" VerticalAlignment="Center" />
+                    </Grid>
+                  </Border>
+                  <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                    <widgets:WorkItemsControl x:Name="PART_RecentFiles" ItemsSource="{Binding Files}" ItemTemplate="{StaticResource Works.FileRow}"
+                                              automation:AutomationProperties.Name="最近文件" />
+                  </ScrollViewer>
+                  <StackPanel Grid.Row="1" HorizontalAlignment="Center" VerticalAlignment="Center" Visibility="{Binding EmptyVisibility}" Margin="20">
+                    <TextBlock Style="{StaticResource Works.SectionTitle}" FontSize="16" Text="{Binding EmptyTitle}" TextAlignment="Center" />
+                    <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding EmptyDetail}" TextAlignment="Center" TextWrapping="Wrap" Margin="0,7,0,0" />
+                  </StackPanel>
+                </Grid>
+              </Border>
+            </Grid>
+          </Grid>
+        </Grid>
+      </ControlTemplate>
+    </Setter>
+  </Style>
 
   <Style TargetType="{x:Type works:LibraryControl}">
     <Setter Property="Template">

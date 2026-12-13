@@ -254,7 +254,7 @@ internal sealed class OpenAccessLinkPrompt : Control
     static OpenAccessLinkPrompt() => DefaultStyleKeyProperty.OverrideMetadata(typeof(OpenAccessLinkPrompt),
         new FrameworkPropertyMetadata(typeof(OpenAccessLinkPrompt)));
 
-    public string Error { get => (string)GetValue(ErrorProperty)!; private set => SetValue(ErrorProperty, value); }
+    public string Error { get => (string)GetValue(ErrorProperty)!; internal set => SetValue(ErrorProperty, value); }
 
     public override void OnApplyTemplate()
     {
@@ -264,7 +264,13 @@ internal sealed class OpenAccessLinkPrompt : Control
         _password = GetTemplateChild("PART_LinkOpenPassword") as PasswordBox;
     }
 
-    internal void FocusAddress() { ApplyTemplate(); _address?.Focus(); }
+    internal void FocusInput(Uri? previous, bool retryPassword)
+    {
+        ApplyTemplate();
+        if (previous is not null && _address is not null) _address.Text = previous.AbsoluteUri;
+        if (retryPassword) _password?.Focus();
+        else _address?.Focus();
+    }
 
     internal bool TryRead(out Uri? link, out string? password)
     {

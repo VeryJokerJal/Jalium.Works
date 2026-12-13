@@ -601,6 +601,15 @@ public sealed partial class DocumentSession
     public string? Path { get { lock (_gate) return _path; } }
     public DocumentFormat? SourceFormat { get { lock (_gate) return _source?.Format; } }
     public string? DisplayName { get { lock (_gate) return _displayName; } }
+    public DocumentSourceInfo SourceInfo
+    {
+        get
+        {
+            lock (_gate)
+                return new(_path is null ? _source?.InputName : System.IO.Path.GetFileName(_path),
+                    _path, _source?.Format, IsReadOnly);
+        }
+    }
     public bool CanUndo { get { lock (_gate) return !_editingEnded && _undo.Count != 0 && !IsReadOnly; } }
     public bool CanRedo { get { lock (_gate) return !_editingEnded && _redo.Count != 0 && !IsReadOnly; } }
 

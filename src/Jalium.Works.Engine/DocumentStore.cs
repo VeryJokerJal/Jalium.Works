@@ -10,6 +10,15 @@ namespace Jalium.Works.Engine;
 public enum DocumentFormat { Works, Text, Csv, Tsv, Docx, Xlsx, Pptx, Pdf, Potx, Ppsx, Pptm, Potm, Ppsm, Odp, Ppt, Xlsm, Xltx, Xltm, Docm, Dotx, Dotm, Odt, Ods, Rtf, Doc, Dot, Xls, Xlt, Html, Xlsb }
 public enum CompatibilityImpact { Information, Limited, PotentialLoss }
 
+/// <summary>Describes the file behind the current session, including its detected document format.</summary>
+public sealed record DocumentSourceInfo(string? FileName, string? LocalPath, DocumentFormat? Format, bool IsReadOnly)
+{
+    public bool ExtensionMismatch => FileName is not null && Format is { } format &&
+        DocumentStore.FindFormatForPath(FileName) != format;
+}
+
+internal sealed class UnrecognizedDocumentFormatException() : NotSupportedException("未识别到可打开的文档格式。");
+
 public sealed record CompatibilityNotice(string Code, string Location, CompatibilityImpact Impact, string Message);
 public sealed record SavePreview(DocumentFormat Format, ImmutableArray<CompatibilityNotice> Notices)
 {
@@ -38,7 +47,7 @@ internal sealed record SourceFile(DocumentFormat Format, string Digest, OfficeDo
     ImmutableDictionary<Guid, WorksheetSplitView>? StoredSplits = null, WorkbookWindowChanges? StoredWindows = null,
     WorkbookPackageLayout? WorkbookLayout = null, WordPackageLayout? WordLayout = null,
     PresentationPackageLayout? PresentationLayout = null, XlsbWorkbookSource? XlsbLayout = null,
-    bool HasPresentationSignature = false);
+    bool HasPresentationSignature = false, string? InputName = null);
 
 internal readonly record struct WorkbookSaveView(WorksheetTabSelection? Tabs, ImmutableDictionary<Guid, WorksheetSplitView> Splits,
     WorkbookWindowChanges? Windows = null);
@@ -165,7 +174,8 @@ public static partial class DocumentStore
                 out int? nativeVersion, out var workbookLayout, out var wordLayout, out var presentationLayout, out var xlsbLayout, out var protection);
             var detached = System.Runtime.InteropServices.ImmutableCollectionsMarshal.AsImmutableArray(bytes);
             return new DocumentSession(document, source: new SourceFile(format, Digest(bytes), document, foreign, detached, nativeVersion,
-                WorkbookLayout: workbookLayout, WordLayout: wordLayout, PresentationLayout: presentationLayout, XlsbLayout: xlsbLayout),
+                WorkbookLayout: workbookLayout, WordLayout: wordLayout, PresentationLayout: presentationLayout, XlsbLayout: xlsbLayout,
+                InputName: Path.GetFileName(fileNameHint)),
                 notices: notices, readOnly: readOnly || document.Kind == DocumentKind.Pdf || xlsbLayout?.ReservedForWriting == true,
                 displayName: Path.GetFileNameWithoutExtension(fileNameHint), cancellationToken: cancellationToken, protection: protection);
         }, cancellationToken).ConfigureAwait(false);
@@ -920,7 +930,7 @@ public static partial class DocumentStore
             return (document, DocumentFormat.Html, diagnostics, true);
         }
         if (extension is not (".txt" or ".csv" or ".tsv"))
-            throw new NotSupportedException("未识别到可打开的文档格式。");
+            throw new UnrecognizedDocumentFormatException();
         string content = DecodeText(bytes);
         if (content.IndexOf('\0') >= 0)
             throw new InvalidDataException("此文件不是有效的文本。");

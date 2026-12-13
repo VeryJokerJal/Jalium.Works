@@ -189,7 +189,7 @@ public partial class WorksWindow : Window
             case Key.H when _model.ActiveTab?.Editor is ExcelEditor excel: excel.FindAndReplace(); break;
             case Key.H when _model.ActiveTab?.Editor is PowerPointEditor slides: slides.FindAndReplace(); break;
             case Key.F or Key.K:
-                if (!_model.TemplatesCurrent) _model.GoHome();
+                if (!_model.TemplatesCurrent && !_model.OpenCenterCurrent) _model.GoHome();
                 if (WorkspaceSearch is { } search)
                     Dispatcher.BeginInvoke(() =>
                     {
@@ -247,7 +247,7 @@ public partial class WorksWindow : Window
     private async Task OpenTransferredFilesAsync(ImmutableArray<string> paths)
     {
         const int maximumFiles = 12;
-        var candidates = paths.Where(IsWorkspaceFile).Distinct(WorkspaceModel.PathComparer).Take(maximumFiles).ToArray();
+        var candidates = paths.Where(path => IsWorkspaceFile(path) && !Directory.Exists(path)).Distinct(WorkspaceModel.PathComparer).Take(maximumFiles).ToArray();
         int skipped = paths.Length - candidates.Length;
         var failures = new List<string>();
         foreach (var path in candidates)
@@ -259,10 +259,8 @@ public partial class WorksWindow : Window
         if (failures.Count != 0)
             _model.Inform($"有 {failures.Count} 个文件无法打开。{failures[0]}" + (skipped > 0 ? $"另有 {skipped} 个条目未打开。" : ""));
         else if (skipped > 0)
-            _model.Inform($"已打开 {candidates.Length} 个文件，跳过 {skipped} 个条目。一次最多打开 12 个受支持的文件。");
+            _model.Inform($"已打开 {candidates.Length} 个文件，跳过 {skipped} 个条目。每次最多处理 12 个文件。");
     }
 
-    private static bool IsWorkspaceFile(string path) => !string.IsNullOrWhiteSpace(path) && System.IO.Path.IsPathFullyQualified(path) &&
-        (DocumentStore.FindFormatForPath(path) is not null ||
-            System.IO.Path.GetExtension(path).ToLowerInvariant() is ".jnotes" or ".jplan" or ".eml" or ".ics" or ".vcf");
+    private static bool IsWorkspaceFile(string path) => !string.IsNullOrWhiteSpace(path) && System.IO.Path.IsPathFullyQualified(path);
 }

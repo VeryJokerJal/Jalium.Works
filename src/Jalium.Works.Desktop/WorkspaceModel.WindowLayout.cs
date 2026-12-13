@@ -95,7 +95,8 @@ internal sealed partial class WorkspaceModel
             if (document is null)
             {
                 if (await OpenOfficeSessionAsync(file, allowPrompt: false) is not { } session) return null;
-                document = new(session, Path.GetFileNameWithoutExtension(file), Storage.RecoveryPath(Guid.NewGuid()));
+                document = new(session, Path.GetFileNameWithoutExtension(file), Storage.RecoveryPath(Guid.NewGuid()))
+                { Origin = RecentOrigin(file) };
             }
         }
         if (document is null) return null;
@@ -139,7 +140,8 @@ internal sealed partial class WorkspaceModel
         var session = recovery.Session;
         if (recovery.DestinationCommitted && session.Path is { } destination)
         {
-            var saved = FindOpenTab(destination)?.Document ?? new WorkspaceDocument(session, Path.GetFileNameWithoutExtension(destination), path);
+            var saved = FindOpenTab(destination)?.Document ?? new WorkspaceDocument(session, Path.GetFileNameWithoutExtension(destination), path)
+            { Origin = RecentOrigin(destination) };
             _group.CompletedSaveRecoveries[path] = saved;
             return saved;
         }

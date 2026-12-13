@@ -255,6 +255,54 @@
     </Setter>
   </Style>
 
+  <Style TargetType="{x:Type works:FileSourcePane}">
+    <Setter Property="Template">
+      <ControlTemplate TargetType="{x:Type works:FileSourcePane}">
+        <StackPanel MinWidth="340" MaxWidth="460">
+          <DockPanel LastChildFill="True" Margin="0,0,0,16">
+            <Border DockPanel.Dock="Left" Background="{Binding Tint}" Width="44" Height="44" CornerRadius="10" Margin="0,0,13,0">
+              <widgets:WorkGlyph Text="{Binding Icon}" Foreground="{Binding Accent}" FontSize="23" />
+            </Border>
+            <StackPanel VerticalAlignment="Center">
+              <TextBlock Style="{StaticResource Works.SectionTitle}" Text="{Binding Name}" FontSize="17" TextWrapping="Wrap" />
+              <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Origin}" Margin="0,3,0,0" />
+            </StackPanel>
+          </DockPanel>
+          <Border BorderThickness="1" BorderBrush="{DynamicResource Works.Line}" Background="{DynamicResource Works.Paper}"
+                  CornerRadius="10" Padding="14,12" Margin="0,0,0,9">
+            <Grid>
+              <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+              <StackPanel>
+                <TextBlock Style="{StaticResource Works.GroupLabel}" Text="文档格式" />
+                <TextBlock x:Name="PART_SourceFormat" Style="{StaticResource Works.BodyText}" Text="{Binding Format}" Margin="0,5,0,0" FontWeight="SemiBold" />
+              </StackPanel>
+              <StackPanel Grid.Column="1">
+                <TextBlock Style="{StaticResource Works.GroupLabel}" Text="访问状态" />
+                <TextBlock x:Name="PART_SourceAccess" Style="{StaticResource Works.BodyText}" Text="{Binding Access}" Margin="0,5,0,0" FontWeight="SemiBold" />
+              </StackPanel>
+              <StackPanel Grid.Column="2" Visibility="{Binding RevisionVisibility}">
+                <TextBlock Style="{StaticResource Works.GroupLabel}" Text="来源修订" />
+                <TextBlock Style="{StaticResource Works.BodyText}" Text="{Binding Revision}" Margin="0,5,0,0" FontWeight="SemiBold" />
+              </StackPanel>
+            </Grid>
+          </Border>
+          <StackPanel Visibility="{Binding HostVisibility}" Margin="0,5,0,9">
+            <TextBlock Style="{StaticResource Works.GroupLabel}" Text="文件空间" />
+            <TextBlock Style="{StaticResource Works.BodyText}" Text="{Binding Host}" TextWrapping="Wrap" Margin="0,6,0,0" />
+          </StackPanel>
+          <StackPanel Visibility="{Binding LocationVisibility}" Margin="0,5,0,9">
+            <TextBlock Style="{StaticResource Works.GroupLabel}" Text="本机路径" Margin="0,0,0,5" />
+            <TextBox Style="{StaticResource Works.Field}" Text="{Binding Location, Mode=OneWay}" IsReadOnly="True"
+                     automation:AutomationProperties.Name="本机路径" Height="36" />
+          </StackPanel>
+          <Border Visibility="{Binding NoteVisibility}" Background="{DynamicResource Works.WarnTint}" CornerRadius="8" Padding="12,9" Margin="0,4,0,0">
+            <TextBlock Style="{StaticResource Works.BodyText}" Foreground="{DynamicResource Works.Warn}" Text="{Binding Note}" TextWrapping="Wrap" />
+          </Border>
+        </StackPanel>
+      </ControlTemplate>
+    </Setter>
+  </Style>
+
   <Style TargetType="{x:Type works:EditorFrame}">
     <Setter Property="Template">
       <ControlTemplate TargetType="{x:Type works:EditorFrame}">
@@ -274,7 +322,7 @@
                 </Border>
                 <StackPanel VerticalAlignment="Center">
                   <TextBlock Style="{StaticResource Works.BodyText}" FontSize="14" FontWeight="SemiBold" Text="{Binding Title}" MaxWidth="340" TextTrimming="CharacterEllipsis" />
-                  <TextBlock FontSize="11" Text="{Binding FileStatus}" Margin="0,2,0,0" MaxWidth="340"
+                  <TextBlock FontSize="11" Text="{Binding DocumentStatus}" ToolTip="{Binding DocumentStatus}" Margin="0,2,0,0" MaxWidth="340"
                              TextTrimming="CharacterEllipsis" automation:AutomationProperties.LiveSetting="Polite">
                     <TextBlock.Style>
                       <Style TargetType="{x:Type TextBlock}" BasedOn="{StaticResource Works.SecondaryText}">
@@ -294,6 +342,8 @@
                   <widgets:WorkButton Style="{StaticResource Works.IconButton}" Icon="&#xE7A6;" Command="{Binding RedoCommand}" ToolTip="重做（Ctrl+Y）" automation:AutomationProperties.Name="重做" />
                   <Border Width="1" Height="22" Background="{DynamicResource Works.Line}" Margin="6,0" />
                 </StackPanel>
+                <widgets:WorkButton x:Name="PART_FileSource" Style="{StaticResource Works.IconButton}" Icon="&#xE946;" Command="{Binding FileSourceCommand}"
+                                    ToolTip="文件信息" AccessibleName="文件信息" />
                 <widgets:WorkButton Style="{StaticResource Works.IconButton}" Icon="&#xE721;" Command="{Binding FindCommand}" ToolTip="查找（Ctrl+F）" automation:AutomationProperties.Name="查找" />
                 <widgets:WorkButton Style="{StaticResource Works.IconButton}" Icon="&#xE749;" Command="{Binding PreviewCommand}" ToolTip="打印预览（Ctrl+P）" automation:AutomationProperties.Name="打印预览" />
                 <widgets:WorkButton Style="{StaticResource Works.IconButton}" Icon="&#xE740;" Command="{Binding ReadingFullScreenCommand}"

@@ -44,7 +44,8 @@ internal sealed partial class WorkspaceModel
         string title = Path.GetFileNameWithoutExtension(file.Name) + " · 离线编辑";
         var document = new WorkspaceDocument(opened.Document, title, Storage.RecoveryPath(Guid.NewGuid()))
         {
-            OfflineStorage = new(cache, opened, file.Editing)
+            OfflineStorage = new(cache, opened, file.Editing),
+            Origin = new(FileOriginKind.Offline, file.Name, file.Account.ServiceAddress.Authority, file.Version?.Revision)
         };
         AddSession(document, activate: true);
     }

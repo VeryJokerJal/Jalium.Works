@@ -11,6 +11,7 @@ internal sealed class WorkspaceDocument(DocumentSession session, string title, s
     private bool _busy, _scrollLinked;
 
     internal DocumentSession Session { get; } = session;
+    internal WorkspaceFileOrigin? Origin { get; init; }
     internal SharedDocumentStorage? SharedStorage { get; init; }
     internal OfflineDocumentStorage? OfflineStorage { get; init; }
     internal SharedDocumentPreview? SharedPreview { get; init; }

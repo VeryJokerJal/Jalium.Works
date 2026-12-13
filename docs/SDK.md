@@ -20,6 +20,19 @@ SDK 包版本为 `0.39.0`，文档接口契约号为 `WorksSdk.ProtocolVersion =
 
 无窗口宿主可通过 `PublishAot` 发布。命令摘要、JWORK、恢复记录与 HTTP 契约使用生成的 JSON 元数据。桌面宿主可同时设置 `UseJaliumNativeAot`，链接 Jalium 原生归档。替换控件模板时，如果宿主添加了自己的字符串路径绑定，应保留这些路径访问的公开属性。[发布配置和示例](Aot.md)
 
+## 文件格式与会话来源
+
+`WorksSession.SourceInfo` 返回当前文件名、本机路径、识别到的格式与会话的只读状态。流式打开时，文件名来自 `WorksOpenOptions.FileNameHint`，本机路径为空。工作区会在会话信息之外显示组织空间、共享链接和离线来源。SDK 宿主可为自己的远程来源提供相应说明。
+
+```csharp
+await using var session = await WorksSdk.OpenAsync(input, new WorksOpenOptions("预算.xlsx", ReadOnly: true), token);
+var source = session.SourceInfo;
+if (source.ExtensionMismatch)
+    Console.WriteLine($"文件扩展名与实际格式 {source.Format} 不一致。");
+```
+
+Office 包、JWORK、RTF 和 PDF 使用内容识别。纯文本以及 CSV、TSV 按名称区分。保存到绑定路径或另存后，来源信息反映当前会话绑定的文件。仅写出流式副本时，会话绑定保持原样。可在 [跨格式与只读示例](../samples/Jalium.Works.Sdk.Headless/FileSourceExample.cs) 中重现后缀与实际格式不一致的情况。
+
 ## 文档模板库
 
 `WorksTemplateLibrary` 可在无窗口宿主中列举系统、个人和组织模板。每个 `WorksTemplateId` 包含来源、标题、文档类型及正整数版本。个人和组织目录都使用 JWORK 文件，名称遵循 `标题.word.v1.jwork`、`标题.excel.v2.jwork` 或 `标题.powerpoint.v3.jwork`。同组版本由新到旧排列。只枚举目录顶层的规范文件名，打开时按文件签名、原生模式、文档结构与声明类型复核内容。

@@ -6,7 +6,12 @@ using Jalium.Works.Sdk.UI;
 
 namespace Jalium.Works.Desktop;
 
-internal sealed record RecentFile(string Path, DocumentKind Kind, DateTimeOffset LastOpened, bool Pinned, bool Example);
+internal sealed record RecentFile(string Path, DocumentKind Kind, DateTimeOffset LastOpened, bool Pinned, bool Example)
+{
+    public DocumentFormat? Format { get; init; }
+    public bool ReadOnly { get; init; }
+    public WorkspaceFileOrigin? Origin { get; init; }
+}
 internal sealed record WorkspacePreferences(bool RecoveryEnabled = true, bool Initialized = false,
     List<RecentFile>? Recents = null, List<string>? OpenPaths = null,
     WorksAppearanceMode DisplayMode = WorksAppearanceMode.Light, bool ReduceMotion = false)

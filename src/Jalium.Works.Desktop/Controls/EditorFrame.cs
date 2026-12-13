@@ -118,6 +118,7 @@ internal sealed partial class DocumentTab : Bindable, IDisposable
         ValidatePdfCommand = new(() => _ = _workspace.Run(() => _workspace.ValidatePdfAsync(this)), () => !Busy);
         PreviewCommand = new(() => _ = _workspace.Run(() => _workspace.PreviewAsync(this)), () => !Busy);
         NoticesCommand = new(() => _ = _workspace.Run(() => _workspace.ShowNoticesAsync(this)));
+        FileSourceCommand = new(() => _ = _workspace.Run(() => _workspace.ShowFileSourceAsync(this)), () => !Busy);
         ZoomOutCommand = new(() => ChangeZoom(-0.1), () => DisplayedZoom > 0.5);
         ZoomInCommand = new(() => ChangeZoom(0.1), () => DisplayedZoom < 2.0);
         ZoomResetCommand = new(() => SetManualZoom(1));
@@ -187,6 +188,15 @@ internal sealed partial class DocumentTab : Bindable, IDisposable
         : Busy ? "正在处理…"
         : (Document.LocalSaveFailed ? "保存失败" : Document.OfflineStorage?.Label ?? (Session.IsReadOnly ? "只读" : IsUncreated ? "尚未首次保存" :
         Session.IsDirty ? "有未保存的修改" : "已保存到此设备")) + (Session.IsPasswordProtected ? " · 有打开密码" : "");
+    public string DocumentStatus
+    {
+        get
+        {
+            var format = Session.SourceInfo.Format;
+            return format is { } actual ? $"{FileSourceLabels.OriginLabel(Document)} · {FileSourceLabels.Format(actual)} · {FileStatus}" :
+                FileStatus;
+        }
+    }
     public string PasswordActionLabel => Session.IsPasswordProtected ? "更改打开密码" : "设置打开密码";
     public Visibility PasswordActionVisibility => WorkspaceModel.Visible(Kind != DocumentKind.Pdf && Document.SharedStorage is null && Document.OfflineStorage is null);
     public string SaveLabel => Document.SharedStorage is { } shared ? !shared.IsConnected ? "重新连接" :
@@ -239,6 +249,7 @@ internal sealed partial class DocumentTab : Bindable, IDisposable
     public WorksCommand ValidatePdfCommand { get; }
     public WorksCommand PreviewCommand { get; }
     public WorksCommand NoticesCommand { get; }
+    public WorksCommand FileSourceCommand { get; }
     public WorksCommand ZoomOutCommand { get; }
     public WorksCommand ZoomInCommand { get; }
     public WorksCommand ZoomResetCommand { get; }
@@ -263,7 +274,7 @@ internal sealed partial class DocumentTab : Bindable, IDisposable
     internal void RefreshBusy()
     {
         Notify(nameof(Busy));
-        Notify(nameof(FileStatus));
+        Notify(nameof(FileStatus)); Notify(nameof(DocumentStatus));
         Notify(nameof(StorageNeedsAttention));
         Requery();
         RequeryWorkbookWindows();
@@ -305,7 +316,7 @@ internal sealed partial class DocumentTab : Bindable, IDisposable
 
     private void NotifyStorageState()
     {
-        Notify(nameof(FileStatus)); Notify(nameof(TabName));
+        Notify(nameof(FileStatus)); Notify(nameof(DocumentStatus)); Notify(nameof(TabName));
         Notify(nameof(PasswordActionLabel));
         Notify(nameof(IsUncreated)); Notify(nameof(IsModifiedFile)); Notify(nameof(HasPendingStorage));
     }
@@ -358,6 +369,7 @@ internal sealed partial class DocumentTab : Bindable, IDisposable
     private void Requery()
     {
         NormalizeTextWidth.Requery();
+        FileSourceCommand.Requery();
         CloseCommand.Requery(); SaveCommand.Requery(); SaveAsCommand.Requery(); SavePasswordCommand.Requery(); UndoCommand.Requery();
         RedoCommand.Requery(); ExportCommand.Requery(); ValidatePdfCommand.Requery(); PreviewCommand.Requery();
     }
