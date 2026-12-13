@@ -6,7 +6,10 @@ namespace Jalium.Works.Engine;
 
 internal sealed record WordPackageLayout(ImmutableDictionary<Guid, WordSourceParagraph> TextParagraphs,
     ImmutableArray<WordSourceBodyBlock> Body, ImmutableDictionary<Guid, int> ListIds, ImmutableHashSet<string> CharacterStyles,
-    bool CanPatchFieldSpans = false, bool CanPatchEditingSettings = false, bool CanPatchPunctuationCompression = false);
+    bool CanPatchFieldSpans = false, bool CanPatchEditingSettings = false, bool CanPatchPunctuationCompression = false)
+{
+    internal ImmutableDictionary<Guid, string> LinkedChartParts { get; init; } = ImmutableDictionary<Guid, string>.Empty;
+}
 
 internal readonly record struct WordSourceParagraph(int Position, bool Literal, bool CanRewriteRuns,
     bool CanPatchDirectoryMarks, bool CanRewriteDirectoryCache, bool CanPatchCitations = false, bool CanPatchTypography = false);
@@ -16,11 +19,35 @@ internal sealed record WordBodySave(ImmutableArray<WordParagraphTextChange> Para
     ImmutableArray<WordParagraphRunChange> RunChanges, ImmutableArray<WordDirectoryParagraphChange> DirectoryChanges,
     WordBodyStructureSave? Structure, WordFieldSpanSave? Spans, WordBibliographyStoreSave? Bibliography,
     ImmutableArray<WordCitationParagraphChange> Citations, WordEditingSettingsSave? Settings,
-    ImmutableArray<WordParagraphTypographyChange> Typography)
+    ImmutableArray<WordParagraphTypographyChange> Typography, ImmutableDictionary<string, SlideChart> ChartCaches)
 {
+    private static bool TryPlanChartCaches(ImmutableArray<TextFigure> before, ImmutableArray<TextFigure> after,
+        ImmutableDictionary<Guid, string> parts, out ImmutableDictionary<string, SlideChart> edits)
+    {
+        edits = ImmutableDictionary<string, SlideChart>.Empty;
+        if (before == after) return true;
+        if (before.Length != after.Length) return false;
+
+        var changes = ImmutableDictionary.CreateBuilder<string, SlideChart>(StringComparer.OrdinalIgnoreCase);
+        for (int index = 0; index < before.Length; index++)
+        {
+            var previous = before[index];
+            var next = after[index];
+            if (previous == next) continue;
+            if (previous.Root.Chart is not { } original || next.Root.Chart is not { } revised ||
+                (next with { Root = next.Root with { Chart = original } }) != previous ||
+                !parts.TryGetValue(previous.Root.Id, out string? part) ||
+                !SlideChartWorkbookLink.CanReplaceCache(original, revised) || !changes.TryAdd(part, revised))
+                return false;
+        }
+        edits = changes.ToImmutable();
+        return true;
+    }
+
     internal static WordBodySave? ForChanges(TextDocument before, TextDocument after, WordPackageLayout layout)
     {
-        if (!WordBibliographyStoreSave.TryChanges(before.CustomXmlItems, after.CustomXmlItems, out var bibliography)) return null;
+        if (!WordBibliographyStoreSave.TryChanges(before.CustomXmlItems, after.CustomXmlItems, out var bibliography) ||
+            !TryPlanChartCaches(before.Figures, after.Figures, layout.LinkedChartParts, out var chartCaches)) return null;
         var settings = WordEditingSettingsSave.ForChanges(before, after);
         if (settings is not null && (!layout.CanPatchEditingSettings ||
             settings.CompressionChanged && !layout.CanPatchPunctuationCompression)) return null;
@@ -31,7 +58,7 @@ internal sealed record WordBodySave(ImmutableArray<WordParagraphTextChange> Para
                 CustomXmlItems = before.CustomXmlItems,
                 FieldSpans = before.FieldSpans,
                 Tables = before.Tables,
-                Figures = ReuseUnchanged(before.Figures, after.Figures),
+                Figures = before.Figures,
                 SectionBreaks = ReuseUnchanged(before.SectionBreaks, after.SectionBreaks),
                 Notes = ReuseUnchanged(before.Notes, after.Notes),
                 Revisions = ReuseUnchanged(before.Revisions, after.Revisions),
@@ -67,7 +94,7 @@ internal sealed record WordBodySave(ImmutableArray<WordParagraphTextChange> Para
         if (!CollectTables(before.Tables, after.Tables))
             return null;
         return new(changes.ToImmutable(), runChanges.ToImmutable(), directoryChanges.ToImmutable(), structure, spans, bibliography,
-            citations.ToImmutable(), settings, typography.ToImmutable());
+            citations.ToImmutable(), settings, typography.ToImmutable(), chartCaches);
 
         bool CollectParagraphs(ImmutableArray<TextParagraph> originals, ImmutableArray<TextParagraph> updates, bool body = false)
         {

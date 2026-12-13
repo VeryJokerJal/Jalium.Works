@@ -88,9 +88,7 @@ public partial class PowerPointEditor
             NextPage = new(() => SetPage(_page + 1), () => (_page + 1) * RowsPerPage < _categories.Count);
             ShowData = new(() => ShowDesignTab(false));
             ShowDesign = new(() => ShowDesignTab(true));
-            ChooseWorkbookRange = new(ToggleWorkbookRange, () => CanEdit);
-            LinkWorkbook = new(() => _ = ChooseWorkbookAsync(bind: true), () => CanEdit);
-            RefreshWorkbook = new(() => _ = ChooseWorkbookAsync(bind: false), () => CanEdit && _source?.WorkbookLink?.CanRefresh == true);
+            ReadWorkbook = new(parameter => _ = ChooseWorkbookAsync(parameter as ChartWorkbookRangeRequest), _ => CanEdit);
             EmbedWorkbook = new(EmbedWorkbookCache, () => CanEdit && _source?.WorkbookLink is not null);
             CancelWorkbookRead = new(() => _workbookRead?.Cancel(), () => _workbookRead is not null);
         }
@@ -203,9 +201,9 @@ public partial class PowerPointEditor
         internal void Close()
         {
             _workbookRead?.Cancel();
-            ShowWorkbookRange(false);
             _shape = null;
             _source = null;
+            RefreshWorkbookFields();
             if (Set(ref _open, false, nameof(IsOpen))) Notify(nameof(Visibility));
         }
 
@@ -220,11 +218,7 @@ public partial class PowerPointEditor
             }
             if (shape.Id != _shape || !ReferenceEquals(_source, chart))
             {
-                if (_shape != shape.Id)
-                {
-                    _workbookRead?.Cancel();
-                    ShowWorkbookRange(false);
-                }
+                if (_shape != shape.Id) _workbookRead?.Cancel();
                 _shape = shape.Id;
                 _source = chart;
                 Load(chart);

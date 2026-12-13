@@ -43,6 +43,7 @@ public partial class WorksWindow
             await VerifyFileSourcesAsync(profile);
             await VerifyCompatibilityReviewAsync(profile);
             await VerifyLinkedChartWorkbookAsync(profile);
+            await VerifyWordLinkedChartAsync(profile);
             Console.WriteLine("WORKS_SDK_EDITOR_LIFETIME_DESKTOP_OK");
             exitCode = 0;
         }

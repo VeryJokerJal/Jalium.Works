@@ -27,6 +27,8 @@ public partial class WordEditor
         if (_chartData is null) return;
         _chartData.ApplyRequested -= ApplyChartData;
         _chartData.Dismissed -= DismissChartData;
+        _tools.Figures.CancelChartWorkbookRead();
+        _chartData.SetWorkbookActions(null, null, null, false);
         _chartData.Figure = null;
         _chartData = null;
     }
@@ -45,7 +47,7 @@ public partial class WordEditor
         };
     }
 
-    private sealed class FigureTools : Bindable
+    private sealed partial class FigureTools : Bindable
     {
         private readonly WordEditor _owner;
         private readonly LatestUiRequest _locating = new();
@@ -53,7 +55,7 @@ public partial class WordEditor
         private DocumentSnapshot? _snapshot;
         private WordFigureLayout? _layout;
         private FigureRow? _selected, _reference;
-        private bool _open, _snap, _chartOpen;
+        private bool _open, _snap, _chartOpen, _updatingRows;
         private string _name = "", _x = "", _y = "", _width = "", _height = "", _rotation = "", _text = "", _status = "";
         private string? _fill;
 
@@ -79,6 +81,9 @@ public partial class WordEditor
             }, _ => CanEdit && Selected?.Figure.Root.Kind is not (null or TextFigureKind.Group or TextFigureKind.Connector or TextFigureKind.Chart));
             Locate = new(() => _ = LocateAsync(Selected?.Figure.Root.Id, null), () => Selected is not null);
             OpenChartData = new(() => SetDataOpen(true), () => _owner._chartData is not null && Selected?.Figure.Root.Chart is not null);
+            ReadChartWorkbook = new(parameter => _ = ReadChartWorkbookAsync(parameter as ChartWorkbookRangeRequest), _ => CanEditChart);
+            EmbedChartWorkbook = new(EmbedChartWorkbookCache, () => CanEditChart && Selected?.Figure.Root.Chart?.WorkbookLink is not null);
+            StopChartWorkbook = new(CancelChartWorkbookRead, () => _chartWorkbookRead is not null);
         }
 
         public WorksCommand Toggle { get; }
@@ -111,7 +116,10 @@ public partial class WordEditor
             get => _selected;
             set
             {
+                if (_updatingRows) return;
+                var previousId = _selected?.Figure.Root.Id;
                 if (!Set(ref _selected, value)) return;
+                if (previousId != value?.Figure.Root.Id) CancelChartWorkbookRead();
                 LoadSelection();
                 if (Selected?.Figure.Root.Chart is null) SetDataOpen(false);
                 Notify(nameof(SelectionVisibility));
@@ -122,7 +130,7 @@ public partial class WordEditor
             }
         }
 
-        public FigureRow? Reference { get => _reference; set { if (Set(ref _reference, value)) Requery(); } }
+        public FigureRow? Reference { get => _reference; set { if (!_updatingRows && Set(ref _reference, value)) Requery(); } }
         public string Name { get => _name; set => Set(ref _name, value); }
         public string X { get => _x; set => Set(ref _x, value); }
         public string Y { get => _y; set => Set(ref _y, value); }
@@ -181,7 +189,7 @@ public partial class WordEditor
 
         internal void ApplyChart(WordChartDataChange change)
         {
-            if (_owner._chartData is not { } pane || Selected?.Figure.Root.Id != change.FigureId) return;
+            if (!CanEditChart || _owner._chartData is not { } pane || Selected?.Figure.Root.Id != change.FigureId) return;
             Execute(new SetTextChart(change.FigureId, change.Chart), change.FigureId);
             pane.Message = Status.Length == 0 ? "图表已更新。" : Status;
         }
@@ -191,15 +199,28 @@ public partial class WordEditor
         private void SetDataOpen(bool open)
         {
             _chartOpen = open;
+            if (!open) CancelChartWorkbookRead();
             Notify(nameof(ChartDataVisibility)); Notify(nameof(SelectionVisibility));
             UpdateChartPane();
         }
 
         private void UpdateChartPane()
         {
+            ReadChartWorkbook.Requery(); EmbedChartWorkbook.Requery(); StopChartWorkbook.Requery();
             if (_owner._chartData is not { } pane) return;
             pane.Figure = _chartOpen ? Selected?.Figure.Root : null;
-            pane.CanModify = _chartOpen && CanEdit;
+            pane.CanModify = CanEditChart;
+            pane.SetWorkbookActions(ReadChartWorkbook, EmbedChartWorkbook, StopChartWorkbook, _chartWorkbookRead is not null);
+        }
+
+        internal bool Reveal(Guid figureId)
+        {
+            if (!IsOpen) TogglePane();
+            if (!IsOpen || Rows.FirstOrDefault(row => row.Figure.Root.Id == figureId) is not { } row) return false;
+            Selected = row;
+            if (row.Figure.Root.Chart is not null) SetDataOpen(true);
+            _ = LocateAsync(figureId, null);
+            return true;
         }
 
         internal bool PickPage(WordPagePoint point)
@@ -227,9 +248,16 @@ public partial class WordEditor
             var selectedId = preferred ?? Selected?.Figure.Root.Id;
             var referenceId = Reference?.Figure.Root.Id;
             Rows = _document?.Figures.Select(figure => new FigureRow(figure)).ToImmutableArray() ?? [];
-            Notify(nameof(Rows));
-            Selected = Rows.FirstOrDefault(item => item.Figure.Root.Id == selectedId) ?? Rows.FirstOrDefault();
-            Reference = Rows.FirstOrDefault(item => item != Selected && item.Figure.Root.Id == referenceId) ?? Rows.FirstOrDefault(item => item != Selected);
+            // Replacing the ListBox items can temporarily clear its two-way selection.
+            _updatingRows = true;
+            try { Notify(nameof(Rows)); }
+            finally { _updatingRows = false; }
+            var selected = Rows.FirstOrDefault(item => item.Figure.Root.Id == selectedId) ?? Rows.FirstOrDefault();
+            if (Equals(Selected, selected)) Notify(nameof(Selected));
+            else Selected = selected;
+            var reference = Rows.FirstOrDefault(item => item != Selected && item.Figure.Root.Id == referenceId) ?? Rows.FirstOrDefault(item => item != Selected);
+            if (Equals(Reference, reference)) Notify(nameof(Reference));
+            else Reference = reference;
         }
 
         private void LoadSelection()
@@ -324,7 +352,7 @@ public partial class WordEditor
 
         private void Execute(DocumentEdit edit, Guid? select = null)
         {
-            if (_owner.Session is not { IsReadOnly: false } session || !CanEdit) return;
+            if (_owner.Session is not { IsReadOnly: false } session || (edit is SetTextChart ? !CanEditChart : !CanEdit)) return;
             try
             {
                 session.Execute(edit, "Desktop");

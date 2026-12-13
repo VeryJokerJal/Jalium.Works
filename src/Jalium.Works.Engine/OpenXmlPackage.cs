@@ -345,6 +345,10 @@ internal static partial class OpenXmlFormat
                     item.Type == StrictRelationship + type)).Select(item => Normalize(from, item.Target))
                 : [];
 
+        internal HashSet<string> UniqueRelatedParts(string type) => Parts.SelectMany(source => RelatedParts(source, type))
+            .GroupBy(target => target, StringComparer.OrdinalIgnoreCase).Where(group => group.Count() == 1)
+            .Select(group => group.Key).ToHashSet(StringComparer.OrdinalIgnoreCase);
+
         internal string? ExternalHyperlink(string from, string relationshipId)
             => ExternalRelationship(from, relationshipId, "hyperlink");
 

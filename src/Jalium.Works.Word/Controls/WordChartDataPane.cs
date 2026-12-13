@@ -1,6 +1,7 @@
 using System.Collections.Immutable;
 using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
+using System.Windows.Input;
 using Jalium.UI;
 using Jalium.UI.Controls;
 using Jalium.UI.Media;
@@ -40,6 +41,9 @@ public sealed class WordChartDataPane : Control
 
     internal string Message { set => _state.Message = value; }
 
+    internal void SetWorkbookActions(ICommand? read, ICommand? embed, ICommand? cancel, bool reading) =>
+        _state.SetWorkbookActions(read, embed, cancel, reading);
+
     private sealed class DataRow(int index, string category, string value, Action<string> editCategory, Action<string> editValue) : Bindable
     {
         private string _category = category, _value = value;
@@ -71,8 +75,9 @@ public sealed class WordChartDataPane : Control
         private DataRow? _selected;
         private int _type, _index, _page, _rowsVersion;
         private string _title = "", _categoryAxis = "", _valueAxis = "", _message = "";
-        private bool _legend, _labels, _sourceUnavailable;
+        private bool _legend, _labels, _sourceUnavailable, _isReadingWorkbook;
         private SlideChart? _original;
+        private ICommand? _readWorkbook, _embedWorkbook, _cancelWorkbook;
 
         internal ChartEditorState(WordChartDataPane owner)
         {
@@ -80,10 +85,10 @@ public sealed class WordChartDataPane : Control
             Close = new(() => owner.Dismissed?.Invoke(owner, EventArgs.Empty));
             Apply = new(ApplyData, () => Editable);
             Restore = new(LoadData, () => Editable);
-            AddCategory = new(AddRow, () => Editable && _categories.Count < SlideChart.MaximumCategories);
-            RemoveCategory = new(RemoveRow, () => Editable && _categories.Count > 1 && SelectedRow is not null);
-            AddSeries = new(AddColumn, () => Editable && HasAxes && _series.Count < SlideChart.MaximumSeries);
-            RemoveSeries = new(RemoveColumn, () => Editable && _series.Count > 1);
+            AddCategory = new(AddRow, () => EditableData && _categories.Count < SlideChart.MaximumCategories);
+            RemoveCategory = new(RemoveRow, () => EditableData && _categories.Count > 1 && SelectedRow is not null);
+            AddSeries = new(AddColumn, () => EditableData && HasAxes && _series.Count < SlideChart.MaximumSeries);
+            RemoveSeries = new(RemoveColumn, () => EditableData && _series.Count > 1);
             Previous = new(() => SetPage(_page - 1), () => _page > 0);
             Next = new(() => SetPage(_page + 1), () => (_page + 1) * PageSize < _categories.Count);
         }
@@ -117,7 +122,16 @@ public sealed class WordChartDataPane : Control
         public string ApplyCaption => _sourceUnavailable ? "保存内嵌副本" : "应用图表数据";
         public bool IsReadOnly => !Editable;
         public bool IsEditable => Editable;
+        public bool IsDataReadOnly => !EditableData;
+        public Visibility DataEditVisibility => UiState.Visible(_original?.WorkbookLink is null);
+        public SlideChart? CurrentChart => _original;
+        public Guid? ChartId => _figureId;
+        public bool IsReadingWorkbook => _isReadingWorkbook;
+        public ICommand? ReadWorkbook => _readWorkbook;
+        public ICommand? EmbedWorkbook => _embedWorkbook;
+        public ICommand? CancelWorkbookRead => _cancelWorkbook;
         private bool Editable => _original is not null && _owner.CanModify;
+        private bool EditableData => Editable && _original?.WorkbookLink is null;
         private bool HasAxes => ChartTypes[_type].Kind is not (WorksheetChartKind.Pie or WorksheetChartKind.Doughnut);
         private SeriesDraft? Active => (uint)_index < (uint)_series.Count ? _series[_index] : null;
 
@@ -161,22 +175,30 @@ public sealed class WordChartDataPane : Control
         public string Category
         {
             get => SelectedRow?.Category ?? "";
-            set { if (SelectedRow is { } row) row.Category = value; }
+            set { if (EditableData && SelectedRow is { } row) row.Category = value; }
         }
         public string Value
         {
             get => SelectedRow?.Value ?? "";
-            set { if (SelectedRow is { } row) row.Value = value; }
+            set { if (EditableData && SelectedRow is { } row) row.Value = value; }
         }
         public string SeriesName
         {
             get => Active?.Name ?? "";
-            set { if (Active is { } active) { active.Name = value; Notify(nameof(SeriesName)); } }
+            set { if (EditableData && Active is { } active) { active.Name = value; Notify(nameof(SeriesName)); } }
         }
         public string SeriesColor
         {
             get => Active?.Color ?? "";
             set { if (Active is { } active) { active.Color = value; Notify(nameof(SeriesColor)); } }
+        }
+
+        internal void SetWorkbookActions(ICommand? read, ICommand? embed, ICommand? cancel, bool reading)
+        {
+            Set(ref _readWorkbook, read, nameof(ReadWorkbook));
+            Set(ref _embedWorkbook, embed, nameof(EmbedWorkbook));
+            Set(ref _cancelWorkbook, cancel, nameof(CancelWorkbookRead));
+            Set(ref _isReadingWorkbook, reading, nameof(IsReadingWorkbook));
         }
 
         internal void ReadFigure()
@@ -187,12 +209,13 @@ public sealed class WordChartDataPane : Control
             _original = figure?.Chart;
             _sourceUnavailable = figure?.ChartSourceUnavailable == true;
             Notify(nameof(Preview)); Notify(nameof(SourceVisibility)); Notify(nameof(ApplyCaption));
+            Notify(nameof(CurrentChart)); Notify(nameof(ChartId)); Notify(nameof(DataEditVisibility));
             LoadData();
         }
 
         internal void Requery()
         {
-            Notify(nameof(IsReadOnly)); Notify(nameof(IsEditable));
+            Notify(nameof(IsReadOnly)); Notify(nameof(IsEditable)); Notify(nameof(IsDataReadOnly));
             Apply.Requery(); Restore.Requery(); AddCategory.Requery(); RemoveCategory.Requery(); AddSeries.Requery();
             RemoveSeries.Requery(); Previous.Requery(); Next.Requery();
         }
@@ -277,10 +300,19 @@ public sealed class WordChartDataPane : Control
             if (_figureId is not { } id) return;
             try
             {
-                if (!HasAxes && _series.Count != 1) throw new InvalidDataException("饼图和环形图使用一个系列，请先移除额外系列。");
+                if (!Editable || _original is not { } original) return;
+                if (!HasAxes && _series.Count != 1) throw new InvalidDataException("饼图和环形图需要单个系列。");
                 var items = ImmutableArray.CreateBuilder<SlideChartSeries>(_series.Count);
-                foreach (var item in _series)
+                for (int seriesIndex = 0; seriesIndex < _series.Count; seriesIndex++)
                 {
+                    var item = _series[seriesIndex];
+                    string? color = HasAxes && !string.IsNullOrWhiteSpace(item.Color) ? item.Color.Trim() : null;
+                    if (original.WorkbookLink is not null)
+                    {
+                        items.Add(original.Series[seriesIndex] with { Color = color });
+                        continue;
+                    }
+
                     var values = ImmutableArray.CreateBuilder<double?>(_categories.Count);
                     for (int index = 0; index < item.Values.Count; index++)
                     {
@@ -290,11 +322,12 @@ public sealed class WordChartDataPane : Control
                             double.TryParse(source, NumberStyles.Float, CultureInfo.InvariantCulture, out value)) && double.IsFinite(value)) values.Add(value);
                         else throw new InvalidDataException($"{item.Name}的第 {index + 1} 个数值无效。");
                     }
-                    items.Add(new(item.Name.Trim(), values.MoveToImmutable(), HasAxes && !string.IsNullOrWhiteSpace(item.Color) ? item.Color.Trim() : null));
+                    items.Add(new(item.Name.Trim(), values.MoveToImmutable(), color));
                 }
-                var chart = new SlideChart(ChartTypes[_type].Kind, Title.Trim(), _categories.Select(label => label.Trim()).ToImmutableArray(),
+                var categories = original.WorkbookLink is null ? _categories.Select(label => label.Trim()).ToImmutableArray() : original.Categories;
+                var chart = new SlideChart(ChartTypes[_type].Kind, Title.Trim(), categories,
                     items.MoveToImmutable(), Legend, Labels, HasAxes ? CategoryAxis.Trim() : "", HasAxes ? ValueAxis.Trim() : "")
-                { Grouping = HasAxes ? Grouping : default };
+                { Grouping = HasAxes ? Grouping : default, WorkbookLink = original.WorkbookLink };
                 chart.Validate();
                 _owner.ApplyRequested?.Invoke(_owner, new(id, chart));
             }

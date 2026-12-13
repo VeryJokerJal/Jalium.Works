@@ -126,7 +126,7 @@ internal static partial class OpenXmlFormat
         if (workbookLink is { CanRefresh: true } && LinkedChartCaches(root, workbookLink) is not null)
             canUpdateCache?.Invoke(part);
         if (workbookLink is not null && chartTarget is not null)
-            notices.Add(new("PPT-CHART-LINK", part, CompatibilityImpact.Limited,
+            notices.Add(new(hostCode + "-CHART-LINK", part, CompatibilityImpact.Limited,
                 "此图表使用演示文稿内保存的数据缓存。可在图表数据面板选择工作簿并刷新。")
                 { Targets = [chartTarget] });
         if (reduced)
@@ -304,7 +304,7 @@ internal static partial class OpenXmlFormat
         if (chart.WorkbookLink is not { } link || LinkedChartCaches(root, link) is not { } before ||
             LinkedChartCaches(WriteWorksheetChart(chart.Project(Guid.Empty, workbookReferences: true)), link) is not { } after ||
             before.Count != after.Count)
-            throw InvalidPresentationPatch();
+            throw new InvalidDataException("原生图表缓存与保存预检不一致。");
         for (int i = 0; i < before.Count; i++)
         {
             before[i].Elements().Where(IsPointData).Remove();

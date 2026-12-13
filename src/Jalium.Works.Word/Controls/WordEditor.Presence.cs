@@ -86,6 +86,9 @@ public partial class WordEditor : IWorksPresenceSurface
             TextComments.Paragraphs(document).FirstOrDefault(paragraph => paragraph.Id == target.ContainerId) is not { } source)
             return false;
 
+        if (target.ObjectId is { } figureId && document.Figures.Any(figure =>
+                figure.Root.Id == figureId && figure.AnchorParagraphId == source.Id))
+            return _tools.Figures.Reveal(figureId);
         if (IsPageViewOpen) ClosePageView(restoreFocus: false);
         if (target.ObjectId is not { } objectId) return NavigateTo(source.Id, 0, 0);
         if (!source.Runs.Any(run => run.Picture?.Id == objectId)) return false;

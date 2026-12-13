@@ -650,14 +650,17 @@ public static partial class DocumentStore
         if (document is PresentationDocument { IsMarkedAsFinal: true } && format == DocumentFormat.Odp)
             notices.Add(new("PPT-FINAL-FLAG", "最终版标记", CompatibilityImpact.PotentialLoss, "ODP 副本不能保留最终版只读标记。"));
         if (plan.TextEdits is { } textEdits)
-            return new SavePreview(format, [new("DOC-PACKAGE-PRESERVED", "Word 内容", CompatibilityImpact.Information,
-                textEdits.Settings is not null
-                    ? "保存将在原 Word 包中更新编辑限制或修订设置，保留无关的设置与部件。"
-                    : textEdits.Bibliography is not null || !textEdits.Citations.IsEmpty
-                        ? "保存将在原 Word 包中应用文献和引用修改。"
-                        : textEdits.Structure is null
-                            ? "保存将更新原包中的正文或表格文字。源文件的格式、关系和无关部件会随文件保留。"
-                            : "保存将在原包插入或删除正文段落并更新文字，继续使用原文件的表格、分节和相关部件。")]);
+        {
+            string message = textEdits switch
+            {
+                { ChartCaches.IsEmpty: false } => "保存将在原 Word 包中更新图表缓存及本次可保留的改动。",
+                { Settings: not null } => "保存将在原 Word 包中更新编辑限制或修订设置，保留无关的设置与部件。",
+                { Bibliography: not null } or { Citations.IsEmpty: false } => "保存将在原 Word 包中应用文献和引用修改。",
+                { Structure: not null } => "保存将在原包插入或删除正文段落并更新文字，继续使用原文件的表格、分节和相关部件。",
+                _ => "保存将更新原包中的正文或表格文字。源文件的格式、关系和无关部件会随文件保留。"
+            };
+            return new SavePreview(format, [new("DOC-PACKAGE-PRESERVED", "Word 内容", CompatibilityImpact.Information, message)]);
+        }
         if (plan.Structure is { } structure)
             return new SavePreview(format, [new("XLS-PACKAGE-STRUCTURE-PRESERVED", "Excel 工作簿", CompatibilityImpact.Information,
                 "保存将在原包中更新编辑区域、表格、引用和绘图坐标。"),
@@ -856,6 +859,13 @@ public static partial class DocumentStore
             (!proofing.DictionaryWords.IsEmpty || !proofing.IgnoredWords.IsEmpty || !proofing.IgnoredRules.IsEmpty)))
             notices.Add(new("EXPORT-PROOFING", "校对", CompatibilityImpact.PotentialLoss,
                 format == DocumentFormat.Text ? "纯文本无法保留校对设置。" : "DOCX 保留校对语言和开关。忽略规则和本文词典可随 JWORK 保存。"));
+        if (document is TextDocument linkedCharts && !format.IsWordPackage() && format != DocumentFormat.Works)
+        {
+            foreach (var figure in linkedCharts.Figures.Where(item => item.Root.Chart?.WorkbookLink is not null))
+                notices.Add(new("EXPORT-DOC-CHART-LINK", figure.Root.Name, CompatibilityImpact.PotentialLoss,
+                    "请选择 DOCX 或 JWORK 保留图表、缓存及工作簿链接。")
+                    { Targets = [new(figure.AnchorParagraphId, figure.Root.Id)] });
+        }
         if (document is TextDocument chartText && format.IsWordPackage() &&
             chartText.Figures.Any(item => item.Root.ChartSourceUnavailable))
             notices.Add(new("EXPORT-CHART-LINK", "图表", CompatibilityImpact.PotentialLoss,

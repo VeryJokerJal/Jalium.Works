@@ -25,7 +25,7 @@ internal static partial class OpenXmlFormat
         var navigation = new TextNavigationReader(package, part, body, notices, comments, permissions);
         var fieldSpans = new WordFieldSpanReader(package, body);
         var pictures = new WordPictureReader(package, part, notices);
-        var figures = new WordFigureReader(package, part, notices);
+        var figures = new WordFigureReader(package, part, main, notices);
         var controls = new WordContentControlReader(package, part, notices, pictures);
         string? glossary = controls.ReadGlossary();
         var watermarkReader = new WordWatermarkReader(package, pictures, notices);
@@ -161,7 +161,10 @@ internal static partial class OpenXmlFormat
         nativeLayout = editable is null ? null : new(IndexWordParagraphs(body, editable, characterStyles, package.Cancellation),
             bodyBlocks!.MoveToImmutable(), numbering.NativeListIds, characterStyles, fieldSpans.CanPatch,
             CanPatchWordEditingSettings(package, part, main.Name.Namespace, settingsPart, settings),
-            CanPatchWordPunctuationCompression(settings, main.Name.Namespace));
+            CanPatchWordPunctuationCompression(settings, main.Name.Namespace))
+        {
+            LinkedChartParts = figures.LinkedChartParts
+        };
 
         var document = new TextDocument(package.Identity("document"), paragraphs.ToImmutable(), firstLayout.Page)
         {

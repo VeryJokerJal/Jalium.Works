@@ -30,6 +30,12 @@ public sealed record SlideChartWorkbookLink(string Target, ImmutableArray<SlideC
         path.EndsWith(".xlsb", StringComparison.OrdinalIgnoreCase) ||
         path.EndsWith(".xls", StringComparison.OrdinalIgnoreCase);
 
+    internal static bool CanReplaceCache(SlideChart before, SlideChart after) =>
+        before.WorkbookLink is { } original && after.WorkbookLink is { } updated &&
+        original.Target == updated.Target && original.Series.SequenceEqual(updated.Series) &&
+        before.Series.Length == after.Series.Length && before.Series.Zip(after.Series).All(pair => pair.First.Color == pair.Second.Color) &&
+        after with { Series = before.Series, Categories = before.Categories, WorkbookLink = before.WorkbookLink } == before;
+
     internal bool Matches(SlideChartWorkbookLink? other) =>
         other is not null && Target == other.Target && RefreshedAt == other.RefreshedAt && Series.SequenceEqual(other.Series);
 

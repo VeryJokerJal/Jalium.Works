@@ -356,9 +356,7 @@ internal static partial class OpenXmlFormat
 
             bool HasUniqueChartReference(XElement chart, string chartPart)
             {
-                uniqueChartParts ??= package.Parts.SelectMany(source => package.RelatedParts(source, "chart"))
-                    .GroupBy(target => target, StringComparer.OrdinalIgnoreCase).Where(group => group.Count() == 1)
-                    .Select(group => group.Key).ToHashSet(StringComparer.OrdinalIgnoreCase);
+                uniqueChartParts ??= package.UniqueRelatedParts("chart");
                 uniqueChartRelationships ??= (tree?.Descendants(ChartXml + "chart") ?? []).Select(RelationshipId).OfType<string>()
                     .GroupBy(id => id, StringComparer.Ordinal).Where(group => group.Count() == 1)
                     .Select(group => group.Key).ToHashSet(StringComparer.Ordinal);

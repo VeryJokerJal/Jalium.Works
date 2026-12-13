@@ -199,6 +199,10 @@
           </Border>
           <TextBlock Style="{StaticResource Works.SecondaryText}" Visibility="{Binding SourceVisibility}" TextWrapping="Wrap" Margin="0,0,0,8"
                      Text="原始数据源不可读取。当前显示图表缓存，可保存为内嵌数据副本。" />
+          <sdk:ChartWorkbookSourceCard x:Name="PART_ChartWorkbookSource" Chart="{Binding CurrentChart}" ChartId="{Binding ChartId}"
+                                       CanModify="{Binding IsEditable}" IsReading="{Binding IsReadingWorkbook}"
+                                       ReadCommand="{Binding ReadWorkbook}" EmbedCommand="{Binding EmbedWorkbook}"
+                                       CancelCommand="{Binding CancelWorkbookRead}" />
           <TextBlock Style="{StaticResource Works.GroupLabel}" Text="图表设计" Margin="0,0,0,5" />
           <TextBox Style="{StaticResource Works.Field}" Height="31" MaxLength="255" IsReadOnly="{Binding IsReadOnly}"
                    PlaceholderText="图表标题" Text="{Binding Title, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" automation:AutomationProperties.Name="图表标题" />
@@ -225,25 +229,25 @@
                 <TextBlock Style="{StaticResource Works.GroupLabel}" Text="数据系列" />
               </DockPanel>
               <DockPanel Margin="0,0,0,5">
-                <sdk:WorkButton DockPanel.Dock="Right" Content="移除" Height="30" Padding="6,0" Command="{Binding RemoveSeries}" AccessibleName="移除数据系列" />
-                <sdk:WorkButton DockPanel.Dock="Right" Content="添加" Height="30" Padding="6,0" Command="{Binding AddSeries}" AccessibleName="添加数据系列" />
+                <sdk:WorkButton DockPanel.Dock="Right" Content="移除" Height="30" Padding="6,0" Command="{Binding RemoveSeries}" Visibility="{Binding DataEditVisibility}" AccessibleName="移除数据系列" />
+                <sdk:WorkButton DockPanel.Dock="Right" Content="添加" Height="30" Padding="6,0" Command="{Binding AddSeries}" Visibility="{Binding DataEditVisibility}" AccessibleName="添加数据系列" />
                 <ComboBox Height="31" ItemsSource="{Binding Series}" SelectedIndex="{Binding ActiveSeries, Mode=TwoWay}" automation:AutomationProperties.Name="选择数据系列" />
               </DockPanel>
               <DockPanel Margin="0,0,0,7">
                 <TextBox DockPanel.Dock="Right" Style="{StaticResource Works.Field}" Width="94" Height="30" MaxLength="7" Margin="6,0,0,0"
                          Visibility="{Binding AxesVisibility}" IsReadOnly="{Binding IsReadOnly}" PlaceholderText="#RRGGBB"
                          Text="{Binding SeriesColor, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" automation:AutomationProperties.Name="系列颜色" />
-                <TextBox Style="{StaticResource Works.Field}" Height="30" MaxLength="255" IsReadOnly="{Binding IsReadOnly}" PlaceholderText="系列名称"
+                <TextBox Style="{StaticResource Works.Field}" Height="30" MaxLength="255" IsReadOnly="{Binding IsDataReadOnly}" PlaceholderText="系列名称"
                          Text="{Binding SeriesName, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" automation:AutomationProperties.Name="系列名称" />
               </DockPanel>
               <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding SelectedLabel}" Margin="0,0,0,4" />
               <Grid Margin="0,0,0,6">
                 <Grid.ColumnDefinitions><ColumnDefinition Width="2*" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
                 <TextBox Style="{StaticResource Works.Field}" Height="31" MaxLength="255" Margin="0,0,5,0" PlaceholderText="类别名称"
-                         IsReadOnly="{Binding IsReadOnly}" Text="{Binding Category, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                         IsReadOnly="{Binding IsDataReadOnly}" Text="{Binding Category, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
                          automation:AutomationProperties.Name="类别名称" />
                 <TextBox Grid.Column="1" Style="{StaticResource Works.Field}" Height="31" MaxLength="32" Margin="5,0,0,0" PlaceholderText="数值"
-                         IsReadOnly="{Binding IsReadOnly}" Text="{Binding Value, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                         IsReadOnly="{Binding IsDataReadOnly}" Text="{Binding Value, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
                          automation:AutomationProperties.Name="类别数值" />
               </Grid>
               <ListBox ItemsSource="{Binding Rows}" SelectedItem="{Binding SelectedRow, Mode=TwoWay}" MaxHeight="135"
@@ -256,8 +260,8 @@
                   <sdk:WorkButton Style="{StaticResource Works.IconButton}" Icon="&#xE76C;" Width="27" Height="28" Command="{Binding Next}" AccessibleName="下一组类别" />
                 </StackPanel>
                 <StackPanel Orientation="Horizontal">
-                  <sdk:WorkButton Content="添加类别" Height="28" Padding="5,0" Command="{Binding AddCategory}" />
-                  <sdk:WorkButton Content="删除类别" Height="28" Padding="5,0" Command="{Binding RemoveCategory}" AccessibleName="移除所选类别" />
+                  <sdk:WorkButton Content="添加类别" Height="28" Padding="5,0" Command="{Binding AddCategory}" Visibility="{Binding DataEditVisibility}" />
+                  <sdk:WorkButton Content="删除类别" Height="28" Padding="5,0" Command="{Binding RemoveCategory}" Visibility="{Binding DataEditVisibility}" AccessibleName="移除所选类别" />
                 </StackPanel>
               </DockPanel>
             </StackPanel>

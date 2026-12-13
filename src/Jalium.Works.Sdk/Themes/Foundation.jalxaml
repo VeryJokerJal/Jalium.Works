@@ -1004,4 +1004,55 @@
       </ControlTemplate>
     </Setter>
   </Style>
+  <Style TargetType="{x:Type works:ChartWorkbookSourceCard}">
+    <Setter Property="Template">
+      <ControlTemplate TargetType="{x:Type works:ChartWorkbookSourceCard}">
+        <Border x:Name="PART_WorkbookSource" Visibility="{Binding CardVisibility}" Background="{DynamicResource Works.Paper}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="1"
+                CornerRadius="9" Padding="9" Margin="0,0,0,12">
+          <StackPanel>
+            <StackPanel Visibility="{Binding LinkVisibility}" Margin="0,0,0,7">
+              <DockPanel LastChildFill="True">
+                <works:WorkGlyph DockPanel.Dock="Left" Text="&#xE71B;" FontSize="13"
+                               Foreground="{DynamicResource Works.Secondary}" Margin="1,1,8,0" />
+                <TextBlock x:Name="PART_ChartWorkbookName" Style="{StaticResource Works.BodyText}" FontWeight="SemiBold"
+                           Text="{Binding WorkbookName}" TextTrimming="CharacterEllipsis" ToolTip="{Binding Target}" />
+              </DockPanel>
+              <TextBlock x:Name="PART_ChartWorkbookCache" Text="{Binding Cache}" Style="{StaticResource Works.SecondaryText}"
+                         TextWrapping="Wrap" Margin="0,5,0,7" />
+              <WrapPanel>
+                <works:WorkButton x:Name="PART_RefreshChartWorkbook" Content="刷新缓存…" Command="{Binding RefreshCache}"
+                                Style="{StaticResource Works.Outline}" Height="29" Padding="8,0" Margin="0,0,4,3"
+                                Visibility="{Binding RefreshVisibility}" ToolTip="从选定的 Excel 工作簿读取相同范围" />
+                <works:WorkButton x:Name="PART_EmbedChartWorkbook" Content="嵌入缓存" Command="{Binding Embed}" Visibility="{Binding EmbedVisibility}"
+                                Height="29" Padding="8,0" Margin="0,0,0,3" ToolTip="保留数据并解除外部工作簿链接" />
+              </WrapPanel>
+            </StackPanel>
+            <works:WorkButton Content="{Binding RangeAction}" Command="{Binding ToggleRange}" Visibility="{Binding CommandVisibility}" Height="28"
+                            Padding="8,0" HorizontalAlignment="Left" />
+            <StackPanel Visibility="{Binding RangeVisibility}" Margin="0,7,0,0">
+              <TextBlock Style="{StaticResource Works.SecondaryText}" Text="首行是系列名称，首列是类别。"
+                         TextWrapping="Wrap" Margin="1,0,0,6" />
+              <Grid>
+                <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                <TextBox Style="{StaticResource Works.Field}" Height="30" MaxLength="31" Margin="0,0,5,0"
+                         Text="{Binding Sheet, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                         PlaceholderText="工作表名称" automation:AutomationProperties.Name="链接数据的工作表" />
+                <TextBox Grid.Column="1" Style="{StaticResource Works.Field}" Height="30" MaxLength="25"
+                         Text="{Binding Cells, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                         PlaceholderText="A1:C6" automation:AutomationProperties.Name="链接数据的单元格范围" />
+              </Grid>
+              <works:WorkButton Content="选取 Excel 工作簿…" Command="{Binding Link}" Style="{StaticResource Works.Primary}"
+                              Height="30" Margin="0,7,0,0" />
+            </StackPanel>
+            <DockPanel Visibility="{Binding ReadVisibility}" Margin="0,7,0,0">
+              <works:WorkButton DockPanel.Dock="Right" Content="停止" Command="{Binding Cancel}" Height="26" Padding="8,0" />
+              <TextBlock Text="正在读取工作簿" Style="{StaticResource Works.SecondaryText}" VerticalAlignment="Center" />
+            </DockPanel>
+            <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Message}" Visibility="{Binding MessageVisibility}"
+                       TextWrapping="Wrap" Margin="0,6,0,0" automation:AutomationProperties.LiveSetting="Polite" />
+          </StackPanel>
+        </Border>
+      </ControlTemplate>
+    </Setter>
+  </Style>
 </ResourceDictionary>

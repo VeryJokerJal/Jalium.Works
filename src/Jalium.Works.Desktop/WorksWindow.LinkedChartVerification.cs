@@ -45,11 +45,13 @@ public partial class WorksWindow
             "linked chart selection");
         Find<WorkButton>(editor, button => button.Content is "编辑图表")!.PerformClick();
         await WaitAsync(() => LifetimePart<SlideChartPane>(editor, "PART_SlideCharts") is { IsVisible: true } ready &&
-            LifetimePart<TextBlock>(ready, "PART_ChartWorkbookName")?.Text == "门店经营数据.xlsx" &&
-            LifetimePart<TextBlock>(ready, "PART_ChartWorkbookCache")?.Text.StartsWith("缓存于", StringComparison.Ordinal) == true &&
+            LifetimePart<ChartWorkbookSourceCard>(ready, "PART_ChartWorkbookSource") is { } sourceCard &&
+            LifetimePart<TextBlock>(sourceCard, "PART_ChartWorkbookName")?.Text == "门店经营数据.xlsx" &&
+            LifetimePart<TextBlock>(sourceCard, "PART_ChartWorkbookCache")?.Text.StartsWith("缓存于", StringComparison.Ordinal) == true &&
             Find<TextBox>(ready, box => box.Text == "1 月" && box.IsReadOnly) is not null,
             "render the offline cache and source state");
         var pane = LifetimePart<SlideChartPane>(editor, "PART_SlideCharts")!;
+        var card = LifetimePart<ChartWorkbookSourceCard>(pane, "PART_ChartWorkbookSource")!;
         Console.WriteLine("WORKS_LINKED_CHART_WORKBOOK_PANEL_READY");
 
         await using var session = new WorksSession(tab.Session, ownsSession: false);
@@ -59,12 +61,12 @@ public partial class WorksWindow
         await PowerPointSdk.RefreshChartWorkbookAsync(session, slide.Id, chartId, workbookPath);
         await WaitAsync(() => Find<TextBox>(pane, box => box.Text == "53" && box.IsReadOnly) is not null, "show the refreshed values");
 
-        LifetimePart<WorkButton>(pane, "PART_EmbedChartWorkbook")!.PerformClick();
+        LifetimePart<WorkButton>(card, "PART_EmbedChartWorkbook")!.PerformClick();
         await WaitAsync(() => Chart().WorkbookLink is null && Find<TextBox>(pane, box => box.Text == "53" && !box.IsReadOnly) is not null,
             "embed the cache and enable editing");
         tab.UndoCommand.Execute(null);
         await WaitAsync(() => Chart().WorkbookLink is { CanRefresh: true } &&
-            LifetimePart<WorkButton>(pane, "PART_RefreshChartWorkbook") is { IsVisible: true, IsEnabled: true },
+            LifetimePart<WorkButton>(card, "PART_RefreshChartWorkbook") is { IsVisible: true, IsEnabled: true },
             "restore the external source with undo");
         Console.WriteLine("WORKS_LINKED_CHART_WORKBOOK_DESKTOP_OK");
 

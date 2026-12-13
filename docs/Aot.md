@@ -6,6 +6,8 @@ Jalium Works 使用 .NET 10 Native AOT 构建 Windows x64 和 Linux x64 的桌�
 
 链接图表的无窗口示例验证来源拒绝、公式结果、PPTX 和 JWORK 的离线缓存、原包数据点更新、换源、嵌入与撤销。Linux X11 桌面验证图表窗格中的来源与时间、刷新后更新画面、嵌入后编辑和撤销。成功标记为 `WORKS_LINKED_CHART_WORKBOOK_SDK_OK` 和 `WORKS_LINKED_CHART_WORKBOOK_DESKTOP_OK`。 [链接图表示例](../samples/Jalium.Works.Sdk.Headless/LinkedChartWorkbookExample.cs)
 
+Word 链接图表示例验证 DOCX 和 JWORK 离线缓存、断链后保留数据、同源刷新与正文修改同时保存，以及原 DOCX 行内标记和图表扩展的保留。Linux X11 桌面从兼容性定位进入图形窗格，检查来源、时间和刷新后的预览，并操作嵌入和撤销。成功标记为 `WORKS_WORD_LINKED_CHART_SDK_OK` 和 `WORKS_WORD_LINKED_CHART_DESKTOP_OK`。 [Word 链接图表示例](../samples/Jalium.Works.Sdk.Headless/WordLinkedChartExample.cs)
+
 无窗口 SDK 打开含受限 SVG 的 PPTX，定位对象，转换为静态图，再核对保存确认、重开和撤销。Linux X11 桌面用实际控件打开会话帮助和兼容窗格，从警告定位到第二张幻灯片，操作保留、取消和确认按钮，核对撤销及原路径的保护。成功标记分别为 `WORKS_COMPATIBILITY_REVIEW_SDK_OK` 与 `WORKS_COMPATIBILITY_REVIEW_DESKTOP_OK`。 [兼容性验证示例](../samples/Jalium.Works.Sdk.Headless/CompatibilityReviewExample.cs)
 
 [FileSourceExample](../samples/Jalium.Works.Sdk.Headless/FileSourceExample.cs) 在 Windows 和 Linux 用 `.eml` 文件名打开 XLSX 流，检查只读状态并重新打开正确命名的副本，输出 `WORKS_FILE_SOURCE_SDK_OK`。Linux X11 桌面验证文件信息、最近记录中的实际格式、组织文件的内存只读快照和失效链接的替换提示，输出 `WORKS_FILE_SOURCE_DESKTOP_OK`。

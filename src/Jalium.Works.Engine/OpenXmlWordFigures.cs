@@ -27,16 +27,19 @@ internal static partial class OpenXmlFormat
 
     private static string FigureKey(Guid paragraph, int index) => $"figure:{paragraph:N}:{index}";
 
-    private sealed class WordFigureReader(PackageReader package, string part, ImmutableArray<CompatibilityNotice>.Builder notices)
+    private sealed class WordFigureReader(PackageReader package, string part, XElement main, ImmutableArray<CompatibilityNotice>.Builder notices)
     {
         private readonly Dictionary<Guid, int> _sizes = [];
         private readonly HashSet<Guid> _ids = [];
         private readonly ImmutableArray<TextFigure>.Builder _figures = ImmutableArray.CreateBuilder<TextFigure>();
         private readonly XElement? _themeColors = package.Related(part, "theme") is { } themePath
             ? package.TryXml(themePath)?.Descendants(A + "clrScheme").FirstOrDefault() : null;
+        private readonly ImmutableDictionary<Guid, string>.Builder _chartParts = ImmutableDictionary.CreateBuilder<Guid, string>();
+        private HashSet<string>? _uniqueChartParts, _uniqueChartRelationships;
         private int _nodeCount, _chartCells;
 
         internal ImmutableArray<TextFigure> Figures => _figures.ToImmutable();
+        internal ImmutableDictionary<Guid, string> LinkedChartParts => _chartParts.ToImmutable();
 
         internal bool Read(XElement drawing, Guid paragraph)
         {
@@ -61,7 +64,8 @@ internal static partial class OpenXmlFormat
                 int index = _sizes.GetValueOrDefault(paragraph);
                 string key = FigureKey(paragraph, index);
                 int available = TextFigures.MaximumNodes - _nodeCount;
-                var root = isChart ? ReadChart(contents, frame, key) :
+                string? chartPart = null;
+                var root = isChart ? ReadChart(contents, frame, key, paragraph, out chartPart) :
                     ReadNode(contents, key, depth: 0, ref available, Child(frame, "docPr"), Child(frame, "extent"));
                 var newIds = new HashSet<Guid>();
                 int count = 0;
@@ -74,24 +78,41 @@ internal static partial class OpenXmlFormat
                 _nodeCount += count;
                 _chartCells += chartCells;
                 _figures.Add(new(paragraph, placement, root));
+                if (chartPart is not null) _chartParts.Add(root.Id, chartPart);
                 _sizes[paragraph] = index + 1;
             }
             catch (InvalidDataException error) { figuresLoss(error.Message); }
             return true;
         }
 
-        private TextFigureNode ReadChart(XElement contents, XElement frame, string key)
+        private TextFigureNode ReadChart(XElement contents, XElement frame, string key, Guid paragraph, out string? chartPart)
         {
-            if (ReadEmbeddedOfficeChart(package, part, contents, key, "DOC", notices, out bool unavailable) is not { } chart)
+            Guid id = package.Identity(key);
+            var target = new CompatibilityTarget(paragraph, id);
+            string? candidate = null;
+            if (ReadEmbeddedOfficeChart(package, part, contents, key, "DOC", notices, out bool unavailable,
+                    target, editable => candidate = editable) is not { } chart)
                 throw new InvalidDataException("该图表缺少可读取的数据或使用暂未支持的图表类型，原始对象随源文件保留。");
+            chartPart = candidate is not null && HasUniqueChartReference(contents, candidate) ? candidate : null;
             if (frame.Name.LocalName == "inline")
-                notices.Add(Loss("DOC-CHART-INLINE", part, "行内图表以段落中的上下环绕对象显示。"));
-            if (unavailable)
-                notices.Add(Loss("DOC-CHART-SOURCE", part, "图表的原始数据链接或嵌入工作簿无法读取。当前使用内置缓存，可保存为独立的可编辑副本。"));
+                notices.Add(Loss("DOC-CHART-INLINE", part, "行内图表以段落中的上下环绕对象显示。") with { Targets = [target] });
+            bool cacheOnly = unavailable && chart.WorkbookLink is null;
+            if (cacheOnly)
+                notices.Add(Loss("DOC-CHART-SOURCE", part, "图表使用文件内缓存。可选择工作簿重新链接，也可保存为独立的可编辑副本。")
+                    with { Targets = [target] });
             var extent = Child(frame, "extent");
-            return new TextFigureNode(package.Identity(key), TextFigureKind.Chart,
+            return new TextFigureNode(id, TextFigureKind.Chart,
                 new(0, 0, Point(extent, "cx"), Point(extent, "cy")), Attr(Child(frame, "docPr"), "name") ?? chart.Title)
-            { Chart = chart, ChartSourceUnavailable = unavailable };
+            { Chart = chart, ChartSourceUnavailable = cacheOnly };
+        }
+
+        private bool HasUniqueChartReference(XElement chart, string chartPart)
+        {
+            _uniqueChartParts ??= package.UniqueRelatedParts("chart");
+            _uniqueChartRelationships ??= main.Descendants(ChartXml + "chart").Select(RelationshipId).OfType<string>()
+                .GroupBy(id => id, StringComparer.Ordinal).Where(group => group.Count() == 1)
+                .Select(group => group.Key).ToHashSet(StringComparer.Ordinal);
+            return RelationshipId(chart) is { } id && _uniqueChartParts.Contains(chartPart) && _uniqueChartRelationships.Contains(id);
         }
 
         private TextFigureNode ReadNode(XElement source, string key, int depth, ref int available,

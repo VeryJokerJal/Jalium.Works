@@ -152,7 +152,7 @@ internal static partial class OpenXmlFormat
         bool bodyChanged = !edit.Paragraphs.IsEmpty || !edit.RunChanges.IsEmpty || !edit.DirectoryChanges.IsEmpty || !edit.Typography.IsEmpty ||
             !edit.Citations.IsEmpty || edit.Structure is not null || edit.Spans is { } spanPlan &&
                 (spanPlan.Paragraphs.Count > 0 || !spanPlan.Before.SequenceEqual(spanPlan.After));
-        if (!bodyChanged && edit.Bibliography is null && edit.Settings is null) return (bytes, null);
+        if (!bodyChanged && edit.Bibliography is null && edit.Settings is null && edit.ChartCaches.IsEmpty) return (bytes, null);
         using var package = new PackageReader(bytes, token);
         if (package.HasPackageSignatures || package.IdentityPart is not null && !package.IdentityIsReadable)
             throw new InvalidDataException("原生 Word 包的签名或标识无法在正文编辑后保留。");
@@ -190,6 +190,11 @@ internal static partial class OpenXmlFormat
         if (bodyChanged) parts.Add(part, root);
         if (edit.Bibliography is { } bibliography) PatchWordBibliographyStore(package, part, root.Name.Namespace, parts, bibliography);
         if (edit.Settings is { } settings) PatchWordEditingSettings(package, part, root.Name.Namespace, parts, settings);
+        foreach (var (chartPart, chart) in edit.ChartCaches)
+        {
+            token.ThrowIfCancellationRequested();
+            PatchLinkedChartCache(PackageXml(package, parts, chartPart), chart);
+        }
         string identities = PreservePackageIdentityScope(package, parts, "jalium/word-identities");
         var identityMap = PackageXml(package, parts, identities);
         Dictionary<string, XElement>? keys = null;

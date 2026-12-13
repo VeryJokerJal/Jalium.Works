@@ -400,11 +400,25 @@ Console.WriteLine($"{comparison.SystemFonts.PageCount} → {comparison.DocumentF
 
 ## 文档图形
 
-`WordSdk.GetChart` 和 `WordSdk.SetChart` 读写正文图表，更新也可作为 `SetTextChart` 提交。图表是 `TextFigureKind.Chart` 的 `TextFigureNode`，通过 `Chart` 保存系列和分类。DOCX 使用图表部件、缓存和随文档嵌入的 XLSX，固定页面与桌面使用同一图表几何。缺失的数据源使用可用的缓存并产生兼容性诊断。[Word 图表样例](../samples/Jalium.Works.Sdk.Headless/WordChartExample.cs)
+`WordSdk.GetChart` 和 `WordSdk.SetChart` 读写正文图表，更新也可作为 `SetTextChart` 提交。图表是 `TextFigureKind.Chart` 的 `TextFigureNode`，通过 `Chart` 保存系列和分类。DOCX 使用图表部件和缓存。图表数据可随文档嵌入 XLSX，或保留外部工作簿引用。固定页面与桌面使用同一图表几何。[Word 图表样例](../samples/Jalium.Works.Sdk.Headless/WordChartExample.cs)
 
 Word 的 `SetTextFigure`、`GroupTextFigures`、`UngroupTextFigure` 和 `AlignTextFigures` 是修订化编辑。`WordSdk.LayoutFiguresAsync` 查询固定版面位置，用同一组图形变换提供旋转组合的命中测试。DOCX 保存支持类型的 DrawingML 层级和图形中的文字。
 
 `ExcelSdk.SetDrawing` 创建、替换或删除工作表的绘图对象。`GetDrawings` 和 `HitTestDrawing` 按修订读取或定位。绘图与图表共用锚点坐标，插删行列时遵循随单元格移动并缩放、仅移动或固定位置。XLSX 支持常用图形、PNG/JPEG、裁剪和文本框，未建模的绘图内容在受支持的被动关系内可随工作簿往返。
+
+### Word 链接工作簿图表
+
+`WordSdk.LinkChartWorkbookAsync` 接受正文图表的 `figureId`、调用方选定的工作簿路径、工作表名称和矩形范围。首行是系列名称，首列是类别。可从图表的 `WorkbookLink` 查询引用和 `RefreshedAt`。当 `CanRefresh` 为真时，`RefreshChartWorkbookAsync` 按既有的一行或一列直接引用读取所选文件。引用无法解析时可重新绑定范围。
+
+```csharp
+await WordSdk.LinkChartWorkbookAsync(word, figureId, workbookPath, "交付",
+    new CellRange(new CellAddress(0, 0), new CellAddress(2, 1)));
+await WordSdk.RefreshChartWorkbookAsync(word, figureId, workbookPath);
+```
+
+打开 DOCX 或 JWORK 时直接显示随文档保存的缓存。显式读取经 `word.SourceAccess` 核准，并在提交时检查文档修订。刷新失败会保留原数据。调用 `WordSdk.EmbedChartWorkbook` 可解除链接、继续编辑现有数据，链接、刷新和嵌入都可撤销。
+
+同源刷新且原生部件可安全定位时，保存会更新 DOCX 内的图表缓存和时间戳，保留关系、公式、版式和图表扩展。对其他变更，保存预检会给出原包保留范围。桌面可从兼容性诊断跳到原图表，在 `WordChartDataPane` 中使用和演示文稿共享的 `ChartWorkbookSourceCard`。两控件均提供可替换的 JALXAML 模板。 [无窗口示例](../samples/Jalium.Works.Sdk.Headless/WordLinkedChartExample.cs)
 
 ## 公式语言与文字校对
 

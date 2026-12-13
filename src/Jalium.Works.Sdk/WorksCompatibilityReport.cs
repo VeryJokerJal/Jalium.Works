@@ -65,10 +65,13 @@ internal static class WorksCompatibility
     {
         var paragraphs = TextComments.Paragraphs(text).Select((paragraph, index) => (paragraph, index))
             .ToDictionary(item => item.paragraph.Id);
+        var figures = text.Figures.ToDictionary(figure => figure.Root.Id);
         return target =>
         {
             if (!paragraphs.TryGetValue(target.ContainerId, out var entry)) return Missing(target);
             if (target.ObjectId is not { } objectId) return new(target, $"第 {entry.index + 1} 段", true);
+            if (figures.TryGetValue(objectId, out var figure) && figure.AnchorParagraphId == target.ContainerId)
+                return new(target, $"第 {entry.index + 1} 段 · {(string.IsNullOrWhiteSpace(figure.Root.Name) ? "图表" : figure.Root.Name)}", true);
             var picture = entry.paragraph.Runs.FirstOrDefault(run => run.Picture?.Id == objectId)?.Picture;
             if (picture is null) return Missing(target);
             var title = string.IsNullOrWhiteSpace(picture.AlternateText) ? "图片" : picture.AlternateText;
