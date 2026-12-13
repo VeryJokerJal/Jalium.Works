@@ -4,6 +4,8 @@ Jalium Works 使用 .NET 10 Native AOT 构建 Windows x64 和 Linux x64 的桌�
 
 ## 持续验证
 
+[ExcelChartTemplateExample](../samples/Jalium.Works.Sdk.Headless/ExcelChartTemplateExample.cs) 在无窗口 SDK 中导出并载入 CRTX，给第二张图表套用配色和数据表，验证源值重算、撤销重做、XLSX 与 JWORK 回读和 PDF 输出。Windows 和 Linux 的成功标记为 `WORKS_EXCEL_TEMPLATE_TABLE_OK`。Linux X11 通过 Jalium 控件切换色组与数据表边框，在工作簿修订不变时检查模板预览，输出 `WORKS_EXCEL_TEMPLATE_PANEL_OK` 后继续验证提交和撤销。
+
 [ExcelComboChartExample](../samples/Jalium.Works.Sdk.Headless/ExcelComboChartExample.cs) 在 Windows 和 Linux 上用 SDK 将营收、毛利率和计划值分配给三个图形及左右两轴，验证撤销、重做、源值重算、XLSX 与 JWORK 重开、PDF 导出，成功输出 `WORKS_EXCEL_COMBO_AXES_OK`。Linux X11 桌面验证通过默认模板修改系列、切换左右轴、设置右轴标题和上限，预览阶段输出 `WORKS_EXCEL_COMBO_PANEL_OK`，继续验证插入、再次编辑及撤销。
 
 Windows 和 Linux 的无窗口示例 [ExcelBubbleRadarExample](../samples/Jalium.Works.Sdk.Headless/ExcelBubbleRadarExample.cs) 修改源单元格，重开 XLSX 与 JWORK 并导出 PDF，核对气泡大小的公式缓存和填充雷达图的系列。成功输出 `WORKS_EXCEL_BUBBLE_RADAR_OK`。Linux X11 桌面检查选区预览、气泡缩放、类型切换和撤销，分别检查 `WORKS_EXCEL_CHART_BUBBLE_OK`、`WORKS_EXCEL_CHART_RADAR_OK` 和编辑器生命周期的最终结果。

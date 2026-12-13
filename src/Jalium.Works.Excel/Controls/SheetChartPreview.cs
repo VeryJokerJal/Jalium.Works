@@ -40,6 +40,8 @@ public partial class ExcelEditor
             Notify(nameof(ComboVisibility));
             Notify(nameof(SourcePickerVisibility));
             RefreshAxisChoices();
+            RefreshDesignFields();
+            UsePalette.Requery();
             Notify(nameof(BubbleVisibility));
             Notify(nameof(RadarVisibility));
             Notify(nameof(CategoriesVisibility));
@@ -77,12 +79,13 @@ public partial class ExcelEditor
         // Coalesce the property updates from switching series, templates or workbook revisions.
         private void QueuePreview()
         {
-            if (!IsOpen || _previewQueued || FormattingOpen) return;
+            _draftVersion++;
+            if (!IsOpen || _previewQueued) return;
             _previewQueued = true;
             _ = _owner.Dispatcher.BeginInvoke(() =>
             {
                 _previewQueued = false;
-                if (!IsOpen || FormattingOpen || _owner._workbook is not { } book ||
+                if (!IsOpen || _owner._workbook is not { } book ||
                     _owner.ActiveTab is not { } sheet || _owner._calculation is not { } calculation)
                 {
                     SetPreview(null, "");
@@ -122,7 +125,14 @@ public partial class ExcelEditor
         private void SetPreview(WorksheetChartProjection? chart, string hint)
         {
             if (chart is null) _previewCalculation = null;
-            if (Set(ref _preview, chart, nameof(Preview))) Notify(nameof(PreviewVisibility));
+            if (Set(ref _preview, chart, nameof(Preview)))
+            {
+                Notify(nameof(PreviewVisibility));
+                Notify(nameof(OceanSelected));
+                Notify(nameof(JadeSelected));
+                Notify(nameof(OrchidSelected));
+                Notify(nameof(EarthSelected));
+            }
             if (Set(ref _previewHint, hint, nameof(PreviewHint))) Notify(nameof(HintVisibility));
         }
     }

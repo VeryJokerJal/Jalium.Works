@@ -21,12 +21,18 @@ public sealed record WorksheetChartDataLabels(bool ShowValue = true, bool ShowCa
     public bool ShowBubbleSize { get; init; }
 }
 
+/// <summary>Grid and legend-key options for the data table below a category chart.</summary>
+public sealed record WorksheetChartDataTable(bool ShowLegendKeys = true, bool HorizontalBorders = true,
+    bool VerticalBorders = true, bool Outline = true);
+
 public sealed record WorksheetChartFormatting(WorksheetChartAxis? CategoryAxis = null, WorksheetChartAxis? ValueAxis = null,
     WorksheetChartDataLabels? DataLabels = null, WorksheetChartLegendPosition LegendPosition = WorksheetChartLegendPosition.Bottom,
     string? Description = null)
 {
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public WorksheetChartAxis? SecondaryValueAxis { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public WorksheetChartDataTable? DataTable { get; init; }
 }
 
 public sealed record WorksheetChartLinearTrend(string? Name = null);
@@ -48,6 +54,7 @@ internal static class ChartFormattingRules
             if (!Enum.IsDefined(format.LegendPosition) || !Text(format.Description, 2048) ||
                 format.DataLabels is { } labels && (!Text(labels.NumberFormat, 255) || labels.ShowPercentage && !pie ||
                     labels.ShowBubbleSize && chart.Kind != WorksheetChartKind.Bubble)) return false;
+            if (format.DataTable is not null && !chart.Kind.SupportsDataTable()) return false;
             if (format.SecondaryValueAxis is { } secondary && (!chart.HasSecondaryAxis ||
                 !Axis(secondary, numeric: true, logarithmic: true))) return false;
             if (pie && (format.CategoryAxis is not null || format.ValueAxis is not null)) return false;
@@ -108,6 +115,9 @@ internal static class ChartNumberFormatting
         if (code.StartsWith("yyyy-mm-dd hh:mm", StringComparison.OrdinalIgnoreCase))
             return FormulaValue.Numeric(number).Display(new CellStyle(NumberFormat: CellNumberFormat.DateTime), culture, dates);
         if (code == "\"$\"#,##0.00") return number.ToString("C2", culture);
+        if (WorksheetNumberFormatting.IsStoredCode(code) &&
+            WorksheetNumberFormatting.TryPresentCode(FormulaValue.Numeric(number), code, culture, dates, out var result))
+            return result.Text;
         if (code.Length <= 64 && code.Any(character => character is '#' or '0') &&
             code.All(character => character is '#' or '0' or '.' or ',' or '%' or 'E' or 'e' or '+' or '-' or ' ' or ';' or '(' or ')'))
         {

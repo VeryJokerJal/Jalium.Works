@@ -3654,6 +3654,44 @@ await ExcelSdk.WriteDelimitedAsync(workbook, sheetId, output,
 
 `WorksheetChartFormatting` 携带坐标轴范围、步长、对数基底、网格、图例位置、数据标签和辅助阅读描述。`WorksheetChartSeriesFormatting` 携带颜色、线性趋势线及固定值、百分比或标准差误差线。XLSX 和 JWORK 保留受支持的设置，图表显示可沿用源单元格数字格式或使用显式格式。[Excel 图表格式样例](../samples/Jalium.Works.Sdk.Headless/ExcelChartFormatExample.cs)
 
+### 图表设计与模板
+
+选中图表，打开「格式与分析」。预览区会随系列配色、坐标轴、标签和数据表设置更新。点「应用更改」一次提交。新建图表时可先设计再插入。
+
+- 「海蓝」「松绿」「鸢尾」「陶土」按系列分配颜色，「恢复自动配色」清除显式系列色。趋势线、误差线、数据和引用保持不变。饼图、环形图和透视图不提供这组系列配色。
+- 柱形、条形、折线、面积和组合图支持「在图表下方显示数据表」。图例标记、外框、横线和竖线可分别开关。普通分类图的表头对齐数据点，条形图和日期轴保留独立刻度。小尺寸下会提示放大，过长数值显示为 `###`。SDK 可读取完整内容。
+- 「另存模板」可将当前草稿保存为 `.crtx`。「载入模板」先预览，确认后再应用。模板包含图形、系列样式、坐标轴设置、图例、数据表、标签和支持的分析设置。图表及轴标题、可访问说明、系列名称、工作表引用和缓存不会写入模板。目标图表保留自己的标题、说明、位置、标识和数据来源。自定义数字格式中的文字会作为样式保留。
+- 普通图表的系列样式按位置循环使用，组合图模板要求系列数相同。气泡与散点图需要同类型模板，饼图与环形图需要单个系列。透视图、堆叠结构和外链工作簿模板待支持。模板读取上限为 8 MiB。高级主题、字体、预览图等附加部件不会复制到目标文档，遇到附加样式时可查看 `HasUnsupportedStyles`。
+
+以下示例把图表的配色和数据表保存为可跨工作簿使用的模板，再分别读取显示文本和原始数值。
+
+```csharp
+ExcelSdk.SetChartPalette(session, sheetId, chartId, WorksheetChartPalette.Ocean);
+ExcelSdk.SetChartDataTable(session, sheetId, chartId,
+    new WorksheetChartDataTable(ShowLegendKeys: true, VerticalBorders: false));
+
+byte[] bytes = ExcelSdk.CaptureChartTemplate(session, sheetId, chartId).ToCrtx();
+var style = WorksheetChartTemplate.FromCrtx(bytes);
+var revision = destination.GetSnapshot().Revision;
+ExcelSdk.ApplyChartTemplate(destination, targetSheetId, targetChartId, style, revision);
+
+var chart = ExcelSdk.CalculateChart(destination, targetSheetId, targetChartId);
+var table = chart.GetDataTable(CultureInfo.CurrentCulture);
+if (table.CategoryCount > 0 && table.SeriesCount > 0)
+{
+    Console.WriteLine($"{table.Category(0)} · {table.SeriesName(0)}  {table.Value(0, 0)}");
+    int point = table.PointIndices[0];
+    if (point < chart.Series[0].Values.Points.Length)
+        Console.WriteLine(chart.Series[0].Values.Points[point].Value);
+}
+```
+
+`GetDataTable` 返回当前修订的只读视图。表格按可见类别排列，反向类别轴也会反向排列。显式数据标签的格式只影响图上的标签，表格继续沿用各自源格的数字格式。修改工作簿后，重新调用 `CalculateChart` 取得新修订。用 `SetChartDataTable(..., null)` 可移除表格。XLSX 使用原生 `c:dTable`，JWORK 保留设置，ODS 的导出预检会提示此项简化。
+
+Jalium 宿主可通过 `ExcelEditor.CaptureChartTemplate()` 和 `PreviewChartTemplate(template)` 操作已打开窗格的草稿。面板、网格、PDF 与 PNG 共用绘图逻辑。
+
+[可运行示例](../samples/Jalium.Works.Sdk.Headless/ExcelChartTemplateExample.cs) · [Excel 图表数据表](https://support.microsoft.com/en-us/office/excelexp/show-or-hide-a-chart-legend-or-data-table) · [DrawingML 数据表结构](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.drawing.charts.datatable?view=openxml-3.0.1) · [Excel 图表模板](https://support.microsoft.com/en-us/excel/save-a-custom-chart-as-a-template)
+
 ### 组合图与次坐标轴
 
 选中带表头的月份、营收和毛利率三列，打开「图表」，选择「组合图」。默认用柱形绘制营收，用右轴折线绘制毛利率。增加数值列时，最后一个系列默认使用右轴。取消「首列作为类别」后可直接使用两列数值。

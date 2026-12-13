@@ -276,6 +276,47 @@ public partial class WorksWindow
             throw new InvalidOperationException("Combination edit, identity or undo failed.");
         await LifetimeIdleAsync();
 
+        var priorDesign = session.GetSnapshot();
+        Run("PART_ChartFormatting");
+        await LifetimeIdleAsync();
+        var designPreview = Part<WorksheetChartView>("PART_ChartDesignPreview");
+        var showTable = Part<CheckBox>("PART_ShowChartTable");
+        var vertical = Part<CheckBox>("PART_ChartTableVertical");
+        showTable.IsChecked = true;
+        await LifetimeIdleAsync();
+        vertical.IsChecked = false;
+        var blue = Part<WorkButton>("PART_ChartOcean");
+        blue.Command!.Execute(blue.CommandParameter);
+        await LifetimeIdleAsync();
+        if (!ReferenceEquals(priorDesign, session.GetSnapshot()) || !designPreview.IsVisible ||
+            designPreview.Projection is not { Chart.Formatting.DataTable.VerticalBorders: false } designed ||
+            designed.Chart.Series[0].Formatting?.Color != "#225DA8" || designed.GetDataTable().CategoryCount != 5 ||
+            !Part<WorkButton>("PART_OpenChartTemplate").IsVisible || !Part<WorkButton>("PART_SaveChartTemplate").IsVisible)
+            throw new InvalidOperationException($"Chart design did not reach the draft: {designPreview.Projection?.Chart.Formatting?.DataTable}.");
+        var crtx = editor.CaptureChartTemplate().ToCrtx();
+        showTable.IsChecked = false;
+        var violet = Part<WorkButton>("PART_ChartOrchid");
+        violet.Command!.Execute(violet.CommandParameter);
+        await LifetimeIdleAsync();
+        if (designPreview.Projection?.Chart.Series[0].Formatting?.Color != "#6949BA" ||
+            designPreview.Projection.Chart.Formatting?.DataTable is not null)
+            throw new InvalidOperationException("Chart design fields did not update the preview.");
+        editor.PreviewChartTemplate(WorksheetChartTemplate.FromCrtx(crtx));
+        await LifetimeIdleAsync();
+        if (!ReferenceEquals(priorDesign, session.GetSnapshot()) || showTable.IsChecked != true || vertical.IsChecked == true ||
+            designPreview.Projection?.Chart.Series[1].Formatting?.Color != "#009890")
+            throw new InvalidOperationException("Staging a CRTX changed the document or lost the palette.");
+        Console.WriteLine("WORKS_EXCEL_TEMPLATE_PANEL_OK");
+        Run("PART_ApplyChart");
+        await LifetimeIdleAsync();
+        var committedDesign = ExcelSdk.GetDocument(session).Sheets[0].Charts.Single();
+        if (committedDesign.Formatting?.DataTable?.VerticalBorders != false ||
+            committedDesign.Series[1].Id != combo.Series[1].Id || committedDesign.Series[0].Formatting?.Color != "#225DA8" ||
+            committedDesign.Formatting.SecondaryValueAxis?.Title != "毛利率" ||
+            !session.Undo() || ExcelSdk.GetDocument(session).Sheets[0].Charts.Single() != combo)
+            throw new InvalidOperationException("Applying a chart template did not produce one reversible edit.");
+        await LifetimeIdleAsync();
+
         T Part<T>(string name) where T : FrameworkElement =>
             LifetimePart<T>(editor, name) ?? throw new InvalidOperationException($"Missing chart part {name}.");
         void Run(string name)

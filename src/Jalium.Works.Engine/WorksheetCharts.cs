@@ -103,7 +103,10 @@ public sealed record SetWorksheetChart(Guid SheetId, Guid ChartId, WorksheetChar
     }
 }
 
-public sealed record WorksheetChartPoint(FormulaValue Value, bool Hidden, CellNumberFormat? SourceFormat = null);
+public sealed record WorksheetChartPoint(FormulaValue Value, bool Hidden, CellNumberFormat? SourceFormat = null)
+{
+    public string? SourceFormatCode { get; init; }
+}
 
 public sealed record WorksheetChartVector(ImmutableArray<WorksheetChartPoint> Points, string FormatCode, bool UsesCache = false,
     string? Warning = null);
@@ -119,6 +122,13 @@ public sealed record WorksheetChartProjection(WorksheetChart Chart, ImmutableArr
 {
     public bool HasWarnings => Series.Any(item => item.Warning is not null || item.Values.Warning is not null ||
         item.Categories?.Warning is not null || item.BubbleSizes?.Warning is not null);
+
+    /// <summary>Returns all visible table values, including cells beyond the space available in the chart.</summary>
+    public WorksheetChartTableView GetDataTable(CultureInfo? culture = null) =>
+        new(this, culture ?? CultureInfo.CurrentCulture);
+
+    internal bool IsVisible(WorksheetChartPoint value, WorksheetChartPoint? category) =>
+        Chart.IncludeHiddenRows || !value.Hidden && category?.Hidden != true;
 
     /// <summary>Counts complete bubbles within the displayed axes, including hidden points only when requested.</summary>
     public int CountBubbles()
@@ -152,6 +162,10 @@ public sealed record WorksheetChartProjection(WorksheetChart Chart, ImmutableArr
 
 public static class WorksheetCharts
 {
+    public static bool SupportsDataTable(this WorksheetChartKind kind) =>
+        kind is WorksheetChartKind.Column or WorksheetChartKind.Bar or WorksheetChartKind.Line or
+            WorksheetChartKind.Area or WorksheetChartKind.Combo;
+
     public static bool UsesNumericX(this WorksheetChartKind kind) => kind is WorksheetChartKind.Scatter or WorksheetChartKind.Bubble;
 
     /// <summary>Creates a chart from columns. Bubbles use a shared X column followed by pairs of Y and size columns.</summary>
@@ -538,16 +552,18 @@ public sealed partial class WorkbookCalculation
 
         var points = ImmutableArray.CreateBuilder<WorksheetChartPoint>(area.Length);
         string formatCode = source.FormatCode;
-        bool hasFormat = formatCode != "General";
+        bool hasFormat = false;
         for (int index = 0; index < area.Length; index++)
         {
             var address = new CellAddress(area.Range.Top + (area.Rows == 1 ? 0 : index),
                 area.Range.Left + (area.Rows == 1 ? index : 0));
             var style = origin.Cells.GetValueOrDefault(address)?.Style;
-            if (!hasFormat && style?.NumberFormat is { } numberFormat && numberFormat != CellNumberFormat.General)
+            string? customCode = style is { NumberFormatCode: not null } or { BuiltInNumberFormatId: not null }
+                ? WorksheetNumberFormatting.GetCode(style) : null;
+            if (!hasFormat && style is not null && (customCode is not null || style.NumberFormat != CellNumberFormat.General))
             {
                 hasFormat = true;
-                formatCode = ChartNumberFormatting.SourceCode(numberFormat);
+                formatCode = customCode is { Length: <= 255 } ? customCode : ChartNumberFormatting.SourceCode(style.NumberFormat);
             }
             var value = EvaluateCell(origin, address);
             if (value is { Kind: FormulaValueKind.Error, Text: "#LIMIT!" })
@@ -555,7 +571,7 @@ public sealed partial class WorkbookCalculation
             if (source.Kind == WorksheetChartDataKind.Labels && value.Kind is not (FormulaValueKind.Error or FormulaValueKind.Blank))
                 value = FormulaValue.String(value.Display(style, CultureInfo.InvariantCulture, DateSystem));
             points.Add(new WorksheetChartPoint(value, !visibility.IsVisible(address.Row) || !columns.IsVisible(address.Column),
-                style?.NumberFormat));
+                style?.NumberFormat ?? CellNumberFormat.General) { SourceFormatCode = customCode });
         }
         return new WorksheetChartVector(points.MoveToImmutable(), formatCode);
 

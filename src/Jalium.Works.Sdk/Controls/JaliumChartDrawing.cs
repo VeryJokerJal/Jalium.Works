@@ -45,14 +45,26 @@ public sealed class JaliumChartDrawing(DrawingContext context, Func<WorksheetCha
     public void DrawText(string value, ChartRect bounds, double size, ChartBrush brush, bool bold, WorksheetChartTextAlignment alignment)
     {
         var text = new FormattedText(value, CultureInfo.CurrentCulture, FlowDirection.LeftToRight,
-            bold ? TitleFace : TextFace, size, Paint(brush), 1)
+            bold ? TitleFace : TextFace, size, Paint(brush), 1);
+        // Keep a narrow numeric label together. Constraining formatted text before measuring it
+        // can put a currency or percent symbol on a second line even with MaxLineCount set to one.
+        bool numeric = size <= 10 && value.Length <= 64 && value.Any(char.IsDigit) && !value.Any(char.IsControl);
+        double scale = 1;
+        if (numeric && text.Width > 0 && text.Width <= bounds.Width * 1.22)
+            scale = Math.Min(1, bounds.Width / text.Width);
+        else
         {
-            MaxTextWidth = bounds.Width, MaxLineCount = 1, Trimming = TextTrimming.CharacterEllipsis
-        };
-        double remaining = Math.Max(0, bounds.Width - text.Width);
+            text.MaxTextWidth = bounds.Width;
+            text.MaxLineCount = 1;
+            text.Trimming = TextTrimming.CharacterEllipsis;
+        }
+        double remaining = Math.Max(0, bounds.Width - text.Width * scale);
         double offset = alignment == WorksheetChartTextAlignment.Center ? remaining / 2
             : alignment == WorksheetChartTextAlignment.Right ? remaining : 0;
-        context.DrawText(text, new Point(bounds.Left + offset, bounds.Top + Math.Max(0, (bounds.Height - size * 1.2) / 2)));
+        var origin = new Point(bounds.Left + offset, bounds.Top + Math.Max(0, (bounds.Height - size * 1.2) / 2));
+        if (scale < 1) context.PushTransform(new ScaleTransform(scale, 1, origin.X, origin.Y));
+        try { context.DrawText(text, origin); }
+        finally { if (scale < 1) context.Pop(); }
     }
 
     private Pen? PenOf(ChartPen? pen) => pen is { } line ? new Pen(Paint(line.Brush), line.Thickness) : null;

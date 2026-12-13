@@ -117,6 +117,7 @@ internal static partial class OpenXmlFormat
             if (!Enum.IsDefined(radarStyle)) return null;
         }
         bool dates = pivot is null && plot.Element(ChartXml + "dateAx") is not null;
+        if (plot.Element(ChartXml + "dTable") is not null && (!reportWorksheetDesign || !kind.SupportsDataTable())) return null;
         var series = ImmutableArray.CreateBuilder<WorksheetChartSeries>();
         var items = groups.SelectMany(g => g.Elements(ChartXml + "ser")).Take(maxSeries + 1).ToArray();
         if (items.Length > maxSeries) return null;
@@ -163,7 +164,9 @@ internal static partial class OpenXmlFormat
             Val(chart, "dispBlanksAs") == "span" ||
             assignments is not null && groups.Any(g => ReadCombinationLabels(g) != result.Formatting?.DataLabels) ||
             space.Descendants().Any(item => item.Name.Namespace == ChartXml && (item.Name.LocalName is
-                "externalData" or "style" or "dTable" ||
+                "externalData" or "style" ||
+                item.Name.LocalName == "dTable" && item.Elements().Any(child =>
+                    child.Name.LocalName is not ("showHorzBorder" or "showVertBorder" or "showOutline" or "showKeys")) ||
                 pivot is null && item.Name.LocalName is ("multiLvlStrRef" or "pivotSource") ||
                 item.Name.LocalName == "dLbls" && (item.Parent is null || !groups.Contains(item.Parent) || item.Elements(ChartXml + "dLbl").Any() ||
                     ChartFlag(item, "showSerName") || ChartFlag(item, "showLegendKey")) ||
@@ -277,6 +280,10 @@ internal static partial class OpenXmlFormat
                         options: format?.SecondaryValueAxis, sourceFormat: SourceFormat(true), crossAtMaximum: true));
             }
         }
+        if (format?.DataTable is { } table)
+            plot.Add(new XElement(ChartXml + "dTable", ChartValue("showHorzBorder", table.HorizontalBorders ? 1 : 0),
+                ChartValue("showVertBorder", table.VerticalBorders ? 1 : 0), ChartValue("showOutline", table.Outline ? 1 : 0),
+                ChartValue("showKeys", table.ShowLegendKeys ? 1 : 0)));
         return new XElement(ChartXml + "chartSpace", new XAttribute(XNamespace.Xmlns + "a", A),
             ChartValue("date1904", projection.DateSystem == WorkbookDateSystem.Excel1904 ? 1 : 0),
             pivot?.Source(), new XElement(ChartXml + "chart",

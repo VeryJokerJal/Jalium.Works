@@ -122,18 +122,21 @@ public sealed partial class WorksheetChartGeometry
         var plot = new ChartRect(margin + leftGutter, top, Math.Max(1, ActualWidth - (dual ? margin * 2 : 71) - gutter),
             Math.Max(1, bottom - top));
         var rows = ReadRows(projection);
+        var table = format?.DataTable is { } options
+            ? ArrangeDataTable(projection, options, leftGutter, gutter, ref plot) : null;
         bool pie = projection.Chart.Kind is WorksheetChartKind.Pie or WorksheetChartKind.Doughnut;
         bool drawn = pie ? DrawPie(context, projection, rows, palette, plot) :
             projection.Chart.Kind == WorksheetChartKind.Radar
                 ? DrawRadar(context, projection, rows, palette, new(8 + leftGutter, top, ActualWidth - 16 - gutter, bottom - top + 12))
-                : DrawCartesian(context, projection, rows, palette, plot);
+                : DrawCartesian(context, projection, rows, palette, plot, table?.Aligned == true);
         using (beginPart?.Invoke(ChartBackground))
         {
             if (!drawn)
                 Text(context, projection.HasWarnings ? "数据源不可用" :
                     projection.Chart.Kind == WorksheetChartKind.Radar && VisibleIndices(rows).Length < 3
                         ? "雷达图至少需要三个可见类别" : "没有可绘制的数据",
-                    new ChartRect(14, ActualHeight * .45, ActualWidth - 28, 22), 12, Muted, alignment: WorksheetChartTextAlignment.Center);
+                    new ChartRect(14, table is null ? ActualHeight * .45 : plot.Top + plot.Height / 2 - 11, ActualWidth - 28, 22), 12, Muted, alignment: WorksheetChartTextAlignment.Center);
+            if (table is not null) DrawDataTable(context, projection.Chart, palette, table);
             if (legend && !pie)
                 DrawLegend(context, projection.Series.Select((series, index) => (series.Name, SeriesBrush(projection.Chart, palette, index))),
                     legendPosition, projection.Chart.Title.Length > 0, projection.Chart);
@@ -157,7 +160,7 @@ public sealed partial class WorksheetChartGeometry
                 var value = values[i];
                 var label = i < category.Length ? category[i] : null;
                 var size = i < sizes.Length ? sizes[i] : null;
-                if (!projection.Chart.IncludeHiddenRows && (value.Hidden || label?.Hidden == true))
+                if (!projection.IsVisible(value, label))
                     continue;
                 if (projection.Chart.Kind == WorksheetChartKind.Bubble && !projection.AcceptsSize(size))
                     continue;
@@ -166,7 +169,7 @@ public sealed partial class WorksheetChartGeometry
                 double? x = !xNumeric ? i : label?.Value.Kind == FormulaValueKind.Number ? label.Value.Number : null;
                 string name = label is not null ? label.Value.Display(projection.Chart.DateAxis ? DateLabel : null, culture, projection.DateSystem) : "";
                 if (name.Length == 0) name = (i + 1).ToString(culture);
-                row[i] = new ChartDatum(x, y, name, value.SourceFormat, label?.SourceFormat, size);
+                row[i] = new ChartDatum(x, y, name, value.SourceFormat, label?.SourceFormat, size, value.SourceFormatCode);
             }
         }
         return result;
@@ -176,7 +179,8 @@ public sealed partial class WorksheetChartGeometry
     private double ValueMargin(bool dual) => dual
         ? Math.Min(ActualWidth * .24, Math.Clamp(ActualWidth * .18, 66, 78)) : 52;
 
-    private bool DrawCartesian(IWorksheetChartDrawing context, WorksheetChartProjection projection, ChartDatum?[][] rows, ChartBrush[] palette, ChartRect plot)
+    private bool DrawCartesian(IWorksheetChartDrawing context, WorksheetChartProjection projection, ChartDatum?[][] rows,
+        ChartBrush[] palette, ChartRect plot, bool tableHeaders)
     {
         var chart = projection.Chart;
         bool bar = chart.Kind == WorksheetChartKind.Bar;
@@ -406,7 +410,7 @@ public sealed partial class WorksheetChartGeometry
         }
         context.PopClip();
 
-        if (categoryOptions?.ShowTickLabels == false) return true;
+        if (tableHeaders || categoryOptions?.ShowTickLabels == false) return true;
         using var categoryAppearance = beginPart?.Invoke(ChartBackground);
         if (scatter || chart.DateAxis && xAxis is not null && categoryOptions?.MajorUnit is not null)
         {
@@ -577,9 +581,11 @@ public sealed partial class WorksheetChartGeometry
 
     private string FormatAxisValue(double value, WorksheetChartAxis? options, WorksheetChartVector? source, WorkbookDateSystem dates, bool isDate)
     {
-        var style = options?.LinkNumberFormat != false ? source?.Points.FirstOrDefault(point => point.SourceFormat is not null)?.SourceFormat : null;
+        var point = options?.LinkNumberFormat != false
+            ? source?.Points.FirstOrDefault(p => p.SourceFormatCode is not null || p.SourceFormat is not (null or CellNumberFormat.General)) : null;
+        var style = point?.SourceFormat;
         string? code = options?.LinkNumberFormat == false ? options.NumberFormat :
-            style is not null ? null : options?.NumberFormat ?? source?.FormatCode;
+            point?.SourceFormatCode ?? (style is not null ? null : options?.NumberFormat ?? source?.FormatCode);
         if (isDate && style is null && code is null or "General") code = "yyyy-mm-dd";
         return ChartNumberFormatting.Format(value, code, culture, dates, style);
     }
@@ -593,7 +599,7 @@ public sealed partial class WorksheetChartGeometry
         if (options.ShowValue)
         {
             string? code = options.LinkNumberFormat
-                ? point.YFormat is not null ? null : options.NumberFormat ?? sourceCode
+                ? point.YCode ?? (point.YFormat is not null ? null : options.NumberFormat ?? sourceCode)
                 : options.NumberFormat;
             parts.Add(ChartNumberFormatting.Format(point.Y!.Value, code, culture, dates,
                 options.LinkNumberFormat ? point.YFormat : null));
@@ -601,7 +607,7 @@ public sealed partial class WorksheetChartGeometry
         if (options.ShowPercentage && share is { } fraction)
             parts.Add(ChartNumberFormatting.Format(fraction, options.LinkNumberFormat ? "0.0%" : options.NumberFormat ?? "0.0%", culture, dates));
         if (options.ShowBubbleSize && point.Size is { } size)
-            parts.Add(ChartNumberFormatting.Format(size.Value.Number, options.LinkNumberFormat ? sizeCode : options.NumberFormat, culture, dates,
+            parts.Add(ChartNumberFormatting.Format(size.Value.Number, options.LinkNumberFormat ? size.SourceFormatCode ?? sizeCode : options.NumberFormat, culture, dates,
                 options.LinkNumberFormat ? size.SourceFormat : null));
         return string.Join(" · ", parts);
     }
@@ -618,7 +624,7 @@ public sealed partial class WorksheetChartGeometry
             .Where(index => rows.Any(row => index < row.Length && row[index] is not null)).ToArray();
 
     private sealed record ChartDatum(double? X, double? Y, string Label, CellNumberFormat? YFormat, CellNumberFormat? XFormat,
-        WorksheetChartPoint? Size);
+        WorksheetChartPoint? Size, string? YCode);
 
     private readonly record struct AxisScale(double Minimum, double Maximum, double Unit)
     {

@@ -1400,6 +1400,37 @@
       </ControlTemplate>
     </Setter>
   </Style>
+  <Style x:Key="Works.ChartPalette" TargetType="{x:Type sdk:WorkButton}">
+    <Setter Property="Height" Value="48" />
+    <Setter Property="HorizontalAlignment" Value="Stretch" />
+    <Setter Property="Template">
+      <ControlTemplate TargetType="{x:Type sdk:WorkButton}">
+        <Border x:Name="Plate" BorderThickness="1" CornerRadius="8" BorderBrush="{DynamicResource Works.Line}"
+                Background="{DynamicResource Works.Surface}" Padding="7,6">
+          <StackPanel VerticalAlignment="Center">
+            <Grid Height="9" Margin="0,0,0,4">
+              <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" /><ColumnDefinition Width="*" /><ColumnDefinition Width="*" />
+              </Grid.ColumnDefinitions>
+              <Border Background="{TemplateBinding Accent}" CornerRadius="3,0,0,3" />
+              <Border Grid.Column="1" Background="{TemplateBinding Tint}" />
+              <Border Grid.Column="2" Background="{TemplateBinding Background}" CornerRadius="0,3,3,0" />
+            </Grid>
+            <TextBlock Text="{TemplateBinding Content}" FontSize="12" Foreground="{DynamicResource Works.Ink}" HorizontalAlignment="Center" />
+          </StackPanel>
+        </Border>
+        <ControlTemplate.Triggers>
+          <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Plate" Property="Background" Value="{DynamicResource Works.Hover}" /></Trigger>
+          <Trigger Property="IsPressed" Value="True"><Setter TargetName="Plate" Property="Background" Value="{DynamicResource Works.Selection}" /></Trigger>
+          <Trigger Property="IsCurrent" Value="True">
+            <Setter TargetName="Plate" Property="Background" Value="{DynamicResource Works.Selection}" />
+            <Setter TargetName="Plate" Property="BorderBrush" Value="{DynamicResource Works.Accent}" />
+          </Trigger>
+          <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Plate" Property="BorderBrush" Value="{DynamicResource Works.Accent}" /></Trigger>
+        </ControlTemplate.Triggers>
+      </ControlTemplate>
+    </Setter>
+  </Style>
   <Style x:Key="Works.ValidationSelect" TargetType="{x:Type ComboBox}">
     <Setter Property="Background" Value="{DynamicResource Works.Surface}" />
     <Setter Property="Foreground" Value="{DynamicResource Works.Ink}" />
@@ -5084,7 +5115,7 @@
                 </ScrollViewer>
               </DockPanel>
             </Border>
-            <Border DockPanel.Dock="Right" Width="356" Visibility="{Binding Charts.Visibility}"
+            <Border DockPanel.Dock="Right" Width="388" Visibility="{Binding Charts.Visibility}"
                     Background="{DynamicResource Works.Surface}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="1,0,0,0">
               <DockPanel Margin="16,14,16,12">
                 <DockPanel DockPanel.Dock="Top" Margin="0,0,0,10">
@@ -5119,7 +5150,7 @@
                     <ComboBox Style="{StaticResource Works.ValidationSelect}" ItemContainerStyle="{StaticResource Works.ValidationOption}"
                               ItemsSource="{Binding Charts.Items}" SelectedIndex="{Binding Charts.ChartIndex, Mode=TwoWay}"
                               Height="35" Margin="0,0,0,10" Visibility="{Binding Charts.ChartPickerVisibility}" automation:AutomationProperties.Name="选择图表" />
-                    <Border Visibility="{Binding Charts.EditVisibility}" Background="{DynamicResource Works.Paper}"
+                    <Border Visibility="{Binding Charts.ChartInfoVisibility}" Background="{DynamicResource Works.Paper}"
                             BorderBrush="{DynamicResource Works.Line}" BorderThickness="1" CornerRadius="7" Padding="9,6" Margin="0,0,0,10">
                       <DockPanel>
                         <sdk:WorkButton DockPanel.Dock="Right" Content="定位" Height="28" Margin="6,0,0,0" Command="{Binding Charts.GoTo}"
@@ -5285,6 +5316,56 @@
                       </StackPanel>
                     </StackPanel>
                     <StackPanel Visibility="{Binding Charts.FormattingVisibility}" IsEnabled="{Binding Charts.CanWrite}">
+                      <works:WorksheetChartView x:Name="PART_ChartDesignPreview" Height="228" Margin="0,0,0,9" LayoutScale="1"
+                                                IsHitTestVisible="False" Projection="{Binding Charts.Preview}"
+                                                automation:AutomationProperties.Name="图表样式与数据表预览" />
+                      <TextBlock Style="{StaticResource Works.SecondaryText}" TextWrapping="Wrap" Text="{Binding Charts.PreviewHint}"
+                                 Visibility="{Binding Charts.HintVisibility}" Margin="0,0,0,8" />
+                      <StackPanel Visibility="{Binding Charts.TemplateVisibility}">
+                        <DockPanel Margin="0,0,0,8">
+                          <sdk:WorkButton x:Name="PART_SaveChartTemplate" DockPanel.Dock="Right" Content="另存模板" Height="30" Padding="7,0"
+                                          AccessibleName="保存 CRTX 图表模板" Command="{Binding Charts.SaveTemplate}" ToolTip="仅保存图表设计，不含源数据" />
+                          <sdk:WorkButton x:Name="PART_OpenChartTemplate" DockPanel.Dock="Right" Content="载入模板" Height="30" Margin="0,0,5,0" Padding="7,0"
+                                          AccessibleName="载入 CRTX 图表模板并预览" Command="{Binding Charts.OpenTemplate}" />
+                          <TextBlock Style="{StaticResource Works.GroupLabel}" Text="图表设计" VerticalAlignment="Center" />
+                        </DockPanel>
+                        <StackPanel Visibility="{Binding Charts.PaletteVisibility}">
+                          <Grid>
+                            <Grid.ColumnDefinitions>
+                              <ColumnDefinition Width="*" /><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /><ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <sdk:WorkButton x:Name="PART_ChartOcean" Grid.Column="0" Style="{StaticResource Works.ChartPalette}"
+                                            Content="海蓝" Accent="#225DA8" Tint="#009890" Background="#DB7F31" Margin="0,0,3,0"
+                                            AccessibleName="应用海蓝配色" Command="{Binding Charts.UsePalette}" CommandParameter="Ocean" IsCurrent="{Binding Charts.OceanSelected}" />
+                            <sdk:WorkButton x:Name="PART_ChartJade" Grid.Column="1" Style="{StaticResource Works.ChartPalette}"
+                                            Content="松绿" Accent="#14634F" Tint="#C69038" Background="#398180" Margin="3,0,3,0"
+                                            AccessibleName="应用松绿配色" Command="{Binding Charts.UsePalette}" CommandParameter="Jade" IsCurrent="{Binding Charts.JadeSelected}" />
+                            <sdk:WorkButton x:Name="PART_ChartOrchid" Grid.Column="2" Style="{StaticResource Works.ChartPalette}"
+                                            Content="鸢尾" Accent="#6949BA" Tint="#C6547A" Background="#3675A0" Margin="3,0,3,0"
+                                            AccessibleName="应用鸢尾配色" Command="{Binding Charts.UsePalette}" CommandParameter="Orchid" IsCurrent="{Binding Charts.OrchidSelected}" />
+                            <sdk:WorkButton x:Name="PART_ChartEarth" Grid.Column="3" Style="{StaticResource Works.ChartPalette}"
+                                            Content="陶土" Accent="#A04B32" Tint="#256C81" Background="#D0933A" Margin="3,0,0,0"
+                                            AccessibleName="应用陶土配色" Command="{Binding Charts.UsePalette}" CommandParameter="Earth" IsCurrent="{Binding Charts.EarthSelected}" />
+                          </Grid>
+                          <sdk:WorkButton Content="恢复自动配色" HorizontalAlignment="Right" Command="{Binding Charts.UsePalette}"
+                                          CommandParameter="Automatic" Height="27" Padding="5,0" Margin="0,3,0,3" AccessibleName="恢复系列自动配色" />
+                        </StackPanel>
+                      </StackPanel>
+                      <Border Visibility="{Binding Charts.TableVisibility}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="1"
+                              CornerRadius="9" Padding="11,9" Margin="0,4,0,13" Background="{DynamicResource Works.Paper}">
+                        <StackPanel>
+                          <CheckBox x:Name="PART_ShowChartTable" Content="在图表下方显示数据表" IsChecked="{Binding Charts.ShowTable, Mode=TwoWay}" />
+                          <Grid Margin="0,9,0,0" Visibility="{Binding Charts.TableOptionsVisibility}">
+                            <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                            <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /></Grid.RowDefinitions>
+                            <CheckBox Content="图例标记" IsChecked="{Binding Charts.TableKeys, Mode=TwoWay}" />
+                            <CheckBox Grid.Column="1" Content="外框" IsChecked="{Binding Charts.TableOutline, Mode=TwoWay}" />
+                            <CheckBox Grid.Row="1" Content="横向分隔线" Margin="0,7,0,0" IsChecked="{Binding Charts.TableHorizontal, Mode=TwoWay}" />
+                            <CheckBox x:Name="PART_ChartTableVertical" Grid.Row="1" Grid.Column="1" Content="纵向分隔线"
+                                      Margin="0,7,0,0" IsChecked="{Binding Charts.TableVertical, Mode=TwoWay}" />
+                          </Grid>
+                        </StackPanel>
+                      </Border>
                       <StackPanel Visibility="{Binding Charts.AxesVisibility}">
                         <TextBlock Style="{StaticResource Works.GroupLabel}" Text="坐标轴" Margin="0,0,0,5" />
                         <ComboBox Style="{StaticResource Works.ValidationSelect}" ItemContainerStyle="{StaticResource Works.ValidationOption}"

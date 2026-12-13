@@ -30,8 +30,16 @@ internal static partial class OpenXmlFormat
             "r" or "tr" => WorksheetChartLegendPosition.Right, _ => WorksheetChartLegendPosition.Bottom
         };
         var secondary = ReadAxis(secondaryAxis, defaultGrid: false, fallbackFormat: null, numeric: true, logarithmic: true);
-        return category is null && value is null && secondary is null && labels is null && legend == WorksheetChartLegendPosition.Bottom
-            ? null : new WorksheetChartFormatting(category, value, labels, legend) { SecondaryValueAxis = secondary };
+        var table = plot.Element(ChartXml + "dTable");
+        var result = new WorksheetChartFormatting(category, value, labels, legend)
+        {
+            SecondaryValueAxis = secondary,
+            DataTable = table is null ? null : new(TableFlag("showKeys"), TableFlag("showHorzBorder"),
+                TableFlag("showVertBorder"), TableFlag("showOutline"))
+        };
+        return result == new WorksheetChartFormatting() ? null : result;
+
+        bool TableFlag(string name) => table?.Element(ChartXml + name) is { } child && Attr(child, "val") is not ("0" or "false");
 
         XElement? FindAxis(string name, string? id, XElement? exclude = null)
         {

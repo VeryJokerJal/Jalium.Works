@@ -10,6 +10,35 @@ public static partial class ExcelSdk
         WorksheetChartFormatting? formatting, long? expectedRevision = null) =>
         ChangeChart(session, sheetId, chartId, chart => chart with { Formatting = formatting }, expectedRevision);
 
+    public static EditResult SetChartDataTable(WorksSession session, Guid sheetId, Guid chartId,
+        WorksheetChartDataTable? table, long? expectedRevision = null) =>
+        ChangeChart(session, sheetId, chartId, chart =>
+        {
+            if (table is not null && !chart.Kind.SupportsDataTable())
+                throw new ArgumentException("此图表类型不支持数据表。", nameof(chartId));
+            var format = (chart.Formatting ?? new()) with { DataTable = table };
+            return chart with { Formatting = format == new WorksheetChartFormatting() ? null : format };
+        }, expectedRevision);
+
+    public static EditResult SetChartPalette(WorksSession session, Guid sheetId, Guid chartId,
+        WorksheetChartPalette palette, long? expectedRevision = null) =>
+        ChangeChart(session, sheetId, chartId, chart => WorksheetChartPalettes.Apply(chart, palette), expectedRevision);
+
+    public static WorksheetChartTemplate CaptureChartTemplate(WorksSession session, Guid sheetId, Guid chartId,
+        long? revision = null)
+    {
+        var chart = SheetForOutline(GetDocument(session, revision), sheetId).Charts.FirstOrDefault(c => c.Id == chartId)
+            ?? throw new ArgumentException("找不到工作表图表。", nameof(chartId));
+        return WorksheetChartTemplate.Capture(chart);
+    }
+
+    public static EditResult ApplyChartTemplate(WorksSession session, Guid sheetId, Guid chartId,
+        WorksheetChartTemplate template, long? expectedRevision = null)
+    {
+        ArgumentNullException.ThrowIfNull(template);
+        return ChangeChart(session, sheetId, chartId, template.ApplyTo, expectedRevision);
+    }
+
     /// <summary>Changes one series color and analysis settings while retaining its data and cache.</summary>
     public static EditResult SetChartSeriesFormatting(WorksSession session, Guid sheetId, Guid chartId, Guid seriesId,
         WorksheetChartSeriesFormatting? formatting, long? expectedRevision = null) =>

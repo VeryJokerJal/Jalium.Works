@@ -29,6 +29,7 @@ public partial class ExcelEditor
                 Notify(nameof(FormattingVisibility));
                 Notify(nameof(DataVisibility));
                 Notify(nameof(FormattingToggleLabel));
+                Notify(nameof(ChartInfoVisibility));
             }
         }
         public string FormattingToggleLabel => FormattingOpen ? "数据与位置" : "格式与分析";
@@ -115,6 +116,7 @@ public partial class ExcelEditor
 
         private void LoadFormatting(WorksheetChartFormatting? options)
         {
+            LoadTable(options?.DataTable);
             _rightAxis = options?.SecondaryValueAxis;
             _valueAxis = options?.ValueAxis;
             _categoryAxis = options?.CategoryAxis;
@@ -195,7 +197,10 @@ public partial class ExcelEditor
                 : null;
             var result = new WorksheetChartFormatting(category, IsPie ? null : _valueAxis, labels,
                 (WorksheetChartLegendPosition)LegendPosition, OptionalText(Description))
-                { SecondaryValueAxis = chart.HasSecondaryAxis ? _rightAxis : null };
+            {
+                SecondaryValueAxis = chart.HasSecondaryAxis ? _rightAxis : null,
+                DataTable = AllowTable && ShowTable ? new(TableKeys, TableHorizontal, TableVertical, TableOutline) : null
+            };
             return result == new WorksheetChartFormatting() ? null : result;
         }
 

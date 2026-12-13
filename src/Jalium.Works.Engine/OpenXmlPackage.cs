@@ -539,6 +539,12 @@ internal static partial class OpenXmlFormat
             return filename;
         }
 
+        internal void CompleteChartTemplate()
+        {
+            Relationships("", ("rId1", "officeDocument", _main ?? throw new InvalidOperationException()));
+            Add("[Content_Types].xml", _types);
+        }
+
         internal void Complete(bool markAsFinal)
         {
             Add("jalium/identities.xml", _identities);

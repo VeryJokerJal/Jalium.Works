@@ -113,6 +113,9 @@ public partial class ExcelEditor
             GoTo = new(GoToChart, () => _loaded is not null && owner.ActiveSheet is not null && owner._grid is not null);
             Copy = new(CopyChart, () => CanCopyChart);
             ToggleFormatting = new(() => FormattingOpen = !FormattingOpen);
+            UsePalette = new(ApplyPalette, _ => CanWrite && !IsPie && _loaded?.Pivot is null);
+            OpenTemplate = new(() => ChooseTemplate(false), () => CanWrite && _loaded?.Pivot is null);
+            SaveTemplate = new(() => ChooseTemplate(true), () => _loaded?.Pivot is null);
             NewChartSheet = new(PromoteChart, () => CanWrite && owner.CanEditStructure && owner.ActiveSheet is not null &&
                 owner._workbook?.Sheets.Length < WorksheetManagement.MaximumSheets);
             EmbedChart = new(EmbedSelectedChart, () => CanWrite && owner.CanEditStructure && _loaded is not null &&
@@ -122,7 +125,14 @@ public partial class ExcelEditor
                 if (change.PropertyName is nameof(Kind) or nameof(Title) or nameof(Range) or nameof(Header) or nameof(Categories)
                     or nameof(BubbleScale) or nameof(BubbleMeasure) or nameof(ShowNegative) or nameof(RadarStyle)
                     or nameof(SeriesIndex) or nameof(SeriesName) or nameof(Values) or nameof(CategoryValues) or nameof(SizeValues)
-                    or nameof(Hidden) or nameof(Dates) or nameof(Zeros) or nameof(Legend) or nameof(FormattingOpen))
+                    or nameof(Hidden) or nameof(Dates) or nameof(Zeros) or nameof(Legend) or nameof(FormattingOpen)
+                    or nameof(ShowTable) or nameof(TableKeys) or nameof(TableHorizontal) or nameof(TableVertical) or nameof(TableOutline)
+                    or nameof(AxisTitle) or nameof(AxisMinimum) or nameof(AxisMaximum) or nameof(MajorUnit) or nameof(MinorUnit)
+                    or nameof(LogBase) or nameof(AxisFormat) or nameof(ReverseAxis) or nameof(MajorGrid) or nameof(MinorGrid)
+                    or nameof(ShowTicks) or nameof(LinkAxis) or nameof(LabelCategories) or nameof(LabelPercent) or nameof(LabelSize)
+                    or nameof(LabelValues) or nameof(LabelFormat) or nameof(LinkLabels) or nameof(LegendPosition) or nameof(SeriesColor)
+                    or nameof(Trend) or nameof(ErrorKind) or nameof(ErrorDirection) or nameof(ErrorAmount) or nameof(ErrorCaps)
+                    or nameof(Description))
                     QueuePreview();
             };
         }
@@ -249,7 +259,11 @@ public partial class ExcelEditor
             }
         }
 
-        internal void Close() => IsOpen = false;
+        internal void Close()
+        {
+            _designRequests.Cancel();
+            IsOpen = false;
+        }
 
         internal void ResetSheet()
         {
@@ -292,6 +306,9 @@ public partial class ExcelEditor
             Delete.Requery();
             GoTo.Requery();
             Copy.Requery();
+            UsePalette.Requery();
+            SaveTemplate.Requery();
+            OpenTemplate.Requery();
             Notify(nameof(CanWrite));
             RefreshChartSheetCommands();
         }
@@ -347,6 +364,8 @@ public partial class ExcelEditor
 
         private void Load(WorksheetChart? chart)
         {
+            _designRequests.Cancel();
+            _newStyles = [];
             _loaded = chart;
             _draft = chart?.Series ?? [];
             _series = 0;
@@ -487,9 +506,9 @@ public partial class ExcelEditor
             var kind = (WorksheetChartKind)Kind;
             WorksheetChart chart;
             if (_loaded is not { } prior)
-                chart = WorksheetCharts.FromSelection(workbook, sheet.Id, ParsedRange(), kind, Title.Trim(), Header,
-                    kind.UsesNumericX() || Categories, _owner._calculation)
-                    with { ShowLegend = Legend };
+                chart = StyleNewSeries(WorksheetCharts.FromSelection(workbook, sheet.Id, ParsedRange(), kind, Title.Trim(), Header,
+                    kind.UsesNumericX() || Categories, _owner._calculation))
+                    with { ShowLegend = Legend, Blanks = Zeros ? WorksheetChartBlankMode.Zero : WorksheetChartBlankMode.Gap };
             else
             {
                 if (prior.Pivot is not null && (kind.UsesNumericX() || IsCombo))
