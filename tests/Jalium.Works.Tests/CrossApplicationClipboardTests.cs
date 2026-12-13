@@ -243,6 +243,38 @@ public sealed class CrossApplicationClipboardTests
     }
 
     [Fact]
+    public async Task WorksheetPasteUsesLinkedChartSnapshotAndPreservesThreeDimensionalSum()
+    {
+        var value = new CellAddress(1, 1);
+        var first = Worksheet.Create("First") with { Cells = ImmutableDictionary<CellAddress, Cell>.Empty.Add(value, new("5")) };
+        var last = Worksheet.Create("Last") with { Cells = ImmutableDictionary<CellAddress, Cell>.Empty.Add(value, new("8")) };
+        var totals = Worksheet.Create("Totals") with
+        {
+            Cells = ImmutableDictionary<CellAddress, Cell>.Empty.Add(default, new("=SUM(First:Last!B2)"))
+        };
+        await using var workbook = ExcelSdk.FromDocument(new WorkbookDocument(Guid.NewGuid(), [first, last, totals]));
+        var chart = new SlideChart(WorksheetChartKind.Column, "Cached", ["One", "Two"], [new("Value", [25, 50])])
+        {
+            WorkbookLink = new("offline-source.xlsx", [new("=Data!$B$2:$B$3", "=Data!$A$2:$A$3", "=Data!$B$1")])
+        };
+        var original = workbook.GetSnapshot();
+        var before = new WorkbookCalculation(ExcelSdk.GetDocument(workbook));
+        Assert.Equal(FormulaValue.Numeric(13), before.Value(totals.Id, default));
+        var preview = ExcelSdk.PreviewPasteChart(workbook, first.Id, new(4, 4), new(chart, 400, 250, "", []));
+        Assert.Null(preview.Chart.WorkbookLink);
+        Assert.Contains(preview.Notices, item => item.Code == "CHART-LINKS");
+        Assert.Throws<InvalidOperationException>(() => ExcelSdk.PasteChart(workbook, preview, WorksPasteFormatting.KeepSource));
+        Assert.Same(original, workbook.GetSnapshot());
+        ExcelSdk.PasteChart(workbook, preview, WorksPasteFormatting.KeepSource, acceptChanges: true);
+        var pasted = ExcelSdk.GetDocument(workbook);
+        Assert.Equal(preview.DataSheetId, pasted.Sheets[^1].Id);
+        Assert.Equal(FormulaValue.Numeric(13), new WorkbookCalculation(pasted).Value(totals.Id, default));
+        Assert.Equal(FormulaValue.Numeric(25), ExcelSdk.CalculateChart(workbook, first.Id, preview.ChartId).Series[0].Values.Points[0].Value);
+        Assert.Equal("REVISION_CONFLICT", Assert.Throws<WorksSdkException>(() =>
+            ExcelSdk.PasteChart(workbook, preview, WorksPasteFormatting.KeepSource, acceptChanges: true)).Diagnostic.Code);
+    }
+
+    [Fact]
     public async Task UnsupportedChartAndInvalidClipboardPayloadReportFailure()
     {
         Assert.Throws<InvalidDataException>(() => WorksClipboard.DecodeTable("{bad}"u8));

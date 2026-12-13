@@ -3,7 +3,10 @@ using System.Collections.Immutable;
 namespace Jalium.Works.Engine;
 
 internal sealed record WorksheetStructureSource(int LastRow, int LastColumn, int LastDrawingRow, int LastDrawingColumn,
-    string? DrawingPart, ImmutableArray<string> ChartParts, ImmutableDictionary<Guid, string> Tables, CompatibilityNotice? GridBlock);
+    string? DrawingPart, ImmutableArray<string> ChartParts, ImmutableDictionary<Guid, string> Tables, CompatibilityNotice? GridBlock)
+{
+    internal int? ChartAppendOrder { get; init; }
+}
 
 internal sealed record WorkbookStructureSave(ImmutableArray<WorkbookStructureOperation> Operations, WorkbookDocument Baseline,
     WorkbookPackageLayout Layout, bool UpdateCaches, ImmutableDictionary<Guid, WorkbookStructuralSharedPatch> SharedFormulas)

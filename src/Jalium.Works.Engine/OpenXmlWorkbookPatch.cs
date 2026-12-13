@@ -7,7 +7,7 @@ namespace Jalium.Works.Engine;
 
 internal static partial class OpenXmlFormat
 {
-    internal static byte[] PatchWorkbook(byte[] bytes, WorkbookDocument document, WorkbookDocument original, bool writeViews,
+    internal static (byte[] Bytes, WorkbookPackageLayout? Layout) PatchWorkbook(byte[] bytes, WorkbookDocument document, WorkbookDocument original, bool writeViews,
         WorkbookWorksheetSave? edits, WorkbookStructureSave? structure, WorkbookWorksheetRename? rename, WorkbookWorksheetRemoval? removal,
         WorkbookPackageLayout? layout,
         CancellationToken token)
@@ -23,6 +23,8 @@ internal static partial class OpenXmlFormat
         var edit = edits?.Cells;
         var append = edits?.Append;
         var tabs = edits?.Tabs;
+        WorkbookPackageLayout? chartLayout = null;
+        Dictionary<Guid, WorksheetStructureSource>? chartStructures = null;
         string? identities = null;
         if (removal is not null && layout is not null)
         {
@@ -87,6 +89,14 @@ internal static partial class OpenXmlFormat
                     if (edit.DataTables.TryGetValue(document.Sheets[index].Id, out var dataTables))
                         PatchDataTableIdentities(map, index, dataTables);
             }
+            if (edit.NeedsRecalculation || !edit.Grids.IsEmpty || edit.StylesChanged)
+                RefreshPastedChartCaches(package, document, native, parts);
+            if (!edit.ChartAppends.IsEmpty)
+            {
+                chartLayout = edit.SavedLayout(native);
+                chartStructures = PatchWorkbookChartAppends(package, document, edit.ChartAppends,
+                    chartLayout, PackageXml(package, parts, identities), parts);
+            }
         }
         if (structure is not null || edit is not null)
         {
@@ -139,7 +149,10 @@ internal static partial class OpenXmlFormat
             PatchWorkbookCalculationProperties(workbook, document, modeChanged);
             parts[workbookPart] = workbook;
         }
-        return WritePatchedPackage(bytes, parts, deleted, token, binaryCopies);
+        var result = WritePatchedPackage(bytes, parts, deleted, token, binaryCopies);
+        if (chartLayout is not null && chartStructures is not null)
+            chartLayout = UpdatedWorkbookChartLayout(result, document, chartLayout, chartStructures, token);
+        return (result, chartLayout);
     }
 
     private static XElement PackageXml(PackageReader package, Dictionary<string, XElement> parts, string path)

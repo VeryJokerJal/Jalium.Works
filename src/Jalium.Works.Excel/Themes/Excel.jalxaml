@@ -5157,6 +5157,9 @@
                       <DockPanel>
                         <sdk:WorkButton DockPanel.Dock="Right" Content="定位" Height="28" Margin="6,0,0,0" Command="{Binding Charts.GoTo}"
                                         Visibility="{Binding Charts.PlacementVisibility}" AccessibleName="定位图表" />
+                        <sdk:WorkButton x:Name="PART_ChartDataSource" DockPanel.Dock="Right" Content="源数据" Height="28" Margin="6,0,0,0"
+                                        Command="{Binding Charts.GoToData}" Visibility="{Binding Charts.DataSourceVisibility}"
+                                        ToolTip="转到图表的数值源区域" />
                         <sdk:WorkButton DockPanel.Dock="Right" Content="复制" Height="28" Margin="6,0,0,0" Command="{Binding Charts.Copy}"
                                         Visibility="{Binding Charts.CopyVisibility}" AccessibleName="复制可编辑图表" ToolTip="复制可编辑图表" />
                         <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Charts.Summary}"

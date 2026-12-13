@@ -56,7 +56,10 @@ internal sealed record WorkbookWorksheetAppend(int FirstIndex, WorkbookDocument 
                 UnsupportedRichTextCells: [], ProtectedRanges: [], ModeledDynamicFormulas: [], ModeledDataTables: [],
                 UnmodeledCells: false, OrderedColumnRanges: true, UnmodeledRowFilters: false, NativeAdvancedFilter: false,
                 DefaultRowsHidden: false, CanUpdateManualVisibility: true,
-                Structure: new(-1, -1, -1, -1, null, [], ImmutableDictionary<Guid, string>.Empty, null),
+                Structure: new(-1, -1, -1, -1, null, [], ImmutableDictionary<Guid, string>.Empty, null)
+                {
+                    ChartAppendOrder = source.IsTransitional ? 0 : null
+                },
                 SharedFormulas: WorksheetSharedFormulas.Empty, CanPatchPrintAreas: true, CanPatchPrintMedia: true,
                 CanPatchRowBreaks: true, CanPatchColumnBreaks: true, CanPatchScenarios: true));
             copySources.Add(sheet.Id, new(part,

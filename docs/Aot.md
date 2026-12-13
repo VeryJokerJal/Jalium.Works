@@ -4,7 +4,7 @@ Jalium Works 使用 .NET 10 Native AOT 构建 Windows x64 和 Linux x64 的桌�
 
 ## 持续验证
 
-可编辑图表剪贴板示例核对工作表计算结果、Word 分栏锚定、配色、替代文字、撤销以及 DOCX 和 PPTX 的内嵌工作簿。Linux X11 桌面验证从工作表复制图表、在 Word 预览与取消、保留源格式粘贴，以及在 PowerPoint 匹配目标配色与撤销。成功标记为 `WORKS_CHART_CLIPBOARD_SDK_OK` 和 `WORKS_CHART_CLIPBOARD_DESKTOP_OK`。 [可编辑图表剪贴板示例](../samples/Jalium.Works.Sdk.Headless/ChartClipboardExample.cs)
+可编辑图表剪贴板示例核对工作表计算结果、Word 分栏锚定、配色、替代文字、撤销以及 DOCX 和 PPTX 的内嵌工作簿。示例将演示图表粘回 Excel，编辑独立数据工作表后核对 XLSX 和 JWORK 回读的系列值。Linux X11 桌面验证实际图表预览、取消、两种配色、Excel 图表的源数据定位、源值重绘、原 XLSX 绘图保留和整次撤销。成功标记为 `WORKS_CHART_CLIPBOARD_SDK_OK` 和 `WORKS_CHART_CLIPBOARD_DESKTOP_OK`。 [可编辑图表剪贴板示例](../samples/Jalium.Works.Sdk.Headless/ChartClipboardExample.cs)
 
 链接图表的无窗口示例验证来源拒绝、公式结果、PPTX 和 JWORK 的离线缓存、原包数据点更新、换源、嵌入与撤销。Linux X11 桌面验证图表窗格中的来源与时间、刷新后更新画面、嵌入后编辑和撤销。成功标记为 `WORKS_LINKED_CHART_WORKBOOK_SDK_OK` 和 `WORKS_LINKED_CHART_WORKBOOK_DESKTOP_OK`。 [链接图表示例](../samples/Jalium.Works.Sdk.Headless/LinkedChartWorkbookExample.cs)
 

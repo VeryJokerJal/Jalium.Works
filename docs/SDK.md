@@ -3228,9 +3228,14 @@ WordSdk.PasteChart(word, preview, WorksPasteFormatting.KeepSource, acceptChanges
 var copied = WordSdk.CopyChart(word, preview.FigureId);
 var slidePreview = PowerPointSdk.PreviewPasteChart(deck, slideId, copied);
 PowerPointSdk.PasteChart(deck, slidePreview, WorksPasteFormatting.MatchDestination, acceptChanges: true);
+var spreadsheetPreview = ExcelSdk.PreviewPasteChart(excel, sheetId, new CellAddress(4, 3),
+    PowerPointSdk.CopyChart(deck, slideId, slidePreview.ObjectId));
+ExcelSdk.PasteChart(excel, spreadsheetPreview, WorksPasteFormatting.KeepSource, acceptChanges: true);
 ```
 
 Word 将图表锚定到正文段落，取所在节的栏宽和页高计算插入尺寸。PowerPoint 预览当前幻灯片中的对象尺寸和位置。粘贴预览绑定目标修订，包含尺寸调整、数据来源或样式转换提示。保留源格式会携带显式系列颜色，匹配目标格式会使用默认配色。整次操作可一次撤销。
+
+Excel 在选中单元格处插入图表，并在工作簿末尾创建「图表数据」工作表。预览提供目标坐标、图表标识和数据表名称。图表面板的「源数据」可转到数值区域。系列引用新表中的类别、数值和名称，缺失值在图表上留空，以等号开头的标签也按文字保存。编辑数据单元格会更新图表，撤销一次可一起移除图表和数据表。XLSX 和 JWORK 均保留这些引用。现有 Transitional XLSX 的绘图部件可安全扩展时，原包保存会保留既有绘图及关系。
 
 桌面可从工作表图表、Word 图形或 PowerPoint 工具栏选择「复制图表」，再通过「粘贴图表」或 Ctrl+V 打开实际图表预览。Word 的连续正文与分页编辑均可定位图表粘贴位置。受支持的柱形、条形、折线、面积、饼和环形图在 DOCX 与 PPTX 中保存为可编辑的原生图表，并写入缓存和内嵌工作簿。 [无窗口示例](../samples/Jalium.Works.Sdk.Headless/ChartClipboardExample.cs)
 

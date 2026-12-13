@@ -41,7 +41,7 @@ internal static partial class OpenXmlFormat
 
     private static WorksheetStructureSource ReadWorksheetStructure(PackageReader package, string part, XElement sheet,
         ImmutableArray<WorkbookTable> tables, int lastRow, int lastColumn, IReadOnlyList<string> manualParts,
-        bool modeledScenarios, ref CompatibilityNotice? referenceBlock)
+        bool modeledScenarios, IReadOnlySet<string> uniqueDrawings, ref CompatibilityNotice? referenceBlock)
     {
         var ns = sheet.Name.Namespace;
         CompatibilityNotice? gridBlock = null;
@@ -99,6 +99,7 @@ internal static partial class OpenXmlFormat
         int drawingRow = -1, drawingColumn = -1;
         string? drawingPart = null;
         ImmutableArray<string> charts = [];
+        int? chartAppendOrder = ns == S && Child(sheet, "drawing") is null && !relationshipTypes.Contains("drawing") ? 0 : null;
         if (Child(sheet, "drawing") is { } link)
         {
             string? relation = RelationshipId(link);
@@ -109,6 +110,9 @@ internal static partial class OpenXmlFormat
                 referenceBlock ??= WorkbookStructureSave.BlockReference(part, "源绘图部件或其关联无法安全更新。");
             else
             {
+                if (ns == S && drawing.Name == WorksheetDrawing + "wsDr" &&
+                    sheet.Elements(ns + "drawing").Count() == 1 && uniqueDrawings.Contains(drawingPart))
+                    chartAppendOrder = drawing.Elements().Count();
                 if (Child(sheet, "sheetFormatPr") is { } format && Flag(format, "zeroHeight"))
                     gridBlock ??= WorkbookStructureSave.BlockGrid(part, "默认隐藏行中的绘图锚点需要另外保留。");
                 foreach (var anchor in drawing.Elements())
@@ -134,7 +138,8 @@ internal static partial class OpenXmlFormat
                 }
             }
         }
-        return new(lastRow, lastColumn, drawingRow, drawingColumn, drawingPart, charts, nativeTables ?? ImmutableDictionary<Guid, string>.Empty, gridBlock);
+        return new(lastRow, lastColumn, drawingRow, drawingColumn, drawingPart, charts,
+            nativeTables ?? ImmutableDictionary<Guid, string>.Empty, gridBlock) { ChartAppendOrder = chartAppendOrder };
     }
 
     private static ImmutableDictionary<Guid, string>? ReadStructureTables(PackageReader package, string part, XElement sheet,

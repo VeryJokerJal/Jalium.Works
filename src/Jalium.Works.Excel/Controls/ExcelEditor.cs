@@ -845,6 +845,12 @@ public partial class ExcelEditor : DocumentPane, ICellGridEditHost
             if (!TryCommitPendingInput()) return;
             if (ActiveSheet is not { } sheet || Clipboard.GetDataObject() is not { } data) return;
             if (await TryPasteCutAsync(data, grid, sheet, session)) return;
+            if (WorksClipboardHost.ReadChart(data) is { } chart)
+            {
+                if (RequireSingleWorksheet())
+                    await ReviewChartPasteAsync(ExcelSdk.PreviewPasteChart(session.Snapshot, sheet.Id, grid.Anchor, chart), session, grid);
+                return;
+            }
             if (HasSheetGroup)
             {
                 if (ReadWorksheetClipboard(data) is { } groupedCells)
@@ -869,6 +875,26 @@ public partial class ExcelEditor : DocumentPane, ICellGridEditHost
             else if (data.GetData(DataFormats.UnicodeText) is string { Length: > 0 } text) PasteText(grid, sheet, text);
         }
         catch (Exception error) when (error is not OutOfMemoryException) { ImagePasteError(error); }
+    }
+
+    private async Task ReviewChartPasteAsync(WorksheetChartPastePreview preview, DocumentSession session, CellGrid grid)
+    {
+        _reviewingClipboard = true;
+        try
+        {
+            string summary = $"将图表插入「{preview.Sheet.Name}」的 {preview.Destination}，并创建工作表「{preview.DataSheetName}」供编辑数据。";
+            var formatting = await WorksClipboardHost.ConfirmAsync("粘贴图表", summary, preview.Notices, preview.Chart);
+            if (formatting is not { } choice) return;
+            if (!CanEdit || !ReferenceEquals(Session, session) || !ReferenceEquals(_grid, grid) ||
+                ActiveSheet?.Id != preview.SheetId || grid.Anchor != preview.Destination)
+                throw new InvalidOperationException("粘贴位置已更改。请选择目标单元格后重试。");
+            if (session.Execute(EditCommand.Create(preview.Snapshot, preview.ToEdit(choice, acceptChanges: true), "Desktop")).Changed)
+            {
+                _tools.Charts.Select(preview.ChartId);
+                SetStatus($"已粘贴可编辑图表 · 数据工作表：{preview.DataSheetName}");
+            }
+        }
+        finally { _reviewingClipboard = false; }
     }
 
     private async Task ReviewWorksheetPasteAsync(WorksheetTablePastePreview preview, DocumentSession session, CellGrid grid, string title,

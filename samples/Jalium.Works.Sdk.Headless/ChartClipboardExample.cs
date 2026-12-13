@@ -109,7 +109,46 @@ internal static class ChartClipboardExample
         WordSdk.PasteChart(report, returned, WorksPasteFormatting.KeepSource, acceptChanges: true);
         if (returned.FigureId == figure.Root.Id || !fromSlide.Chart.HasSameData(WordSdk.GetChart(report, returned.FigureId)))
             throw new InvalidDataException("The returned chart did not become an independent, editable Word figure.");
+        await VerifyWorksheetPasteAsync(fromSlide, token);
         Console.WriteLine("WORKS_CHART_CLIPBOARD_SDK_OK");
+    }
+
+    private static async Task VerifyWorksheetPasteAsync(WorksChartClipboard source, CancellationToken token)
+    {
+        var target = Worksheet.Create("报表") with
+        {
+            Cells = ImmutableDictionary<CellAddress, Cell>.Empty.Add(new(1, 3), new("原内容"))
+        };
+        await using var workbook = ExcelSdk.FromDocument(new WorkbookDocument(Guid.NewGuid(), [target, Worksheet.Create("附录")]));
+        var before = workbook.GetSnapshot();
+        var preview = ExcelSdk.PreviewPasteChart(workbook, target.Id, new(1, 3), source);
+        if (!ReferenceEquals(before, workbook.GetSnapshot()) || preview.Destination != new CellAddress(1, 3))
+            throw new InvalidDataException("The Excel chart preview changed the workbook or lost the selected cell.");
+        ExcelSdk.PasteChart(workbook, preview, WorksPasteFormatting.MatchDestination);
+        var pasted = ExcelSdk.GetDocument(workbook);
+        if (workbook.GetSnapshot().Revision != before.Revision + 1 || pasted.Sheets.Length != 3 ||
+            pasted.Sheets[2].Id != preview.DataSheetId || pasted.Sheets[0].Cells[new(1, 3)].Input != "原内容" ||
+            ExcelSdk.CalculateChart(workbook, target.Id, preview.ChartId).Series[0].Values.Points[0].Value != FormulaValue.Numeric(19))
+            throw new InvalidDataException("The chart and its named data sheet were not pasted together at the selected cell.");
+        if (!workbook.Undo() || ExcelSdk.GetDocument(workbook).Sheets.Length != 2 ||
+            !ExcelSdk.GetDocument(workbook).Sheets[0].Charts.IsEmpty || !workbook.Redo())
+            throw new InvalidDataException("Excel did not undo and redo the chart and data sheet together.");
+
+        var change = ImmutableDictionary<CellAddress, Cell?>.Empty.Add(new(1, 1), new("43", CellValueKind.Number));
+        workbook.ApplyCommands(new(workbook.DocumentId, workbook.GetSnapshot().Revision, Guid.NewGuid(),
+            "chart-clipboard-example", [new SetCells(preview.DataSheetId, change)]));
+        foreach (var (format, filename) in new[] { (Format.Xlsx, "交付图表.xlsx"), (Format.Works, "交付图表.jwork") })
+        {
+            using var saved = new MemoryStream();
+            await workbook.SaveCopyAsync(saved, format, cancellationToken: token);
+            saved.Position = 0;
+            await using var reloaded = await ExcelSdk.OpenAsync(saved, new(filename), token);
+            var calculated = ExcelSdk.CalculateChart(reloaded, target.Id, preview.ChartId);
+            if (calculated.Chart.Formatting?.Description != Description ||
+                calculated.Series[0].Values.Points[0].Value != FormulaValue.Numeric(43) ||
+                calculated.Series[0].Categories?.Points[0].Value != FormulaValue.String("准备"))
+                throw new InvalidDataException("The saved worksheet chart lost its description or editable cell references.");
+        }
     }
 
     private static void VerifyEmbeddedWorkbook(MemoryStream stream, string directory)

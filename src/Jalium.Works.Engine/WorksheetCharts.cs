@@ -233,7 +233,7 @@ public static class WorksheetCharts
         bool dateAxis = hasCategories && !kind.UsesNumericX() && kind is not (WorksheetChartKind.Radar or WorksheetChartKind.Pie or WorksheetChartKind.Doughnut) &&
             Enumerable.Range(first, length).Any(row => sheet.Cells.GetValueOrDefault(new CellAddress(row, range.Left))?.Style?.NumberFormat
                 is CellNumberFormat.Date or CellNumberFormat.DateTime);
-        var categories = hasCategories ? new WorksheetChartSource(Formula(range.Left, first, range.Bottom),
+        var categories = hasCategories ? new WorksheetChartSource(SourceFormula(sheet.Name, range.Left, first, range.Bottom),
             dateAxis || kind.UsesNumericX() ? WorksheetChartDataKind.Numbers : WorksheetChartDataKind.Labels) : null;
         var calculation = !firstRowIsHeader ? null :
             ReferenceEquals(current?.SourceWorkbook, workbook) ? current : new WorkbookCalculation(workbook);
@@ -256,23 +256,23 @@ public static class WorksheetCharts
                 var label = value.Display(sheet.Cells.GetValueOrDefault(header)?.Style, CultureInfo.InvariantCulture, workbook.DateSystem);
                 if (value.Kind is not (FormulaValueKind.Blank or FormulaValueKind.Error) && label.Length is > 0 and <= 255)
                     name = label;
-                binding = new WorksheetChartSource(Formula(column, range.Top, range.Top), WorksheetChartDataKind.Labels);
+                binding = new WorksheetChartSource(SourceFormula(sheet.Name, column, range.Top, range.Top), WorksheetChartDataKind.Labels);
             }
-            return new WorksheetChartSeries(Guid.NewGuid(), name, new WorksheetChartSource(Formula(column, first, range.Bottom)), categories, binding)
+            return new WorksheetChartSeries(Guid.NewGuid(), name, new WorksheetChartSource(SourceFormula(sheet.Name, column, first, range.Bottom)), categories, binding)
             {
                 Combo = kind != WorksheetChartKind.Combo ? null : index == count - 1
                     ? new(WorksheetChartKind.Line, SecondaryAxis: true) : new(WorksheetChartKind.Column),
-                BubbleSizes = bubbles ? new WorksheetChartSource(Formula(column + 1, first, range.Bottom)) : null
+                BubbleSizes = bubbles ? new WorksheetChartSource(SourceFormula(sheet.Name, column + 1, first, range.Bottom)) : null
             };
         }
+    }
 
-        string Formula(int column, int start, int end)
-        {
-            string address = "$" + CellAddress.ColumnLabel(column) + "$";
-            string from = address + (start + 1).ToString(CultureInfo.InvariantCulture);
-            string to = address + (end + 1).ToString(CultureInfo.InvariantCulture);
-            return "='" + sheet.Name.Replace("'", "''", StringComparison.Ordinal) + "'!" + from + (start == end ? "" : ":" + to);
-        }
+    internal static string SourceFormula(string sheetName, int column, int start, int end)
+    {
+        string address = "$" + CellAddress.ColumnLabel(column) + "$";
+        string from = address + (start + 1).ToString(CultureInfo.InvariantCulture);
+        string to = address + (end + 1).ToString(CultureInfo.InvariantCulture);
+        return "='" + sheetName.Replace("'", "''", StringComparison.Ordinal) + "'!" + from + (start == end ? "" : ":" + to);
     }
 }
 

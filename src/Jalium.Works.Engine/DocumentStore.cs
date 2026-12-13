@@ -268,7 +268,7 @@ public static partial class DocumentStore
             }
 
             var protection = await PrepareProtectionAsync(capture.Protection, format, password, cancellationToken).ConfigureAwait(false);
-            var (bytes, savedWordLayout) = await EncodeAsync(document, capture.Path, capture.Source, format, capture.View, plan,
+            var (bytes, savedWordLayout, savedWorkbookLayout) = await EncodeAsync(document, capture.Path, capture.Source, format, capture.View, plan,
                     capture.Protection, protection, cancellationToken)
                 .ConfigureAwait(false);
             string digest = Digest(bytes);
@@ -316,7 +316,9 @@ public static partial class DocumentStore
             var layout = plan.KeepsSource
                 ? plan.WorksheetEdits?.Layout ?? plan.Structure?.Layout ?? plan.Rename?.Layout ?? plan.Removal?.Layout ?? capture.Source?.WorkbookLayout
                 : null;
-            if (layout is not null && plan.WorksheetEdits?.Cells is { } edits)
+            if (savedWorkbookLayout is not null)
+                layout = savedWorkbookLayout;
+            else if (layout is not null && plan.WorksheetEdits?.Cells is { } edits)
                 layout = edits.SavedLayout(layout);
             session.MarkSaved(capture.Snapshot, target, new SourceFile(format, digest, document,
                 plan.KeepsSource && capture.Source!.FromExternal, NativeVersion: format == DocumentFormat.Works
@@ -369,7 +371,7 @@ public static partial class DocumentStore
             approval, allowLoss);
         cancellationToken.ThrowIfCancellationRequested();
         var protection = await PrepareProtectionAsync(capture.Protection, preview.Format, password, cancellationToken).ConfigureAwait(false);
-        var (bytes, _) = await EncodeAsync(document, capture.Path, capture.Source, preview.Format, capture.View, plan,
+        var (bytes, _, _) = await EncodeAsync(document, capture.Path, capture.Source, preview.Format, capture.View, plan,
             capture.Protection, protection, cancellationToken).ConfigureAwait(false);
         await output.WriteAsync(bytes, cancellationToken).ConfigureAwait(false);
         return new WriteReceipt(capture.Snapshot.Revision, preview.Format, Digest(bytes), bytes.Length, false, preview);
@@ -553,20 +555,25 @@ public static partial class DocumentStore
         (current?.Additional ?? book.AdditionalWindows).Select(window => window.Id)
             .SequenceEqual((stored?.Additional ?? original.AdditionalWindows).Select(window => window.Id));
 
-    private static async Task<(byte[] Bytes, WordPackageLayout? WordLayout)> EncodeAsync(OfficeDocument document, string? path, SourceFile? source, DocumentFormat format,
+    private static async Task<(byte[] Bytes, WordPackageLayout? WordLayout, WorkbookPackageLayout? WorkbookLayout)> EncodeAsync(
+        OfficeDocument document, string? path, SourceFile? source, DocumentFormat format,
         WorkbookSaveView view, SourceSavePlan plan, OfficePackageEncryption? sourceProtection, OfficePackageEncryption? targetProtection,
         CancellationToken token)
     {
         if (plan.ExactCopy && ReferenceEquals(sourceProtection, targetProtection))
-            return (await ReadOriginalAsync(path, source!, token).ConfigureAwait(false), null);
+            return (await ReadOriginalAsync(path, source!, token).ConfigureAwait(false), null, null);
 
-        var (bytes, layout) = await EncodeClearAsync(document, path, source, format, view, plan, sourceProtection, token).ConfigureAwait(false);
-        if (targetProtection is null) return (bytes, layout);
-        try { return (await Task.Run(() => targetProtection.WritePackage(bytes, token), token).ConfigureAwait(false), layout); }
-        finally { CryptographicOperations.ZeroMemory(bytes); }
+        var result = await EncodeClearAsync(document, path, source, format, view, plan, sourceProtection, token).ConfigureAwait(false);
+        if (targetProtection is null) return result;
+        try
+        {
+            return (await Task.Run(() => targetProtection.WritePackage(result.Bytes, token), token).ConfigureAwait(false),
+                result.WordLayout, result.WorkbookLayout);
+        }
+        finally { CryptographicOperations.ZeroMemory(result.Bytes); }
     }
 
-    private static async Task<(byte[] Bytes, WordPackageLayout? WordLayout)> EncodeClearAsync(OfficeDocument document, string? path,
+    private static async Task<(byte[] Bytes, WordPackageLayout? WordLayout, WorkbookPackageLayout? WorkbookLayout)> EncodeClearAsync(OfficeDocument document, string? path,
         SourceFile? source, DocumentFormat format, WorkbookSaveView view, SourceSavePlan plan, OfficePackageEncryption? protection,
         CancellationToken token)
     {
@@ -576,7 +583,7 @@ public static partial class DocumentStore
                 ? await ReadOriginalAsync(path, source, token).ConfigureAwait(false) : null;
             if (document is WorkbookDocument workbook && format != DocumentFormat.Works)
                 document = OpenXmlFormat.ConvertXlsbFormulaCaches(workbook);
-            return (await Task.Run(() => Write(WithSavedViews(document, view), format, token, metadataSource), token).ConfigureAwait(false), null);
+            return (await Task.Run(() => Write(WithSavedViews(document, view), format, token, metadataSource), token).ConfigureAwait(false), null, null);
         }
         byte[] bytes = await ReadOriginalAsync(path, source!, token).ConfigureAwait(false);
         if (protection is not null)
@@ -584,20 +591,24 @@ public static partial class DocumentStore
             var encrypted = bytes;
             bytes = await Task.Run(() => protection.ReadOriginal(encrypted, token), token).ConfigureAwait(false);
         }
-        if (plan.ExactCopy) return (bytes, null);
+        if (plan.ExactCopy) return (bytes, null, null);
         try
         {
             if (plan.TextEdits is { } textEdits)
-                return await Task.Run(() => OpenXmlFormat.PatchWordBody(bytes, textEdits, source!.WordLayout!, format, token), token).ConfigureAwait(false);
+            {
+                var (word, layout) = await Task.Run(() => OpenXmlFormat.PatchWordBody(bytes, textEdits, source!.WordLayout!, format, token), token).ConfigureAwait(false);
+                return (word, layout, null);
+            }
             if (plan.PresentationEdits is { } slideEdits)
-                return (await Task.Run(() => OpenXmlFormat.PatchPresentation(bytes, slideEdits, token), token).ConfigureAwait(false), null);
+                return (await Task.Run(() => OpenXmlFormat.PatchPresentation(bytes, slideEdits, token), token).ConfigureAwait(false), null, null);
             if (plan.XlsbValues is { } values)
-                return (await Task.Run(() => OpenXmlFormat.PatchXlsbValues(bytes, values, token), token).ConfigureAwait(false), null);
-            return (await Task.Run(() => OpenXmlFormat.PatchWorkbook(bytes,
+                return (await Task.Run(() => OpenXmlFormat.PatchXlsbValues(bytes, values, token), token).ConfigureAwait(false), null, null);
+            var (workbookBytes, workbookLayout) = await Task.Run(() => OpenXmlFormat.PatchWorkbook(bytes,
                 (WorkbookDocument)WithSavedViews(document, view),
                 (WorkbookDocument)WithSavedViews(source!.Original, new(source.StoredTabs,
                     source.StoredSplits ?? ImmutableDictionary<Guid, WorksheetSplitView>.Empty, source.StoredWindows)),
-                plan.PatchViews, plan.WorksheetEdits, plan.Structure, plan.Rename, plan.Removal, source.WorkbookLayout, token), token).ConfigureAwait(false), null);
+                plan.PatchViews, plan.WorksheetEdits, plan.Structure, plan.Rename, plan.Removal, source.WorkbookLayout, token), token).ConfigureAwait(false);
+            return (workbookBytes, null, workbookLayout);
         }
         finally { if (protection is not null) CryptographicOperations.ZeroMemory(bytes); }
     }

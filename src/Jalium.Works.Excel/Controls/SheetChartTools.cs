@@ -111,6 +111,7 @@ public partial class ExcelEditor
             Apply = new(ApplyChart, () => CanWrite);
             Delete = new(DeleteChart, () => CanWrite && _loaded is not null && owner.ActiveSheet is not null);
             GoTo = new(GoToChart, () => _loaded is not null && owner.ActiveSheet is not null && owner._grid is not null);
+            GoToData = new(GoToSeriesData, () => DataSource() is not null);
             Copy = new(CopyChart, () => CanCopyChart);
             ToggleFormatting = new(() => FormattingOpen = !FormattingOpen);
             UsePalette = new(ApplyPalette, _ => CanWrite && !IsPie && _loaded?.Pivot is null);
@@ -143,6 +144,7 @@ public partial class ExcelEditor
         public WorksCommand Apply { get; }
         public WorksCommand Delete { get; }
         public WorksCommand GoTo { get; }
+        public WorksCommand GoToData { get; }
         public WorksCommand Copy { get; }
         public bool IsOpen
         {
@@ -159,6 +161,7 @@ public partial class ExcelEditor
         internal Guid? SelectedId => _id;
         public Visibility Visibility => UiState.Visible(IsOpen);
         public Visibility NewVisibility => UiState.Visible(_loaded is null);
+        public Visibility DataSourceVisibility => UiState.Visible(DataSource() is not null);
         public Visibility EditVisibility => UiState.Visible(_loaded is not null);
         public Visibility SeriesSourceVisibility => UiState.Visible(_loaded is not null && _loaded.Pivot is not { IsLinked: true });
         public Visibility PivotOptionsVisibility => UiState.Visible(_loaded?.Pivot is { IsLinked: true });
@@ -305,6 +308,8 @@ public partial class ExcelEditor
             Apply.Requery();
             Delete.Requery();
             GoTo.Requery();
+            GoToData.Requery();
+            Notify(nameof(DataSourceVisibility));
             Copy.Requery();
             UsePalette.Requery();
             SaveTemplate.Requery();
@@ -351,7 +356,7 @@ public partial class ExcelEditor
             IsOpen = true;
         }
 
-        private void Select(Guid? chart)
+        internal void Select(Guid? chart)
         {
             _id = chart;
             Notify(nameof(ChartIndex));
@@ -625,6 +630,23 @@ public partial class ExcelEditor
             var bounds = layout.ChartBounds(chart.Anchor);
             var address = layout.CellAt(bounds.X, bounds.Y);
             grid.Select(address, address, scroll: true);
+        }
+
+        private WorksheetRangeAddress? DataSource()
+        {
+            if (_owner._workbook is not { } book || _owner.ActiveTab is not { } sheet ||
+                _loaded?.Series.FirstOrDefault()?.Values.Formula is not { } formula ||
+                !WorksheetRangeAddress.TryParse(book, sheet.Id, formula, out var range) ||
+                !book.Sheets.Any(item => item.Id == range.SheetId && item.IsVisible && !item.IsChartSheet)) return null;
+            return range;
+        }
+
+        private void GoToSeriesData()
+        {
+            if (!_owner.TryCommitPendingInput() || DataSource() is not { } source) return;
+            _owner.SelectSheet(source.SheetId);
+            if (_owner.ActiveSheet?.Id == source.SheetId)
+                _owner._grid?.Select(source.Range.Start, source.Range.End, scroll: true);
         }
     }
 }

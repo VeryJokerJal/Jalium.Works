@@ -11,6 +11,7 @@ internal sealed record WorkbookPackageLayout(
     string WorkbookPart, ImmutableHashSet<string> ReservedWorksheetParts, bool CanAppendWorksheets,
     bool CanReorderWorksheets, ImmutableDictionary<string, Guid> WorksheetIdentities)
 {
+    internal bool IsTransitional { get; init; }
     internal ImmutableDictionary<Guid, WorksheetCopySource> CopySources { get; init; } =
         ImmutableDictionary<Guid, WorksheetCopySource>.Empty;
     internal ImmutableArray<WorksheetRemovalDependency> WorksheetRemovalDependencies { get; init; } = [];
@@ -37,6 +38,7 @@ internal static partial class OpenXmlFormat
         private string? _stylesPart;
         private bool _canChangeStyles = true, _unmodeledStyles;
         private CompatibilityNotice? _structureReferenceBlock;
+        private HashSet<string>? _uniqueDrawings;
 
         internal void ReadStyles(string? part, XElement? styles)
         {
@@ -84,6 +86,7 @@ internal static partial class OpenXmlFormat
                     WorkbookWorksheetAppend.PartPrefix, StringComparison.OrdinalIgnoreCase)).ToImmutableHashSet(StringComparer.OrdinalIgnoreCase), canAppend,
                 canReorder, package.WorksheetIdentities)
             {
+                IsTransitional = workbook.Name.Namespace == S,
                 CopySources = _copySources.ToImmutable(),
                 WorksheetRemovalDependencies = ReadWorksheetRemovalDependencies(package, workbookPart, workbook, _copySources.ToImmutable())
             };
@@ -169,7 +172,7 @@ internal static partial class OpenXmlFormat
                 _structureReferenceBlock ??= WorkbookStructureSave.BlockReference(part, "源工作表的单元格坐标无法确定。");
             var manualParts = package.RelatedParts(part, OutlineManualVisibilityRelationship).Take(2).ToArray();
             var structure = ReadWorksheetStructure(package, part, sheet, tables, lastRow, lastNativeColumn, manualParts,
-                canPatchScenarios, ref _structureReferenceBlock);
+                canPatchScenarios, _uniqueDrawings ??= package.UniqueRelatedParts("drawing"), ref _structureReferenceBlock);
             _sheets.Add(id, new(part, ordered, protectedCells.ToImmutable(), richText.ToImmutable(), unsupportedRichText, ranges.ToImmutable(),
                 modeledDynamic.ToImmutable(), modeledDataTables.ToImmutable(), unmodeledCells, OrderedNativeColumnRanges(sheet), unmodeledRowFilters,
                 Child(sheet, "autoFilter") is null && Child(sheet, "sheetPr") is { } properties && Flag(properties, "filterMode"),

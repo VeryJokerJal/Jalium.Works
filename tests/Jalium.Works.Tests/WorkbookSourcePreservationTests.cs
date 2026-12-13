@@ -21,6 +21,86 @@ public sealed class WorkbookSourcePreservationTests
     private static readonly XNamespace Extension = "urn:example:retained-workbook-data";
     private static readonly byte[] OpaqueBytes = [0, 7, 255, 116, 31, 22];
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task NativeChartPasteAddsEditableDataAndPreservesExistingPartsAcrossSaves(bool withDrawing)
+    {
+        var prior = new WorksheetChart(Guid.NewGuid(), "Original", WorksheetChartKind.Column,
+            new(new(At("H12"))), [new(Guid.NewGuid(), "Original series", new(null) { Cache = [FormulaValue.Numeric(4)] })]);
+        var target = Worksheet.Create("Target") with
+        {
+            Cells = ImmutableDictionary<CellAddress, Cell>.Empty.Add(At("D4"), new("Keep me")),
+            Charts = withDrawing ? [prior] : []
+        };
+        var neighbor = Worksheet.Create("Neighbor") with
+        {
+            Cells = ImmutableDictionary<CellAddress, Cell>.Empty.Add(At("A1"), new("Unchanged"))
+        };
+        await using var authored = ExcelSdk.FromDocument(new WorkbookDocument(Guid.NewGuid(), [target, neighbor]));
+        var chart = new SlideChart(WorksheetChartKind.Line, "Quarterly delivery", ["=2+3", "001"],
+            [new("=Actual", [19, null], "#7355C6")], ShowDataLabels: true, CategoryAxisTitle: "Batch", ValueAxisTitle: "Units");
+        var source = new WorksChartClipboard(chart, 360, 216, "Delivery trend", []);
+        string path = Path.Combine(Path.GetTempPath(), $"native-chart-paste-{Guid.NewGuid():N}.xlsx");
+        try
+        {
+            var original = await Save(authored);
+            var originalParts = Entries(original);
+            await File.WriteAllBytesAsync(path, original);
+            await using var workbook = await ExcelSdk.OpenAsync(path);
+            var paste = ExcelSdk.PreviewPasteChart(workbook, target.Id, At("D4"), source);
+            Assert.True(ExcelSdk.PasteChart(workbook, paste, WorksPasteFormatting.KeepSource).Changed);
+            var workbookAfter = ExcelSdk.GetDocument(workbook);
+            Assert.Equal(new[] { target.Id, neighbor.Id, paste.DataSheetId }, workbookAfter.Sheets.Select(item => item.Id));
+            Assert.Equal("Keep me", workbookAfter.Sheets[0].Cells[At("D4")].Input);
+            var pasted = workbookAfter.Sheets[0].Charts[^1];
+            Assert.Equal(At("D4"), pasted.Anchor.From.Cell);
+            var data = workbookAfter.Sheets[2];
+            Assert.Equal(new Cell("=Actual", CellValueKind.Text), data.Cells[At("B1")]);
+            Assert.Equal(new Cell("=2+3", CellValueKind.Text), data.Cells[At("A2")]);
+            Assert.Equal(new Cell("001", CellValueKind.Text), data.Cells[At("A3")]);
+            Assert.False(data.Cells.ContainsKey(At("B3")));
+            Assert.Equal(FormulaValue.Blank, ExcelSdk.CalculateChart(workbook, target.Id, paste.ChartId).Series[0].Values.Points[1].Value);
+
+            Assert.True(workbook.Undo());
+            Assert.Equal(2, ExcelSdk.GetDocument(workbook).Sheets.Length);
+            Assert.DoesNotContain(ExcelSdk.GetDocument(workbook).Sheets[0].Charts, item => item.Id == paste.ChartId);
+            Assert.True(workbook.Redo());
+            Set(workbook, new SetCells(data.Id, ImmutableDictionary<CellAddress, Cell?>.Empty.Add(At("B2"), new("31", CellValueKind.Number))));
+            var preflight = workbook.PreviewSave(WorksFormat.Xlsx);
+            Assert.Contains(preflight.Notices, notice => notice.Code == "XLS-PACKAGE-CHART-APPEND" && notice.Impact == CompatibilityImpact.Information);
+            await workbook.SaveAsync(path);
+            var savedParts = Entries(await File.ReadAllBytesAsync(path));
+            Assert.Equal(originalParts[Totals], savedParts[Totals]);
+            if (withDrawing) Assert.Equal(originalParts["xl/charts/chart1.xml"], savedParts["xl/charts/chart1.xml"]);
+            string addedPart = Assert.Single(savedParts.Keys, key => key.Contains($"works-sheet-chart-{paste.ChartId:N}", StringComparison.Ordinal));
+            var savedChart = Xml(savedParts[addedPart]);
+            Assert.Contains(savedChart.Descendants(), item => item.Name.LocalName == "f" && item.Value == $"'{data.Name}'!$B$2:$B$3");
+            Assert.Contains(savedChart.Descendants(), item => item.Name.LocalName == "v" && item.Value == "31");
+
+            var second = ExcelSdk.PreviewPasteChart(workbook, target.Id, At("G4"), source);
+            Assert.NotEqual(paste.DataSheetName, second.DataSheetName);
+            ExcelSdk.PasteChart(workbook, second, WorksPasteFormatting.MatchDestination);
+            Assert.Contains(workbook.PreviewSave(WorksFormat.Xlsx).Notices, notice => notice.Code == "XLS-PACKAGE-CHART-APPEND");
+            await workbook.SaveAsync(path);
+            var secondSave = Entries(await File.ReadAllBytesAsync(path));
+            Assert.Equal(savedParts[addedPart], secondSave[addedPart]);
+            Set(workbook, new SetCells(data.Id, ImmutableDictionary<CellAddress, Cell?>.Empty.Add(At("B2"), new("47", CellValueKind.Number))));
+            await workbook.SaveAsync(path);
+            var refreshedParts = Entries(await File.ReadAllBytesAsync(path));
+            var refreshedChart = Xml(refreshedParts[addedPart]);
+            Assert.Contains(refreshedChart.Descendants(), item => item.Name.LocalName == "v" && item.Value == "47");
+            if (withDrawing) Assert.Equal(originalParts["xl/charts/chart1.xml"], refreshedParts["xl/charts/chart1.xml"]);
+            await using var reopened = await ExcelSdk.OpenAsync(path);
+            var reopenedChart = ExcelSdk.CalculateChart(reopened, target.Id, paste.ChartId);
+            Assert.Equal("Delivery trend", reopenedChart.Chart.Formatting?.Description);
+            Assert.Equal("#7355C6", reopenedChart.Chart.Series[0].Formatting?.Color);
+            Assert.Equal(FormulaValue.Numeric(47), reopenedChart.Series[0].Values.Points[0].Value);
+            Assert.Null(ExcelSdk.CalculateChart(reopened, target.Id, second.ChartId).Chart.Series[0].Formatting?.Color);
+        }
+        finally { File.Delete(path); }
+    }
+
     [Fact]
     public async Task NativeWorksheetDeletionRewritesReferencesAndRemovesExclusivePartsAcrossSaves()
     {

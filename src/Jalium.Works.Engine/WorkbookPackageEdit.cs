@@ -13,7 +13,8 @@ internal sealed record WorkbookPackageEdit(
     WorkbookTablePackageEdit? TableSettings, ImmutableDictionary<Guid, WorkbookSharedFormulaPatch> SharedFormulas,
     ImmutableHashSet<Guid> PrintAreas, ImmutableHashSet<Guid> PrintMedia, ImmutableHashSet<Guid> PrintBreaks,
     WorkbookCalculationMode CalculationMode, bool ManualCalculationStatusChanged,
-    ImmutableDictionary<Guid, WorkbookDataTablePackageEdit> DataTables, ImmutableHashSet<Guid> Scenarios, WorkbookDefinedNamePackageEdit? DefinedNames)
+    ImmutableDictionary<Guid, WorkbookDataTablePackageEdit> DataTables, ImmutableHashSet<Guid> Scenarios, WorkbookDefinedNamePackageEdit? DefinedNames,
+    ImmutableDictionary<Guid, ImmutableArray<WorksheetChart>> ChartAppends)
 {
     private const int MaximumCalculatedFormulas = 20_000;
 
@@ -94,6 +95,7 @@ internal sealed record WorkbookPackageEdit(
         var printBreaks = ImmutableHashSet.CreateBuilder<Guid>();
         var dataTables = ImmutableDictionary.CreateBuilder<Guid, WorkbookDataTablePackageEdit>();
         var scenarios = ImmutableHashSet.CreateBuilder<Guid>();
+        var chartAppends = ImmutableDictionary.CreateBuilder<Guid, ImmutableArray<WorksheetChart>>();
         var notices = ImmutableArray.CreateBuilder<CompatibilityNotice>();
         if (definedNames is not null) notices.Add(WorkbookDefinedNamePackageEdit.Notice);
         var recorded = tables is null ? WorkbookCellEdits.Between(previous, current)?.ToLookup(item => item.SheetId) : null;
@@ -116,6 +118,20 @@ internal sealed record WorkbookPackageEdit(
             if (ReferenceEquals(sheet, baseline)) continue;
             var projected = tables is null ? baseline : tables.ProjectDependencies(baseline, sheet);
             if (projected is null) return null;
+            var gridSheet = sheet;
+            if (sheet.Charts.Length > projected.Charts.Length)
+            {
+                var added = sheet.Charts.Slice(projected.Charts.Length, sheet.Charts.Length - projected.Charts.Length);
+                if (source.Worksheets.GetValueOrDefault(sheet.Id)?.Structure.ChartAppendOrder is not { } order ||
+                    order + added.Length > 256 ||
+                    added.Select((chart, offset) => chart.Pivot is not null || chart.DrawingOrder != order + offset).Any(incompatible => incompatible))
+                {
+                    blocked = Loss("XLS-PACKAGE-CHART-APPEND", sheet.Name, "源绘图的位置或关系无法安全扩展。可将带图表的工作簿另存为兼容副本。");
+                    return null;
+                }
+                chartAppends.Add(sheet.Id, added);
+                gridSheet = sheet with { Charts = sheet.Charts.Slice(0, projected.Charts.Length) };
+            }
             var priorPrint = projected.PrintSettings ?? new WorksheetPrintSettings();
             var printing = sheet.PrintSettings;
             bool printAreaChanged = !(printing?.PrintAreas ?? []).SequenceEqual(priorPrint.PrintAreas);
@@ -162,7 +178,7 @@ internal sealed record WorkbookPackageEdit(
                 Drawings = baseline.Drawings, DrawingPassthrough = baseline.DrawingPassthrough, DataTables = baseline.DataTables,
                 ScenarioSet = baseline.ScenarioSet,
                 PrintSettings = patchPrinting ? projected.PrintSettings : sheet.PrintSettings } != projected ||
-                WorkbookGridPatch.Create(projected, sheet) is not { } grid)
+                WorkbookGridPatch.Create(projected, gridSheet) is not { } grid)
                 return null;
 
             var addresses = recorded is null
@@ -284,7 +300,8 @@ internal sealed record WorkbookPackageEdit(
         }
         if ((!keepEmpty && definedNames is null && changed.Count == 0 && grids.Count == 0 && tables is null && printAreas.Count == 0 &&
             printMedia.Count == 0 && printBreaks.Count == 0 && current.DataModel == previous.DataModel &&
-            !settingsChanged && !manualCalculationStatusChanged && dataTables.Count == 0 && scenarios.Count == 0) || rebuildFormulas) return null;
+            !settingsChanged && !manualCalculationStatusChanged && dataTables.Count == 0 && scenarios.Count == 0 && chartAppends.Count == 0) ||
+            rebuildFormulas) return null;
         if (stylesChanged && !source.CanChangeStyles)
         {
             blocked = Loss("XLS-PACKAGE-STYLE-TABLE", source.StylesPart ?? "单元格格式", "源样式表无法安全扩展。格式编辑需要另存副本。");
@@ -316,9 +333,13 @@ internal sealed record WorkbookPackageEdit(
                 "筛选结果与数据透视缓存随原包保留。可在 Excel 中重新应用筛选或刷新数据。"));
         if (current.Sheets.Any(sheet => printMedia.Contains(sheet.Id) && sheet.PrintSettings?.CustomPaper is not null))
             notices.Add(OpenXmlFormat.CustomWorksheetPaperNotice());
+        if (chartAppends.Count != 0)
+            notices.Add(new("XLS-PACKAGE-CHART-APPEND", "Excel 工作簿", CompatibilityImpact.Information,
+                "保存将在原包添加图表和数据引用，保留现有绘图对象及关联部件。"));
         return new(changed.ToImmutable(), grids.ToImmutable(), Math.Max(0, formulaCount), needsRecalculation, stylesChanged, formulasChanged,
             updateCaches, notices.ToImmutable(), tables, shared.ToImmutable(), printAreas.ToImmutable(), printMedia.ToImmutable(),
-            printBreaks.ToImmutable(), current.CalculationMode, manualCalculationStatusChanged, dataTables.ToImmutable(), scenarios.ToImmutable(), definedNames);
+            printBreaks.ToImmutable(), current.CalculationMode, manualCalculationStatusChanged, dataTables.ToImmutable(), scenarios.ToImmutable(), definedNames,
+            chartAppends.ToImmutable());
     }
 
     private static bool CanPatchDataTables(WorksheetPackageLayout native, WorkbookDataTablePackageEdit edit)

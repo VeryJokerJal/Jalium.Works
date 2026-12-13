@@ -1,5 +1,7 @@
 #if WORKS_VERIFY_EDITOR_LIFETIME
 using System.Collections.Immutable;
+using System.Diagnostics;
+using System.Globalization;
 using Jalium.UI;
 using Jalium.UI.Controls;
 using Jalium.Works.Engine;
@@ -102,6 +104,72 @@ public partial class WorksWindow
         LifetimePart<Button>(await ReviewAsync(), "PART_PrimaryButton")!.PerformClick();
         await WaitAsync(() => wordTab.Session.Snapshot.Document is TextDocument { Figures.Length: 2 },
             "paste the presentation chart into the fixed Word page");
+
+        excel = await OpenAsync<ExcelEditor>(sourcePath);
+        var excelTab = _model.ActiveTab!;
+        var target = new CellAddress(6, 0);
+        await WaitAsync(() => LifetimePart<CellGrid>(excel, "PART_Grid")?.Sheet?.Id == sheet.Id, "find the Excel paste destination");
+        var pasteGrid = LifetimePart<CellGrid>(excel, "PART_Grid")!;
+        pasteGrid.Select(target, target, scroll: true);
+        pasteGrid.Focus();
+        await WaitAsync(() => pasteGrid.IsKeyboardFocused, "focus the Excel destination grid");
+        var workbookBefore = excelTab.Session.Snapshot;
+        var shortcut = new ProcessStartInfo("xdotool") { UseShellExecute = false };
+        shortcut.ArgumentList.Add("windowfocus");
+        shortcut.ArgumentList.Add("--sync");
+        shortcut.ArgumentList.Add(((nuint)Handle).ToString(CultureInfo.InvariantCulture));
+        shortcut.ArgumentList.Add("key");
+        shortcut.ArgumentList.Add("--clearmodifiers");
+        shortcut.ArgumentList.Add("ctrl+v");
+        using (var input = Process.Start(shortcut) ?? throw new InvalidOperationException("Could not send Ctrl+V to the workbook."))
+        {
+            await input.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(6));
+            if (input.ExitCode != 0) throw new InvalidOperationException("Ctrl+V did not reach the workbook.");
+        }
+        var worksheetReview = await ReviewAsync();
+        if (worksheetReview.Content is not WorksPasteReview { Summary: var summary } ||
+            !summary.Contains("图表数据 1", StringComparison.Ordinal) || !summary.Contains(target.ToString(), StringComparison.Ordinal))
+            throw new InvalidOperationException("The worksheet chart review did not identify the destination and source data sheet.");
+        LifetimePart<Button>(worksheetReview, "PART_PrimaryButton")!.PerformClick();
+        await WaitAsync(() => excelTab.Session.Snapshot.Document is WorkbookDocument { Sheets: [{ Charts.Length: 2 }, { Name: "图表数据 1" }] },
+            "paste the presentation chart and its editable data into the workbook");
+        var pastedBook = (WorkbookDocument)excelTab.Session.Snapshot.Document;
+        var pastedChart = pastedBook.Sheets[0].Charts[^1];
+        var dataSheet = pastedBook.Sheets[1];
+        if (pastedChart.Anchor.From.Cell != target || pastedChart.Formatting?.Description != description ||
+            excelTab.Session.Snapshot.Revision != workbookBefore.Revision + 1)
+            throw new InvalidOperationException("The chart paste lost its cell location, description or atomic revision.");
+        if (LifetimePart<WorkButton>(excel, "PART_ChartFormatting")?.IsVisible != true)
+        {
+            await OpenInsertAsync(excel);
+            await ClickAsync(excel, "PART_ToggleCharts");
+        }
+        await ClickAsync(excel, "PART_ChartDataSource");
+        await WaitAsync(() => LifetimePart<CellGrid>(excel, "PART_Grid") is { } grid &&
+            grid.Sheet?.Id == dataSheet.Id && grid.Anchor == new CellAddress(1, 1) && grid.Display(new(1, 1)) == "18",
+            "show the pasted chart's editable source cells");
+        excelTab.Session.Execute(EditCommand.Create(excelTab.Session.Snapshot,
+            new SetCells(dataSheet.Id, ImmutableDictionary<CellAddress, Cell?>.Empty.Add(new(1, 1), new("39", CellValueKind.Number))), "Verification"));
+        await OpenSheetAsync(pastedBook.Sheets[0]);
+        await WaitAsync(() => Find<WorksheetChartView>(excel, view => view.IsVisible && view.Projection is { } projection &&
+            projection.Chart.Id == pastedChart.Id && projection.Series[0].Values.Points[0].Value == FormulaValue.Numeric(39)) is not null,
+            "redraw the pasted chart after editing its worksheet data");
+        using var savedWorkbook = new MemoryStream();
+        var saved = await DocumentStore.WriteCopyAsync(excelTab.Session, savedWorkbook, DocumentFormat.Xlsx);
+        savedWorkbook.Position = 0;
+        await using (var reloaded = await ExcelSdk.OpenAsync(savedWorkbook, new("图表验证.xlsx")))
+        {
+            if (!saved.Preview.Notices.Any(item => item.Code == "XLS-PACKAGE-CHART-APPEND") ||
+                ExcelSdk.GetDocument(reloaded).Sheets[0].Charts.Length != 2 ||
+                ExcelSdk.CalculateChart(reloaded, sheet.Id, pastedChart.Id).Series[0].Values.Points[0].Value != FormulaValue.Numeric(39))
+                throw new InvalidOperationException("The native XLSX save did not preserve the existing chart and the pasted data references.");
+        }
+        excelTab.UndoCommand.Execute(null);
+        await WaitAsync(() => excelTab.Session.Snapshot.Document is WorkbookDocument { Sheets: [_, { } restored] } &&
+            restored.Cells[new(1, 1)].Input == "18", "undo the chart's data edit");
+        excelTab.UndoCommand.Execute(null);
+        await WaitAsync(() => excelTab.Session.Snapshot.Document is WorkbookDocument { Sheets: [{ Charts.Length: 1 }] },
+            "undo the worksheet chart and its data sheet together");
         Console.WriteLine("WORKS_CHART_CLIPBOARD_DESKTOP_OK");
 
         async Task<T> OpenAsync<T>(string path) where T : DocumentPane
@@ -121,6 +189,16 @@ public partial class WorksWindow
         {
             await WaitAsync(() => LifetimePart<WorkButton>(editor, part) is { IsVisible: true, IsEnabled: true }, $"find {part}");
             LifetimePart<WorkButton>(editor, part)!.PerformClick();
+        }
+
+        async Task OpenSheetAsync(Worksheet destination)
+        {
+            WorkButton? Button() => Find<WorkButton>(excel, button => button.AccessibleName == destination.Name &&
+                button.IsVisible && button.IsEnabled);
+            await WaitAsync(() => Button() is not null, $"find worksheet {destination.Name}");
+            Button()!.PerformClick();
+            await WaitAsync(() => LifetimePart<CellGrid>(excel, "PART_Grid")?.Sheet?.Id == destination.Id,
+                $"open worksheet {destination.Name}");
         }
 
         async Task<ContentDialog> ReviewAsync()
