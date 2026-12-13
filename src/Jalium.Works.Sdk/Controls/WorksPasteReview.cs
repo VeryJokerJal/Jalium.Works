@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using Jalium.UI;
 using Jalium.UI.Controls;
 using Jalium.Works.Engine;
@@ -19,6 +20,8 @@ public sealed class WorksPasteReview : Control
         typeof(WorksPasteReview), new PropertyMetadata(null, (review, change) =>
             review.SetValue(ChartPreviewVisibilityProperty, UiState.Visible(change.NewValue is SlideChart))));
 
+    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicParameterlessConstructor | DynamicallyAccessedMemberTypes.PublicProperties,
+        typeof(WorksChartSurface))]
     static WorksPasteReview() => DefaultStyleKeyProperty.OverrideMetadata(typeof(WorksPasteReview),
         new FrameworkPropertyMetadata(typeof(WorksPasteReview)));
 
