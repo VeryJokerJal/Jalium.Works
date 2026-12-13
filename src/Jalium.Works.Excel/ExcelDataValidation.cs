@@ -8,7 +8,7 @@ public static partial class ExcelSdk
 {
     /// <summary>Resolves the choices for a list validation rule from a workbook revision.</summary>
     public static WorksheetValidationList GetValidationList(WorksSession session, Guid sheetId, CellAddress address, long? revision = null) =>
-        new WorkbookCalculation(GetDocument(session, revision)).GetValidationList(sheetId, address);
+        ReadCalculation(session, revision).GetValidationList(sheetId, address);
 
     /// <summary>Evaluates the edit against a candidate workbook and returns enabled validation alerts without modifying the document.</summary>
     public static ImmutableArray<WorksheetValidationIssue> PreviewDataValidation(WorksSession session, SetCells edit, long? revision = null)
@@ -22,8 +22,8 @@ public static partial class ExcelSdk
         int maximumIssues = 1024, long? revision = null, CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        var workbook = GetDocument(session, revision);
-        return Task.Run(() => new WorkbookCalculation(workbook).AuditValidation(sheetId, range, maximumIssues, cancellationToken),
+        var calculation = ReadCalculation(session, revision);
+        return Task.Run(() => calculation.AuditValidation(sheetId, range, maximumIssues, cancellationToken),
             cancellationToken);
     }
 }

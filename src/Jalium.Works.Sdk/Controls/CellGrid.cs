@@ -548,6 +548,8 @@ public partial class CellGrid : Control
         var cell = sheet.Cells.GetValueOrDefault(address);
         if (VisibleFormula(address) is { } formula) return formula;
         var reading = calculation.Inspect(sheet.Id, address);
+        if (reading.DisplayValue is { Kind: FormulaValueKind.Error, Text: "#NAME?" } && !reading.ImportedStaleValue.HasValue &&
+            EditHost?.IsPendingFunction(calculation, sheet, address) == true) return "待运行";
         return reading.DisplayValue.Display(cell?.Style, culture: null, calculation.DateSystem) +
             (reading.ImportedStaleValue.HasValue ? "（原缓存，需重算）" : reading.NeedsRecalculation ? "（待重算）" : "");
     }
@@ -1212,6 +1214,12 @@ public sealed partial class CellSurface : FrameworkElement
             }
             var reading = calc.Inspect(sheet.Id, address);
             var value = reading.DisplayValue;
+            if (value is { Kind: FormulaValueKind.Error, Text: "#NAME?" } && !reading.ImportedStaleValue.HasValue &&
+                grid.EditHost?.IsPendingFunction(calc, sheet, address) == true)
+            {
+                DrawText(context, "待运行", rect, 12 * zoom, DocumentSecondary, TextAlignment.Center, clipToCell: true);
+                return;
+            }
             var presented = value.Present(style, culture: null, calc.DateSystem);
             string? color = presented.Color is { } sectionColor
                 ? calc.GetCellAppearance(sheet.Id, address).ConditionalColor ?? sectionColor : style?.Color;

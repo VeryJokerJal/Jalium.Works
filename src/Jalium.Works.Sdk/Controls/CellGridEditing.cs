@@ -25,6 +25,7 @@ internal interface ICellGridEditHost
     bool TryCommit(CellGrid grid);
     bool Cancel(CellGrid grid);
     bool FocusFormula(CellGrid grid);
+    bool IsPendingFunction(WorkbookCalculation calculation, Worksheet sheet, CellAddress address);
 }
 
 [TemplatePart(Name = "PART_InlineEditor", Type = typeof(TextBox))]

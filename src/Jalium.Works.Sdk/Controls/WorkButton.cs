@@ -69,7 +69,8 @@ internal static class UiState
 {
     internal static Visibility Visible(bool condition) => condition ? Visibility.Visible : Visibility.Collapsed;
 
-    internal static async Task PublishAsync(Dispatcher dispatcher, LatestUiRequest.Request request, Action apply)
+    internal static async Task PublishAsync(Dispatcher dispatcher, LatestUiRequest.Request request, Action apply,
+        bool completeOnCancellation = false)
     {
         if (!request.IsCurrent || dispatcher.HasShutdownStarted) return;
         try
@@ -77,7 +78,7 @@ internal static class UiState
             await dispatcher.InvokeAsync(() =>
             {
                 if (request.IsCurrent) apply();
-            }, DispatcherPriority.Normal, request.Token).Task.ConfigureAwait(false);
+            }, DispatcherPriority.Normal, completeOnCancellation ? CancellationToken.None : request.Token).Task.ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (request.Token.IsCancellationRequested || dispatcher.HasShutdownStarted) { }
     }

@@ -11,9 +11,9 @@ public static partial class ExcelSdk
 
     public static WorksheetSparklineProjection? GetSparkline(WorksSession session, Guid sheetId, CellAddress address, long? revision = null)
     {
-        var workbook = GetDocument(session, revision);
-        _ = SheetForOutline(workbook, sheetId);
-        return new WorkbookCalculation(workbook).CalculateSparkline(sheetId, address);
+        var calculation = ReadCalculation(session, revision);
+        _ = SheetForOutline(calculation.SourceWorkbook, sheetId);
+        return calculation.CalculateSparkline(sheetId, address);
     }
 
     public static EditResult SetSparklineGroup(WorksSession session, Guid sheetId, WorksheetSparklineGroup group, long? expectedRevision = null) =>

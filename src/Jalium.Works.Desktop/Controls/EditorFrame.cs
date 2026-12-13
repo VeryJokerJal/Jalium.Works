@@ -57,6 +57,7 @@ internal sealed partial class DocumentTab : Bindable, IDisposable
             slides.SelectFinalCopyAsync = request => _workspace.SelectFinalCopyAsync(this, request);
         if (Editor is ExcelEditor excel) excel.WorkbookWindowId = workbookWindowId;
         Editor.Session = Session;
+        if (Editor is ExcelEditor spreadsheet) spreadsheet.SetCustomFunctions(WorkbookTextFunctions);
         if (Editor is WordEditor word)
         {
             workspace.BindProofingDictionary(word);

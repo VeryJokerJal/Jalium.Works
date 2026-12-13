@@ -10,6 +10,8 @@ using var cancellation = new CancellationTokenSource();
 Console.CancelKeyPress += (_, args) => { args.Cancel = true; cancellation.Cancel(); };
 var token = cancellation.Token;
 
+if (args is ["--verify-custom-functions"])
+    return await ExcelCustomFunctionExample.VerifyAsync(token);
 if (args is ["--verify-device-sessions", var sessionService])
     return await DeviceSessionExample.VerifyAsync(new Uri(sessionService), token);
 if (args is ["--verify-render-caches"])

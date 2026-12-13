@@ -41,9 +41,8 @@ public static partial class ExcelSdk
     public static double GetEffectiveRowHeight(WorksSession session, Guid sheetId, int row, long? revision = null)
     {
         if (row is < 0 or >= CellAddress.RowCount) throw new ArgumentOutOfRangeException(nameof(row));
-        var workbook = GetDocument(session, revision);
-        var sheet = SheetForOutline(workbook, sheetId);
-        var calculation = new WorkbookCalculation(workbook);
+        var calculation = ReadCalculation(session, revision);
+        var sheet = SheetForOutline(calculation.SourceWorkbook, sheetId);
         var layout = DocumentOutput.CreateWorksheetGeometry(sheet, calculation, calculation.GetRowVisibility(sheetId),
             calculation.GetColumnVisibility(sheetId));
         return (layout.RowPosition(row + 1) - layout.RowPosition(row)) * WorksheetGridLayout.PointsPerPixel;

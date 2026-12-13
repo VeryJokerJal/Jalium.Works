@@ -29,8 +29,8 @@ public static partial class ExcelSdk
     public static WorksheetCellClipboard CopyCells(WorksSession session, Guid sheetId, CellRange selection,
         bool visibleOnly = true, long? revision = null)
     {
-        var workbook = GetDocument(session, revision);
-        return CopyCells(SheetForOutline(workbook, sheetId), selection, new WorkbookCalculation(workbook), visibleOnly);
+        var calculation = ReadCalculation(session, revision);
+        return CopyCells(SheetForOutline(calculation.SourceWorkbook, sheetId), selection, calculation, visibleOnly);
     }
 
     internal static WorksheetCellClipboard CopyCells(Worksheet sheet, CellRange selection, WorkbookCalculation calculation, bool visibleOnly = true)

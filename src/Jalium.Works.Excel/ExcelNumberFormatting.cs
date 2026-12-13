@@ -23,10 +23,10 @@ public static partial class ExcelSdk
     public static WorksheetNumberPresentation GetCellPresentation(WorksSession session, Guid sheetId, CellAddress address,
         CultureInfo? culture = null, long? revision = null)
     {
-        var workbook = GetDocument(session, revision);
+        var calculation = ReadCalculation(session, revision);
+        var workbook = calculation.SourceWorkbook;
         _ = SheetForOutline(workbook, sheetId);
         if (!address.IsValid) throw new ArgumentOutOfRangeException(nameof(address));
-        var calculation = new WorkbookCalculation(workbook);
         var appearance = calculation.GetCellAppearance(sheetId, address);
         var result = calculation.Inspect(sheetId, address).DisplayValue.Present(appearance.Style, culture, workbook.DateSystem);
         return result with { Color = appearance.ConditionalColor ?? result.Color ?? appearance.Style?.Color };

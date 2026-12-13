@@ -65,9 +65,9 @@ public static partial class ExcelSdk
 
     public static WorksheetCellFontReport GetCellFontReport(WorksSession session, Guid sheetId, CellAddress address, long? revision = null)
     {
-        var book = GetDocument(session, revision);
-        var sheet = SheetForOutline(book, sheetId);
-        return GetCellFontReport(sheet, new WorkbookCalculation(book), address);
+        var calculation = ReadCalculation(session, revision);
+        var sheet = SheetForOutline(calculation.SourceWorkbook, sheetId);
+        return GetCellFontReport(sheet, calculation, address);
     }
 
     internal static WorksheetCellFontReport GetCellFontReport(Worksheet sheet, WorkbookCalculation calculation, CellAddress address)

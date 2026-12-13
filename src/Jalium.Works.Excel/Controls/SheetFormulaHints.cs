@@ -14,9 +14,13 @@ public partial class ExcelEditor
     private sealed class FormulaHintView : Bindable
     {
         private WorksheetFormulaHint? _hint;
-        public Visibility Visibility => UiState.Visible(_hint is not null);
-        public string Signature => _hint?.Signature ?? "";
-        public string Argument => _hint switch
+        private ExcelCustomFunctionHint? _custom;
+        public Visibility Visibility => UiState.Visible(_hint is not null || _custom is not null);
+        public string Signature => _hint?.Signature ?? _custom?.Signature ?? "";
+        public string Argument => _custom is { } host
+            ? host.IsExtraArgument ? "参数过多" : host.Parameter is { } type
+                ? $"参数 {host.ArgumentIndex + 1} · {ParameterLabel(type.ToString().ToLowerInvariant())}" : "无需参数"
+            : _hint switch
         {
             null => "",
             { IsExtraArgument: true } => "参数过多",
@@ -25,7 +29,9 @@ public partial class ExcelEditor
             _ => $"参数 {_hint.ArgumentIndex + 1} · {ParameterLabel(_hint.Parameter)}" + (_hint.IsOptional ? "（可选）" : "")
         };
 
-        public string Detail => _hint switch
+        public string Detail => _custom is { } host
+            ? host.IsGranted ? host.Description ?? "在公式计算面板中选择「运行函数」" : "宿主未授权此函数"
+            : _hint switch
         {
             null => "",
             { IsExtraArgument: true } => "检查右括号和参数分隔符",
@@ -45,10 +51,11 @@ public partial class ExcelEditor
 
         public string Description => $"{Signature} · {Argument}" + (Detail.Length == 0 ? "" : " · " + Detail);
 
-        internal void Update(WorksheetFormulaHint? hint)
+        internal void Update(WorksheetFormulaHint? hint, ExcelCustomFunctionHint? custom = null)
         {
-            if (_hint == hint) return;
+            if (_hint == hint && _custom == custom) return;
             _hint = hint;
+            _custom = custom;
             Notify(nameof(Signature));
             Notify(nameof(Argument));
             Notify(nameof(Detail));
@@ -58,7 +65,7 @@ public partial class ExcelEditor
 
         private static string ParameterLabel(string name) => name switch
         {
-            "text" => "文本", "text1" => "文本 1", "text2" => "文本 2",
+            "text" => "文本", "text1" => "文本 1", "text2" => "文本 2", "scalar" => "单个值", "boolean" => "逻辑值",
             "old_text" => "原文本", "new_text" => "新文本", "find_text" => "查找内容", "within_text" => "查找范围",
             "num_chars" => "字符数", "num_bytes" => "字节数", "start_num" => "起始位置", "instance_num" => "第几次出现",
             "number_times" => "重复次数", "value" => "值", "number" => "数值", "format_text" => "格式代码",
@@ -76,10 +83,14 @@ public partial class ExcelEditor
 
     private void UpdateFormulaHint()
     {
-        var hint = !_formulaReadOnly && !HasComposition && _cellDraft is { Buffer: var buffer } draft &&
-            buffer.Text.StartsWith('=') && buffer.CaretIndex >= 0 && buffer.CaretIndex <= buffer.Text.Length
-            ? WorkbookCalculation.GetFormulaHint(buffer.Text, buffer.CaretIndex, FormulaLocale, _workbook, draft.Target.Sheet)
-            : null;
-        _tools.FormulaHint.Update(hint);
+        if (_formulaReadOnly || HasComposition || _cellDraft is not { Buffer: var buffer } draft ||
+            !buffer.Text.StartsWith('=') || buffer.CaretIndex < 0 || buffer.CaretIndex > buffer.Text.Length)
+        {
+            _tools.FormulaHint.Update(null);
+            return;
+        }
+        var hint = WorkbookCalculation.GetFormulaHint(buffer.Text, buffer.CaretIndex, FormulaLocale, _workbook, draft.Target.Sheet);
+        _tools.FormulaHint.Update(hint, hint is null ? _customFunctions?.GetFormulaHint(
+            buffer.Text, buffer.CaretIndex, FormulaLocale, _workbook, draft.Target.Sheet) : null);
     }
 }

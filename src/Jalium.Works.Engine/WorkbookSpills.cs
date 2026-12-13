@@ -202,6 +202,12 @@ public sealed partial class WorkbookCalculation
             }
             return _spillPlan;
         }
+        catch
+        {
+            // A deferred host function can suspend a pass. Never expose its partial projections.
+            _spillPlan = null;
+            throw;
+        }
         finally
         {
             _planningSpills = false;

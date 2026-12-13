@@ -270,11 +270,10 @@ public partial class ExcelEditor
                     var tracked = ImmutableArray.CreateBuilder<(WorksheetFormulaCell Cell, FormulaValue Value)>();
                     if (!watches.IsEmpty)
                     {
-                        var watchCalculation = new WorkbookCalculation(workbook);
                         foreach (var watch in watches)
                         {
                             token.ThrowIfCancellationRequested();
-                            tracked.Add((watch, watchCalculation.Value(watch.SheetId, watch.Address)));
+                            tracked.Add((watch, calculation.Value(watch.SheetId, watch.Address)));
                         }
                     }
                     return (Audit: audit, Watches: tracked.ToImmutable());

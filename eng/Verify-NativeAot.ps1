@@ -250,6 +250,8 @@ exec "$1"
             $lifetimeExitCode = $LASTEXITCODE
             $lifetimeEvidence | Out-Host
             if ($lifetimeExitCode -ne 0 -or $lifetimeEvidence -notcontains 'WORKS_SDK_EDITOR_LIFETIME_DESKTOP_OK' -or
+                $lifetimeEvidence -notcontains 'WORKS_EXCEL_CUSTOM_PANEL_OK' -or
+                $lifetimeEvidence -notcontains 'WORKS_EXCEL_CUSTOM_CANCEL_OK' -or
                 $lifetimeEvidence -notcontains 'WORKS_OBJECT_EDITOR_EVENTS_OK') {
                 throw 'The native Linux SDK editor lifetime check failed.'
             }
@@ -364,6 +366,13 @@ JALIUM_WORKS_VERIFY_COMMANDS=restart "$1"
     $sampleLock = if ($IsWindows) { 'packages.aot.lock.json' } else { 'packages.linux.aot.lock.json' }
     Set-LocalPackageHashes (Join-Path $sampleProject $sampleLock) $hashes $version
     $sample = Publish-NativeApplication $sampleProject 'Jalium.Works.Sdk.Headless'
+    $functions = & $sample '--verify-custom-functions'
+    $functionsExitCode = $LASTEXITCODE
+    $functions | Out-Host
+    if ($functionsExitCode -ne 0 -or $functions -notcontains 'WORKS_EXCEL_CUSTOM_FUNCTIONS_OK' -or
+        $functions -notcontains 'WORKS_EXCEL_CUSTOM_GENERATION_OK') {
+        throw 'The native Excel custom function check failed.'
+    }
     $cacheEvidence = & $sample '--verify-render-caches'
     $cacheExitCode = $LASTEXITCODE
     $cacheEvidence | Out-Host

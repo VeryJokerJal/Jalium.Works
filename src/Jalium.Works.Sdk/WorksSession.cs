@@ -236,7 +236,7 @@ public sealed partial class WorksSession : IAsyncDisposable
                 throw WorksSdk.Error("RESOURCE_LIMIT", "calculate", "一次查询支持至多 20,000 个结果。", "拆分查询范围。");
             var sheet = workbook.Sheets.FirstOrDefault(item => item.Id == sheetId)
                 ?? throw WorksSdk.Error("OBJECT_NOT_FOUND", "calculate", "指定的工作表不存在。", "从文档快照读取工作表标识。");
-            var calculation = CalculationFor(workbook, snapshot.Revision);
+            var calculation = FunctionResults(snapshot) ?? CalculationFor(workbook, snapshot.Revision);
             var cells = ImmutableArray.CreateBuilder<CalculatedCell>((int)range.Count);
             var errors = ImmutableArray.CreateBuilder<WorksDiagnostic>();
             for (int row = range.Top; row <= range.Bottom; row++)
@@ -258,6 +258,10 @@ public sealed partial class WorksSession : IAsyncDisposable
                     if (reading.ImportedStaleValue.HasValue && errors.Count < 100)
                         errors.Add(WorksSdk.Diagnostic("FORMULA_STALE_CACHE", $"{sheet.Name}!{address}", "公式缺少当前引擎的可验证结果。",
                             "ImportedStaleValue 保存源文件的旧值。请用支持此公式的计算引擎重算。", severity: WorksSeverity.Warning));
+                    else if (reading.NeedsRecalculation && reading.ResultOrigin == WorkbookFormulaResultOrigin.None &&
+                        value.Kind == FormulaValueKind.Error && errors.Count < 100)
+                        errors.Add(WorksSdk.Diagnostic("FUNCTION_UNAVAILABLE", $"{sheet.Name}!{address}", value.Text ?? "函数未完成计算。",
+                            "检查宿主的函数权限与计算报告后重试。"));
                     else if (reading.NeedsRecalculation && errors.Count < 100)
                         errors.Add(WorksSdk.Diagnostic("FORMULA_PENDING_CALCULATION", $"{sheet.Name}!{address}", "手动计算模式下的公式结果待重算。",
                             "调用 ExcelSdk.RecalculateAsync 刷新结果。", severity: WorksSeverity.Warning));
@@ -550,6 +554,7 @@ public sealed partial class WorksSession : IAsyncDisposable
         {
             if (_closing)
                 return;
+            if (_functionSnapshot is { } previous && snapshot.Revision > previous.Revision) ResetFunctions();
             _snapshots[snapshot.Revision] = snapshot;
             if (snapshot.Document is PresentationDocument deck) _presentationPages?.InvalidateChanged(deck);
             var (origin, targets) = DocumentSession.GetNotification(snapshot) ?? ("Host", ImmutableArray<Guid>.Empty);
@@ -582,6 +587,7 @@ public sealed partial class WorksSession : IAsyncDisposable
                 return new ValueTask(_closed.Task);
             if (_ownsSession) Engine.EndSdkEditing();
             _closing = true;
+            ResetFunctions();
             Engine.Changed -= Committed;
             _snapshots.Clear();
             _changes.Clear();

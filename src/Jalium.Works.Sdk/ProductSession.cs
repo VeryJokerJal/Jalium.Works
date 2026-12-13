@@ -15,10 +15,14 @@ internal static class ProductSession
         throw WorksSdk.Error("DOCUMENT_KIND_MISMATCH", "open", $"当前模块需要 {kind} 文档，文件类型为 {actual}。", "使用对应的产品 SDK 打开文件。");
     }
 
-    internal static T Read<T>(WorksSession session, long? revision) where T : OfficeDocument
+    internal static T Read<T>(WorksSession session, long? revision) where T : OfficeDocument =>
+        Read<T>(session, revision, out _);
+
+    internal static T Read<T>(WorksSession session, long? revision, out DocumentSnapshot snapshot) where T : OfficeDocument
     {
         ArgumentNullException.ThrowIfNull(session);
-        return session.GetSnapshot(revision).Document as T
+        snapshot = session.GetSnapshot(revision);
+        return snapshot.Document as T
             ?? throw WorksSdk.Error("DOCUMENT_KIND_MISMATCH", "snapshot", "当前会话与产品模块的文档类型不匹配。", "使用对应的产品 SDK 读取快照。");
     }
 }

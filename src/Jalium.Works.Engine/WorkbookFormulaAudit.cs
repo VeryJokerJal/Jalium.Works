@@ -72,15 +72,17 @@ public sealed partial class WorkbookCalculation
         };
     }
 
-    private WorkbookCalculation(WorkbookDocument workbook, TimeProvider clock, DateTime sampledTime) : this(workbook)
+    private WorkbookCalculation(WorkbookDocument workbook, TimeProvider clock, DateTime sampledTime,
+        IWorkbookFunctionSource? functions = null) : this(workbook)
     {
         _timeProvider = clock;
         _evaluationTime = sampledTime;
         _forceRecalculation = true;
+        _functions = functions;
     }
 
     private WorkbookCalculation CreateAuditReader(FormulaAuditRecorder recorder)
-        => new(SourceWorkbook, _timeProvider, _evaluationTime) { _auditRecorder = recorder };
+        => new(SourceWorkbook, _timeProvider, _evaluationTime, _functions) { _auditRecorder = recorder };
 
     private FormulaAuditIndex BuildFormulaAuditIndex(CancellationToken cancellationToken)
     {

@@ -11,17 +11,17 @@ public static partial class ExcelSdk
 {
     /// <summary>Copies the chart's calculated values and category labels from a single workbook revision.</summary>
     public static WorksChartClipboard CopyChart(WorksSession session, Guid sheetId, Guid chartId, long? revision = null,
-        CultureInfo? culture = null) => CopyChart(GetDocument(session, revision), sheetId, chartId, culture ?? CultureInfo.CurrentCulture);
+        CultureInfo? culture = null) => CopyChart(ReadCalculation(session, revision), sheetId, chartId, culture ?? CultureInfo.CurrentCulture);
 
-    internal static WorksChartClipboard CopyChart(WorkbookDocument workbook, Guid sheetId, Guid chartId, CultureInfo culture)
+    internal static WorksChartClipboard CopyChart(WorkbookCalculation calculation, Guid sheetId, Guid chartId, CultureInfo culture)
     {
+        var workbook = calculation.SourceWorkbook;
         var sheet = SheetForOutline(workbook, sheetId);
         var chart = sheet.Charts.FirstOrDefault(item => item.Id == chartId)
             ?? throw new ArgumentException("找不到要复制的工作表图表。", nameof(chartId));
         if (chart.Kind == WorksheetChartKind.Scatter)
             throw new NotSupportedException("演示文稿暂不支持可编辑的散点图粘贴。");
 
-        var calculation = new WorkbookCalculation(workbook);
         var projection = calculation.CalculateChart(sheetId, chart);
         int count = projection.Series.Max(series => series.Values.Points.Length);
         var labels = ImmutableArray.CreateBuilder<string>();

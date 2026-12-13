@@ -64,9 +64,8 @@ public static partial class ExcelSdk
         bool visibleOnly = true, long? revision = null)
     {
         ArgumentNullException.ThrowIfNull(session);
-        var workbook = GetDocument(session, revision);
-        var sheet = SheetForOutline(workbook, sheetId);
-        var calculation = new WorkbookCalculation(workbook);
+        var calculation = ReadCalculation(session, revision);
+        var sheet = SheetForOutline(calculation.SourceWorkbook, sheetId);
         return CopyTable(CopyCells(sheet, selection, calculation, visibleOnly), sheet, calculation);
     }
 

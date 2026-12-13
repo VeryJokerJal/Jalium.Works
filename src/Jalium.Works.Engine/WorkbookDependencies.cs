@@ -52,6 +52,8 @@ public sealed partial class WorkbookCalculation
     {
         ArgumentNullException.ThrowIfNull(workbook);
         var next = new WorkbookCalculation(workbook, _timeProvider);
+        // Host grants and their transitive results are valid for one generation only.
+        if (_functions is not null) return next;
         lock (_gate)
         {
             bool trackConditional = _formatCache.Count != 0 || _formatStatistics.Count != 0 || _visualLimits.Count != 0;

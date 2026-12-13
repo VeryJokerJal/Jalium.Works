@@ -185,7 +185,8 @@ public partial class ExcelEditor : DocumentPane, ICellGridEditHost
             _tools.Names.RefreshFormulaPresentation(FormulaLocale, previous.ReferenceStyle);
             _tools.Validation.RefreshFormulaPresentation(FormulaLocale, previous.ReferenceStyle);
         }
-        _calculation = _calculation?.WithDocument(book) ?? new WorkbookCalculation(book);
+        _displayedFunctions = _functionSession?.FunctionResults(snapshot);
+        _calculation = _displayedFunctions ?? _calculation?.WithDocument(book) ?? new WorkbookCalculation(book);
         _tabSelection = Session?.GetWorksheetTabs(ScopedWorkbookWindowId) ?? WorksheetTabs.Normalize(book, book.TabSelection);
         bool reset = _selectedSheet != _tabSelection.ActiveSheetId;
         if (reset)
@@ -225,6 +226,8 @@ public partial class ExcelEditor : DocumentPane, ICellGridEditHost
 
     protected override void SessionChanged()
     {
+        _customFunctions = null;
+        ObserveFunctionSession(SdkSession);
         ResetCellEdit();
         _formulaTarget = null;
         ObserveWorksheetTabs();
@@ -583,6 +586,7 @@ public partial class ExcelEditor : DocumentPane, ICellGridEditHost
         _tools.RefreshRowHeight(sheet, grid.Anchor.Row);
         _tools.RefreshColumnWidth(sheet, grid.Anchor.Column);
         var reading = active?.ImportedCache is not null || fixedArray is not null || dataTable is not null || _workbook?.ExternalLinks.IsEmpty == false ||
+            _displayedFunctions is not null && active?.IsFormula == true ||
             _workbook?.CalculationMode == WorkbookCalculationMode.Manual && (active?.IsFormula == true || spillDestination)
             ? _calculation?.Inspect(sheet.Id, grid.Anchor) : null;
         bool stale = reading?.ImportedStaleValue is not null;
@@ -607,7 +611,7 @@ public partial class ExcelEditor : DocumentPane, ICellGridEditHost
             + (formulaHidden ? "  ·  公式已隐藏" : !cellUnlocked ? "  ·  单元格已锁定" : "")
             + (!formulaHidden && (active?.IsFormula == true || fixedArray is not null) && _workbook is { } currentBook &&
                 WorkbookFunctionCompatibility.InspectCell(currentBook, sheet.Id, fixedArray?.Anchor ?? grid.Anchor) is { } unavailable
-                ? $"  ·  {unavailable.Name} · {FunctionStatus(unavailable)}" : "")
+                ? $"  ·  {unavailable.Name} · {SelectedFunctionStatus(unavailable, reading)}" : "")
             + (stale ? "  ·  原工作簿缓存，需重算" : "")
             + (!stale && reading?.NeedsRecalculation == true ? "  ·  公式结果待重算" : "")
             + (externalStale ? "  ·  外部链接缓存未验证" : "")
@@ -931,6 +935,8 @@ public partial class ExcelEditor : DocumentPane, ICellGridEditHost
 
     public override void Dispose()
     {
+        ObserveFunctionSession(null);
+        _customFunctions = null;
         CancelCut();
         _tools.Cleanup.Dispose();
         _tools.Sort.Dispose();

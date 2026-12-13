@@ -32,6 +32,14 @@ public static partial class ExcelSdk
 
     public static WorkbookDocument GetDocument(WorksSession session, long? revision = null) => ProductSession.Read<WorkbookDocument>(session, revision);
 
+    // Read the revision exactly once. Only a completed generation for this very snapshot
+    // can participate in a projection. No registration is consulted during a read.
+    private static WorkbookCalculation ReadCalculation(WorksSession session, long? revision)
+    {
+        var workbook = ProductSession.Read<WorkbookDocument>(session, revision, out var snapshot);
+        return session.FunctionResults(snapshot) ?? new WorkbookCalculation(workbook);
+    }
+
     /// <summary>Reads the calculation precision mode stored at the requested workbook revision.</summary>
     public static bool GetPrecisionAsDisplayed(WorksSession session, long? revision = null) =>
         GetDocument(session, revision).PrecisionAsDisplayed;
@@ -76,10 +84,10 @@ public static partial class ExcelSdk
     /// <summary>Gets the active or blocked spill anchored at or projected onto the address in a workbook revision.</summary>
     public static WorksheetSpill? GetSpill(WorksSession session, Guid sheetId, CellAddress address, long? revision = null)
     {
-        var workbook = GetDocument(session, revision);
-        _ = SheetForOutline(workbook, sheetId);
+        var calculation = ReadCalculation(session, revision);
+        _ = SheetForOutline(calculation.SourceWorkbook, sheetId);
         if (!address.IsValid) throw new ArgumentOutOfRangeException(nameof(address));
-        return new WorkbookCalculation(workbook).SpillAt(sheetId, address);
+        return calculation.SpillAt(sheetId, address);
     }
 
     /// <summary>Reads worksheet outline groups and summary positions at the requested revision.</summary>
@@ -96,9 +104,9 @@ public static partial class ExcelSdk
     public static WorksheetVisibleSelection GetVisibleSelection(WorksSession session, Guid sheetId, CellRange selection,
         long? revision = null)
     {
-        var workbook = GetDocument(session, revision);
-        _ = SheetForOutline(workbook, sheetId);
-        return ProjectVisibleSelection(new WorkbookCalculation(workbook), sheetId, selection);
+        var calculation = ReadCalculation(session, revision);
+        _ = SheetForOutline(calculation.SourceWorkbook, sheetId);
+        return ProjectVisibleSelection(calculation, sheetId, selection);
     }
 
     internal static WorksheetVisibleSelection ProjectVisibleSelection(WorkbookCalculation calculation, Guid sheetId, CellRange selection)
@@ -129,8 +137,8 @@ public static partial class ExcelSdk
         long? revision = null, CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        var workbook = GetDocument(session, revision);
-        return Task.Run(() => new WorkbookCalculation(workbook).Audit(new(sheetId, address), cancellationToken), cancellationToken);
+        var calculation = ReadCalculation(session, revision);
+        return Task.Run(() => calculation.Audit(new(sheetId, address), cancellationToken), cancellationToken);
     }
 
     /// <summary>Reads the legacy notes and their cell addresses in a worksheet revision.</summary>
@@ -146,10 +154,10 @@ public static partial class ExcelSdk
     /// <summary>Resolves sources of a chart in a workbook revision and reports any cache fallback.</summary>
     public static WorksheetChartProjection CalculateChart(WorksSession session, Guid sheetId, Guid chartId, long? revision = null)
     {
-        var workbook = GetDocument(session, revision);
-        var chart = workbook.Sheets.FirstOrDefault(sheet => sheet.Id == sheetId)?.Charts.FirstOrDefault(item => item.Id == chartId) ??
+        var calculation = ReadCalculation(session, revision);
+        var chart = calculation.SourceWorkbook.Sheets.FirstOrDefault(sheet => sheet.Id == sheetId)?.Charts.FirstOrDefault(item => item.Id == chartId) ??
             throw new ArgumentException("找不到工作表图表。", nameof(chartId));
-        return new WorkbookCalculation(workbook).CalculateChart(sheetId, chart);
+        return calculation.CalculateChart(sheetId, chart);
     }
 
     /// <summary>Previews splitting one worksheet column at the selected delimiter.</summary>

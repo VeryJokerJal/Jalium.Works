@@ -23,12 +23,20 @@ public partial class SampleWindow : Window
             .Add(new CellAddress(2, 0), new Cell("复核"))
             .Add(new CellAddress(2, 1), new Cell("24"))
             .Add(new CellAddress(3, 0), new Cell("合计", CellValueKind.Text, heading))
-            .Add(new CellAddress(3, 1), new Cell("=SUM(B2:B3)", Style: heading));
+            .Add(new CellAddress(3, 1), new Cell("=SUM(B2:B3)", Style: heading))
+            .Add(new CellAddress(4, 0), new Cell("完成目标"))
+            .Add(new CellAddress(4, 1), new Cell("=DEMO.PROGRESS(B4,60)"))
+            .Add(new CellAddress(4, 2), new Cell("在公式计算面板中选择“运行函数”"));
         _session.ApplyCommands(new ApplyRequest(_session.DocumentId, 0, Guid.NewGuid(), "sdk-sample", [new SetCells(sheet.Id, cells)]));
         if (Editor is { } editor)
         {
             editor.DataContext = _session;
             editor.SdkSession = _session;
+            editor.SetCustomFunctions(new([
+                new("DEMO.PROGRESS", [ExcelFunctionParameter.Number, ExcelFunctionParameter.Number],
+                    static (args, _) => new(FormulaValue.String(args[1].Values[0].Number <= 0 ? "目标需为正数" :
+                        (args[0].Values[0].Number / args[1].Values[0].Number).ToString("P0"))), IsPure: true)
+            ], ["DEMO.PROGRESS"]));
         }
         Closed += async (_, _) =>
         {

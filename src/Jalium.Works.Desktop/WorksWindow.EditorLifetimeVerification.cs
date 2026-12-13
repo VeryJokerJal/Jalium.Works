@@ -1,4 +1,5 @@
 #if WORKS_VERIFY_EDITOR_LIFETIME
+using System.Collections.Immutable;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
@@ -24,6 +25,7 @@ public partial class WorksWindow
         try
         {
             await VerifyWordBindingAsync();
+            await VerifyCustomFunctionsAsync();
             await VerifyClosedViewerAsync(new ExcelEditor(), ExcelSdk.Create(),
                 editor => LifetimePart<CellGrid>(editor, "PART_Grid")?.Sheet is not null);
             await VerifyClosedViewerAsync(new PowerPointEditor(), PowerPointSdk.Create(),
@@ -146,6 +148,87 @@ public partial class WorksWindow
         await LifetimeIdleAsync();
         if (observer.Session is not null || observer.SdkSession is not null)
             throw new InvalidOperationException("A disposed document pane attached to another session.");
+    }
+
+    private async Task VerifyCustomFunctionsAsync()
+    {
+        await using var session = ExcelSdk.Create();
+        var sheet = ExcelSdk.GetDocument(session).Sheets[0];
+        var data = ImmutableDictionary<CellAddress, Cell?>.Empty
+            .Add(new(0, 0), new("编号ＡＢ００７！", CellValueKind.Text))
+            .Add(new(0, 1), new("=WORKS.NARROW(A1)"))
+            .Add(new(0, 2), new("=WORKS.WIDE(B1)"));
+        session.ApplyCommands(new(session.DocumentId, 0, Guid.NewGuid(), "verify", [new SetCells(sheet.Id, data)]));
+        var snapshot = session.GetSnapshot();
+        using var editor = new ExcelEditor { SdkSession = session };
+        editor.SetCustomFunctions(DocumentTab.WorkbookTextFunctions);
+        Content = editor;
+        await LifetimeIdleAsync();
+        var grid = LifetimePart<CellGrid>(editor, "PART_Grid") ?? throw new InvalidOperationException("Missing workbook grid.");
+        FormulaValue? Read(int column) => grid.Calculation?.Value(sheet.Id, new(0, column));
+        if (Read(1) != FormulaValue.Error("#NAME?") || grid.Display(new(0, 1)) != "待运行")
+            throw new InvalidOperationException("Binding did not keep the registered function pending.");
+        Run("PART_ToggleCalculation");
+        await LifetimeIdleAsync();
+        var panel = LifetimePart<Border>(editor, "PART_CustomFunctions");
+        if (panel is not { IsVisible: true, ActualWidth: > 160 }) throw new InvalidOperationException("Missing custom function card.");
+        Run("PART_RunFunctions");
+        await UntilAsync(() => Read(1) == FormulaValue.String("编号AB007！") &&
+            Read(2) == FormulaValue.String("编号ＡＢ００７！") && Ready("PART_ClearFunctionResults"));
+        Run("PART_ClearFunctionResults");
+        await UntilAsync(() => Read(1) == FormulaValue.Error("#NAME?") && grid.Display(new(0, 1)) == "待运行");
+        if (!ReferenceEquals(snapshot, session.GetSnapshot())) throw new InvalidOperationException("Function evaluation changed the workbook.");
+        Console.WriteLine("WORKS_EXCEL_CUSTOM_PANEL_OK");
+
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var cancelled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        editor.SetCustomFunctions(new([
+            new("WORKS.NARROW", [ExcelFunctionParameter.Text], async (_, token) =>
+            {
+                started.TrySetResult();
+                try { await Task.Delay(TimeSpan.FromSeconds(25), token); }
+                finally { if (token.IsCancellationRequested) cancelled.TrySetResult(); }
+                return FormulaValue.String("late");
+            })
+        ], ["WORKS.NARROW"], new() { Timeout = TimeSpan.FromSeconds(30) }));
+        Run("PART_ToggleCalculation");
+        await LifetimeIdleAsync();
+        Run("PART_RunFunctions");
+        await UntilAsync(() => started.Task.IsCompleted && Ready("PART_CancelCalculation"));
+        Run("PART_CancelCalculation");
+        await UntilAsync(() => cancelled.Task.IsCompleted && Ready("PART_RunFunctions") &&
+            LifetimePart<TextBlock>(editor, "PART_CalculationStatus")?.Text == "已取消重算");
+        if (Read(1) != FormulaValue.Error("#NAME?")) throw new InvalidOperationException("Cancelled value reached the grid.");
+        await using var next = ExcelSdk.Create();
+        editor.SdkSession = next;
+        await LifetimeIdleAsync();
+        Run("PART_ToggleCalculation");
+        await LifetimeIdleAsync();
+        if (panel.IsVisible || Ready("PART_RunFunctions")) throw new InvalidOperationException("Host grants leaked into another workbook.");
+        Console.WriteLine("WORKS_EXCEL_CUSTOM_CANCEL_OK");
+
+        bool Ready(string name) => LifetimePart<WorkButton>(editor, name)?.Command?.CanExecute(null) == true;
+
+        void Run(string name)
+        {
+            var command = LifetimePart<WorkButton>(editor, name)?.Command;
+            if (command?.CanExecute(null) != true) throw new InvalidOperationException($"Missing Excel command {name}.");
+            command.Execute(null);
+        }
+
+        async Task UntilAsync(Func<bool> ready)
+        {
+            var elapsed = Stopwatch.StartNew();
+            do
+            {
+                await Task.Delay(20);
+                await LifetimeIdleAsync();
+                if (ready()) return;
+            }
+            while (elapsed.Elapsed < TimeSpan.FromSeconds(8));
+            throw new InvalidOperationException($"Custom function state did not settle. {Read(1)} {Read(2)} " +
+                LifetimePart<TextBlock>(editor, "PART_CalculationStatus")?.Text);
+        }
     }
 
     private async Task VerifyClosedViewerAsync<T>(T editor, WorksSession session, Func<T, bool> displaysDocument)

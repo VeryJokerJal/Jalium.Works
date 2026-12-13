@@ -168,10 +168,13 @@ public sealed partial class WorkbookCalculation(WorkbookDocument document)
                 imported = FormulaValue.FromCell(new Cell(cache, stored.ImportedCacheKind ?? CellValueKind.Auto));
             var sourceAddress = _spillPlan is { } spills && spills.Projections.TryGetValue((sheetId, address), out var projection)
                 ? projection.Anchor.Address : sheet.ArrayFormulaAt(address)?.Anchor ?? address;
+            bool pending = _functions is not null && current.Kind == FormulaValueKind.Error &&
+                (current.Text is "#BUSY!" or "#BLOCKED!" or "#LIMIT!" or "#CONNECT!" ||
+                current.Text == "#VALUE!" && _functions.HasInvalidArguments(sheetId, sourceAddress));
             return new(current, imported)
             {
-                NeedsRecalculation = imported.HasValue,
-                ResultOrigin = imported.HasValue ? WorkbookFormulaResultOrigin.Imported :
+                NeedsRecalculation = imported.HasValue || pending,
+                ResultOrigin = pending ? WorkbookFormulaResultOrigin.None : imported.HasValue ? WorkbookFormulaResultOrigin.Imported :
                     sheet.Cells.GetValueOrDefault(sourceAddress)?.IsFormula == true
                         ? WorkbookFormulaResultOrigin.Calculated : WorkbookFormulaResultOrigin.None,
                 ExternalSources = includeCache && _externalLinksSeen != 0 && WorksheetProtectionPolicy.CanShowFormula(sheet, sourceAddress)

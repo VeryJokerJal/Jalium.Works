@@ -138,6 +138,7 @@ public sealed partial class WorkbookCalculation
 
         private ArrayResult InvokeNamed(Evaluation context)
         {
+            if (context.TryCustomFunction(this, out var custom)) return custom;
             var resolved = context.ResolveName(Name, null);
             return resolved.Result is { } result ? InvokeLambda(context, result, Arguments)
                 : resolved.Value.Kind == FormulaValueKind.Error ? ArrayResult.One(resolved.Value) : ArrayResult.Failure("#VALUE!");

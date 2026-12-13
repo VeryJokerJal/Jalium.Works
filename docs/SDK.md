@@ -543,6 +543,46 @@ await session.ExportAsync(output, "Budget", snapshot.Revision, cancellationToken
 
 `SetWorkbookName` 可以创建或更新工作簿级和工作表级名称，`DeleteWorkbookName` 按标识移除名称。定义用 `WorkbookDefinedName` 表示，`WorksheetId` 为空时作用于整个工作簿。单元格公式优先查找同表名称，可用工作表前缀引用其他表的局部名称。工作簿级定义中的非限定名称保持工作簿作用域。使用 `ExcelSdk.RenameDefinedName(session, definitionId, name, expectedRevision)` 或 `RenameWorkbookName` 重命名已有定义。重命名保留标识和作用域，并在一次可撤销的编辑中更新单元格公式、其他名称、表格公式、图表、条件格式和数据验证。发生名称遮蔽时，Works 按需使用工作表前缀或 `[0]!` 保持原有绑定。源 XLSX 中可匹配的定义及引用可原位更新。 [Excel 名称作用域](https://support.microsoft.com/en-us/excel/names-in-formulas)
 
+### Excel 自定义函数
+
+在宿主程序中用 `ExcelCustomFunction` 声明函数，将声明和允许调用的名称交给 `ExcelFunctionSet`。注册后默认没有执行权限。应用负责根据当前用户和工作簿决定授权范围。对含有不可信内容的工作簿，请仅授权能处理任意来源参数的函数。
+
+下面的示例要求当前工作表的 A1 是数值、B1 是 `=DEMO.DOUBLE(A1)`、C1 是 `=B1+1`。普通读取、打开、自动重算、导出和绘制不会调用宿主代码。只有显式请求会运行回调。
+
+```csharp
+var functions = new ExcelFunctionSet([
+    new("DEMO.DOUBLE", [ExcelFunctionParameter.Number],
+        static (args, token) => new(FormulaValue.Numeric(args[0].Values[0].Number * 2)),
+        IsPure: true)
+], ["DEMO.DOUBLE"], new() { Timeout = TimeSpan.FromSeconds(2) });
+
+var sheet = ExcelSdk.GetDocument(session).Sheets[0];
+var report = await ExcelSdk.RecalculateFunctionsAsync(session, functions, cancellationToken);
+var results = await session.CalculateAsync(sheet.Id, new(new(0, 1), new(0, 2)),
+    report.Revision, cancellationToken);
+Console.WriteLine(results.Cells[1].Display);
+ExcelSdk.ClearFunctionResults(session);
+```
+
+为 `ExcelEditor` 绑定 `SdkSession` 后调用 `editor.SetCustomFunctions(functions)`，即可在「公式」的计算面板展示已授权的函数和运行、取消、清除命令。切换会话后需要重新设置。宿主调用 `ExcelSdk.RecalculateFunctionsAsync` 产生的结果也会显示在同一 SDK 会话绑定的编辑器中。更换集合前应先撤销不再适用的授权并清掉旧结果。设置为 `null` 可移除编辑器的函数入口。桌面应用提供 `WORKS.NARROW(text)` 和 `WORKS.WIDE(text)` 两个本地转换函数。
+
+#### 参数、依赖和结果
+
+- 名称由至少两个以英文句点分隔的标识符组成，各段以英文字母起始，后续可含英文字母、数字及下划线。最多 128 个字符，忽略大小写，不能覆盖内置函数。工作簿和工作表里已有的名称及局部绑定优先。用 `functions.GetFormulaHint` 查询尚未提交的参数提示，不执行函数。
+- 每个集合最多注册 256 个函数，每个函数最多 32 个固定参数。`Number`、`Text`、`Boolean` 严格匹配单个值，`Scalar` 也可接收空白，`Range` 接收矩形区域。参数为只读的 `WorkbookArrayResult`，按行优先排列。引用中的错误在进入宿主前传播。函数返回单个有限数值、文本、布尔值或空白，可以供跨表引用、其他函数和动态数组继续计算。
+- 无论同步还是异步，回调都通过 `ValueTask<FormulaValue>` 返回。仅在结果完全取决于参数时声明 `IsPure`。同一代中纯函数可复用参数类型、形状、顺序与内容相同的成功结果。非纯函数将不同单元格和表达式中的不同调用位置分开。计算可能重新遍历表达式，请避免在回调中修改工作簿或执行不可撤回的操作。
+- 每轮以一个不可变修订和同一次时钟采样计算。即使是手动计算模式，运行也会显式求值。新一轮开始时撤下前一轮结果。编辑、撤销、清除结果或关闭会话都会使在途结果失效。取消不会发布半份结果。函数计算不增加修订、撤销记录或持久化缓存。XLSX 和 JWORK 重新打开后需由宿主再次授权并运行。
+- 同一份结果用于网格、数值显示、选区统计、溢出范围、公式审计、图表和复制。网格把尚未执行且没有旧缓存的直接调用标成「待运行」，原始计算查询仍可读到 `#NAME?`。未授权或未注册的函数不会得到这个提示。
+- `ExcelFunctionReport` 包含世代、修订、求值公式数、调用数、复用数和至多 100 条问题。问题记录函数名、工作表标识、地址和原因。未授权、超时、宿主失败和超出预算分别显示 `#BLOCKED!`、`#BUSY!`、`#CONNECT!`、`#LIMIT!`。参数数量或类型不合时返回 `#VALUE!`。未注册的函数沿用原有的未知函数处理。
+
+#### 执行边界
+
+默认每次调用限时 5 秒，整轮限时 60 秒，最多 1,024 次调用、100,000 个参数值、1,000,000 个输入输出文本字符。通过 `ExcelFunctionLimits` 可调整。单次超时仅影响依赖该结果的公式，整轮超时抛出 `TimeoutException` 并放弃整轮。宿主应响应取消令牌。每个集合最多同时保留四个仍在执行的回调，忽略取消的回调在实际结束前会持续占用名额。
+
+当前支持进程内静态注册的可信代码。运行时限控制等待和结果发布，不能强制停止任意代码。未实现不可信插件的进程沙箱、原生 XLL、COM 或 Web 加载项执行。自定义结果只供会话的计算查询和编辑器预览使用，打印和固定版式导出不带入这些临时结果。
+
+[无窗口异步示例](../samples/Jalium.Works.Sdk.Headless/ExcelCustomFunctionExample.cs) · [嵌入编辑器](../samples/Jalium.Works.Sdk.Embedded/SampleWindow.jalxaml.cs)
+
 ### Excel 计算模式与重算
 
 `ExcelSdk.SetCalculationModeAsync` 设置工作簿的自动计算、手动计算或除模拟运算表外自动计算模式。进入手动模式时会记录当前公式结果。编辑后，`WorksSession.CalculateAsync` 继续返回最近结果，并通过 `NeedsRecalculation` 和 `ResultOrigin` 提供待重算状态与结果来源。新增的公式在首次重算前显示空白。

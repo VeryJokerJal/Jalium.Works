@@ -535,7 +535,9 @@ public partial class ExcelEditor
                 _owner.Session?.Snapshot.Document is not WorkbookDocument document) return;
             try
             {
-                WorksClipboardHost.CopyChart(ExcelSdk.CopyChart(document, sheet.Id, chart.Id, System.Globalization.CultureInfo.CurrentCulture));
+                var calculation = _owner._calculation is { } current && ReferenceEquals(current.SourceWorkbook, document)
+                    ? current : new WorkbookCalculation(document);
+                WorksClipboardHost.CopyChart(ExcelSdk.CopyChart(calculation, sheet.Id, chart.Id, System.Globalization.CultureInfo.CurrentCulture));
                 Status = "已复制可编辑图表。";
             }
             catch (Exception error) when (error is not OutOfMemoryException)
