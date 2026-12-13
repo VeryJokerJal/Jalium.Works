@@ -244,6 +244,7 @@ public partial class ExcelEditor
                 try { SaveSeries(); }
                 catch (ArgumentException error) { Status = error.Message; Notify(nameof(SeriesIndex)); return; }
                 Set(ref _series, value);
+                if (IsCombo && _series < _combination.Length) SelectCombo(_series);
                 LoadSeries();
             }
         }
@@ -349,6 +350,7 @@ public partial class ExcelEditor
             _loaded = chart;
             _draft = chart?.Series ?? [];
             _series = 0;
+            ResetCombination();
             _seriesNames = _draft.Select(series => series.Name).ToImmutableArray();
             Notify(nameof(SeriesNames));
             Notify(nameof(SeriesIndex));
@@ -490,14 +492,14 @@ public partial class ExcelEditor
                     with { ShowLegend = Legend };
             else
             {
-                if (prior.Pivot is not null && kind.UsesNumericX())
+                if (prior.Pivot is not null && (kind.UsesNumericX() || IsCombo))
                     throw new ArgumentException("透视图需要类别轴，请选择雷达图或其他分类图表。");
                 bool dateAxis = CanUseDates && Dates;
                 var categoryKind = kind.UsesNumericX() || dateAxis ? WorksheetChartDataKind.Numbers : WorksheetChartDataKind.Labels;
                 var series = ReadSeries().Select(item => item with
                 {
                     Categories = item.Categories is { } source ? source with { Kind = categoryKind } : null,
-                    BubbleSizes = IsBubble ? item.BubbleSizes : null,
+                    BubbleSizes = IsBubble ? item.BubbleSizes : null, Combo = IsCombo ? item.Combo : null,
                     Formatting = CompatibleFormatting(item.Formatting)
                 }).ToImmutableArray();
                 if (kind.UsesNumericX() && series.Any(s => s.Categories is null))
@@ -512,6 +514,7 @@ public partial class ExcelEditor
                     Anchor = preview || sheet.IsChartSheet ? prior.Anchor : AcceptedPlacement(sheet, prior.Anchor), PrintWithSheet = Print
                 };
             }
+            if (IsCombo) chart = ApplyCombination(chart);
             return chart with
             {
                 Formatting = ReadFormatting(chart), Bubble = IsBubble ? ReadBubbleOptions() : null,

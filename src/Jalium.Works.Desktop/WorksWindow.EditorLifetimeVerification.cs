@@ -207,6 +207,75 @@ public partial class WorksWindow
             throw new InvalidOperationException("Chart conversion did not undo atomically.");
         await LifetimeIdleAsync();
 
+        if (!session.Undo()) throw new InvalidOperationException("Missing chart insertion history.");
+        Run("PART_ToggleCharts");
+        await LifetimeIdleAsync();
+        string[,] metrics =
+        {
+            { "月份", "营业收入", "毛利率" }, { "一月", "2300", "0.34" }, { "二月", "2900", "0.42" },
+            { "三月", "2600", "0.56" }, { "四月", "3700", "0.48" }, { "五月", "4200", "0.62" }
+        };
+        cells.Clear();
+        for (int r = 0; r < metrics.GetLength(0); r++)
+        for (int c = 0; c < metrics.GetLength(1); c++)
+            cells.Add(new(r, c), new Cell(metrics[r, c], Style: r > 0 && c == 2 ? new(NumberFormat: CellNumberFormat.Percent) : null));
+        session.ApplyCommands(new(session.DocumentId, session.GetSnapshot().Revision, Guid.NewGuid(), "monthly-metrics",
+            [new SetCells(sheet.Id, cells.ToImmutable())]));
+        await LifetimeIdleAsync();
+        Part<CellGrid>("PART_Grid").Select(new(0, 0), new(5, 2), scroll: true);
+        Run("PART_ToggleCharts");
+        await LifetimeIdleAsync();
+        var unchanged = session.GetSnapshot();
+        kind.SelectedIndex = (int)WorksheetChartKind.Combo;
+        await LifetimeIdleAsync();
+        var series = Part<ComboBox>("PART_ComboSeries");
+        var shape = Part<ComboBox>("PART_ComboShape");
+        var right = Part<CheckBox>("PART_ComboRight");
+        if (preview.Projection?.Chart is not { Kind: WorksheetChartKind.Combo, HasSecondaryAxis: true } ||
+            !series.IsVisible || series.SelectedIndex != 1 || shape.SelectedIndex != 1 || right.IsChecked != true)
+            throw new InvalidOperationException($"Combo defaults: {preview.Projection?.Chart.Kind}, {series.SelectedIndex}, {shape.SelectedIndex}, {right.IsChecked}.");
+        right.IsChecked = false;
+        await LifetimeIdleAsync();
+        if (preview.Projection?.Chart.HasSecondaryAxis != false) throw new InvalidOperationException("Shared scale preview missing.");
+        right.IsChecked = true;
+        series.SelectedIndex = 0;
+        shape.SelectedIndex = 2;
+        await LifetimeIdleAsync();
+        if (preview.Projection?.Chart.Series[0].Combo?.Kind != WorksheetChartKind.Area ||
+            preview.Projection.Chart.Series[1].Combo?.SecondaryAxis != true)
+            throw new InvalidOperationException("Changing shape affected the wrong axis.");
+        shape.SelectedIndex = 0;
+        series.SelectedIndex = 1;
+        Run("PART_ChartFormatting");
+        await LifetimeIdleAsync();
+        Part<ComboBox>("PART_ChartAxis").SelectedIndex = 2;
+        await LifetimeIdleAsync();
+        Part<TextBox>("PART_ChartAxisTitle").Text = "毛利率";
+        Part<TextBox>("PART_ChartAxisMax").Text = "1";
+        Run("PART_ChartFormatting");
+        await LifetimeIdleAsync();
+        if (!ReferenceEquals(unchanged, session.GetSnapshot()) ||
+            preview.Projection?.Chart.Formatting?.SecondaryValueAxis is not { Title: "毛利率", Maximum: 1 })
+            throw new InvalidOperationException("Secondary axis preview did not stay in the draft.");
+        Console.WriteLine("WORKS_EXCEL_COMBO_PANEL_OK");
+        Run("PART_ApplyChart");
+        await LifetimeIdleAsync();
+        var combo = ExcelSdk.GetDocument(session).Sheets[0].Charts.Single();
+        if (combo.Series[1].Combo != new WorksheetComboSeries(WorksheetChartKind.Line, true) ||
+            combo.Formatting?.SecondaryValueAxis?.Maximum != 1 || combo.Formatting.ValueAxis?.Maximum is not null)
+            throw new InvalidOperationException("Secondary scale lost on insert.");
+        series.SelectedIndex = 0;
+        shape.SelectedIndex = 2;
+        await LifetimeIdleAsync();
+        Run("PART_ApplyChart");
+        await LifetimeIdleAsync();
+        var changed = ExcelSdk.GetDocument(session).Sheets[0].Charts.Single();
+        if (changed.Id != combo.Id || changed.Series[0].Id != combo.Series[0].Id ||
+            changed.Series[0].Combo?.Kind != WorksheetChartKind.Area || changed.Formatting != combo.Formatting ||
+            !session.Undo() || ExcelSdk.GetDocument(session).Sheets[0].Charts.Single() != combo)
+            throw new InvalidOperationException("Combination edit, identity or undo failed.");
+        await LifetimeIdleAsync();
+
         T Part<T>(string name) where T : FrameworkElement =>
             LifetimePart<T>(editor, name) ?? throw new InvalidOperationException($"Missing chart part {name}.");
         void Run(string name)

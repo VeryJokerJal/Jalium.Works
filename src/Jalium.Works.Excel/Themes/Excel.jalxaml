@@ -5091,7 +5091,7 @@
                   <sdk:WorkButton DockPanel.Dock="Right" Style="{StaticResource Works.IconButton}" Width="31" Icon="&#xE711;"
                                   Command="{Binding Charts.Toggle}" AccessibleName="关闭工作表图表" />
                   <sdk:WorkButton DockPanel.Dock="Right" Height="31" Padding="7,0" Margin="6,0,3,0"
-                                  Content="{Binding Charts.FormattingToggleLabel}" Command="{Binding Charts.ToggleFormatting}"
+                                  x:Name="PART_ChartFormatting" Content="{Binding Charts.FormattingToggleLabel}" Command="{Binding Charts.ToggleFormatting}"
                                   IsCurrent="{Binding Charts.FormattingOpen}" AccessibleName="切换图表格式与分析" />
                   <TextBlock Style="{StaticResource Works.SectionTitle}" Text="工作表图表" FontSize="17" VerticalAlignment="Center" />
                 </DockPanel>
@@ -5137,7 +5137,7 @@
                                   SelectedIndex="{Binding Charts.Kind, Mode=TwoWay}" Height="34" automation:AutomationProperties.Name="图表类型">
                           <ComboBoxItem Content="柱形图" /><ComboBoxItem Content="条形图" /><ComboBoxItem Content="折线图" />
                           <ComboBoxItem Content="面积图" /><ComboBoxItem Content="饼图" /><ComboBoxItem Content="环形图" />
-                          <ComboBoxItem Content="散点图" /><ComboBoxItem Content="气泡图" /><ComboBoxItem Content="雷达图" />
+                          <ComboBoxItem Content="散点图" /><ComboBoxItem Content="气泡图" /><ComboBoxItem Content="雷达图" /><ComboBoxItem Content="组合图" />
                         </ComboBox>
                       </DockPanel>
                       <DockPanel Visibility="{Binding Charts.NewVisibility}" Margin="0,0,0,10">
@@ -5148,12 +5148,37 @@
                                  Text="{Binding Charts.Range, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
                                  automation:AutomationProperties.Name="图表数据区域" />
                       </DockPanel>
-                      <works:WorksheetChartView x:Name="PART_ChartPreview" Height="164" Margin="0,0,0,10" LayoutScale="0.88"
+                      <works:WorksheetChartView x:Name="PART_ChartPreview" Height="198" Margin="0,0,0,10" LayoutScale="1"
                                                 IsHitTestVisible="False" Visibility="{Binding Charts.PreviewVisibility}"
                                                 Projection="{Binding Charts.Preview}" automation:AutomationProperties.Name="图表实时预览" />
                       <Border Visibility="{Binding Charts.HintVisibility}" BorderBrush="{DynamicResource Works.Accent}" BorderThickness="2,0,0,0"
                               Padding="9,1,0,1" Margin="1,0,0,11">
                         <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Charts.PreviewHint}" TextWrapping="Wrap" />
+                      </Border>
+                      <Border Visibility="{Binding Charts.ComboVisibility}" Padding="12,10" CornerRadius="10" Margin="0,0,0,12"
+                              Background="{DynamicResource Works.Paper}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="1">
+                        <StackPanel>
+                          <Grid>
+                            <Grid.ColumnDefinitions>
+                              <ColumnDefinition Width="*" /><ColumnDefinition Width="10" /><ColumnDefinition Width="102" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel>
+                              <TextBlock Style="{StaticResource Works.GroupLabel}" Text="数据系列" Margin="0,0,0,5" />
+                              <ComboBox x:Name="PART_ComboSeries" MinWidth="0" Style="{StaticResource Works.ValidationSelect}" ItemContainerStyle="{StaticResource Works.ValidationOption}"
+                                        ItemsSource="{Binding Charts.ComboNames}" SelectedIndex="{Binding Charts.ComboIndex, Mode=TwoWay}"
+                                        Height="34" automation:AutomationProperties.Name="组合图数据系列" />
+                            </StackPanel>
+                            <StackPanel Grid.Column="2">
+                              <TextBlock Style="{StaticResource Works.GroupLabel}" Text="图形" Margin="0,0,0,5" />
+                              <ComboBox x:Name="PART_ComboShape" MinWidth="0" Style="{StaticResource Works.ValidationSelect}" ItemContainerStyle="{StaticResource Works.ValidationOption}"
+                                        SelectedIndex="{Binding Charts.ComboShape, Mode=TwoWay}" Height="34" automation:AutomationProperties.Name="系列图形">
+                                <ComboBoxItem Content="柱形" /><ComboBoxItem Content="折线" /><ComboBoxItem Content="面积" />
+                              </ComboBox>
+                            </StackPanel>
+                          </Grid>
+                          <CheckBox x:Name="PART_ComboRight" Content="使用次坐标轴（右侧）" Margin="0,10,0,0"
+                                    IsChecked="{Binding Charts.ComboRight, Mode=TwoWay}" ToolTip="在“格式与分析”中单独设置右轴刻度与数字格式" />
+                        </StackPanel>
                       </Border>
                       <Border Visibility="{Binding Charts.BubbleVisibility}" Padding="12,10" CornerRadius="10" Margin="0,0,0,12"
                               Background="{DynamicResource Works.Paper}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="1">
@@ -5224,10 +5249,10 @@
                           </Grid>
                         </StackPanel>
                         <StackPanel Visibility="{Binding Charts.SeriesSourceVisibility}">
-                          <TextBlock Style="{StaticResource Works.SecondaryText}" Text="数据系列" Margin="0,0,0,4" />
+                          <TextBlock Style="{StaticResource Works.SecondaryText}" Text="数据系列" Margin="0,0,0,4" Visibility="{Binding Charts.SourcePickerVisibility}" />
                           <ComboBox Style="{StaticResource Works.ValidationSelect}" ItemContainerStyle="{StaticResource Works.ValidationOption}"
                                     ItemsSource="{Binding Charts.SeriesNames}" SelectedIndex="{Binding Charts.SeriesIndex, Mode=TwoWay}"
-                                    Height="34" Margin="0,0,0,6" automation:AutomationProperties.Name="选择图表系列" />
+                                    Height="34" Margin="0,0,0,6" Visibility="{Binding Charts.SourcePickerVisibility}" automation:AutomationProperties.Name="选择图表系列" />
                           <TextBox Style="{StaticResource Works.Field}" Height="33" MaxLength="255" Margin="0,0,0,6" PlaceholderText="系列名称"
                                    Text="{Binding Charts.SeriesName, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
                                    automation:AutomationProperties.Name="系列名称" />
@@ -5263,12 +5288,10 @@
                       <StackPanel Visibility="{Binding Charts.AxesVisibility}">
                         <TextBlock Style="{StaticResource Works.GroupLabel}" Text="坐标轴" Margin="0,0,0,5" />
                         <ComboBox Style="{StaticResource Works.ValidationSelect}" ItemContainerStyle="{StaticResource Works.ValidationOption}"
-                                  SelectedIndex="{Binding Charts.AxisIndex, Mode=TwoWay}" Height="33" Margin="0,0,0,6"
-                                  automation:AutomationProperties.Name="选择图表坐标轴">
-                          <ComboBoxItem Content="数值轴" /><ComboBoxItem Content="类别或横坐标轴" />
-                        </ComboBox>
+                                  x:Name="PART_ChartAxis" ItemsSource="{Binding Charts.AxisChoices}" SelectedIndex="{Binding Charts.AxisIndex, Mode=TwoWay}"
+                                  Height="33" Margin="0,0,0,6" automation:AutomationProperties.Name="选择图表坐标轴" />
                         <TextBox Style="{StaticResource Works.Field}" Height="33" MaxLength="255" Margin="0,0,0,6" PlaceholderText="轴标题"
-                                 Text="{Binding Charts.AxisTitle, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                 x:Name="PART_ChartAxisTitle" Text="{Binding Charts.AxisTitle, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
                                  automation:AutomationProperties.Name="图表坐标轴标题" />
                         <StackPanel Visibility="{Binding Charts.NumericAxisVisibility}">
                           <Grid Margin="0,0,0,6">
@@ -5277,7 +5300,7 @@
                                      Text="{Binding Charts.AxisMinimum, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
                                      automation:AutomationProperties.Name="图表最小刻度" />
                             <TextBox Grid.Column="1" Style="{StaticResource Works.Field}" Margin="4,0,0,0" PlaceholderText="最大值（自动）"
-                                     Text="{Binding Charts.AxisMaximum, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                     x:Name="PART_ChartAxisMax" Text="{Binding Charts.AxisMaximum, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
                                      automation:AutomationProperties.Name="图表最大刻度" />
                           </Grid>
                           <Grid Margin="0,0,0,6">

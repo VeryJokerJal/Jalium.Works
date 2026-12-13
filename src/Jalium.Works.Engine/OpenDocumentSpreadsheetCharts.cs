@@ -47,10 +47,17 @@ internal static partial class OpenDocumentSpreadsheet
                 var axes = plot.Elements(Chart + "axis").ToArray();
                 var xAxis = axes.FirstOrDefault(item => Attr(item, Chart + "dimension") == "x");
                 var yAxis = axes.FirstOrDefault(item => Attr(item, Chart + "dimension") == "y");
-                if (axes.Length > 2 || True(plotStyle[Chart + "stacked"]) || True(plotStyle[Chart + "percentage"]) ||
+                var right = axes.Where(item => Attr(item, Chart + "dimension") == "y").Skip(1).FirstOrDefault();
+                string? rightName = Attr(right, Chart + "name");
+                bool combo = type is WorksheetChartKind.Column or WorksheetChartKind.Line or WorksheetChartKind.Area &&
+                    plot.Elements(Chart + "series").Any(item =>
+                        Class(item) is "bar" or "line" or "area" && Class(item) != kind ||
+                        rightName is not null && Attr(item, Chart + "attached-axis") == rightName);
+                if (combo) type = WorksheetChartKind.Combo;
+                if (axes.Length > (combo && rightName is not null ? 3 : 2) || True(plotStyle[Chart + "stacked"]) || True(plotStyle[Chart + "percentage"]) ||
                     True(plotStyle[Chart + "three-dimensional"]) || source.Element(Chart + "subtitle") is not null ||
                     source.Element(Chart + "footer") is not null)
-                    Loss("ODS-CHART-STYLE", sheet.Name, "堆叠、三维布局、次坐标轴或副标题需要原件保留。");
+                    Loss("ODS-CHART-STYLE", sheet.Name, "堆叠、三维布局、额外坐标轴或副标题需要原件保留。");
                 bool numericX = type.Value.UsesNumericX();
                 bool bubble = type == WorksheetChartKind.Bubble;
                 bool dates = !numericX && type is not (WorksheetChartKind.Radar or WorksheetChartKind.Pie or WorksheetChartKind.Doughnut) &&
@@ -67,8 +74,15 @@ internal static partial class OpenDocumentSpreadsheet
                     var values = bubble ? Source(Attr(domains.FirstOrDefault(), Table + "cell-range-address"), WorksheetChartDataKind.Numbers) : main;
                     var categories = Source(numericX ? Attr(domains.ElementAtOrDefault(bubble ? 1 : 0), Table + "cell-range-address") : category,
                         numericX || dates ? WorksheetChartDataKind.Numbers : WorksheetChartDataKind.Labels);
+                    string? axisName = Attr(item, Chart + "attached-axis");
+                    var seriesKind = (Class(item) ?? kind) switch
+                    {
+                        "bar" => WorksheetChartKind.Column, "line" => WorksheetChartKind.Line,
+                        "area" => WorksheetChartKind.Area, _ => (WorksheetChartKind?)null
+                    };
                     if (values is null || main is null || bubble && domains.Length != 2 ||
-                        (numericX || dates) && categories is null || Class(item) is { } seriesType && seriesType != kind ||
+                        (numericX || dates) && categories is null || !combo && Class(item) is { } seriesType && seriesType != kind ||
+                        combo && (seriesKind is null || axisName is not null && axisName != Attr(yAxis, Chart + "name") && axisName != rightName) ||
                         series.Count == WorkbookCharts.MaximumSeries || (type is WorksheetChartKind.Pie or WorksheetChartKind.Doughnut && series.Count == 1))
                     {
                         omitted = true;
@@ -86,7 +100,10 @@ internal static partial class OpenDocumentSpreadsheet
                         formats[Chart + "data-label-number"] is not (null or "none") || True(formats[Chart + "data-label-text"]))
                         Loss("ODS-CHART-STYLE", sheet.Name, "单个数据点样式、数据标签或趋势和误差设置需要原件保留。");
                     series.Add(new(Id(null, ChartSeriesKey(chartId, series.Count)), title, values, categories, header)
-                        { BubbleSizes = bubble ? main : null, Formatting = color is null ? null : new(Color: color) });
+                        {
+                            Combo = combo ? new(seriesKind!.Value, rightName is not null && axisName == rightName) : null,
+                            BubbleSizes = bubble ? main : null, Formatting = color is null ? null : new(Color: color)
+                        });
                 }
                 if (omitted || series.Count == 0)
                     Loss("ODS-CHART-SOURCE", sheet.Name, "无法绑定到本工作簿或超出预算的图表系列需要源文件保留。");
@@ -111,7 +128,10 @@ internal static partial class OpenDocumentSpreadsheet
                 var formatting = new WorksheetChartFormatting(
                     categoryAxis,
                     type is WorksheetChartKind.Doughnut or WorksheetChartKind.Pie ? null : ReadAxis(yAxis, true, chartStyles),
-                    LegendPosition: legendPosition, Description: string.IsNullOrEmpty(description) ? null : description);
+                    LegendPosition: legendPosition, Description: string.IsNullOrEmpty(description) ? null : description)
+                {
+                    SecondaryValueAxis = combo ? ReadAxis(right, true, chartStyles) : null
+                };
                 string nativeTitle = source.Element(Chart + "title") is { } titleElement ? ReadText(titleElement) : "";
                 if (nativeTitle.Length > 255)
                 {
@@ -219,7 +239,9 @@ internal static partial class OpenDocumentSpreadsheet
             var bounds = grid.ChartBounds(chart.Anchor);
             if (bounds.Width <= 0 || bounds.Height <= 0) return null;
             string path = $"Object {_objects.Count + 1}";
-            string kind = chart.Kind switch
+            string kind = ChartClass(chart.Kind == WorksheetChartKind.Combo
+                ? chart.Series.First(s => s.Combo?.SecondaryAxis == false).Combo!.Kind : chart.Kind);
+            string ChartClass(WorksheetChartKind type) => type switch
             {
                 WorksheetChartKind.Line => "line", WorksheetChartKind.Area => "area", WorksheetChartKind.Pie => "circle",
                 WorksheetChartKind.Doughnut => "ring", WorksheetChartKind.Scatter => "scatter",
@@ -234,6 +256,7 @@ internal static partial class OpenDocumentSpreadsheet
             var plot = new XElement(Chart + "plot-area", Attribute(Chart + "style-name", "Plot"));
             var format = chart.Formatting;
             plot.Add(Axis("x", format?.CategoryAxis, category, chart.DateAxis), Axis("y", format?.ValueAxis, null, false));
+            if (chart.HasSecondaryAxis) plot.Add(Axis("y", format?.SecondaryValueAxis, null, false, secondary: true));
             for (int index = 0; index < chart.Series.Length; index++)
             {
                 var series = chart.Series[index];
@@ -247,8 +270,9 @@ internal static partial class OpenDocumentSpreadsheet
                         new XElement(Style + "graphic-properties", Attribute(Draw + "fill", "solid"), Attribute(Draw + "fill-color", color),
                             Attribute(Draw + "stroke", "solid"), Attribute(Svg + "stroke-color", color))));
                 }
-                plot.Add(new XElement(Chart + "series", Attribute(Chart + "class", "chart:" + kind),
-                    Attribute(Chart + "style-name", style), Attribute(Chart + "attached-axis", "primary-y"),
+                string seriesClass = series.Combo is { } combo ? ChartClass(combo.Kind) : kind;
+                plot.Add(new XElement(Chart + "series", Attribute(Chart + "class", "chart:" + seriesClass),
+                    Attribute(Chart + "style-name", style), Attribute(Chart + "attached-axis", series.Combo?.SecondaryAxis == true ? "secondary-y" : "primary-y"),
                     Attribute(Chart + "values-cell-range-address", binding.Sizes ?? binding.Values), Attribute(Chart + "label-cell-address", binding.Label),
                     binding.Sizes is null ? null : new XElement(Chart + "domain", Attribute(Table + "cell-range-address", binding.Values)),
                     binding.Domain is null ? null : new XElement(Chart + "domain", Attribute(Table + "cell-range-address", binding.Domain))));
@@ -276,14 +300,14 @@ internal static partial class OpenDocumentSpreadsheet
                     Attribute(Link + "show", "embed"), Attribute(Link + "actuate", "onLoad")),
                 format?.Description is { Length: > 0 } description ? new XElement(Svg + "desc", description) : null);
 
-            XElement Axis(string dimension, WorksheetChartAxis? axis, string? categories, bool date)
+            XElement Axis(string dimension, WorksheetChartAxis? axis, string? categories, bool date, bool secondary = false)
             {
                 if (dimension == "x" && chart.Kind == WorksheetChartKind.Radar)
                     axis = (axis ?? new()) with { Reversed = axis?.Reversed != true, MajorGridlines = axis?.MajorGridlines ?? true };
                 string? style = null;
                 if (axis is not null)
                 {
-                    style = "Axis" + dimension;
+                    style = secondary ? "SecondaryY" : "Axis" + dimension;
                     styles.Add(new XElement(Style + "style", Attribute(Style + "name", style), Attribute(Style + "family", "chart"),
                         new XElement(Style + "chart-properties", Attribute(Chart + "minimum", axis.Minimum),
                             Attribute(Chart + "maximum", axis.Maximum), Attribute(Chart + "interval-major", axis.MajorUnit),
@@ -292,11 +316,12 @@ internal static partial class OpenDocumentSpreadsheet
                             Attribute(Chart + "display-label", axis.ShowTickLabels ? "true" : "false"))));
                 }
                 return new XElement(Chart + "axis", Attribute(Chart + "dimension", dimension),
-                    Attribute(Chart + "name", "primary-" + dimension), Attribute(Chart + "style-name", style),
+                    Attribute(Chart + "name", secondary ? "secondary-y" : "primary-" + dimension), Attribute(Chart + "style-name", style),
                     Attribute(Chart + "axis-type", date ? "date" : null),
                     axis is { Title.Length: > 0 } ? new XElement(Chart + "title", Paragraph(axis.Title)) : null,
                     categories is null ? null : new XElement(Chart + "categories", Attribute(Table + "cell-range-address", categories)),
-                    axis?.MajorGridlines == true ? new XElement(Chart + "grid", Attribute(Chart + "class", "major")) : null,
+                    (axis?.MajorGridlines ?? (chart.Kind == WorksheetChartKind.Combo && dimension == "y" && !secondary))
+                        ? new XElement(Chart + "grid", Attribute(Chart + "class", "major")) : null,
                     axis?.MinorGridlines == true ? new XElement(Chart + "grid", Attribute(Chart + "class", "minor")) : null);
             }
         }

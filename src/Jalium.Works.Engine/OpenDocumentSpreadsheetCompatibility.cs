@@ -52,6 +52,7 @@ internal static partial class OpenDocumentSpreadsheet
                     chart.IncludeHiddenRows || chart.Blanks != WorksheetChartBlankMode.Gap || !chart.PrintWithSheet ||
                     chart.Anchor.To is not null || chart.Formatting?.DataLabels is not null ||
                     ChartAxisComplex(chart.Formatting?.CategoryAxis) || ChartAxisComplex(chart.Formatting?.ValueAxis) ||
+                    ChartAxisComplex(chart.Formatting?.SecondaryValueAxis) ||
                     chart.Series.Any(series => series.Formatting is { LinearTrend: not null } or { ErrorBars: not null }) ||
                     addresses.Any(address => address.Label is null) && chart.Series.Any(series => series.NameSource is null))
                     Loss("EXPORT-ODS-CHART-STYLE", $"{location} / {chart.Title}", "图表的部分锚点、名称、数据标签、气泡选项和高级坐标轴属性会简化。");

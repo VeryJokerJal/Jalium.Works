@@ -23,7 +23,11 @@ public sealed record WorksheetChartDataLabels(bool ShowValue = true, bool ShowCa
 
 public sealed record WorksheetChartFormatting(WorksheetChartAxis? CategoryAxis = null, WorksheetChartAxis? ValueAxis = null,
     WorksheetChartDataLabels? DataLabels = null, WorksheetChartLegendPosition LegendPosition = WorksheetChartLegendPosition.Bottom,
-    string? Description = null);
+    string? Description = null)
+{
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public WorksheetChartAxis? SecondaryValueAxis { get; init; }
+}
 
 public sealed record WorksheetChartLinearTrend(string? Name = null);
 
@@ -44,6 +48,8 @@ internal static class ChartFormattingRules
             if (!Enum.IsDefined(format.LegendPosition) || !Text(format.Description, 2048) ||
                 format.DataLabels is { } labels && (!Text(labels.NumberFormat, 255) || labels.ShowPercentage && !pie ||
                     labels.ShowBubbleSize && chart.Kind != WorksheetChartKind.Bubble)) return false;
+            if (format.SecondaryValueAxis is { } secondary && (!chart.HasSecondaryAxis ||
+                !Axis(secondary, numeric: true, logarithmic: true))) return false;
             if (pie && (format.CategoryAxis is not null || format.ValueAxis is not null)) return false;
             if (!pie && (!Axis(format.ValueAxis, numeric: true, logarithmic: true) ||
                 !Axis(format.CategoryAxis, numeric: chart.DateAxis || chart.Kind.UsesNumericX(),
@@ -51,7 +57,7 @@ internal static class ChartFormattingRules
         }
         return chart.Series.All(series => series is not null && (series.Formatting is not { } style ||
             ((style.Color is null || SlideChart.IsHexColor(style.Color)) &&
-             (style.LinearTrend is null || !pie && chart.Kind is not (WorksheetChartKind.Area or WorksheetChartKind.Radar) && Text(style.LinearTrend.Name, 255)) &&
+             (style.LinearTrend is null || !pie && (series.Combo?.Kind ?? chart.Kind) is not (WorksheetChartKind.Area or WorksheetChartKind.Radar) && Text(style.LinearTrend.Name, 255)) &&
              (style.ErrorBars is null || !pie && chart.Kind != WorksheetChartKind.Radar && Enum.IsDefined(style.ErrorBars.Kind) && Enum.IsDefined(style.ErrorBars.Direction) &&
                 double.IsFinite(style.ErrorBars.Amount) && style.ErrorBars.Amount >= 0))));
     }

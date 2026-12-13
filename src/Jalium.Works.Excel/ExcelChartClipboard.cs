@@ -21,8 +21,8 @@ public static partial class ExcelSdk
             ?? throw new ArgumentException("找不到要复制的工作表图表。", nameof(chartId));
         if (chart.Kind == WorksheetChartKind.Scatter)
             throw new NotSupportedException("演示文稿暂不支持可编辑的散点图粘贴。");
-        if (chart.Kind is WorksheetChartKind.Bubble or WorksheetChartKind.Radar)
-            throw new NotSupportedException("演示文稿暂不支持粘贴可编辑的气泡图或雷达图。");
+        if (chart.Kind is WorksheetChartKind.Bubble or WorksheetChartKind.Radar or WorksheetChartKind.Combo)
+            throw new NotSupportedException("演示文稿暂不支持粘贴可编辑的气泡图、雷达图或组合图。");
 
         var projection = calculation.CalculateChart(sheetId, chart);
         int count = projection.Series.Max(series => series.Values.Points.Length);

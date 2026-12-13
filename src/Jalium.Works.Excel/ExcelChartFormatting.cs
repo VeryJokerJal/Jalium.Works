@@ -20,6 +20,28 @@ public static partial class ExcelSdk
             return chart with { Series = chart.Series.Replace(series, series with { Formatting = formatting }) };
         }, expectedRevision);
 
+    /// <summary>Assigns every category series by ID in one undoable edit. An omitted right scale retains its current settings.</summary>
+    public static EditResult SetChartCombination(WorksSession session, Guid sheetId, Guid chartId,
+        IReadOnlyDictionary<Guid, WorksheetComboSeries> series, WorksheetChartAxis? secondaryValueAxis = null,
+        long? expectedRevision = null) =>
+        ChangeChart(session, sheetId, chartId, chart =>
+        {
+            ArgumentNullException.ThrowIfNull(series);
+            if (chart.Pivot is not null || chart.Kind is not (WorksheetChartKind.Column or WorksheetChartKind.Area or
+                WorksheetChartKind.Line or WorksheetChartKind.Combo))
+                throw new ArgumentException("仅可将普通柱形图、面积图或折线图组合。", nameof(chartId));
+            if (series.Count != chart.Series.Length || chart.Series.Any(s => !series.TryGetValue(s.Id, out var value) || value is null))
+                throw new ArgumentException("请按系列标识指定所有系列的图形与坐标轴。", nameof(series));
+            var result = chart with
+            {
+                Kind = WorksheetChartKind.Combo,
+                Series = [.. chart.Series.Select(s => s with { Combo = series[s.Id] })]
+            };
+            var axis = secondaryValueAxis ?? (result.HasSecondaryAxis ? chart.Formatting?.SecondaryValueAxis : null);
+            return result with { Formatting = axis == chart.Formatting?.SecondaryValueAxis ? chart.Formatting :
+                (chart.Formatting ?? new()) with { SecondaryValueAxis = axis } };
+        }, expectedRevision);
+
     private static EditResult ChangeChart(WorksSession session, Guid sheetId, Guid chartId,
         Func<WorksheetChart, WorksheetChart> edit, long? expectedRevision)
     {

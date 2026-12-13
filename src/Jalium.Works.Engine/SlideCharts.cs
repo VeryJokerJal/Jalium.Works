@@ -30,7 +30,7 @@ public sealed record SlideChart(WorksheetChartKind Kind, string Title, Immutable
 
     public void Validate()
     {
-        if (!Enum.IsDefined(Kind) || Kind.UsesNumericX() || Kind == WorksheetChartKind.Radar ||
+        if (!Enum.IsDefined(Kind) || Kind.UsesNumericX() || Kind is WorksheetChartKind.Radar or WorksheetChartKind.Combo ||
             !ValidText(Title, 255) || !ValidText(CategoryAxisTitle, 255) || !ValidText(ValueAxisTitle, 255) ||
             Categories.IsDefaultOrEmpty || Categories.Length > MaximumCategories || Categories.Any(label => !ValidText(label, 255)) ||
             Series.IsDefaultOrEmpty || Series.Length > MaximumSeries ||

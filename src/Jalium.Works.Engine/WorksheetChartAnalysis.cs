@@ -32,7 +32,7 @@ public sealed partial class WorksheetChartGeometry
                 if (index >= rows[series].Length || rows[series][index] is not { X: { } x, Y: { } y } ||
                     !double.IsFinite(x) || !double.IsFinite(y) ||
                     (numeric && chart.Formatting?.CategoryAxis?.LogarithmicBase is not null && x <= 0) ||
-                    (chart.Formatting?.ValueAxis?.LogarithmicBase is not null && y <= 0)) continue;
+                    (chart.ValueAxisFor(series)?.LogarithmicBase is not null && y <= 0)) continue;
                 pairs.Add((numeric ? x : slot, y));
             }
             double deviation = style.ErrorBars?.Kind == WorksheetChartErrorKind.StandardDeviation ? StdDev(pairs) : 0;

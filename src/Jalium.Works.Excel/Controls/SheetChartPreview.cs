@@ -16,7 +16,7 @@ public partial class ExcelEditor
 
         private bool IsBubble => (WorksheetChartKind)Kind == WorksheetChartKind.Bubble;
         private bool IsRadar => (WorksheetChartKind)Kind == WorksheetChartKind.Radar;
-        private bool CanCopyChart => _loaded is { Kind: not (WorksheetChartKind.Bubble or WorksheetChartKind.Radar or WorksheetChartKind.Scatter) };
+        private bool CanCopyChart => _loaded is { Kind: not (WorksheetChartKind.Bubble or WorksheetChartKind.Radar or WorksheetChartKind.Scatter or WorksheetChartKind.Combo) };
         public Visibility CopyVisibility => UiState.Visible(CanCopyChart);
         private bool CanUseDates => _loaded?.Pivot is null && !IsRadar && !IsPie && !((WorksheetChartKind)Kind).UsesNumericX();
         public Visibility BubbleVisibility => UiState.Visible(IsBubble);
@@ -37,6 +37,9 @@ public partial class ExcelEditor
 
         private void RefreshKindFields()
         {
+            Notify(nameof(ComboVisibility));
+            Notify(nameof(SourcePickerVisibility));
+            RefreshAxisChoices();
             Notify(nameof(BubbleVisibility));
             Notify(nameof(RadarVisibility));
             Notify(nameof(CategoriesVisibility));
@@ -61,6 +64,9 @@ public partial class ExcelEditor
 
         private static string ChartSummary(WorksheetChartProjection projection)
         {
+            if (projection.Chart.Kind == WorksheetChartKind.Combo)
+                return projection.Chart.HasSecondaryAxis
+                    ? $"{projection.Series.Length} 个系列 · 双轴组合图" : $"{projection.Series.Length} 个系列 · 组合图";
             if (projection.Chart.Kind == WorksheetChartKind.Bubble)
                 return $"{projection.Series.Length} 个系列 · {projection.CountBubbles()} 个气泡";
             int visible = projection.Series.Sum(series => series.Values.Points.Count(point =>

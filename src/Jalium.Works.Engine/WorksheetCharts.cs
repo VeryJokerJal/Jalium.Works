@@ -5,7 +5,10 @@ using System.Xml;
 
 namespace Jalium.Works.Engine;
 
-public enum WorksheetChartKind { Column, Bar, Line, Area, Pie, Doughnut, Scatter, Bubble, Radar }
+public enum WorksheetChartKind { Column, Bar, Line, Area, Pie, Doughnut, Scatter, Bubble, Radar, Combo }
+
+/// <summary>A category series drawn as columns, a line or an area on one of the two value axes.</summary>
+public sealed record WorksheetComboSeries(WorksheetChartKind Kind, bool SecondaryAxis = false);
 public enum WorksheetRadarStyle { Standard, Marker, Filled }
 public sealed record WorksheetBubbleOptions(int ScalePercent = 100, bool ShowNegative = false, bool SizeIsWidth = false);
 public enum WorksheetChartDataKind { Labels, Numbers }
@@ -37,6 +40,8 @@ public sealed record WorksheetChartSeries(Guid Id, string Name, WorksheetChartSo
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public WorksheetChartSource? BubbleSizes { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public WorksheetComboSeries? Combo { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public WorksheetChartSeriesFormatting? Formatting { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public Guid? PivotKey { get; init; }
@@ -59,6 +64,12 @@ public sealed record WorksheetChart(Guid Id, string Title, WorksheetChartKind Ki
     public WorksheetBubbleOptions? Bubble { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public WorksheetRadarStyle RadarStyle { get; init; }
+
+    [JsonIgnore]
+    public bool HasSecondaryAxis => Kind == WorksheetChartKind.Combo && Series.Any(s => s?.Combo?.SecondaryAxis == true);
+
+    internal WorksheetChartAxis? ValueAxisFor(int series) => Series[series].Combo?.SecondaryAxis == true
+        ? Formatting?.SecondaryValueAxis : Formatting?.ValueAxis;
 }
 
 public sealed record SetWorksheetChart(Guid SheetId, Guid ChartId, WorksheetChart? Chart) : DocumentEdit
@@ -169,6 +180,8 @@ public static class WorksheetCharts
         if (!range.Start.IsValid || !range.End.IsValid || length is < 1 or > WorkbookCharts.MaximumPoints ||
             count is < 1 or > WorkbookCharts.MaximumSeries || !Enum.IsDefined(kind))
             throw new ArgumentException("请选择至多 1,024 个数据点和 12 个系列的区域。", nameof(range));
+        if (kind == WorksheetChartKind.Combo && count < 2)
+            throw new ArgumentException("组合图至少需要两列数值。", nameof(range));
         if (kind == WorksheetChartKind.Radar && length < 3)
             throw new ArgumentException("雷达图至少需要三个类别。", nameof(range));
         if (kind == WorksheetChartKind.Scatter && !hasCategories)
@@ -206,6 +219,8 @@ public static class WorksheetCharts
             }
             return new WorksheetChartSeries(Guid.NewGuid(), name, new WorksheetChartSource(Formula(column, first, range.Bottom)), categories, binding)
             {
+                Combo = kind != WorksheetChartKind.Combo ? null : index == count - 1
+                    ? new(WorksheetChartKind.Line, SecondaryAxis: true) : new(WorksheetChartKind.Column),
                 BubbleSizes = bubbles ? new WorksheetChartSource(Formula(column + 1, first, range.Bottom)) : null
             };
         }
@@ -237,7 +252,11 @@ internal static class WorkbookCharts
         if (chart.Id == Guid.Empty || !ValidText(chart.Title, 255) || !Enum.IsDefined(chart.Kind) || !Enum.IsDefined(chart.Blanks) ||
             !ValidAnchor(chart.Anchor) ||
             chart.Series.IsDefault || !pivot && chart.Series.IsEmpty || chart.Series.Length > maximumSeries ||
-            pivot && chart.Kind.UsesNumericX() ||
+            pivot && (chart.Kind.UsesNumericX() || chart.Kind == WorksheetChartKind.Combo) ||
+            (chart.Kind == WorksheetChartKind.Combo
+                ? chart.Series.Length < 2 || !chart.Series.Any(s => s?.Combo?.SecondaryAxis == false) ||
+                    chart.Series.All(s => s?.Combo == chart.Series[0]?.Combo)
+                : chart.Series.Any(s => s?.Combo is not null)) ||
             chart.Pivot is { } link && (!WorkbookPivotCharts.Valid(link) || chart.DateAxis) ||
             chart.Bubble is { } bubble && (chart.Kind != WorksheetChartKind.Bubble || bubble.ScalePercent is < 0 or > 300) ||
             !Enum.IsDefined(chart.RadarStyle) || chart.Kind != WorksheetChartKind.Radar && chart.RadarStyle != WorksheetRadarStyle.Standard ||
@@ -247,6 +266,8 @@ internal static class WorkbookCharts
             return false;
         var seriesIds = new HashSet<Guid> { chart.Id };
         return chart.Series.All(series => series is not null && series.Id != Guid.Empty && seriesIds.Add(series.Id) &&
+            (chart.Kind != WorksheetChartKind.Combo ||
+                series.Combo?.Kind is WorksheetChartKind.Column or WorksheetChartKind.Line or WorksheetChartKind.Area) &&
             ValidText(series.Name, 255) && series.Values is { Kind: WorksheetChartDataKind.Numbers } && ValidSource(series.Values, maximumPoints) &&
             (series.Categories is null || ValidSource(series.Categories, maximumPoints)) &&
             (series.NameSource is null || ValidSource(series.NameSource, 1)) &&

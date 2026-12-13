@@ -6,7 +6,7 @@ namespace Jalium.Works.Engine;
 internal static partial class OpenXmlFormat
 {
     private static WorksheetChartFormatting? ReadWorksheetChartFormatting(XElement chart, XElement plot, XElement group,
-        WorksheetChartKind kind, bool dates)
+        WorksheetChartKind kind, bool dates, XElement? secondaryAxis = null)
     {
         bool pie = kind is WorksheetChartKind.Pie or WorksheetChartKind.Doughnut;
         WorksheetChartAxis? category = null, value = null;
@@ -14,20 +14,24 @@ internal static partial class OpenXmlFormat
         {
             var ids = group.Elements(ChartXml + "axId").Select(item => Attr(item, "val")).ToArray();
             var categoryKind = kind.UsesNumericX() ? "valAx" : dates ? "dateAx" : "catAx";
+            if (kind == WorksheetChartKind.Combo && ids.Length == 2 &&
+                plot.Elements(ChartXml + "valAx").Any(a => Val(a, "axId") == ids[0])) Array.Reverse(ids);
             var categoryElement = FindAxis(categoryKind, ids.FirstOrDefault());
             var valueElement = FindAxis("valAx", ids.Skip(1).FirstOrDefault(), categoryElement);
             category = ReadAxis(categoryElement, defaultGrid: kind == WorksheetChartKind.Radar, fallbackFormat: dates ? "yyyy-mm-dd" : null,
                 numeric: dates || kind.UsesNumericX(), logarithmic: kind.UsesNumericX());
             value = ReadAxis(valueElement, defaultGrid: true, fallbackFormat: null, numeric: true, logarithmic: true);
         }
-        var labels = ReadChartLabels(group.Element(ChartXml + "dLbls"), pie, kind == WorksheetChartKind.Bubble);
+        var labels = kind == WorksheetChartKind.Combo ? ReadCombinationLabels(group) :
+            ReadChartLabels(group.Element(ChartXml + "dLbls"), pie, kind == WorksheetChartKind.Bubble);
         var legend = Val(chart.Element(ChartXml + "legend"), "legendPos") switch
         {
             "t" => WorksheetChartLegendPosition.Top, "l" => WorksheetChartLegendPosition.Left,
             "r" or "tr" => WorksheetChartLegendPosition.Right, _ => WorksheetChartLegendPosition.Bottom
         };
-        return category is null && value is null && labels is null && legend == WorksheetChartLegendPosition.Bottom ? null :
-            new WorksheetChartFormatting(category, value, labels, legend);
+        var secondary = ReadAxis(secondaryAxis, defaultGrid: false, fallbackFormat: null, numeric: true, logarithmic: true);
+        return category is null && value is null && secondary is null && labels is null && legend == WorksheetChartLegendPosition.Bottom
+            ? null : new WorksheetChartFormatting(category, value, labels, legend) { SecondaryValueAxis = secondary };
 
         XElement? FindAxis(string name, string? id, XElement? exclude = null)
         {
@@ -56,6 +60,13 @@ internal static partial class OpenXmlFormat
             grid == defaultGrid ? null : grid, xml.Element(ChartXml + "minorGridlines") is not null,
             Val(xml, "tickLblPos") != "none", code, linked);
         return parsed == new WorksheetChartAxis() || !ChartFormattingRules.Axis(parsed, numeric, logarithmic) ? null : parsed;
+    }
+
+    // A linked numFmt is the individual group's cache, not a global override for the other groups.
+    private static WorksheetChartDataLabels? ReadCombinationLabels(XElement group)
+    {
+        var labels = ReadChartLabels(group.Element(ChartXml + "dLbls"), false, false);
+        return labels is { LinkNumberFormat: true } ? labels with { NumberFormat = null } : labels;
     }
 
     private static WorksheetChartDataLabels? ReadChartLabels(XElement? xml, bool pie, bool bubble)

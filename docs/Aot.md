@@ -4,6 +4,8 @@ Jalium Works 使用 .NET 10 Native AOT 构建 Windows x64 和 Linux x64 的桌�
 
 ## 持续验证
 
+[ExcelComboChartExample](../samples/Jalium.Works.Sdk.Headless/ExcelComboChartExample.cs) 在 Windows 和 Linux 上用 SDK 将营收、毛利率和计划值分配给三个图形及左右两轴，验证撤销、重做、源值重算、XLSX 与 JWORK 重开、PDF 导出，成功输出 `WORKS_EXCEL_COMBO_AXES_OK`。Linux X11 桌面验证通过默认模板修改系列、切换左右轴、设置右轴标题和上限，预览阶段输出 `WORKS_EXCEL_COMBO_PANEL_OK`，继续验证插入、再次编辑及撤销。
+
 Windows 和 Linux 的无窗口示例 [ExcelBubbleRadarExample](../samples/Jalium.Works.Sdk.Headless/ExcelBubbleRadarExample.cs) 修改源单元格，重开 XLSX 与 JWORK 并导出 PDF，核对气泡大小的公式缓存和填充雷达图的系列。成功输出 `WORKS_EXCEL_BUBBLE_RADAR_OK`。Linux X11 桌面检查选区预览、气泡缩放、类型切换和撤销，分别检查 `WORKS_EXCEL_CHART_BUBBLE_OK`、`WORKS_EXCEL_CHART_RADAR_OK` 和编辑器生命周期的最终结果。
 
 Windows 和 Linux 的独立 NuGet 消费者运行 `--verify-custom-functions`。它先验证未授权回调不会执行，再检查共享结果、依赖重算和编辑期间的迟到结果，成功时输出 `WORKS_EXCEL_CUSTOM_FUNCTIONS_OK` 和 `WORKS_EXCEL_CUSTOM_GENERATION_OK`。Linux X11 还在实际的 Excel 控件模板中调用运行、清除和取消命令，切换工作簿后核对权限消失，对应 `WORKS_EXCEL_CUSTOM_PANEL_OK` 与 `WORKS_EXCEL_CUSTOM_CANCEL_OK`。

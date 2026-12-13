@@ -1,3 +1,4 @@
+using System.Collections.Immutable;
 using System.Globalization;
 using Jalium.UI;
 using Jalium.Works.Engine;
@@ -8,7 +9,10 @@ public partial class ExcelEditor
 {
     private sealed partial class ChartTools
     {
-        private WorksheetChartAxis? _categoryAxis, _valueAxis;
+        private WorksheetChartAxis? _categoryAxis, _valueAxis, _rightAxis;
+        private static readonly ImmutableArray<string> StandardAxes = ["数值轴", "类别或横坐标轴"];
+        private static readonly ImmutableArray<string> DualAxes = ["主坐标轴 · 左", "类别轴", "次坐标轴 · 右"];
+        public ImmutableArray<string> AxisChoices => HasRightAxis ? DualAxes : StandardAxes;
         private bool _formatting, _majorGrid, _minorGrid, _showTicks = true, _reverseAxis, _linkAxis = true;
         private bool _labelValues, _labelCategories, _labelPercent, _linkLabels = true, _trend, _errorCaps = true;
         private int _axisIndex, _legendPosition, _errorKind, _errorDirection;
@@ -32,13 +36,13 @@ public partial class ExcelEditor
         public Visibility DataVisibility => UiState.Visible(!FormattingOpen);
         private bool IsPie => (WorksheetChartKind)Kind is WorksheetChartKind.Pie or WorksheetChartKind.Doughnut;
         private bool AxisIsNumeric => AxisCanLog || CanUseDates && Dates;
-        private bool AxisCanLog => AxisIndex == 0 || ((WorksheetChartKind)Kind).UsesNumericX();
+        private bool AxisCanLog => AxisIndex != 1 || ((WorksheetChartKind)Kind).UsesNumericX();
         public Visibility AxesVisibility => UiState.Visible(!IsPie);
         public Visibility NumericAxisVisibility => UiState.Visible(AxisIsNumeric);
         public Visibility LogVisibility => UiState.Visible(AxisCanLog);
         public Visibility PercentLabelVisibility => UiState.Visible(IsPie);
         public Visibility SeriesAnalysisVisibility => UiState.Visible(!IsPie && _loaded is not null);
-        public Visibility TrendVisibility => UiState.Visible(!IsRadar && (WorksheetChartKind)Kind != WorksheetChartKind.Area);
+        public Visibility TrendVisibility => UiState.Visible(CanShowTrend);
         public Visibility ErrorVisibility => UiState.Visible(!IsRadar);
         public Visibility ErrorSettingsVisibility => UiState.Visible(!IsRadar && ErrorKind > 0);
         public Visibility AxisCodeVisibility => UiState.Visible(!LinkAxis);
@@ -49,7 +53,7 @@ public partial class ExcelEditor
             get => _axisIndex;
             set
             {
-                if (value is < 0 or > 1 || value == _axisIndex) return;
+                if (value < 0 || value >= AxisChoices.Length || value == _axisIndex) return;
                 try { SaveAxisFields(); }
                 catch (ArgumentException error) { Status = error.Message; Notify(nameof(AxisIndex)); return; }
                 if (Set(ref _axisIndex, value))
@@ -111,6 +115,7 @@ public partial class ExcelEditor
 
         private void LoadFormatting(WorksheetChartFormatting? options)
         {
+            _rightAxis = options?.SecondaryValueAxis;
             _valueAxis = options?.ValueAxis;
             _categoryAxis = options?.CategoryAxis;
             if (_axisIndex != 0) { _axisIndex = 0; Notify(nameof(AxisIndex)); }
@@ -126,9 +131,21 @@ public partial class ExcelEditor
             RefreshFormattingVisibility();
         }
 
+        private void RefreshAxisChoices()
+        {
+            if (_axisIndex == 2 && !HasRightAxis)
+            {
+                _axisIndex = 0;
+                LoadAxisFields();
+                RefreshFormattingVisibility();
+            }
+            Notify(nameof(AxisChoices));
+            Notify(nameof(AxisIndex));
+        }
+
         private void LoadAxisFields()
         {
-            var axis = AxisIndex == 0 ? _valueAxis : _categoryAxis;
+            var axis = AxisIndex switch { 1 => _categoryAxis, 2 => _rightAxis, _ => _valueAxis };
             AxisTitle = axis?.Title ?? "";
             AxisMinimum = Number(axis?.Minimum);
             AxisMaximum = Number(axis?.Maximum);
@@ -157,8 +174,10 @@ public partial class ExcelEditor
             bool? grid = MajorGrid == (AxisIndex == 0 || IsRadar) ? null : MajorGrid;
             var axis = new WorksheetChartAxis(AxisTitle.Trim(), min, max, major, minor, basis, ReverseAxis,
                 grid, MinorGrid && AxisIsNumeric, ShowTicks, OptionalText(AxisFormat), LinkAxis);
-            if (AxisIndex == 0) _valueAxis = axis == new WorksheetChartAxis() ? null : axis;
-            else _categoryAxis = axis == new WorksheetChartAxis() ? null : axis;
+            var options = axis == new WorksheetChartAxis() ? null : axis;
+            if (AxisIndex == 0) _valueAxis = options;
+            else if (AxisIndex == 2) _rightAxis = options;
+            else _categoryAxis = options;
         }
 
         private WorksheetChartFormatting? ReadFormatting(WorksheetChart chart)
@@ -175,7 +194,8 @@ public partial class ExcelEditor
                     { ShowBubbleSize = IsBubble && LabelSize }
                 : null;
             var result = new WorksheetChartFormatting(category, IsPie ? null : _valueAxis, labels,
-                (WorksheetChartLegendPosition)LegendPosition, OptionalText(Description));
+                (WorksheetChartLegendPosition)LegendPosition, OptionalText(Description))
+                { SecondaryValueAxis = chart.HasSecondaryAxis ? _rightAxis : null };
             return result == new WorksheetChartFormatting() ? null : result;
         }
 
@@ -195,7 +215,7 @@ public partial class ExcelEditor
             string? color = OptionalText(SeriesColor);
             if (color is not null && (color.Length != 7 || color[0] != '#' || color[1..].Any(character => !Uri.IsHexDigit(character))))
                 throw new ArgumentException("请输入六位 RGB 色值，例如 #246C51。");
-            var trend = Trend && !IsRadar && (WorksheetChartKind)Kind != WorksheetChartKind.Area
+            var trend = Trend && CanShowTrend
                 ? _draft[_series].Formatting?.LinearTrend ?? new WorksheetChartLinearTrend() : null;
             WorksheetChartErrorBars? bars = null;
             if (!IsRadar && ErrorKind > 0)

@@ -3134,7 +3134,7 @@ WordSdk.RemoveTableFormula(word, tableId, target);
 
 来自 Word、Excel 或旧版本的通用表格按列宽比例排版，并重新计算行高。单元格图片作为独立对象放在表格下方。原稿图片资源超过 64 个或合计超过 8 MiB，或带原稿格式的编码超过 24 MiB 时，剪贴板会改用通用表格，并在粘贴预览中提示 `SLIDE-TABLE-CAPACITY`。通用数据仍须满足容量限制。 [演示表格往返测试](../tests/Jalium.Works.Tests/PresentationTableClipboardTests.cs)
 
-`ExcelSdk.CopyChart(excel, sheetId, chartId)` 按指定修订计算图表。用 `PowerPointSdk.PreviewPasteChart(deck, slideId, clipboard)` 查看当前幻灯片上的插入位置、类别、系列和转换提示，再调用 `PowerPointSdk.PasteChart`。保留源格式时可携带显式系列颜色。匹配目标格式时应用演示图表默认配色。两种方式都保留可编辑数据，保存 PPTX 时同步写入内嵌工作簿与缓存。跨系列类别差异、工作簿链接和高级图表格式会在预览中列出。散点图、气泡图与雷达图尚不能粘贴为演示图表。
+`ExcelSdk.CopyChart(excel, sheetId, chartId)` 按指定修订计算图表。用 `PowerPointSdk.PreviewPasteChart(deck, slideId, clipboard)` 查看当前幻灯片上的插入位置、类别、系列和转换提示，再调用 `PowerPointSdk.PasteChart`。保留源格式时可携带显式系列颜色。匹配目标格式时应用演示图表默认配色。两种方式都保留可编辑数据，保存 PPTX 时同步写入内嵌工作簿与缓存。跨系列类别差异、工作簿链接和高级图表格式会在预览中列出。散点图、气泡图、雷达图和组合图尚不能粘贴为演示图表。
 
 存在转换提示或内容覆盖时，调用方在用户确认后传入 `acceptChanges: true`。预览绑定目标修订，其他编辑使预览失效时可重新生成。提交后的表格、合并、图片与行高可一次撤销。
 
@@ -3650,9 +3650,37 @@ await ExcelSdk.WriteDelimitedAsync(workbook, sheetId, output,
 
 ## Excel 工作表图表
 
-`ExcelSdk.CreateChart` 用工作表选区建立图表，提交 `SetWorksheetChart` 写入、更新或删除。支持柱形图、条形图、折线图、面积图、饼图、环形图、散点图、气泡图和雷达图。`ExcelSdk.CalculateChart` 从选定修订读取源值，支持范围、跨表引用、命名区域和结构化表。引用公式与图表缓存分别保存，无法读取某系列的源数据时，结果保留已有缓存与提示。使用 Jalium 的宿主可给 `WorksheetChartView` 绑定投影并替换其模板。
+`ExcelSdk.CreateChart` 用工作表选区建立图表，提交 `SetWorksheetChart` 写入、更新或删除。支持柱形图、条形图、折线图、面积图、饼图、环形图、散点图、气泡图、雷达图和组合图。`ExcelSdk.CalculateChart` 从选定修订读取源值，支持范围、跨表引用、命名区域和结构化表。引用公式与图表缓存分别保存，无法读取某系列的源数据时，结果保留已有缓存与提示。使用 Jalium 的宿主可给 `WorksheetChartView` 绑定投影并替换其模板。
 
 `WorksheetChartFormatting` 携带坐标轴范围、步长、对数基底、网格、图例位置、数据标签和辅助阅读描述。`WorksheetChartSeriesFormatting` 携带颜色、线性趋势线及固定值、百分比或标准差误差线。XLSX 和 JWORK 保留受支持的设置，图表显示可沿用源单元格数字格式或使用显式格式。[Excel 图表格式样例](../samples/Jalium.Works.Sdk.Headless/ExcelChartFormatExample.cs)
+
+### 组合图与次坐标轴
+
+选中带表头的月份、营收和毛利率三列，打开「图表」，选择「组合图」。默认用柱形绘制营收，用右轴折线绘制毛利率。增加数值列时，最后一个系列默认使用右轴。取消「首列作为类别」后可直接使用两列数值。
+
+在预览下方选择系列，指定柱形、折线或面积，再决定是否使用右侧次坐标轴。打开「格式与分析」，选择「次坐标轴 · 右」调整标题、范围、单位、对数底数、方向、网格与标签格式。毛利率的原始数值若为 0.25，可使用 `0%` 显示为 25%。切回「数据与位置」检查预览，点「插入图表」或「应用更改」提交。两侧刻度分别计算，图例注明归属。仅使用左轴时各系列共用刻度。
+
+以下示例把现有两系列柱形图改为双轴组合图。两个系列按 ID 赋值，图表位置和数据绑定保持不变。
+
+```csharp
+var revision = session.GetSnapshot().Revision;
+var chart = ExcelSdk.CalculateChart(session, sheetId, chartId, revision).Chart;
+var series = new Dictionary<Guid, WorksheetComboSeries>
+{
+    [chart.Series[0].Id] = new(WorksheetChartKind.Column),
+    [chart.Series[1].Id] = new(WorksheetChartKind.Line, SecondaryAxis: true)
+};
+var margin = new WorksheetChartAxis("毛利率", Minimum: 0, Maximum: 1,
+    MajorUnit: .25, NumberFormat: "0%", LinkNumberFormat: false);
+ExcelSdk.SetChartCombination(session, sheetId, chart.Id, series, margin, revision);
+```
+
+- 新建时将 `WorksheetChartKind.Combo` 传给 `ExcelSdk.CreateChart`。每个 `WorksheetChartSeries.Combo` 记录图形及轴归属。`WorksheetChart.HasSecondaryAxis` 由系列计算，`WorksheetChartFormatting.SecondaryValueAxis` 为空时右轴自动定标。
+- `SetChartCombination` 可转换普通柱形、折线、面积图，也可更新现有组合图。须指定全部系列，保留至少一个左轴系列，并使用至少两种图形或分用两侧坐标轴。省略右轴选项时保留现有设置。移除最后一个右轴系列时清除该轴设置。每次成功提交可整体撤销。
+- 普通图表最多 12 个系列，每个系列最多 1,024 个点。组合图共享一条类别轴或日期轴，面积图层位于柱形和折线之后。默认跳过隐藏行，空白可显示为间断或零，错误值始终断开折线。对数轴仅绘制正值。
+- XLSX 用原生图表分组和轴引用存储，按原始系列顺序恢复。JWORK 保存可编辑模型。ODS 支持连续区域、各系列图形、轴归属、标题和常用刻度，显式轴数字格式等会在导出预览中提示简化。透视组合图、堆叠组合及独立的第二条横轴仍待支持。
+
+[跨平台示例](../samples/Jalium.Works.Sdk.Headless/ExcelComboChartExample.cs) · [Excel 图表类型](https://support.microsoft.com/en-us/excel/available-chart-types-in-office) · [OOXML 图表结构](https://raw.githubusercontent.com/QtExcel/ecma-376-5th/HEAD/ECMA-376/OfficeOpenXML-XMLSchema-Transitional/dml-chart.xsd)
 
 ### 气泡图与雷达图
 
