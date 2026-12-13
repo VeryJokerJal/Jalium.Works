@@ -4611,6 +4611,7 @@
                               SelectedIndex="{Binding DataConnections.Selection, Mode=TwoWay}" Margin="0,0,0,10"
                               automation:AutomationProperties.Name="已登记的数据连接" />
                     <works:WorkbookQueryRefreshPane Visibility="{Binding DataConnections.RefreshVisibility}" />
+                    <sdk:WorksSourceReview x:Name="PART_QuerySourceReview" />
                     <Border BorderBrush="{DynamicResource Works.Line}" BorderThickness="1" CornerRadius="10"
                             Background="{DynamicResource Works.Paper}" Padding="11" Margin="0,0,0,12">
                       <StackPanel>
@@ -4793,6 +4794,7 @@
                 <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                   <StackPanel>
                     <TextBlock Text="{Binding ExternalLinks.Notice}" Style="{StaticResource Works.SecondaryText}" TextWrapping="Wrap" Margin="0,0,0,10" />
+                    <sdk:WorksSourceReview x:Name="PART_SourceReview" />
                     <StackPanel Visibility="{Binding ExternalLinks.LinkVisibility}">
                       <ComboBox Style="{StaticResource Works.ValidationSelect}" Height="35" Margin="0,0,0,10"
                                 ItemsSource="{Binding ExternalLinks.Choices}" SelectedIndex="{Binding ExternalLinks.Index, Mode=TwoWay}"

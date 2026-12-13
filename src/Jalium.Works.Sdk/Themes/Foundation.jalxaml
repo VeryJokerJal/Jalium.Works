@@ -483,6 +483,71 @@
     </Border>
   </DataTemplate>
 
+  <Style TargetType="{x:Type works:WorksSourceReview}">
+    <Setter Property="Template">
+      <ControlTemplate TargetType="{x:Type works:WorksSourceReview}">
+        <StackPanel x:Name="PART_SourceSurface">
+          <Border Visibility="{Binding ApprovalVisible}" Background="{DynamicResource Works.Surface}"
+                  BorderBrush="{DynamicResource Works.Accent}" BorderThickness="1" CornerRadius="10"
+                  Padding="12" Margin="0,0,0,12">
+            <StackPanel>
+              <DockPanel Margin="0,0,0,9">
+                <Border DockPanel.Dock="Left" Width="30" Height="30" CornerRadius="8"
+                        Background="{DynamicResource Works.GreenTint}" Margin="0,0,9,0">
+                  <works:WorkGlyph Text="&#xE71B;" Foreground="{DynamicResource Works.Accent}" FontSize="15"
+                                   HorizontalAlignment="Center" VerticalAlignment="Center" />
+                </Border>
+                <TextBlock Style="{StaticResource Works.BodyText}" Text="允许读取图片？" FontSize="15" FontWeight="SemiBold"
+                           VerticalAlignment="Center" automation:AutomationProperties.LiveSetting="Polite" />
+              </DockPanel>
+              <TextBlock Style="{StaticResource Works.SecondaryText}" TextWrapping="Wrap" Text="{Binding Question}" />
+              <Border Background="{DynamicResource Works.Paper}" CornerRadius="6" Padding="9,7" Margin="0,9,0,11">
+                <TextBlock x:Name="PART_SourceAddress" Text="{Binding Location}" TextWrapping="Wrap"
+                           Style="{StaticResource Works.BodyText}" FontSize="12" automation:AutomationProperties.Name="待确认的图片来源" />
+              </Border>
+              <Grid>
+                <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                <works:WorkButton x:Name="PART_DeclineSource" Content="取消" Command="{Binding Decline}" Height="32"
+                                  Margin="0,0,4,0" Style="{StaticResource Works.Outline}" AccessibleName="拒绝读取图片" />
+                <works:WorkButton x:Name="PART_ApproveSource" Grid.Column="1" Content="允许一次" Command="{Binding Allow}"
+                                  Height="32" Margin="4,0,0,0" Padding="5,0" Style="{StaticResource Works.Primary}"
+                                  AccessibleName="允许读取一次图片" />
+              </Grid>
+            </StackPanel>
+          </Border>
+          <Border Visibility="{Binding HistoryVisible}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="1"
+                  Background="{DynamicResource Works.Paper}" CornerRadius="9" Padding="11,9" Margin="0,0,0,12"
+                  automation:AutomationProperties.Name="本次会话的来源读取记录">
+            <StackPanel>
+              <DockPanel>
+                <Border DockPanel.Dock="Right" CornerRadius="6" Padding="8,4" Style="{StaticResource Works.ConsoleBadge}">
+                  <TextBlock x:Name="PART_SourceStatus" Style="{StaticResource Works.ConsoleLabel}" Text="{Binding Status}"
+                             FontWeight="SemiBold" automation:AutomationProperties.LiveSetting="Polite" />
+                </Border>
+                <TextBlock Style="{StaticResource Works.BodyText}" FontWeight="SemiBold" Text="{Binding Heading}" VerticalAlignment="Center" />
+              </DockPanel>
+              <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Scope}" TextTrimming="CharacterEllipsis"
+                         Margin="0,5,0,0" ToolTip="{Binding Scope}" />
+              <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Detail}" Margin="0,3,0,0" TextWrapping="Wrap" />
+              <works:WorkButton Style="{StaticResource Works.Outline}" Height="29" Content="取消读取" AccessibleName="取消本次来源读取"
+                                Command="{Binding Stop}" Visibility="{Binding StopVisible}" Margin="0,8,0,0" />
+              <DockPanel Visibility="{Binding PagingVisible}" Margin="0,8,0,0">
+                <works:WorkButton DockPanel.Dock="Right" Style="{StaticResource Works.IconButton}" Icon="&#xE76C;"
+                                  Command="{Binding Earlier}" AccessibleName="查看更早的来源记录" Width="27" Height="26" />
+                <works:WorkButton DockPanel.Dock="Right" Style="{StaticResource Works.IconButton}" Icon="&#xE76B;"
+                                  Command="{Binding Later}" AccessibleName="查看较新的来源记录" Width="27" Height="26" />
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                  <TextBlock Style="{StaticResource Works.SecondaryText}" Text="本次会话" Margin="0,0,7,0" />
+                  <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Position}" />
+                </StackPanel>
+              </DockPanel>
+            </StackPanel>
+          </Border>
+        </StackPanel>
+      </ControlTemplate>
+    </Setter>
+  </Style>
+
   <DataTemplate x:Key="Works.SearchFilter">
     <works:WorkButton Content="{Binding Name}" IsCurrent="{Binding Selected}" Command="{Binding Choose}"
                       AccessibleName="{Binding Name}" Height="29" Padding="10,0" Margin="0,0,5,4" CornerRadius="7" />

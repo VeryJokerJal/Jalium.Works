@@ -57,6 +57,7 @@ public partial class ExcelEditor
             set
             {
                 if (value < -1 || value >= _links.Length || !Set(ref _selected, value)) return;
+                _read?.Cancel();
                 SetBreaking(false);
                 UpdateSelection();
             }
@@ -189,23 +190,24 @@ public partial class ExcelEditor
             if (picker.ShowDialog(window) != true) return;
             if (_owner.Session != session || Selected?.Id != link.Id) return;
             _owner.CommitPendingInput();
-            var revision = session.Snapshot.Revision;
-            var request = new CancellationTokenSource();
+            var snapshot = session.Snapshot;
+            var request = CancellationTokenSource.CreateLinkedTokenSource(_owner.SessionLifetime);
             _read = request;
             Notice = "正在读取所选文件…";
             Requery();
             try
             {
                 string file = Path.GetFullPath(picker.FileName);
-                var observation = await Task.Run(() => ReadFileAsync(file, request.Token), request.Token);
+                var observation = await WorksSourceAccess.ReadAsync(session, snapshot, link.Id, WorksSourceKind.WorkbookLink,
+                    SourceTarget.FromFile(file), token => Task.Run(() => ReadFileAsync(file, token), token), request.Token);
                 request.Token.ThrowIfCancellationRequested();
-                if (_owner.Session != session || !_owner.RequireSingleWorksheet()) return;
-                session.Execute(new EditCommand(Guid.NewGuid(), session.Snapshot.Document.Id, revision, "local",
+                if (_owner.Session != session || Selected?.Id != link.Id || !_owner.RequireSingleWorksheet()) return;
+                session.Execute(new EditCommand(Guid.NewGuid(), session.Snapshot.Document.Id, snapshot.Revision, "local",
                     new EditBatch([new ChangeWorkbookExternalLinkTarget(link.Id, new Uri(file).AbsoluteUri),
                         new RefreshWorkbookExternalLink(link.Id, observation)]), "Desktop"));
                 Notice = "已更新本地来源及缓存。";
             }
-            catch (OperationCanceledException) { }
+            catch (OperationCanceledException) { if (_open && _read == request) Notice = "已取消读取。保留上一版本的缓存。"; }
             catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidOperationException or WorksSdkException or ArgumentException)
             {
                 if (!request.IsCancellationRequested) Notice = "刷新失败，保留上一版本。 " + error.Message;

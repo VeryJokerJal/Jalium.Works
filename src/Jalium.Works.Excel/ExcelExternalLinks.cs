@@ -47,7 +47,9 @@ public static partial class ExcelSdk
             throw new ArgumentException("找不到外部工作簿链接。", nameof(linkId));
         if (link.Target is null || link.State == WorkbookExternalLinkState.Unsupported)
             throw new InvalidOperationException("此链接类型不能用作工作簿来源。");
-        var result = await resolve(new(link.Id, link.Target, link.SourceVersion), cancellationToken).ConfigureAwait(false);
+        var result = await session.RunEditorOperationAsync((engine, ct) => WorksSourceAccess.ReadAsync(engine, original,
+            link.Id, WorksSourceKind.WorkbookLink, SourceTarget.FromLocation(link.Target),
+            token => resolve(new(link.Id, link.Target, link.SourceVersion), token), ct), cancellationToken).ConfigureAwait(false);
         cancellationToken.ThrowIfCancellationRequested();
         return ApplyExternalLinkSnapshot(session, linkId, result, original.Revision);
     }

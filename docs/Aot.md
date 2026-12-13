@@ -4,6 +4,8 @@ Jalium Works 使用 .NET 10 Native AOT 构建 Windows x64 和 Linux x64 的桌�
 
 ## 持续验证
 
+桌面验证借助独立配置里的合成图片检查来源读取。打开图片属性时不应产生记录。选择「更新预览」后，`WORKS_SOURCE_PROMPT_OK` 表示模板已显示解析后的来源。`WORKS_SOURCE_REVIEW_OK` 表示已验证拒绝、单次批准、历史切换和关闭面板取消。`WORKS_SOURCE_POLICY_SDK_OK` 来自独立 NuGet 消费者的 `--excel-external-link-sample`，检查宿主批准的本地来源和读取记录。随后验证 XLSX、JWORK 缓存和撤销操作。常规回归测试还用环回服务统计网络请求，检查图片重定向、来源策略和依赖查询。
+
 桌面验收构建使用 `WorksVerifyServiceRecovery=true`。脚本 `eng/Invoke-DesktopProbe.ps1` 在独立配置中启动验证进程。进程内的模拟服务使用合成文档，不读取用户账户或发出网络请求。日志中的 `WORKS_SEARCH_FILTER_OK`、`WORKS_SEARCH_ACCESS_OK`、`WORKS_SEARCH_TARGETS_OK` 分别验证可见计数、只读文字选区和表格及幻灯片定位。`WORKS_SEARCH_OUTAGE_OK` 验证检索失败时仍可编辑、保存并重开本地 DOCX。`WORKS_SHARED_CHECKPOINT_OK` 和 `WORKS_SHARED_OFFLINE_OK` 验证离线草稿重开、待确认载荷重放与后续修订确认。
 
 `eng/Verify-Service.ps1` 另行启动真实服务。它暂时独占一份测试快照，验证索引失败时的名称检索、等待和恢复，再检查撤权后摘要、计数及旧定位请求。对应日志为 `WORKS_INDEX_RECOVERY_OK` 和 `WORKS_INDEX_REVOKED_OK`。

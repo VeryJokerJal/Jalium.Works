@@ -154,7 +154,8 @@ try {
         $result = & (Join-Path $PSScriptRoot 'Invoke-DesktopProbe.ps1') -Desktop $desktop -Root $probeHome -Mode service
         $result | Out-Host
         foreach ($marker in 'WORKS_SEARCH_FILTER_OK','WORKS_SEARCH_ACCESS_OK','WORKS_SEARCH_TARGETS_OK',
-                'WORKS_SEARCH_OUTAGE_OK','WORKS_SHARED_CHECKPOINT_OK','WORKS_SHARED_OFFLINE_OK') {
+                'WORKS_SEARCH_OUTAGE_OK','WORKS_SOURCE_PROMPT_OK','WORKS_SOURCE_REVIEW_OK',
+                'WORKS_SHARED_CHECKPOINT_OK','WORKS_SHARED_OFFLINE_OK') {
             if ($result -notcontains $marker) { throw "Missing desktop recovery evidence $marker." }
         }
         if ($IsLinux) {
@@ -390,6 +391,12 @@ JALIUM_WORKS_VERIFY_COMMANDS=restart "$1"
         $sampleEvidence -notcontains 'WORKS_PRESENTATION_TABLE_CLIPBOARD_OK' -or
         $sampleEvidence -notcontains 'WORKS_SHEET_TO_SLIDE_TABLE_OK' -or
         $sampleEvidence -notcontains 'WORKS_SLIDE_NATIVE_TABLE_PASTE_OK') { throw 'The headless SDK verification failed.' }
+
+    $linkEvidence = & $sample '--excel-external-link-sample' (Join-Path $work 'source-policy')
+    $linkExitCode = $LASTEXITCODE
+    $linkEvidence | Out-Host
+    if ($linkExitCode -ne 0 -or $linkEvidence -notcontains 'WORKS_SOURCE_POLICY_SDK_OK' -or
+        $linkEvidence -notcontains 'EXCEL_EXTERNAL_LINK_OK') { throw 'The native workbook source policy check failed.' }
 
     $projectEvidence = & $sample '--verify-project-schedule'
     $projectExitCode = $LASTEXITCODE

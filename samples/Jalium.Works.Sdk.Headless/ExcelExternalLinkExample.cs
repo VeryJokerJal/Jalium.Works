@@ -1,6 +1,7 @@
 using System.Collections.Immutable;
 using Jalium.Works.Engine;
 using Jalium.Works.Excel;
+using Jalium.Works.Sdk;
 
 internal static class ExcelExternalLinkExample
 {
@@ -41,6 +42,9 @@ internal static class ExcelExternalLinkExample
             throw new InvalidDataException("The external workbook cache or the dependency changed on reopen.");
 
         ExcelSdk.ChangeExternalLinkTarget(offline, link.Id, new Uri(sourcePath).AbsoluteUri);
+        offline.SourceAccess.AuthorizeAsync = (request, _) => ValueTask.FromResult(
+            request.Record.Kind == WorksSourceKind.WorkbookLink && request.Record.ObjectId == link.Id &&
+            request.Record.Scope == WorksSourceScope.File && request.Location == sourcePath);
         await ExcelSdk.RefreshExternalLinkAsync(offline, link.Id, async (request, cancellationToken) =>
         {
             if (request.Target != new Uri(sourcePath).AbsoluteUri)
@@ -49,6 +53,9 @@ internal static class ExcelExternalLinkExample
             return ExcelSdk.CaptureExternalLinkSnapshot(ExcelSdk.GetDocument(opened), "inventory:2026-11-27",
                 DateTimeOffset.UtcNow, cancellationToken);
         }, cancellationToken: token);
+        if (offline.SourceAccess.GetHistory() is not [{ Status: WorksSourceStatus.Completed, ExplicitBinding: true }])
+            throw new InvalidDataException("The selected workbook was not recorded as a one-time read.");
+        Console.WriteLine("WORKS_SOURCE_POLICY_SDK_OK");
         foreach (var format in new[] { DocumentFormat.Xlsx, DocumentFormat.Works })
         {
             string refreshedPath = Path.Combine(directory, "external-link-refreshed" + DocumentStore.Extension(format));

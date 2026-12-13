@@ -99,6 +99,11 @@ public partial class WorksWindow
             await Until(() => _model.ActiveTab is { Session.IsReadOnly: true, Editor: ExcelEditor excel } &&
                 excel.CapturePresenceLocation() is RemoteCellPresence { CaretRow: 58, CaretColumn: 6 } cell &&
                 cell.SheetId == sheet.Id, "worksheet search selection");
+            var excelEditor = (ExcelEditor)_model.ActiveTab!.Editor;
+            if (Part<WorksSourceReview>(excelEditor, "PART_SourceReview")?.Access is not { } workbookAccess ||
+                Part<WorksSourceReview>(excelEditor, "PART_QuerySourceReview")?.Access != workbookAccess ||
+                !workbookAccess.GetHistory().IsEmpty)
+                throw new InvalidOperationException("A read-only workbook issued a read or lost its source controls.");
 
             var deck = DocumentSession.Create(DocumentKind.Presentation);
             var title = new SlideObject(Guid.NewGuid(), SlideObjectKind.Text, new(25, 55, 360, 80), "年度预算");
@@ -132,6 +137,49 @@ public partial class WorksWindow
             if (WordSdk.GetDocument(reopened).Paragraphs[0].Text != draft || service.Searches != 3)
                 throw new InvalidOperationException("Search outage interfered with local editing.");
             Console.WriteLine("WORKS_SEARCH_OUTAGE_OK");
+
+            var wordEditor = (WordEditor)local.Editor;
+            var review = Part<WorksSourceReview>(wordEditor, "PART_SourceReview") ?? throw new InvalidOperationException("Missing source review.");
+            var access = review.Access ?? throw new InvalidOperationException("Missing source history.");
+            var imagePath = Path.Combine(root, "budget.png");
+            await File.WriteAllBytesAsync(imagePath, Convert.FromBase64String(
+                "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="));
+            var picture = new TextPicture(Guid.NewGuid(), Guid.Empty, 90, 56, AlternateText: "预算图")
+                { LinkTarget = new Uri(imagePath).AbsoluteUri };
+            var body = ((TextDocument)local.Session.Snapshot.Document).Paragraphs[0];
+            local.Session.Execute(new SetParagraphPicture(body.Id, picture, 0));
+            var initial = local.Session.Snapshot;
+            await Until(() => Find(wordEditor, "插入选项卡") is not null, "insert tab");
+            Find(wordEditor, "插入选项卡")!.Command!.Execute("Insert");
+            await Until(() => Find(wordEditor, "图片属性")?.Command?.CanExecute(null) == true, "picture properties");
+            Find(wordEditor, "图片属性")!.Command!.Execute(null);
+            await Until(() => Find(wordEditor, "更新链接图片预览")?.Command?.CanExecute(null) == true &&
+                Part<TextBlock>(wordEditor, "PART_PictureSourceLabel")?.Text == "budget.png", "linked picture");
+            if (!access.GetHistory().IsEmpty) throw new InvalidOperationException("Selecting a picture read its source.");
+            Find(wordEditor, "更新链接图片预览")!.Command!.Execute(null);
+            await Until(() => Find(review, "拒绝读取图片") is not null &&
+                Part<TextBlock>(review, "PART_SourceAddress")?.Text == imagePath, "approval with resolved path");
+            Console.WriteLine("WORKS_SOURCE_PROMPT_OK");
+            Find(review, "拒绝读取图片")!.Command!.Execute(null);
+            await Until(() => access.GetHistory() is [{ Status: WorksSourceStatus.Denied, ApprovedAt: null }] &&
+                Find(wordEditor, "更新链接图片预览")?.Command?.CanExecute(null) == true, "denied read");
+            if (local.Session.Snapshot != initial) throw new InvalidOperationException("Deny changed the document.");
+            Find(wordEditor, "更新链接图片预览")!.Command!.Execute(null);
+            await Until(() => Find(review, "允许读取一次图片") is not null, "allow once");
+            Find(review, "允许读取一次图片")!.Command!.Execute(null);
+            await Until(() => local.Session.Snapshot.Document is TextDocument current &&
+                current.Paragraphs[0].Runs.Any(r => r.Picture?.Id == picture.Id && r.Picture.AssetId != Guid.Empty) &&
+                Part<TextBlock>(review, "PART_SourceStatus")?.Text == "已读取", "updated picture and activity");
+            await Until(() => Find(review, "查看更早的来源记录") is not null, "source paging");
+            Find(review, "查看更早的来源记录")!.Command!.Execute(null);
+            await Until(() => Part<TextBlock>(review, "PART_SourceStatus")?.Text == "未授权", "denied activity");
+            Find(wordEditor, "更新链接图片预览")!.Command!.Execute(null);
+            await Until(() => Find(review, "允许读取一次图片") is not null, "no implicit second grant");
+            Find(wordEditor, "关闭图片属性")!.Command!.Execute(null);
+            await Until(() => access.GetHistory() is [{ Status: WorksSourceStatus.Canceled },
+                { Status: WorksSourceStatus.Completed, ApprovedAt: not null }, { Status: WorksSourceStatus.Denied }],
+                "closing a pending review");
+            Console.WriteLine("WORKS_SOURCE_REVIEW_OK");
 
             service.WritesUnavailable = true;
             var sharedHttp = new HttpClient(service, false) { BaseAddress = endpoint };

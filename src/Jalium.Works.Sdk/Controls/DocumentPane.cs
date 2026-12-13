@@ -6,9 +6,12 @@ using Jalium.Works.Engine;
 namespace Jalium.Works.Sdk.UI;
 
 [TemplatePart(Name = "PART_EditorSurface", Type = typeof(FrameworkElement))]
+[TemplatePart(Name = "PART_SourceReview", Type = typeof(WorksSourceReview))]
+[TemplatePart(Name = "PART_QuerySourceReview", Type = typeof(WorksSourceReview))]
 public abstract class DocumentPane : Control, IDisposable
 {
     private volatile SessionBinding? _binding;
+    private WorksSourceReview? _sourceReview, _queryReview;
     private long _sessionChange;
     private volatile bool _disposed;
 
@@ -32,6 +35,7 @@ public abstract class DocumentPane : Control, IDisposable
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicConstructors | DynamicallyAccessedMemberTypes.PublicProperties, typeof(CellGrid))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicConstructors | DynamicallyAccessedMemberTypes.PublicProperties, typeof(WorkItemsControl))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicConstructors | DynamicallyAccessedMemberTypes.PublicProperties, typeof(CellSurface))]
+    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicParameterlessConstructor, typeof(WorksSourceReview))]
     protected DocumentPane(DocumentKind kind) => SupportedKind = kind;
 
     public static readonly DependencyProperty SdkSessionProperty =
@@ -67,6 +71,7 @@ public abstract class DocumentPane : Control, IDisposable
     private SessionBinding? CurrentBinding => _binding is { } binding && IsCurrentSessionBinding(binding) ? binding : null;
 
     internal object? CaptureSessionBinding() => CurrentBinding;
+    internal CancellationToken SessionLifetime => CurrentBinding?.Lifetime ?? new CancellationToken(canceled: true);
 
     internal bool IsCurrentSessionBinding(object? identity) => !_disposed && _binding is { } binding &&
         ReferenceEquals(binding, identity) && binding.Change == Volatile.Read(ref _sessionChange) && binding.IsOpen;
@@ -101,10 +106,25 @@ public abstract class DocumentPane : Control, IDisposable
 
     public override void OnApplyTemplate()
     {
+        BindSourceReviews(null);
         base.OnApplyTemplate();
         if (GetTemplateChild("PART_EditorSurface") is FrameworkElement surface)
             surface.DataContext = TemplateState;
+        _sourceReview = GetTemplateChild("PART_SourceReview") as WorksSourceReview;
+        _queryReview = GetTemplateChild("PART_QuerySourceReview") as WorksSourceReview;
+        BindSourceReviews(Session);
     }
+
+    private void BindSourceReviews(DocumentSession? session)
+    {
+        if (_sourceReview is null && _queryReview is null) return;
+        var access = session is null ? null : WorksSourceAccess.For(session);
+        if (_sourceReview is not null) _sourceReview.Access = access;
+        if (_queryReview is not null) _queryReview.Access = access;
+    }
+
+    internal ValueTask<bool> ConfirmSourceAsync(WorksSourceRequest request, CancellationToken token) =>
+        _sourceReview?.ConfirmAsync(request, token) ?? ValueTask.FromResult(false);
 
     public virtual void Activate() { }
 
@@ -194,6 +214,7 @@ public abstract class DocumentPane : Control, IDisposable
         var previous = _binding;
         _binding = binding;
         previous?.Detach();
+        BindSourceReviews(binding?.Engine);
         if (_disposed) return;
         binding?.Attach();
         SessionChanged();
@@ -254,6 +275,8 @@ public abstract class DocumentPane : Control, IDisposable
         CancellationToken lifetime = default)
     {
         private CancellationTokenRegistration _closing;
+        private CancellationTokenSource? _attached;
+        internal CancellationToken Lifetime => (_attached ??= CancellationTokenSource.CreateLinkedTokenSource(lifetime)).Token;
         internal DocumentSession Engine { get; } = engine;
         internal long Change { get; } = change;
         internal WorksSession? SdkSession { get; } = sdkSession;
@@ -272,6 +295,10 @@ public abstract class DocumentPane : Control, IDisposable
         {
             Engine.Changed -= RevisionChanged;
             _closing.Unregister();
+            if (_attached is null) return;
+            try { _attached.Cancel(); }
+            catch (AggregateException) { /* A host cancellation callback must not prevent detaching the editor. */ }
+            finally { _attached.Dispose(); }
         }
 
         private void RevisionChanged(object? sender, DocumentSnapshot snapshot) => pane.OnRevision(this, snapshot);

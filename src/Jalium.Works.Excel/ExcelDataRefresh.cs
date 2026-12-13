@@ -13,7 +13,7 @@ public static partial class ExcelSdk
     {
         ArgumentNullException.ThrowIfNull(session);
         ArgumentNullException.ThrowIfNull(bindings);
-        return session.Start(token => WorkbookDataRefresh.PreviewAsync(session.GetSnapshot(revision), bindings, connectionIds,
+        return session.Start(token => WorkbookDataRefresh.PreviewAsync(session.GetEditorSession(), session.GetSnapshot(revision), bindings, connectionIds,
             options ?? new(), token), cancellationToken, "excel.data-refresh");
     }
 
@@ -69,7 +69,8 @@ public static partial class ExcelSdk
         IReadOnlyDictionary<Guid, WorkbookDataInput> bindings, IEnumerable<Guid>? targets, WorkbookDataRefreshOptions options,
         bool acceptSchemaChange, CancellationToken token)
     {
-        var plan = await WorkbookDataRefresh.PreviewAsync(session.GetSnapshot(), bindings, targets, options, token).ConfigureAwait(false);
+        var plan = await WorkbookDataRefresh.PreviewAsync(session.GetEditorSession(), session.GetSnapshot(), bindings, targets, options, token)
+            .ConfigureAwait(false);
         token.ThrowIfCancellationRequested();
         if (!plan.CanApply || plan.RequiresSchemaConsent && !acceptSchemaChange) return new(plan, null);
         try { return new(plan, ApplyDataRefresh(session, plan, acceptSchemaChange)); }

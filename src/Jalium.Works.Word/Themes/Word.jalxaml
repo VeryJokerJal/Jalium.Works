@@ -1300,7 +1300,7 @@
               <WrapPanel x:Name="WordRibbonTabs" ItemHeight="32" Orientation="Horizontal">
                 <sdk:WorkButton Content="开始" Command="{Binding ToolbarTabCommand}" CommandParameter="Home"
                                 IsCurrent="{Binding HomeCurrent}" Width="60" Height="32" Margin="0,0,4,0" Padding="0" />
-                <sdk:WorkButton Content="插入" Command="{Binding ToolbarTabCommand}" CommandParameter="Insert"
+                <sdk:WorkButton Content="插入" Command="{Binding ToolbarTabCommand}" CommandParameter="Insert" AccessibleName="插入选项卡"
                                 IsCurrent="{Binding InsertCurrent}" Width="60" Height="32" Margin="0,0,4,0" Padding="0" />
                 <sdk:WorkButton x:Name="PART_LayoutRibbonTab" Content="页面" Command="{Binding ToolbarTabCommand}" CommandParameter="Layout"
                                 IsCurrent="{Binding LayoutCurrent}" Width="60" Height="32" Margin="0,0,4,0" Padding="0" />
@@ -1357,7 +1357,7 @@
                     <sdk:WorkButton Content="图形" Command="{Binding Figures.Toggle}" IsCurrent="{Binding Figures.IsOpen}"
                                     Height="30" Padding="8,0" AccessibleName="图形" />
                     <sdk:WorkButton Content="图片属性" Command="{Binding Pictures.Toggle}" IsCurrent="{Binding Pictures.IsOpen}" Height="30" Padding="8,0"
-                                    automation:AutomationProperties.Name="图片属性" />
+                                    AccessibleName="图片属性" automation:AutomationProperties.Name="图片属性" />
                     <sdk:WorkButton Content="公式" Command="{Binding Equations.Toggle}" IsCurrent="{Binding Equations.IsOpen}"
                                     Height="30" Padding="8,0" AccessibleName="公式编辑" />
                   </StackPanel>
@@ -1475,14 +1475,14 @@
                             <TextBlock Style="{StaticResource Works.GroupLabel}" Text="图片来源" VerticalAlignment="Center" />
                           </StackPanel>
                         </DockPanel>
-                        <TextBox Style="{StaticResource Works.Field}" Height="30" Margin="0,7,0,0" IsReadOnly="True"
-                                 Text="{Binding Pictures.LinkTarget, Mode=OneWay}" ToolTip="{Binding Pictures.LinkTarget}"
-                                 automation:AutomationProperties.Name="链接图片地址" />
+                        <TextBlock x:Name="PART_PictureSourceLabel" Style="{StaticResource Works.BodyText}" Margin="0,7,0,2"
+                                   Text="{Binding Pictures.LinkLabel}" TextTrimming="CharacterEllipsis" ToolTip="{Binding Pictures.LinkTarget}"
+                                   automation:AutomationProperties.Name="链接图片来源" />
                         <Grid Margin="0,7,0,0">
                           <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*" /><ColumnDefinition Width="*" /><ColumnDefinition Width="*" />
                           </Grid.ColumnDefinitions>
-                          <sdk:WorkButton Style="{StaticResource Works.Outline}" Content="更新预览" Command="{Binding Pictures.RefreshLink}"
+                          <sdk:WorkButton Style="{StaticResource Works.Outline}" Content="更新预览" Command="{Binding Pictures.RefreshLink}" AccessibleName="更新链接图片预览"
                                           Height="28" MinWidth="0" Padding="4,0" Margin="0,0,5,0" />
                           <sdk:WorkButton Grid.Column="1" Style="{StaticResource Works.Outline}" Content="更换来源" Command="{Binding Pictures.ChangeLink}"
                                           Height="28" MinWidth="0" Padding="4,0" Margin="0,0,5,0" />
@@ -1491,6 +1491,7 @@
                         </Grid>
                       </StackPanel>
                     </Border>
+                    <sdk:WorksSourceReview x:Name="PART_SourceReview" />
                     <TextBlock Style="{StaticResource Works.GroupLabel}" Text="替代文字" Margin="0,0,0,5" />
                     <TextBox Style="{StaticResource Works.Field}" Height="51" Padding="7" VerticalContentAlignment="Top" TextWrapping="Wrap"
                              Text="{Binding Pictures.AltText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" IsReadOnly="{Binding Pictures.IsReadOnly}"

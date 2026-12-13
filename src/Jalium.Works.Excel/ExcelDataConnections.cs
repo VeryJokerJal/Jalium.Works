@@ -29,7 +29,9 @@ public static partial class ExcelSdk
         WorkbookDataInput input, long? revision = null, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(session);
-        return WorkbookConnectorReader.PreviewAsync(session.GetSnapshot(revision), definition, input, cancellationToken);
+        var snapshot = session.GetSnapshot(revision);
+        return session.RunEditorOperationAsync((engine, ct) =>
+            WorkbookConnectorReader.PreviewAsync(engine, snapshot, definition, input, ct), cancellationToken);
     }
 
     /// <summary>Previews an individual query under an explicit policy for combining cached source results.</summary>
@@ -41,7 +43,7 @@ public static partial class ExcelSdk
         ArgumentNullException.ThrowIfNull(definition);
         var snapshot = session.GetSnapshot(revision);
         WorkbookDataRefresh.ValidatePrivacy(WorkbookDataConnections.WritableWorkbook(snapshot.Document), definition, privacy);
-        return session.Start(token => WorkbookConnectorReader.PreviewAsync(snapshot, definition, input, token),
+        return session.Start(token => WorkbookConnectorReader.PreviewAsync(session.GetEditorSession(), snapshot, definition, input, token),
             cancellationToken, "excel.data-connections");
     }
 

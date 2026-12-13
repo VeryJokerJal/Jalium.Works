@@ -1,11 +1,12 @@
 using Jalium.Works.Engine;
+using Jalium.Works.Output;
 using Jalium.Works.Sdk;
 
 namespace Jalium.Works.Word;
 
 public static partial class WordSdk
 {
-    private static readonly HttpClient PictureSourceClient = new(new SocketsHttpHandler { UseCookies = false })
+    private static readonly HttpClient PictureSourceClient = new(new SocketsHttpHandler { UseCookies = false, AllowAutoRedirect = false })
     {
         MaxResponseContentBufferSize = RasterAsset.MaximumImageBytes,
         Timeout = TimeSpan.FromSeconds(20)
@@ -27,6 +28,45 @@ public static partial class WordSdk
 
     private static string LocalPicturePath(Uri source) => Path.IsPathFullyQualified(source.LocalPath)
         ? source.LocalPath : throw new InvalidDataException("此设备无法打开该文件地址。");
+
+    /// <summary>Refreshes one linked body picture. The session must approve this document-provided source for each read.</summary>
+    public static Task<EditResult> RefreshLinkedPictureAsync(WorksSession session, Guid paragraphId, Guid pictureId,
+        long? expectedRevision = null, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(session);
+        return session.RunEditorOperationAsync(async (engine, token) =>
+        {
+            var original = session.GetSnapshot(expectedRevision);
+            var picture = LinkedPicture(original, paragraphId, pictureId);
+            var (raster, svg) = await ReadPictureUpdateAsync(engine, original, picture, null, null, token).ConfigureAwait(false);
+            token.ThrowIfCancellationRequested();
+            var next = svg is null ? UpdatePicturePreview(picture, raster!, null) : UpdateSvgPreview(picture, svg, raster, null);
+            if (next.Anchor is { UsesContour: true, Contour.Edited: false } anchor)
+                next = next with { Anchor = anchor with { Contour = DocumentOutput.CreateWordPictureContour(next, raster) } };
+            return ApplyPictureSourceEdit(session, original, new SetParagraphPicture(paragraphId, next, Asset: raster));
+        }, cancellationToken);
+    }
+
+    internal static Task<(RasterAsset? Raster, SvgImageAsset? Svg)> ReadPictureUpdateAsync(DocumentSession session,
+        DocumentSnapshot snapshot, TextPicture picture, string? chosenFile,
+        Func<WorksSourceRequest, CancellationToken, ValueTask<bool>>? confirm, CancellationToken token)
+    {
+        var source = PictureSourceUri(chosenFile ?? picture.LinkTarget!, session.Path);
+        bool vector = chosenFile is null ? picture.IsSvgLink : SvgImageAsset.IsSvgPath(chosenFile);
+        // Resolve once so a concurrent Save As cannot change the location between approval and the read.
+        return WorksSourceAccess.ReadAsync(session, snapshot, picture.Id, WorksSourceKind.Picture,
+            SourceTarget.FromLocation(source.AbsoluteUri), ct => ReadPictureSourceAsync(source.AbsoluteUri, vector, ct),
+            token, explicitBinding: chosenFile is not null, confirm: chosenFile is null ? confirm : null);
+    }
+
+    internal static async Task<(RasterAsset? Raster, SvgImageAsset? Svg)> ReadPictureSourceAsync(string source, bool vector,
+        CancellationToken token = default)
+    {
+        if (!vector) return (await ReadLinkedPictureAsync(source, cancellationToken: token).ConfigureAwait(false), null);
+        var svg = await ReadLinkedSvgPictureAsync(source, cancellationToken: token).ConfigureAwait(false);
+        token.ThrowIfCancellationRequested();
+        return (DocumentOutput.CreateSvgPreview(svg.Drawing), svg);
+    }
 
     /// <summary>Inserts a linked picture with optional local preview bytes in one undoable edit.</summary>
     public static EditResult InsertLinkedPicture(WorksSession session, TextRangePoint position, string target,

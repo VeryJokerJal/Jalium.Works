@@ -48,6 +48,8 @@ public sealed partial class WorksSession : IAsyncDisposable
     }
 
     public Guid DocumentId { get; }
+    /// <summary>External source permissions and read history shared with editors attached to this session.</summary>
+    public WorksSourceAccess SourceAccess => WorksSourceAccess.For(GetEditorSession());
     public DocumentKind Kind { get; }
     internal DocumentOutput.PresentationPageCache GetPresentationCache()
     {

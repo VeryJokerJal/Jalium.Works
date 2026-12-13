@@ -287,6 +287,48 @@ SMTP 回执缺失时发件箱进入 `DeliveryUnknown`。服务器支持发现已
 
 Exchange、Microsoft Graph、OAuth2 授权及令牌刷新流程、服务器文件夹的双向同步待扩展。 [交付范围](DeliveryProfile.md)
 
+## 来源授权与读取记录
+
+`WorksSession.SourceAccess` 把一次读取绑定到当前文档、修订和对象。它与附着在同一引擎会话上的编辑器共享。打开、排版和导出已有图片预览或工作簿缓存不请求外部来源。显式调用带来源绑定的查询预览会读取数据。
+
+### 控制一次读取
+
+对于文档中已有的图片链接，调用 `WordSdk.RefreshLinkedPictureAsync`。无窗口宿主没有提供授权回调时，这个入口默认拒绝读取。下例只允许宿主事先选定的图片文件，`chosenPath` 来自宿主的文件选择器。回调针对每个请求重新执行，宿主可在回调内继续征求用户同意。
+
+```csharp
+using Jalium.Works.Sdk;
+using Jalium.Works.Word;
+
+var access = word.SourceAccess;
+string approvedFile = Path.GetFullPath(chosenPath);
+long revision = word.GetSnapshot().Revision;
+access.AuthorizeAsync = (request, ct) =>
+{
+    ct.ThrowIfCancellationRequested();
+    var scope = request.Record;
+    return ValueTask.FromResult(scope.Kind == WorksSourceKind.Picture &&
+        scope.Scope == WorksSourceScope.File &&
+        scope.DocumentId == word.DocumentId && scope.Revision == revision &&
+        scope.ObjectId == pictureId &&
+        string.Equals(request.Location, approvedFile, StringComparison.Ordinal));
+};
+await WordSdk.RefreshLinkedPictureAsync(word, paragraphId, pictureId, revision, token);
+foreach (var entry in access.GetHistory())
+    Console.WriteLine($"{entry.RequestId:N} {entry.Kind} {entry.Status}");
+```
+
+`Location` 只在确认时提供。图片相对路径按当前文档路径解析。Web 地址保留协议、主机、端口和路径，省略查询串与片段。数据库连接不公开连接字符串或 SQL。不要把显示用的地址当成可重新执行的请求。直接调用 `ReadLinkedPictureAsync`、`ReadLinkedSvgPictureAsync` 会读取宿主传入的地址，不经过文档会话。文档中取得的链接应使用上述带会话的刷新入口。
+
+Excel 的 `RefreshExternalLinkAsync` 只调用宿主提供的解析器。解析器负责把读取限制在授权范围内。查询只接受运行时提供的 `WorkbookDataInput`，工作簿中保存的连接定义本身不会触发读取。在没有附加策略时，显式传入解析器、绑定查询来源或选择本地文件表示允许该次操作。设置 `AuthorizeAsync` 后，每次解析、每个依赖来源和每次重试都先经过策略。拒绝其中一个来源时，批量刷新不会写入部分结果。直接传入字节的 `PreviewDataConnectionAsync` 和传入已读取快照的 `ApplyExternalLinkSnapshot` 没有外部读取。
+
+### 取消与历史记录
+
+`GetHistory()` 最多返回 64 条记录，按请求时间倒序排列。记录包含请求、文档和对象编号、修订、来源分类、Web 源站、是否由宿主显式绑定、请求时间、批准时间、结束时间和状态。记录不含路径、查询参数、连接字符串、令牌、数据内容或原始异常。它只存在于内存中，不写入文档或恢复副本。宿主需要长期审计时可自行保存脱敏记录。
+
+每个文档最多同时处理 8 项请求。使用 `access.Cancel(entry.RequestId)` 请求取消指定操作。替换授权策略也会撤销尚未完成的请求。回调应遵守取消令牌。已发出的请求无法撤回，取消或文档修订变更后，迟到的数据不会写回。记录中的 `Completed` 指来源读取完成，编辑提交和文件保存需要单独核对。
+
+默认 Lookless 控件 `Jalium.Works.Sdk.UI.WorksSourceReview` 的模板位于 `Foundation.jalxaml`。换肤时保留 `PART_SourceSurface` 以接收面板状态。编辑器模板使用 `PART_SourceReview`，Excel 的查询面板还使用 `PART_QuerySourceReview`。桌面更新已有图片时显示单次确认，缺少确认界面时拒绝读取。关闭面板、切换会话或释放编辑器都会取消待确认的请求。
+
 ## 外部工作簿链接
 
 `ExcelSdk.InspectExternalLinksAsync` 枚举链接、缓存状态和引用位置。以 XLSX 导入的数据可离线计算并显示缓存的可信范围。宿主可调用 `ChangeExternalLinkTarget` 迁移地址，或使用 `RefreshExternalLinkAsync` 显式提供解析回调。回调返回由 `CaptureExternalLinkSnapshot` 生成的快照及来源版本。宿主负责授予读取范围，计算引擎按快照计算。`BreakExternalLink` 按一次事务将受支持的依赖替换为当前值，并支持撤销。[外部链接样例](../samples/Jalium.Works.Sdk.Headless/ExcelExternalLinkExample.cs)

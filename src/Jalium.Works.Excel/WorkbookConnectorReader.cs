@@ -1,16 +1,44 @@
 using System.Collections.Immutable;
 using System.Globalization;
 using Jalium.Works.Engine;
+using Jalium.Works.Sdk;
 
 namespace Jalium.Works.Excel;
 
 internal static partial class WorkbookConnectorReader
 {
-    internal static Task<WorkbookDataPreview> PreviewAsync(DocumentSnapshot snapshot, WorkbookDataConnectionDefinition definition,
-        WorkbookDataInput input, CancellationToken cancellationToken, bool reportTransientFailure = false) => Task.Run(async () =>
+    internal static Task<WorkbookDataPreview> PreviewAsync(DocumentSession session, DocumentSnapshot snapshot,
+        WorkbookDataConnectionDefinition definition, WorkbookDataInput input, CancellationToken cancellationToken,
+        bool reportTransientFailure = false)
     {
         ArgumentNullException.ThrowIfNull(definition);
         ArgumentNullException.ThrowIfNull(input);
+        cancellationToken.ThrowIfCancellationRequested();
+        // Resolve relative paths before any asynchronous policy prompt. The actual reader receives
+        // the same absolute path even if the host changes its working directory in the meantime.
+        input = input switch
+        {
+            WorkbookFileDataInput file => new WorkbookFileDataInput(Path.GetFullPath(file.Path), file.Worksheet, file.Range),
+            WorkbookFolderDataInput folder => new WorkbookFolderDataInput(Path.GetFullPath(folder.Path)),
+            WorkbookSqliteDataInput database => new WorkbookSqliteDataInput(Path.GetFullPath(database.Path), database.Query),
+            _ => input
+        };
+        var target = input switch
+        {
+            WorkbookFileDataInput file => SourceTarget.FromFile(file.Path),
+            WorkbookFolderDataInput folder => SourceTarget.FromFile(folder.Path, folder: true),
+            WorkbookWebDataInput web => SourceTarget.FromLocation(web.Address?.OriginalString),
+            WorkbookSqliteDataInput database => SourceTarget.FromFile(database.Path),
+            WorkbookDriverDataInput or WorkbookDatabaseDataInput => SourceTarget.Database,
+            _ => throw new ArgumentException("无法识别的来源绑定。", nameof(input))
+        };
+        return WorksSourceAccess.ReadAsync(session, snapshot, definition.Id, WorksSourceKind.DataConnection, target,
+            token => ReadBoundAsync(snapshot, definition, input, token, reportTransientFailure), cancellationToken);
+    }
+
+    private static Task<WorkbookDataPreview> ReadBoundAsync(DocumentSnapshot snapshot, WorkbookDataConnectionDefinition definition,
+        WorkbookDataInput input, CancellationToken cancellationToken, bool reportTransientFailure = false) => Task.Run(async () =>
+    {
         var workbook = WorkbookDataConnections.WritableWorkbook(snapshot.Document);
         WorkbookDataConnections.ValidateDefinition(definition, workbook);
         var connector = definition.Source.Connector;

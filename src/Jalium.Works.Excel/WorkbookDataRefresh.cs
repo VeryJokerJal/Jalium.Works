@@ -66,7 +66,7 @@ public sealed record WorkbookDataRefreshResult(WorkbookDataRefreshPlan Plan, Edi
 
 internal static class WorkbookDataRefresh
 {
-    internal static async Task<WorkbookDataRefreshPlan> PreviewAsync(DocumentSnapshot snapshot,
+    internal static async Task<WorkbookDataRefreshPlan> PreviewAsync(DocumentSession session, DocumentSnapshot snapshot,
         IReadOnlyDictionary<Guid, WorkbookDataInput> bindings, IEnumerable<Guid>? connectionIds, WorkbookDataRefreshOptions options,
         CancellationToken token)
     {
@@ -97,7 +97,7 @@ internal static class WorkbookDataRefresh
         for (int index = 0; index < order.Length; index++)
         {
             var definition = order[index];
-            var entry = await ReadAsync(staged, definition, sources[index], options, token).ConfigureAwait(false);
+            var entry = await ReadAsync(session, staged, definition, sources[index], options, token).ConfigureAwait(false);
             if (entry.Error is null && entry.Preview?.Command is { } command)
             {
                 try
@@ -156,7 +156,7 @@ internal static class WorkbookDataRefresh
         }
     }
 
-    private static async Task<WorkbookDataRefreshEntry> ReadAsync(DocumentSnapshot snapshot, WorkbookDataConnectionDefinition definition,
+    private static async Task<WorkbookDataRefreshEntry> ReadAsync(DocumentSession session, DocumentSnapshot snapshot, WorkbookDataConnectionDefinition definition,
         WorkbookDataInput input, WorkbookDataRefreshOptions options, CancellationToken token)
     {
         for (int attempt = 1; ; attempt++)
@@ -164,7 +164,7 @@ internal static class WorkbookDataRefresh
             token.ThrowIfCancellationRequested();
             try
             {
-                var preview = await WorkbookConnectorReader.PreviewAsync(snapshot, definition, input, token, reportTransientFailure: true)
+                var preview = await WorkbookConnectorReader.PreviewAsync(session, snapshot, definition, input, token, reportTransientFailure: true)
                     .ConfigureAwait(false);
                 string? error = preview.CanApply ? null : preview.Issues.Concat(preview.Steps.SelectMany(step => step.Issues))
                     .FirstOrDefault()?.Message ?? "预览中有阻止加载的问题。";

@@ -166,7 +166,7 @@ public partial class ExcelEditor
             }
 
             DiscardRefreshPreview(cancelRead: false);
-            var request = new CancellationTokenSource();
+            var request = CancellationTokenSource.CreateLinkedTokenSource(_owner.SessionLifetime);
             _refreshReading = request;
             _scheduledRead = scheduled;
             RefreshStatus = "正在按依赖顺序读取数据源…";
@@ -183,7 +183,7 @@ public partial class ExcelEditor
                     if (_boundSources.TryGetValue(definition.Id, out var binding) && binding.Connector == definition.Source.Connector)
                         bindings.Add(definition.Id, CreateInput(binding));
                 }
-                var plan = await WorkbookDataRefresh.PreviewAsync(snapshot, bindings, null, new() { Privacy = RefreshPrivacy() }, request.Token);
+                var plan = await WorkbookDataRefresh.PreviewAsync(session, snapshot, bindings, null, new() { Privacy = RefreshPrivacy() }, request.Token);
                 request.Token.ThrowIfCancellationRequested();
                 if (!ReferenceEquals(_owner.Session, session)) return;
                 if (session.Snapshot.Revision != plan.Revision)

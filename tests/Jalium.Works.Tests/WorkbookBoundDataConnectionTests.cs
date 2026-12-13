@@ -365,7 +365,7 @@ public sealed partial class WorkbookBoundDataConnectionTests
     }
 
     private sealed record Request(string Target, string? Authorization);
-    private sealed record Reply(byte[] Content, int Status = 200)
+    private sealed record Reply(byte[] Content, int Status = 200, Uri? Redirect = null)
     {
         internal static Reply Json(string json) => new(Encoding.UTF8.GetBytes(json));
     }
@@ -419,7 +419,8 @@ public sealed partial class WorkbookBoundDataConnectionTests
                 var request = new Request(start[1], authorization);
                 _requests.Enqueue(request);
                 var reply = await respond(request, _stop.Token);
-                var header = Encoding.ASCII.GetBytes($"HTTP/1.1 {reply.Status} Status\r\nContent-Length: {reply.Content.Length}\r\nConnection: close\r\n\r\n");
+                string redirect = reply.Redirect is null ? "" : $"Location: {reply.Redirect.AbsoluteUri}\r\n";
+                var header = Encoding.ASCII.GetBytes($"HTTP/1.1 {reply.Status} Status\r\n{redirect}Content-Length: {reply.Content.Length}\r\nConnection: close\r\n\r\n");
                 await stream.WriteAsync(header, _stop.Token);
                 await stream.WriteAsync(reply.Content, _stop.Token);
             }

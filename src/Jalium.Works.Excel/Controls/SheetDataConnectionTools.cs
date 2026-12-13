@@ -462,7 +462,7 @@ public partial class ExcelEditor
 
             if (!_owner.TryCommitPendingInput()) return;
             var snapshot = session.Snapshot;
-            var request = new CancellationTokenSource();
+            var request = CancellationTokenSource.CreateLinkedTokenSource(_owner.SessionLifetime);
             _reading = request;
             _preview = null;
             _previewView = 0;
@@ -481,7 +481,7 @@ public partial class ExcelEditor
             try
             {
                 WorkbookDataRefresh.ValidatePrivacy((WorkbookDocument)snapshot.Document, definition, RefreshPrivacy(definition.Id, binding));
-                var plan = await WorkbookConnectorReader.PreviewAsync(snapshot, definition, input, request.Token);
+                var plan = await WorkbookConnectorReader.PreviewAsync(session, snapshot, definition, input, request.Token);
                 request.Token.ThrowIfCancellationRequested();
                 if (_owner.Session != session || session.Snapshot.Revision != snapshot.Revision)
                 {

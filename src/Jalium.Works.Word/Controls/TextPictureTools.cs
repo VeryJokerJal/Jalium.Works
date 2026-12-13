@@ -5,6 +5,7 @@ using Jalium.UI.Controls;
 using Jalium.UI.Documents;
 using Jalium.Works.Engine;
 using Jalium.Works.Output;
+using Jalium.Works.Sdk;
 
 namespace Jalium.Works.Word;
 
@@ -21,6 +22,8 @@ public partial class WordEditor
         if (!_tools.PageBands.Commit() || session.Snapshot.Document is not TextDocument baseline)
             return;
         document = baseline;
+        var initial = session.Snapshot;
+        var binding = CaptureSessionBinding();
         var position = ReadNavigationRange(document);
         var paragraph = position is { } range ? document.Paragraphs.First(p => p.Id == range.ParagraphId) : document.Paragraphs[^1];
         int offset = position?.Start ?? paragraph.Text.Length;
@@ -30,12 +33,17 @@ public partial class WordEditor
             Title = linked ? "插入链接图片" : "插入正文图片",
             Filter = PictureFileFilter
         };
-        if (dialog.ShowDialog(window) != true)
+        if (dialog.ShowDialog(window) != true || !IsCurrentSessionBinding(binding))
             return;
         try
         {
             var source = PictureFileUri(dialog.FileName);
-            var (asset, svg) = await ReadPictureSourceAsync(source, null, SvgImageAsset.IsSvgPath(source));
+            var pictureId = Guid.NewGuid();
+            var (asset, svg) = linked
+                ? await WorksSourceAccess.ReadAsync(session, initial, pictureId, WorksSourceKind.Picture,
+                    SourceTarget.FromLocation(source), ct => WordSdk.ReadPictureSourceAsync(source, SvgImageAsset.IsSvgPath(source), ct),
+                    SessionLifetime)
+                : await WordSdk.ReadPictureSourceAsync(source, SvgImageAsset.IsSvgPath(source), SessionLifetime);
             if (!ReferenceEquals(Session, session) || !CanEdit || !ReferenceEquals(session.Snapshot.Document, document))
             {
                 Report?.Invoke("正文在选择图片时发生变化，请在新位置插入。");
@@ -51,7 +59,7 @@ public partial class WordEditor
                 width *= 360 / height;
                 height = 360;
             }
-            var picture = new TextPicture(Guid.NewGuid(), asset?.Id ?? Guid.Empty, Math.Max(.01, width), Math.Max(.01, height),
+            var picture = new TextPicture(pictureId, asset?.Id ?? Guid.Empty, Math.Max(.01, width), Math.Max(.01, height),
                 AlternateText: System.IO.Path.GetFileNameWithoutExtension(dialog.FileName))
             {
                 LinkTarget = linked ? source : null, Svg = svg, IsSvgLink = linked && svg is not null
@@ -59,15 +67,8 @@ public partial class WordEditor
             if (Execute(new SetParagraphPicture(paragraph.Id, picture, offset, asset)))
                 _tools.Pictures.Show(picture.Id);
         }
-        catch (Exception error) { Report?.Invoke(error.Message); }
-    }
-
-    private static async Task<(RasterAsset? Raster, SvgImageAsset? Svg)> ReadPictureSourceAsync(string source, string? documentPath, bool vector)
-    {
-        if (!vector) return (await WordSdk.ReadLinkedPictureAsync(source, documentPath), null);
-
-        var svg = await WordSdk.ReadLinkedSvgPictureAsync(source, documentPath).ConfigureAwait(false);
-        return (DocumentOutput.CreateSvgPreview(svg.Drawing), svg);
+        catch (OperationCanceledException) { }
+        catch (Exception error) { if (IsCurrentSessionBinding(binding)) Report?.Invoke(error.Message); }
     }
 
     private static string PictureFileUri(string path) => new Uri(System.IO.Path.GetFullPath(path)).AbsoluteUri;
@@ -119,7 +120,8 @@ public partial class WordEditor
         private readonly WordEditor _owner;
         private ImmutableArray<Entry> _entries = [];
         private int _index;
-        private bool _isOpen, _loading, _changed, _readingLink;
+        private bool _isOpen, _loading, _changed, _awaitingApproval;
+        private CancellationTokenSource? _readingLink;
         private string _name = "", _width = "", _height = "", _rotation = "", _opacity = "";
         private string _brightness = "0", _contrast = "0";
         private int _colorMode;
@@ -198,8 +200,17 @@ public partial class WordEditor
         public bool IsEditable => _owner.CanEdit;
         public string Position => Current is null ? "" : $"第 {_index + 1} 张 · 共 {_entries.Length} 张";
         public Visibility LinkVisibility => UiState.Visible(Current?.Picture.LinkTarget is not null);
-        public string LinkTarget => Current?.Picture.LinkTarget ?? "";
-        public string LinkStatus => _readingLink ? "正在读取…" : HasPreview ? "已有预览" :
+        private SourceTarget Source
+        {
+            get
+            {
+                try { return SourceTarget.FromLocation(Current?.Picture.LinkTarget); }
+                catch (UriFormatException) { return new(WorksSourceScope.Web, null, "无效的网站地址"); }
+            }
+        }
+        public string LinkTarget => Source.Location ?? Current?.Picture.LinkTarget?.Split('?', '#')[0] ?? "";
+        public string LinkLabel => Source.Origin ?? System.IO.Path.GetFileName(LinkTarget);
+        public string LinkStatus => _awaitingApproval ? "等待许可" : _readingLink is not null ? "更新中…" : HasPreview ? "已有预览" :
             Current?.Picture.Svg is not null ? "已保留 SVG" : "等待预览";
         private bool HasPreview => Current?.Picture is { } picture && (picture.AssetId != Guid.Empty || picture.Svg?.Drawing.Limited == false);
         public string AltText { get => _name; set => Change(ref _name, value); }
@@ -264,15 +275,17 @@ public partial class WordEditor
         public Visibility WrapDistanceVisibility => UiState.Visible(WrapIndex is 1 or 2 or 5 or 6);
         private Entry? Current => !_entries.IsEmpty && _index < _entries.Length ? _entries[_index] : null;
 
-        private bool CanEditLink() => _owner.CanEdit && !_readingLink && Current?.Picture.LinkTarget is not null;
+        private bool CanEditLink() => _owner.CanEdit && _readingLink is null && Current?.Picture.LinkTarget is not null;
 
         private async Task UpdateLinkAsync(bool changeSource)
         {
-            if (!CanEditLink() || !Commit() || Current is not { Picture.LinkTarget: { } source } entry ||
+            if (!CanEditLink() || !Commit() || Current is not { Picture.LinkTarget: not null } entry ||
                 _owner.Session is not { } session)
                 return;
 
-            var documentPath = session.Path;
+            var binding = _owner.CaptureSessionBinding();
+            var snapshot = session.Snapshot;
+            string? chosenFile = null;
             if (changeSource)
             {
                 if (Window.GetWindow(_owner) is not { } window) return;
@@ -282,38 +295,56 @@ public partial class WordEditor
                     Filter = PictureFileFilter
                 };
                 if (dialog.ShowDialog(window) != true) return;
-                source = PictureFileUri(dialog.FileName);
+                chosenFile = PictureFileUri(dialog.FileName);
             }
 
-            _readingLink = true;
+            if (!_owner.IsCurrentSessionBinding(binding) || Current != entry || !IsOpen) return;
+            using var request = CancellationTokenSource.CreateLinkedTokenSource(_owner.SessionLifetime);
+            _readingLink = request;
+            _awaitingApproval = chosenFile is null;
             Requery();
             try
             {
-                bool vector = changeSource ? SvgImageAsset.IsSvgPath(source) : entry.Picture.IsSvgLink;
-                var (asset, svg) = await ReadPictureSourceAsync(source, documentPath, vector);
-                if (!ReferenceEquals(_owner.Session, session) || !_owner.CanEdit || !Commit() ||
+                var (asset, svg) = await WordSdk.ReadPictureUpdateAsync(session, snapshot, entry.Picture, chosenFile,
+                    ConfirmAsync, request.Token);
+                if (request.IsCancellationRequested || !_owner.IsCurrentSessionBinding(binding) || Current != entry) return;
+                if (!_owner.CanEdit || !Commit() || session.Snapshot.Revision != snapshot.Revision ||
                     session.Snapshot.Document is not TextDocument current || !entry.StillExistsIn(current))
                 {
                     _owner.Report?.Invoke("图片发生了变化，请重新更新来源。");
                     return;
                 }
 
-                var target = changeSource ? source : null;
-                var next = svg is not null ? WordSdk.UpdateSvgPreview(entry.Picture, svg, asset, target)
-                    : WordSdk.UpdatePicturePreview(entry.Picture, asset!, target);
+                var next = svg is not null ? WordSdk.UpdateSvgPreview(entry.Picture, svg, asset, chosenFile)
+                    : WordSdk.UpdatePicturePreview(entry.Picture, asset!, chosenFile);
                 if (next.Anchor is { UsesContour: true, Contour.Edited: false } anchor)
                     next = next with { Anchor = anchor with { Contour = DocumentOutput.CreateWordPictureContour(next, asset) } };
                 if (next == entry.Picture || _owner.Execute(entry.Update(next, asset)))
                     _owner.SetStatus("图片预览已更新");
             }
+            catch (OperationCanceledException) { }
+            catch (WorksSdkException error) when (error.Diagnostic.Code == "SOURCE_ACCESS_DENIED")
+            {
+                if (_owner.IsCurrentSessionBinding(binding)) _owner.SetStatus("未读取图片来源，已保留原预览");
+            }
             catch (Exception error) when (error is not OutOfMemoryException)
             {
-                _owner.Report?.Invoke($"无法更新图片来源。{error.Message}");
+                if (_owner.IsCurrentSessionBinding(binding) && !request.IsCancellationRequested)
+                    _owner.Report?.Invoke("未能更新图片。请检查来源和当前修订，原预览已保留。");
             }
             finally
             {
-                _readingLink = false;
+                _readingLink = null;
+                _awaitingApproval = false;
                 Requery();
+            }
+
+            async ValueTask<bool> ConfirmAsync(WorksSourceRequest source, CancellationToken token)
+            {
+                if (!await _owner.ConfirmSourceAsync(source, token)) return false;
+                _awaitingApproval = false;
+                Notify(nameof(LinkStatus));
+                return true;
             }
         }
 
@@ -499,7 +530,7 @@ public partial class WordEditor
         {
             Notify(nameof(IsReadOnly)); Notify(nameof(IsEditable)); Notify(nameof(Position));
             Notify(nameof(EditHorizontalOffset)); Notify(nameof(EditVerticalOffset));
-            Notify(nameof(LinkVisibility)); Notify(nameof(LinkTarget)); Notify(nameof(LinkStatus));
+            Notify(nameof(LinkVisibility)); Notify(nameof(LinkTarget)); Notify(nameof(LinkLabel)); Notify(nameof(LinkStatus));
             Insert.Requery(); InsertLinked.Requery(); RefreshLink.Requery(); ChangeLink.Requery(); EmbedLink.Requery();
             Toggle.Requery(); Previous.Requery(); Next.Requery(); Locate.Requery(); Copy.Requery();
             Apply.Requery(); ResetColor.Requery(); ResetCrop.Requery(); Delete.Requery();
@@ -517,6 +548,7 @@ public partial class WordEditor
         {
             if (_index + delta < 0 || _index + delta >= _entries.Length || !Commit())
                 return;
+            _readingLink?.Cancel();
             _index += delta;
             Load();
         }
@@ -551,6 +583,7 @@ public partial class WordEditor
 
         private void SetOpen(bool value)
         {
+            if (!value) _readingLink?.Cancel();
             if (Set(ref _isOpen, value, nameof(IsOpen)))
                 Notify(nameof(Visibility));
         }
