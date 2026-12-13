@@ -69,26 +69,30 @@
   </DataTemplate>
 
   <Style TargetType="{x:Type mail:CalendarReminderCenter}">
+    <Setter Property="Height" Value="30" />
+    <Setter Property="Width" Value="104" />
     <Setter Property="Template">
       <ControlTemplate TargetType="{x:Type mail:CalendarReminderCenter}">
         <Grid x:Name="PART_ReminderSurface">
-          <sdk:WorkButton Command="{Binding Toggle}" IsCurrent="{Binding IsOpen}" HorizontalAlignment="Right" VerticalAlignment="Top"
-                          Margin="0,9,145,0" AccessibleName="日历提醒" ToolTip="日历提醒" Height="32" MinWidth="63" Padding="8,0">
+          <sdk:WorkButton x:Name="ReminderButton" Command="{Binding Toggle}" IsCurrent="{Binding IsOpen}"
+                          AccessibleName="日历提醒" ToolTip="日历提醒" Height="28" MinWidth="63" Padding="8,0">
             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-              <TextBlock Style="{StaticResource Works.BodyText}" Text="提醒" VerticalAlignment="Center" />
+              <sdk:WorkGlyph Text="&#xE787;" FontSize="15" Foreground="{DynamicResource Works.Secondary}" Margin="0,0,6,0" />
+              <TextBlock Style="{StaticResource Works.BodyText}" Text="日历" VerticalAlignment="Center" />
               <Border Visibility="{Binding CountVisibility}" Background="{DynamicResource Works.Accent}" CornerRadius="7" Margin="4,0,0,0" Padding="5,1">
                 <TextBlock Text="{Binding CountLabel}" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource Works.OnAccent}"
                            automation:AutomationProperties.Name="待查看提醒数量" />
               </Border>
             </StackPanel>
           </sdk:WorkButton>
+          <Popup PlacementTarget="{Binding ElementName=ReminderButton}" Placement="Bottom" VerticalOffset="4"
+                 IsOpen="{Binding IsOpen, Mode=TwoWay}" StaysOpen="False" ShouldConstrainToRootBounds="True">
             <Border Width="316" Padding="13" Background="{DynamicResource Works.Surface}" BorderBrush="{DynamicResource Works.Line}"
-                    BorderThickness="1" CornerRadius="11" Visibility="{Binding PanelVisibility}" HorizontalAlignment="Right" VerticalAlignment="Top"
-                    Margin="0,52,145,0">
+                    BorderThickness="1" CornerRadius="11">
               <DockPanel>
                 <DockPanel DockPanel.Dock="Top" Margin="1,0,0,8">
                   <sdk:WorkButton DockPanel.Dock="Right" Style="{StaticResource Works.IconButton}" Width="28" Height="28" Icon="&#xE711;"
-                                  Command="{Binding Close}" AccessibleName="关闭提醒面板" />
+                                  Command="{Binding Close}" IsCancel="True" AccessibleName="关闭提醒面板" />
                   <TextBlock Style="{StaticResource Works.SectionTitle}" Text="日历提醒" VerticalAlignment="Center" />
                 </DockPanel>
                 <TextBlock DockPanel.Dock="Bottom" Visibility="{Binding StatusVisibility}" Style="{StaticResource Works.SecondaryText}"
@@ -102,6 +106,7 @@
                 </Grid>
               </DockPanel>
             </Border>
+          </Popup>
         </Grid>
       </ControlTemplate>
     </Setter>

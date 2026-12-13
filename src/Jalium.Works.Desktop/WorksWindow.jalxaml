@@ -6,16 +6,27 @@
         xmlns:automation="clr-namespace:Jalium.UI.Automation;assembly=Jalium.UI.Managed"
         x:Class="Jalium.Works.Desktop.WorksWindow"
         Title="Jalium Works" Width="1392" Height="920" MinWidth="990" MinHeight="660"
-        WindowStartupLocation="CenterScreen" Background="{DynamicResource Works.Paper}" FontFamily="Segoe UI">
+        WindowStartupLocation="CenterScreen" TitleBarHeight="50"
+        Background="{DynamicResource Works.Paper}" FontFamily="Segoe UI">
+  <Window.Resources>
+    <Style TargetType="{x:Type TitleBar}">
+      <Setter Property="Background" Value="{DynamicResource Works.Surface}" />
+      <Setter Property="Foreground" Value="{DynamicResource Works.Ink}" />
+    </Style>
+    <Style TargetType="{x:Type TitleBarButton}">
+      <Setter Property="Foreground" Value="{DynamicResource Works.Ink}" />
+    </Style>
+  </Window.Resources>
   <Window.LeftWindowCommands>
-    <Grid Width="360" Height="26" VerticalAlignment="Center" Visibility="{Binding LibraryVisibility}">
-      <TextBox x:Name="WorkspaceSearch" Style="{StaticResource Works.Field}" Text="{Binding SearchText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
-               PlaceholderText="搜索工作区" Padding="32,1,48,1" Background="{DynamicResource Works.Paper}" automation:AutomationProperties.Name="搜索工作区" />
-      <widgets:WorkGlyph Text="&#xE721;" Margin="11,0,0,0" HorizontalAlignment="Left" FontSize="13"
+    <Grid Width="440" Height="36" VerticalAlignment="Center" Visibility="{Binding LibraryVisibility}">
+      <TextBox x:Name="WorkspaceSearch" Style="{StaticResource Works.Field}" FontSize="14"
+               Text="{Binding SearchText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+               PlaceholderText="{Binding SearchHint}" Padding="36,4,56,4" Background="{DynamicResource Works.Paper}" automation:AutomationProperties.Name="{Binding SearchHint}" />
+      <widgets:WorkGlyph Text="&#xE721;" Margin="12,0,0,0" HorizontalAlignment="Left" FontSize="15"
                          Foreground="{DynamicResource Works.Secondary}" IsHitTestVisible="False" />
-      <Border CornerRadius="4" BorderThickness="1" BorderBrush="{DynamicResource Works.Line}" Padding="4,1"
-              VerticalAlignment="Center" HorizontalAlignment="Right" Margin="0,0,7,0" IsHitTestVisible="False">
-        <TextBlock Text="Ctrl K" FontSize="10" Foreground="{DynamicResource Works.Muted}" />
+      <Border CornerRadius="4" BorderThickness="1" BorderBrush="{DynamicResource Works.Line}" Padding="5,2"
+              VerticalAlignment="Center" HorizontalAlignment="Right" Margin="0,0,8,0" IsHitTestVisible="False">
+        <TextBlock Text="Ctrl K" FontSize="11" Foreground="{DynamicResource Works.Muted}" />
       </Border>
     </Grid>
   </Window.LeftWindowCommands>

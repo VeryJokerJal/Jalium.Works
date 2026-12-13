@@ -37,6 +37,9 @@ public partial class WorksWindow
                 ?? throw new InvalidOperationException("Missing isolated workspace profile.");
             await VerifyClosedViewerAsync(new PdfReader(), await PdfSdk.OpenAsync(Path.Combine(profile, "lifetime.pdf")),
                 editor => LifetimePart<Image>(editor, "PART_PdfImage")?.Source is not null);
+            Content = workspace;
+            await LifetimeIdleAsync();
+            await VerifyTemplateGalleryAsync(profile);
             Console.WriteLine("WORKS_SDK_EDITOR_LIFETIME_DESKTOP_OK");
             exitCode = 0;
         }

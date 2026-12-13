@@ -43,6 +43,8 @@ internal sealed partial class WorkspaceModel
         if (ActiveTab is { } tab)
         {
             yield return Action("file.save", tab.SaveLabel, "文件", "\uE74E", "保存 save", tab.SaveCommand, "Ctrl+S");
+            if (CanPublishTemplate(tab))
+                yield return Action("file.save-template", "存为个人模板", "文件", "\uE8A9", "模板 版本 save template", SaveTemplateCommand);
             yield return Action("edit.find", "查找", "编辑", "\uE721", "搜索 find search", tab.FindCommand, "Ctrl+F");
             if (tab.Kind != DocumentKind.Pdf)
                 yield return Action("edit.text-width", "全角英数转半角", "编辑", "\uE8AB", "全角 半角 字母 数字 扩展 规范化 text width normalize", tab.NormalizeTextWidth);

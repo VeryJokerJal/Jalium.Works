@@ -4,6 +4,8 @@ Jalium Works 使用 .NET 10 Native AOT 构建 Windows x64 和 Linux x64 的桌�
 
 ## 持续验证
 
+[DocumentTemplateExample](../samples/Jalium.Works.Sdk.Headless/DocumentTemplateExample.cs) 在 Windows 和 Linux 创建组织模板并渲染首页，修改第一份文档后核对第二份及再次打开的模板，成功输出 `WORKS_TEMPLATE_LIBRARY_OK`。Linux X11 通过桌面模板库检索系统模板、连接组织目录、切换版本、填写必填字段并核对独立文档标签。保存个人模板时先验证名称，再核对源文档修订、保存路径和未保存状态，重新打开模板库后输出 `WORKS_TEMPLATE_GALLERY_OK`。
+
 [ExcelChartStackExample](../samples/Jalium.Works.Sdk.Headless/ExcelChartStackExample.cs) 在 Windows 和 Linux 验证正负贡献、零值、双轴堆积、模板、剪贴板及 XLSX 和 JWORK 重开，成功输出 `WORKS_EXCEL_STACK_OK`。Linux X11 从排列选择器切换两种堆积方式，检查预览与源修订隔离、按轴切换和撤销，成功输出 `WORKS_EXCEL_STACK_PANEL_OK`。演示编辑器通过「插入图表」应用并撤销分组设置，Word 图表面板验证预览和提交，成功输出 `WORKS_EMBEDDED_STACK_PANEL_OK`。
 
 [ExcelChartTemplateExample](../samples/Jalium.Works.Sdk.Headless/ExcelChartTemplateExample.cs) 在无窗口 SDK 中导出并载入 CRTX，给第二张图表套用配色和数据表，验证源值重算、撤销重做、XLSX 与 JWORK 回读和 PDF 输出。Windows 和 Linux 的成功标记为 `WORKS_EXCEL_TEMPLATE_TABLE_OK`。Linux X11 通过 Jalium 控件切换色组与数据表边框，在工作簿修订不变时检查模板预览，输出 `WORKS_EXCEL_TEMPLATE_PANEL_OK` 后继续验证提交和撤销。

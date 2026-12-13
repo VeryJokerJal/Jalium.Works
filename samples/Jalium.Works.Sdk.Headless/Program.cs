@@ -252,6 +252,7 @@ await WordNotesExample.VerifyAsync(token);
 await WordDocumentFontsExample.RunAsync(null, token);
 await WordDocumentHtmlExample.RunAsync(null, token);
 await WordMailingExample.RunAsync(null, token);
+await DocumentTemplateExample.VerifyAsync(token);
 await ExcelChartExample.VerifyAsync(token);
 await ExcelBubbleRadarExample.VerifyAsync(token);
 await ExcelComboChartExample.VerifyAsync(token);

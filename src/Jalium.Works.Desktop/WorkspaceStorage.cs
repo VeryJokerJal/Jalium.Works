@@ -15,6 +15,7 @@ internal sealed record WorkspacePreferences(bool RecoveryEnabled = true, bool In
     public List<StoredEditorView>? EditorViews { get; init; }
     public WorkspaceDocumentKey? ActiveDocument { get; init; }
     public StoredWorkspaceLayout? Layout { get; init; }
+    public string? OrganizationTemplateFolder { get; init; }
     public Dictionary<string, string>? CommandShortcuts { get; init; }
 }
 

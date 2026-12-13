@@ -20,6 +20,44 @@ SDK 包版本为 `0.39.0`，文档接口契约号为 `WorksSdk.ProtocolVersion =
 
 无窗口宿主可通过 `PublishAot` 发布。命令摘要、JWORK、恢复记录与 HTTP 契约使用生成的 JSON 元数据。桌面宿主可同时设置 `UseJaliumNativeAot`，链接 Jalium 原生归档。替换控件模板时，如果宿主添加了自己的字符串路径绑定，应保留这些路径访问的公开属性。[发布配置和示例](Aot.md)
 
+## 文档模板库
+
+`WorksTemplateLibrary` 可在无窗口宿主中列举系统、个人和组织模板。每个 `WorksTemplateId` 包含来源、标题、文档类型及正整数版本。个人和组织目录都使用 JWORK 文件，名称遵循 `标题.word.v1.jwork`、`标题.excel.v2.jwork` 或 `标题.powerpoint.v3.jwork`。同组版本由新到旧排列。只枚举目录顶层的规范文件名，打开时按文件签名、原生模式、文档结构与声明类型复核内容。
+
+```csharp
+using Jalium.Works.Engine;
+using Jalium.Works.Sdk;
+
+var library = new WorksTemplateLibrary(personalFolder, organizationFolder);
+var versions = await library.ListAsync(WorksTemplateScope.Organization, token);
+var id = versions.First(v => v.Title == "项目周报" && v.Kind == DocumentKind.Text);
+var template = await library.OpenAsync(id, token);
+var values = new Dictionary<string, string> { ["客户"] = "北岸" };
+using var preview = new MemoryStream();
+await template.RenderCoverAsync(preview, values, token);
+await using var copy = template.Create(values);
+```
+
+`OpenAsync` 固定所选版本的内容。后续 `Create` 无需再次读取源文件，每次均返回新的文档标识、空的撤销记录以及无保存路径的第 0 版会话。缺少必填字段、存在未知字段或值超出限制时，创建会抛出 `ArgumentException`。`RenderCoverAsync` 把首页写成 72 DPI PNG，预览中未填写的字段使用默认值或字段名。可通过 `Fields` 查看字段名、默认值和出现次数，通过 `Resources` 查看显式字体、嵌入字形文件及图片、媒体、图形和外部工作簿数量。预览不安装字体，也不主动更新外部工作簿。
+
+### 字段规则
+
+用 `{{客户}}` 标记必填位置，用 `{{客户|北岸}}` 指定同名字段的默认值。名称区分大小写，可含字母、汉字、数字、点、空格、下划线和短横线，最长 64 个字符。一个模板最多包含 32 个字段和 4096 个位置，每段文字最多 64 处。值为 1 至 1024 个字符的单行文本。重复字段共用同一值，冲突的默认值会阻止发布。填入的值按字面使用，不递归展开。
+
+| 编辑器 | 字段位置 |
+| --- | --- |
+| Word | 正文段落、表格单元格。允许字段跨同段内的不同格式片段，依照引擎规则检查受保护的锚点 |
+| Excel | 工作表的非公式单元格。输入以等号开头时仍写成文本。现有公式保持不变 |
+| PowerPoint | 幻灯片对象文字、表格单元格和备注 |
+
+### 发布和部署
+
+调用 `await library.PublishAsync(source, "项目周报", 1, token)` 将当前 `WorksSession` 的内容存为个人版本。调用者传入目标版本号，桌面使用同名同类型最大版本号加一。旧版本保留，目标文件已存在时不会覆盖。源会话的路径和保存状态保持原样。受打开密码保护、只读、含 VBA 或限制编辑的文字和演示文档无法直接发布。若转为 JWORK 需要确认损失，先审阅差异并保存兼容副本。
+
+管理员可将审核过的版本文件从发布目录复制到共享目录，并通过文件系统权限限制写入。桌面可在「模板 → 组织」连接本地或已挂载的完整路径。设置 `JALIUM_WORKS_ORGANIZATION_TEMPLATES` 后优先使用该目录，用户无法在模板页更改它。SDK 的 `organizationFolder` 参数独立于桌面设置。组织目录没有自动同步或在线审批功能。
+
+[可运行示例](../samples/Jalium.Works.Sdk.Headless/DocumentTemplateExample.cs) 发布周报，填写两份不同的客户名称，修改第一份后再次从目录创建第三份以核对隔离。
+
 ## Office 文件打开密码
 
 `WordSdk`、`ExcelSdk`、`PowerPointSdk` 和通用 `WorksSdk` 都提供 `OpenProtectedAsync` 的路径和流重载。支持采用 AES-CBC 和 SHA-1、SHA-256、SHA-384 或 SHA-512 的 Office Agile 密码文件。会话用 `IsPasswordProtected` 表示文件保护状态。

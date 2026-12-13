@@ -268,6 +268,7 @@ internal sealed partial class DocumentTab : Bindable, IDisposable
         Requery();
         RequeryWorkbookWindows();
         _workspace.DetachTabCommand.Requery();
+        _workspace.SaveTemplateCommand.Requery();
     }
 
     internal void RequeryWorkbookWindows()

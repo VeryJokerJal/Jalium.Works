@@ -91,11 +91,17 @@ public static partial class DocumentStore
     private static (NativeMigrationPreview Preview, OfficeDocument Document) InspectNativeForMigration(string path, byte[] bytes, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
-        if (!bytes.AsSpan().StartsWith(PackageMarker))
-            throw new InvalidDataException("所选文件不是 JWORK 文档。");
-        var (document, version) = ReadNativePackage(bytes.AsSpan(PackageMarker.Length));
-        DocumentValidation.Validate(document);
+        var (document, version) = DecodeNativeDocument(bytes);
         return (new(path, document.Kind, document.Id, version, SchemaVersion, ModelSchemaVersion, Digest(bytes), bytes.Length), document);
+    }
+
+    internal static (OfficeDocument Document, int Version) DecodeNativeDocument(ReadOnlySpan<byte> bytes)
+    {
+        if (!bytes.StartsWith(PackageMarker))
+            throw new InvalidDataException("所选文件不是 JWORK 文档。");
+        var (document, version) = ReadNativePackage(bytes[PackageMarker.Length..]);
+        DocumentValidation.Validate(document);
+        return (document, version);
     }
 
     private static async Task VerifyMigrationSourceAsync(string path, string expected, CancellationToken token)

@@ -189,7 +189,7 @@ public partial class WorksWindow : Window
             case Key.H when _model.ActiveTab?.Editor is ExcelEditor excel: excel.FindAndReplace(); break;
             case Key.H when _model.ActiveTab?.Editor is PowerPointEditor slides: slides.FindAndReplace(); break;
             case Key.F or Key.K:
-                _model.GoHome();
+                if (!_model.TemplatesCurrent) _model.GoHome();
                 if (WorkspaceSearch is { } search)
                     Dispatcher.BeginInvoke(() =>
                     {

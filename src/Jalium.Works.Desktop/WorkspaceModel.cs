@@ -56,7 +56,6 @@ internal sealed partial class WorkspaceModel : Bindable, IDisposable
 
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(WorkspaceModel))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(FileRow))]
-    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(TemplateRow))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(PromptModel))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(DisplayHistoryItem))]
     internal WorkspaceModel(WorksWindow window, WorkspaceGroup group)
@@ -72,7 +71,8 @@ internal sealed partial class WorkspaceModel : Bindable, IDisposable
 
         HomeCommand = new(GoHome);
         FilesCommand = new(() => Navigate(WorkspacePage.Files));
-        TemplatesCommand = new(() => Navigate(WorkspacePage.Templates));
+        TemplatesCommand = new(() => _ = Run(ShowTemplatesAsync));
+        SaveTemplateCommand = new(() => _ = Run(() => SaveTemplateAsync(_window.ShowContentDialogAsync)), () => CanPublishTemplate(ActiveTab));
         OpenLocalTemplateCommand = new(() => _ = Run(NewFromLocalTemplateAsync));
         TabMenuCommand = new(value =>
         {
@@ -133,13 +133,8 @@ internal sealed partial class WorkspaceModel : Bindable, IDisposable
             if (ActiveTab is { } tab) _ = Run(() => DetachTabAsync(tab, null));
         }, () => ActiveTab is { } tab && CanMoveTab(tab));
         ExitWorkspaceCommand = new(() => _ = Run(ExitWorkspaceAsync));
-        Templates =
-        [
-            new("项目交付简报", "文字文档 · 交付与复盘", DocumentKind.Text, () => ApplyTemplate("项目交付简报", WorkspaceSamples.Brief)),
-            new("会议纪要", "文字文档 · 议题与行动", DocumentKind.Text, () => ApplyTemplate("会议纪要", WorkspaceSamples.Meeting)),
-            new("年度经营预算", "电子表格 · 含公式", DocumentKind.Workbook, () => ApplyTemplate("年度经营预算", WorkspaceSamples.Budget)),
-            new("品牌方案评审", "演示文稿 · 3 张幻灯片", DocumentKind.Presentation, () => ApplyTemplate("品牌方案评审", WorkspaceSamples.Proposal))
-        ];
+        Gallery = new(this);
+        _templates.DataContext = Gallery;
         _recoveryTimer.Tick += (_, _) => _ = Run(CheckpointAsync);
         Tabs.CollectionChanged += (_, _) =>
         {
@@ -152,7 +147,8 @@ internal sealed partial class WorkspaceModel : Bindable, IDisposable
     public ImageSource? Folio { get; }
     public ObservableCollection<DocumentTab> Tabs { get; } = [];
     public ObservableCollection<FileRow> Files { get; } = [];
-    public IReadOnlyList<TemplateRow> Templates { get; }
+    internal TemplateGalleryModel Gallery { get; }
+    public WorksCommand SaveTemplateCommand { get; }
     public WorksCommand HomeCommand { get; }
     public WorksCommand FilesCommand { get; }
     public WorksCommand TemplatesCommand { get; }
@@ -266,6 +262,7 @@ internal sealed partial class WorkspaceModel : Bindable, IDisposable
     public bool HomeCurrent => _page == WorkspacePage.Home;
     public bool FilesCurrent => _page == WorkspacePage.Files && _filter is null;
     public bool TemplatesCurrent => _page == WorkspacePage.Templates;
+    public string SearchHint => TemplatesCurrent ? "搜索模板名称或类型" : "搜索工作区";
     public bool SettingsCurrent => _page == WorkspacePage.Settings;
     public bool NotesCurrent => _page == WorkspacePage.Notes;
     public bool MailCurrent => _page == WorkspacePage.Mail;
@@ -325,7 +322,12 @@ internal sealed partial class WorkspaceModel : Bindable, IDisposable
         {
             if (!Set(ref _search, value ?? ""))
                 return;
-            if (_search.Length != 0 && _page is WorkspacePage.Templates or WorkspacePage.Settings)
+            if (TemplatesCurrent)
+            {
+                _ = Run(() => Gallery.FilterAsync(_search));
+                return;
+            }
+            if (_search.Length != 0 && _page == WorkspacePage.Settings)
                 _page = WorkspacePage.Files;
             RefreshFiles();
             RefreshRoute();
@@ -345,7 +347,11 @@ internal sealed partial class WorkspaceModel : Bindable, IDisposable
         finally { _group.Restoring = false; }
 
         _recoveryTimer.Start();
-        foreach (var workspace in _group.Windows) workspace.DetachTabCommand.Requery();
+        foreach (var workspace in _group.Windows)
+        {
+            workspace.DetachTabCommand.Requery();
+            workspace.SaveTemplateCommand.Requery();
+        }
         activeWindow._window.Activate();
         _group.WindowActivated(activeWindow);
         activeWindow.ActiveTab?.Editor.Activate();
@@ -487,6 +493,8 @@ internal sealed partial class WorkspaceModel : Bindable, IDisposable
 
     private void RefreshRoute()
     {
+        if (!TemplatesCurrent) Gallery.Leave();
+        SaveTemplateCommand.Requery();
         CommandSearch.Close(restoreFocus: false);
         DismissTabMenu();
         foreach (var tab in Tabs) tab.IsCurrent = tab == ActiveTab;
@@ -496,7 +504,7 @@ internal sealed partial class WorkspaceModel : Bindable, IDisposable
         {
             nameof(CurrentContent), nameof(LibraryVisibility), nameof(ProductNavigationVisibility),
             nameof(WelcomeVisibility), nameof(CreateVisibility), nameof(HomeCurrent),
-            nameof(FilesCurrent), nameof(TemplatesCurrent), nameof(SettingsCurrent), nameof(TextCurrent),
+            nameof(FilesCurrent), nameof(TemplatesCurrent), nameof(SearchHint), nameof(SettingsCurrent), nameof(TextCurrent),
             nameof(SheetCurrent), nameof(DeckCurrent), nameof(PdfCurrent), nameof(NotesCurrent), nameof(MailCurrent),
             nameof(CalendarCurrent), nameof(ContactsCurrent), nameof(TasksCurrent), nameof(ProjectCurrent), nameof(RemoteFilesCurrent), nameof(LibraryHeading)
         }) Notify(name);
@@ -561,8 +569,6 @@ internal sealed partial class WorkspaceModel : Bindable, IDisposable
         string title = $"未命名{FileAppearance.KindLabel(kind)} {++_untitledSequence}";
         AddSession(DocumentSession.Create(kind), title);
     }
-
-    private void ApplyTemplate(string title, Func<OfficeDocument> create) => AddSession(DocumentSession.FromDocument(create()), title + " 副本");
 
     private async Task PickOpenAsync(bool pdfOnly)
     {
@@ -1337,6 +1343,8 @@ internal sealed partial class WorkspaceModel : Bindable, IDisposable
 
     internal void PreferencesChanged(WorkspacePreferences previous)
     {
+        if (previous.OrganizationTemplateFolder != Preferences.OrganizationTemplateFolder)
+            Gallery.OrganizationFolderChanged();
         if (!ReferenceEquals(previous.CommandShortcuts, Preferences.CommandShortcuts))
             CommandSearch.ShortcutsChanged();
         if (previous.DisplayMode != Preferences.DisplayMode || previous.ReduceMotion != Preferences.ReduceMotion)
@@ -1355,8 +1363,7 @@ internal sealed partial class WorkspaceModel : Bindable, IDisposable
         _window.ApplyAppearance(Preferences.DisplayMode, Preferences.ReduceMotion);
         foreach (var tab in Tabs)
             tab.RefreshAppearance();
-        foreach (var template in Templates)
-            template.RefreshAppearance();
+        Gallery.RefreshAppearance();
         RefreshFiles();
         Notify(nameof(LightAppearance));
         Notify(nameof(DarkAppearance));
@@ -1411,6 +1418,7 @@ internal sealed partial class WorkspaceModel : Bindable, IDisposable
     public void Dispose()
     {
         _display.Changed -= DisplayChanged;
+        Gallery.Dispose();
         _display.Dispose();
         CommandSearch.Close(restoreFocus: false);
         _recoveryTimer.Stop();
@@ -1450,21 +1458,6 @@ internal sealed class FileRow(RecentFile file, Action open, Action pin)
     public Brush Tint => FileAppearance.Brush(file.Kind, true);
     public WorksCommand OpenCommand { get; } = new(open);
     public WorksCommand PinCommand { get; } = new(pin);
-}
-
-internal sealed class TemplateRow(string title, string detail, DocumentKind kind, Action create) : Bindable
-{
-    public string Title { get; } = title;
-    public string Detail { get; } = detail;
-    public string Icon => FileAppearance.Icon(kind);
-    public Brush Accent => FileAppearance.Brush(kind, false);
-    public Brush Tint => FileAppearance.Brush(kind, true);
-    public WorksCommand UseCommand { get; } = new(create);
-    internal void RefreshAppearance()
-    {
-        Notify(nameof(Accent));
-        Notify(nameof(Tint));
-    }
 }
 
 internal static class FileAppearance
