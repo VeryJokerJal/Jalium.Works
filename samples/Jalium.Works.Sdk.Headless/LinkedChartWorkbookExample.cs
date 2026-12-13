@@ -2,6 +2,7 @@ using System.Collections.Immutable;
 using System.IO.Compression;
 using System.Xml.Linq;
 using Jalium.Works.Engine;
+using Jalium.Works.Excel;
 using Jalium.Works.Output;
 using Jalium.Works.PowerPoint;
 using Jalium.Works.Sdk;
@@ -148,6 +149,16 @@ internal static class LinkedChartWorkbookExample
         if (updated.Series[0].Values[0] != 44 || updated.Categories[0] != "冬季" ||
             XDocument.Load(updatedPart).Descendants(extension).Single().Value != "源图表样式")
             throw new InvalidDataException("The native cache patch lost the updated values or untouched chart metadata.");
+
+        PowerPointSdk.SetChart(reopened, slideId, objectId, updated with
+        {
+            WorkbookLink = updated.WorkbookLink! with { RefreshedAt = null }
+        });
+        var clearTime = reopened.PreflightSave(presentationPath);
+        await reopened.SaveAsync(presentationPath, new Jalium.Works.Engine.SaveOptions { Preflight = clearTime }, token);
+        await using var withoutTime = await PowerPointSdk.OpenAsync(presentationPath, token);
+        if (PowerPointSdk.GetChart(withoutTime, slideId, objectId).WorkbookLink is not { CanRefresh: true, RefreshedAt: null })
+            throw new InvalidDataException("Clearing the cache timestamp persisted stale metadata.");
     }
 
     private static void CheckNativeLink(Stream presentation, string target)
@@ -176,7 +187,7 @@ internal static class LinkedChartWorkbookExample
         }
     }
 
-    private static Task WriteWorkbookAsync(string path, int orders, string label, CancellationToken token)
+    private static async Task WriteWorkbookAsync(string path, int orders, string label, CancellationToken token)
     {
         var sheet = Worksheet.Create(Sheet) with
         {
@@ -188,7 +199,7 @@ internal static class LinkedChartWorkbookExample
                 .Add(new(2, 0), new("目标"))
                 .Add(new(2, 1), new("=B2/2"))
         };
-        return DocumentStore.SaveFileAsync(new DocumentSession(new WorkbookDocument(Guid.NewGuid(), [sheet])), path,
-            cancellationToken: token);
+        await using var document = ExcelSdk.FromDocument(new WorkbookDocument(Guid.NewGuid(), [sheet]));
+        await document.SaveAsync(path, cancellationToken: token);
     }
 }

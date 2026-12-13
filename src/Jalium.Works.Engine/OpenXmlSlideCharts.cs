@@ -246,14 +246,20 @@ internal static partial class OpenXmlFormat
 
     private static void WriteLinkedChartStamp(XElement root, SlideChartWorkbookLink link)
     {
-        if (link.RefreshedAt is not { } time) return;
         var extensions = root.Element(ChartXml + "extLst");
+        var extension = extensions?.Elements().FirstOrDefault(IsLinkedChartExtension);
+        if (link.RefreshedAt is not { } time)
+        {
+            extension?.Remove();
+            if (extensions is { HasElements: false }) extensions.Remove();
+            return;
+        }
         if (extensions is null)
         {
             extensions = new XElement(ChartXml + "extLst");
             root.Add(extensions);
         }
-        var metadata = extensions.Elements().FirstOrDefault(IsLinkedChartExtension)?.Element(Id + "linkedChart");
+        var metadata = extension?.Element(Id + "linkedChart");
         if (metadata is null)
         {
             metadata = new XElement(Id + "linkedChart");
