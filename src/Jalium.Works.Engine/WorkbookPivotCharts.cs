@@ -141,7 +141,7 @@ public static class WorkbookPivotCharts
     internal static WorksheetChart Prepare(WorkbookDocument workbook, WorksheetChart chart)
     {
         if (chart.Pivot is not { IsLinked: true } link) return chart;
-        if (!Valid(link) || chart.Kind == WorksheetChartKind.Scatter || chart.DateAxis)
+        if (!Valid(link) || chart.Kind.UsesNumericX() || chart.DateAxis)
             throw new WorksheetPivotException("透视图需要支持的分类图表类型和字段设置。");
         if (Resolve(workbook, link) is not { } source)
             throw new WorksheetPivotException("找不到透视图关联的数据透视表。");

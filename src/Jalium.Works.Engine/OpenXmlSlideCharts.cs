@@ -24,7 +24,7 @@ internal static partial class OpenXmlFormat
             package.TryXml(part) is not { } root ||
             ReadWorksheetChart(package, root, part, identity + ":chart", new(default), true, notices,
                 reportWorksheetDesign: false) is not { } model ||
-            model.Kind == WorksheetChartKind.Scatter)
+            model.Kind.UsesNumericX() || model.Kind == WorksheetChartKind.Radar)
             return null;
 
         var chart = root.Element(ChartXml + "chart");

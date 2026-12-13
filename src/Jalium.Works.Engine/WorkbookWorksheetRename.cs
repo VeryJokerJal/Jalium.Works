@@ -88,9 +88,10 @@ internal sealed record WorkbookWorksheetRename(
         return source;
 
         static bool SeriesEqual(WorksheetChartSeries first, WorksheetChartSeries second) =>
-            first with { Values = second.Values, Categories = second.Categories, NameSource = second.NameSource } == second &&
+            first with { Values = second.Values, Categories = second.Categories, NameSource = second.NameSource,
+                BubbleSizes = second.BubbleSizes } == second &&
             EqualSource(first.Values, second.Values) && EqualSource(first.Categories, second.Categories) &&
-            EqualSource(first.NameSource, second.NameSource);
+            EqualSource(first.NameSource, second.NameSource) && EqualSource(first.BubbleSizes, second.BubbleSizes);
 
         static bool EqualSource(WorksheetChartSource? first, WorksheetChartSource? second) =>
             first == second || first is not null && second is not null && first with { Cache = second.Cache } == second &&

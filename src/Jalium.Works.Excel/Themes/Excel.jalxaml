@@ -1835,7 +1835,7 @@
                                     Command="{Binding Slicers.Toggle}" AccessibleName="切片器与时间线" />
                   </StackPanel>
                   <StackPanel Style="{StaticResource Works.ToolbarGroup}">
-                    <sdk:WorkButton Height="30" Padding="8,0" Content="图表" Icon="&#xE9FA;" IsCurrent="{Binding Charts.IsOpen}"
+                    <sdk:WorkButton x:Name="PART_ToggleCharts" Height="30" Padding="8,0" Content="图表" Icon="&#xE9FA;" IsCurrent="{Binding Charts.IsOpen}"
                                     Command="{Binding Charts.Toggle}" AccessibleName="工作表图表" />
                     <sdk:WorkButton Height="30" Padding="8,0" Content="绘图" IsCurrent="{Binding Drawings.IsOpen}"
                                     Command="{Binding Drawings.Toggle}" AccessibleName="工作表绘图" />
@@ -5084,7 +5084,7 @@
                 </ScrollViewer>
               </DockPanel>
             </Border>
-            <Border DockPanel.Dock="Right" Width="330" Visibility="{Binding Charts.Visibility}"
+            <Border DockPanel.Dock="Right" Width="356" Visibility="{Binding Charts.Visibility}"
                     Background="{DynamicResource Works.Surface}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="1,0,0,0">
               <DockPanel Margin="16,14,16,12">
                 <DockPanel DockPanel.Dock="Top" Margin="0,0,0,10">
@@ -5110,7 +5110,7 @@
                   <DockPanel>
                     <sdk:WorkButton DockPanel.Dock="Left" Content="删除图表" Command="{Binding Charts.Delete}" Height="36"
                                     Margin="0,0,7,0" Visibility="{Binding Charts.PlacementVisibility}" />
-                    <sdk:WorkButton Style="{StaticResource Works.Primary}" Height="36" Content="{Binding Charts.Action}"
+                    <sdk:WorkButton x:Name="PART_ApplyChart" Style="{StaticResource Works.Primary}" Height="36" Content="{Binding Charts.Action}"
                                     Command="{Binding Charts.Apply}" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
                   </DockPanel>
                 </StackPanel>
@@ -5125,36 +5125,77 @@
                         <sdk:WorkButton DockPanel.Dock="Right" Content="定位" Height="28" Margin="6,0,0,0" Command="{Binding Charts.GoTo}"
                                         Visibility="{Binding Charts.PlacementVisibility}" AccessibleName="定位图表" />
                         <sdk:WorkButton DockPanel.Dock="Right" Content="复制" Height="28" Margin="6,0,0,0" Command="{Binding Charts.Copy}"
-                                        AccessibleName="复制可编辑图表" ToolTip="复制可编辑图表" />
+                                        Visibility="{Binding Charts.CopyVisibility}" AccessibleName="复制可编辑图表" ToolTip="复制可编辑图表" />
                         <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Charts.Summary}"
                                    TextWrapping="Wrap" VerticalAlignment="Center" />
                       </DockPanel>
                     </Border>
                     <StackPanel IsEnabled="{Binding Charts.CanWrite}" Visibility="{Binding Charts.DataVisibility}">
-                      <TextBlock Style="{StaticResource Works.SecondaryText}" Text="图表标题" Margin="0,0,0,4" />
-                      <TextBox Style="{StaticResource Works.Field}" Height="33" MaxLength="255" Margin="0,0,0,9"
-                               Text="{Binding Charts.Title, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
-                               automation:AutomationProperties.Name="图表标题" />
-                      <TextBlock Style="{StaticResource Works.SecondaryText}" Text="图表类型" Margin="0,0,0,4" />
-                      <ComboBox Style="{StaticResource Works.ValidationSelect}" ItemContainerStyle="{StaticResource Works.ValidationOption}"
-                                SelectedIndex="{Binding Charts.Kind, Mode=TwoWay}" Height="34" Margin="0,0,0,10"
-                                automation:AutomationProperties.Name="图表类型">
-                        <ComboBoxItem Content="柱形图" /><ComboBoxItem Content="条形图" /><ComboBoxItem Content="折线图" />
-                        <ComboBoxItem Content="面积图" /><ComboBoxItem Content="饼图" /><ComboBoxItem Content="环形图" />
-                        <ComboBoxItem Content="散点图" />
-                      </ComboBox>
-                      <StackPanel Visibility="{Binding Charts.NewVisibility}">
-                        <TextBlock Style="{StaticResource Works.SecondaryText}" Text="数据区域" Margin="0,0,0,4" />
-                        <DockPanel Margin="0,0,0,9">
-                          <sdk:WorkButton DockPanel.Dock="Right" Height="33" Width="84" Margin="6,0,0,0" Content="使用选区"
-                                          Command="{Binding Charts.UseSelection}" AccessibleName="将选区用作图表数据" />
-                          <TextBox Style="{StaticResource Works.Field}" Height="33" MaxLength="29" PlaceholderText="A1:B6"
-                                   Text="{Binding Charts.Range, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
-                                   automation:AutomationProperties.Name="图表数据区域" />
-                        </DockPanel>
-                        <CheckBox Content="首行作为系列名称" IsChecked="{Binding Charts.Header, Mode=TwoWay}" Margin="0,0,0,5" />
-                        <CheckBox Content="首列作为类别或横坐标" IsChecked="{Binding Charts.Categories, Mode=TwoWay}" />
+                      <DockPanel Margin="0,0,0,10">
+                        <TextBlock DockPanel.Dock="Left" Width="68" VerticalAlignment="Center" Style="{StaticResource Works.GroupLabel}" Text="图表类型" />
+                        <ComboBox x:Name="PART_ChartKind" Style="{StaticResource Works.ValidationSelect}" ItemContainerStyle="{StaticResource Works.ValidationOption}"
+                                  SelectedIndex="{Binding Charts.Kind, Mode=TwoWay}" Height="34" automation:AutomationProperties.Name="图表类型">
+                          <ComboBoxItem Content="柱形图" /><ComboBoxItem Content="条形图" /><ComboBoxItem Content="折线图" />
+                          <ComboBoxItem Content="面积图" /><ComboBoxItem Content="饼图" /><ComboBoxItem Content="环形图" />
+                          <ComboBoxItem Content="散点图" /><ComboBoxItem Content="气泡图" /><ComboBoxItem Content="雷达图" />
+                        </ComboBox>
+                      </DockPanel>
+                      <DockPanel Visibility="{Binding Charts.NewVisibility}" Margin="0,0,0,10">
+                        <TextBlock DockPanel.Dock="Left" Width="68" VerticalAlignment="Center" Style="{StaticResource Works.GroupLabel}" Text="数据区域" />
+                        <sdk:WorkButton DockPanel.Dock="Right" Height="33" Width="78" Margin="6,0,0,0" Content="使用选区"
+                                        Command="{Binding Charts.UseSelection}" AccessibleName="将选区用作图表数据" />
+                        <TextBox Style="{StaticResource Works.Field}" Height="33" MaxLength="29" PlaceholderText="A1:C6"
+                                 Text="{Binding Charts.Range, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                 automation:AutomationProperties.Name="图表数据区域" />
+                      </DockPanel>
+                      <works:WorksheetChartView x:Name="PART_ChartPreview" Height="164" Margin="0,0,0,10" LayoutScale="0.88"
+                                                IsHitTestVisible="False" Visibility="{Binding Charts.PreviewVisibility}"
+                                                Projection="{Binding Charts.Preview}" automation:AutomationProperties.Name="图表实时预览" />
+                      <Border Visibility="{Binding Charts.HintVisibility}" BorderBrush="{DynamicResource Works.Accent}" BorderThickness="2,0,0,0"
+                              Padding="9,1,0,1" Margin="1,0,0,11">
+                        <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Charts.PreviewHint}" TextWrapping="Wrap" />
+                      </Border>
+                      <Border Visibility="{Binding Charts.BubbleVisibility}" Padding="12,10" CornerRadius="10" Margin="0,0,0,12"
+                              Background="{DynamicResource Works.Paper}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="1">
+                        <StackPanel>
+                          <Grid>
+                            <Grid.ColumnDefinitions>
+                              <ColumnDefinition Width="*" /><ColumnDefinition Width="9" /><ColumnDefinition Width="100" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel>
+                              <TextBlock Style="{StaticResource Works.GroupLabel}" Text="大小映射" Margin="0,0,0,5" />
+                              <ComboBox Style="{StaticResource Works.ValidationSelect}" ItemContainerStyle="{StaticResource Works.ValidationOption}"
+                                        Height="33" SelectedIndex="{Binding Charts.BubbleMeasure, Mode=TwoWay}" automation:AutomationProperties.Name="气泡大小映射">
+                                <ComboBoxItem Content="面积" /><ComboBoxItem Content="直径" />
+                              </ComboBox>
+                            </StackPanel>
+                            <StackPanel Grid.Column="2">
+                              <TextBlock Style="{StaticResource Works.GroupLabel}" Text="缩放 (%)" Margin="0,0,0,5" />
+                              <TextBox x:Name="PART_BubbleScale" Style="{StaticResource Works.Field}" Height="33" MaxLength="3"
+                                       Text="{Binding Charts.BubbleScale, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                       automation:AutomationProperties.Name="气泡缩放百分比" ToolTip="输入 0 到 300 之间的整数" />
+                            </StackPanel>
+                          </Grid>
+                          <CheckBox Content="将负值显示为空心圆" Margin="0,9,0,0" IsChecked="{Binding Charts.ShowNegative, Mode=TwoWay}" />
+                        </StackPanel>
+                      </Border>
+                      <StackPanel Visibility="{Binding Charts.RadarVisibility}" Margin="0,0,0,12">
+                        <TextBlock Style="{StaticResource Works.GroupLabel}" Text="雷达样式" Margin="0,0,0,5" />
+                        <ComboBox x:Name="PART_RadarStyle" Style="{StaticResource Works.ValidationSelect}" ItemContainerStyle="{StaticResource Works.ValidationOption}"
+                                  SelectedIndex="{Binding Charts.RadarStyle, Mode=TwoWay}" Height="34" automation:AutomationProperties.Name="雷达图样式">
+                          <ComboBoxItem Content="轮廓" /><ComboBoxItem Content="带数据标记" /><ComboBoxItem Content="填充" />
+                        </ComboBox>
                       </StackPanel>
+                      <DockPanel Margin="0,0,0,10">
+                        <TextBlock DockPanel.Dock="Left" Style="{StaticResource Works.GroupLabel}" Width="68" VerticalAlignment="Center" Text="图表标题" />
+                        <TextBox Style="{StaticResource Works.Field}" Height="33" MaxLength="255" PlaceholderText="添加标题（可选）"
+                                 Text="{Binding Charts.Title, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                 automation:AutomationProperties.Name="图表标题" />
+                      </DockPanel>
+                      <WrapPanel Visibility="{Binding Charts.NewVisibility}">
+                        <CheckBox Content="首行作为系列名称" IsChecked="{Binding Charts.Header, Mode=TwoWay}" Margin="0,0,14,5" />
+                        <CheckBox Content="首列作为类别" Visibility="{Binding Charts.CategoriesVisibility}" IsChecked="{Binding Charts.Categories, Mode=TwoWay}" />
+                      </WrapPanel>
                       <StackPanel Visibility="{Binding Charts.EditVisibility}">
                         <StackPanel Visibility="{Binding Charts.PlacementVisibility}">
                           <TextBlock Style="{StaticResource Works.SecondaryText}" Text="图表锚定方式" Margin="0,0,0,4" />
@@ -5190,12 +5231,19 @@
                           <TextBox Style="{StaticResource Works.Field}" Height="33" MaxLength="255" Margin="0,0,0,6" PlaceholderText="系列名称"
                                    Text="{Binding Charts.SeriesName, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
                                    automation:AutomationProperties.Name="系列名称" />
-                          <TextBox Style="{StaticResource Works.Field}" Height="33" MaxLength="8193" Margin="0,0,0,6" PlaceholderText="数值引用"
-                                   Text="{Binding Charts.Values, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
-                                   automation:AutomationProperties.Name="图表数值引用" />
-                          <TextBox Style="{StaticResource Works.Field}" Height="33" MaxLength="8193" Margin="0,0,0,10" PlaceholderText="类别或横坐标引用"
+                          <TextBlock Style="{StaticResource Works.SecondaryText}" Text="类别或 X 值" Margin="0,3,0,4" />
+                          <TextBox Style="{StaticResource Works.Field}" Height="33" MaxLength="8193" Margin="0,0,0,7" PlaceholderText="类别或横坐标引用"
                                    Text="{Binding Charts.CategoryValues, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
                                    automation:AutomationProperties.Name="图表类别引用" />
+                          <TextBlock Style="{StaticResource Works.SecondaryText}" Text="数值或 Y 值" Margin="0,0,0,4" />
+                          <TextBox Style="{StaticResource Works.Field}" Height="33" MaxLength="8193" Margin="0,0,0,7" PlaceholderText="数值引用"
+                                   Text="{Binding Charts.Values, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                   automation:AutomationProperties.Name="图表数值引用" />
+                          <StackPanel Visibility="{Binding Charts.BubbleVisibility}" Margin="0,0,0,8">
+                            <TextBlock Style="{StaticResource Works.SecondaryText}" Text="气泡大小" Margin="0,0,0,4" />
+                            <TextBox x:Name="PART_BubbleSource" Style="{StaticResource Works.Field}" Height="33" MaxLength="8193" PlaceholderText="例如 =C2:C8"
+                                     Text="{Binding Charts.SizeValues, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" automation:AutomationProperties.Name="气泡大小引用" />
+                          </StackPanel>
                         </StackPanel>
                         <StackPanel Visibility="{Binding Charts.PivotOptionsVisibility}" Margin="0,0,0,9">
                           <TextBlock Style="{StaticResource Works.GroupLabel}" Text="透视图字段按钮" Margin="0,0,0,5" />
@@ -5206,7 +5254,7 @@
                         </StackPanel>
                         <CheckBox Content="显示图例" IsChecked="{Binding Charts.Legend, Mode=TwoWay}" Margin="0,0,0,5" />
                         <CheckBox Content="包括隐藏行" IsChecked="{Binding Charts.Hidden, Mode=TwoWay}" Visibility="{Binding Charts.SeriesSourceVisibility}" Margin="0,0,0,5" />
-                        <CheckBox Content="按日期间距排列类别" IsChecked="{Binding Charts.Dates, Mode=TwoWay}" Visibility="{Binding Charts.SeriesSourceVisibility}" Margin="0,0,0,5" />
+                        <CheckBox Content="按日期间距排列类别" IsChecked="{Binding Charts.Dates, Mode=TwoWay}" Visibility="{Binding Charts.DatesVisibility}" Margin="0,0,0,5" />
                         <CheckBox Content="空单元格绘为零" IsChecked="{Binding Charts.Zeros, Mode=TwoWay}" Margin="0,0,0,5" />
                         <CheckBox Content="随工作表打印" IsChecked="{Binding Charts.Print, Mode=TwoWay}" Visibility="{Binding Charts.PlacementVisibility}" />
                       </StackPanel>
@@ -5262,6 +5310,8 @@
                           <WrapPanel>
                             <CheckBox Content="数值" IsChecked="{Binding Charts.LabelValues, Mode=TwoWay}" Margin="0,0,14,5" />
                             <CheckBox Content="类别" IsChecked="{Binding Charts.LabelCategories, Mode=TwoWay}" Margin="0,0,14,5" />
+                            <CheckBox Content="气泡大小" IsChecked="{Binding Charts.LabelSize, Mode=TwoWay}"
+                                      Visibility="{Binding Charts.BubbleVisibility}" Margin="0,0,0,5" />
                             <CheckBox Content="比例" IsChecked="{Binding Charts.LabelPercent, Mode=TwoWay}"
                                       Visibility="{Binding Charts.PercentLabelVisibility}" Margin="0,0,0,5" />
                           </WrapPanel>
@@ -5291,7 +5341,7 @@
                           <CheckBox Content="线性趋势线" IsChecked="{Binding Charts.Trend, Mode=TwoWay}" Margin="0,0,0,6"
                                     Visibility="{Binding Charts.TrendVisibility}" />
                           <ComboBox Style="{StaticResource Works.ValidationSelect}" ItemContainerStyle="{StaticResource Works.ValidationOption}"
-                                    SelectedIndex="{Binding Charts.ErrorKind, Mode=TwoWay}" Height="33" Margin="0,0,0,5"
+                                    SelectedIndex="{Binding Charts.ErrorKind, Mode=TwoWay}" Visibility="{Binding Charts.ErrorVisibility}" Height="33" Margin="0,0,0,5"
                                     automation:AutomationProperties.Name="图表误差线类型">
                             <ComboBoxItem Content="无误差线" /><ComboBoxItem Content="固定误差" />
                             <ComboBoxItem Content="百分比误差" /><ComboBoxItem Content="标准差倍数" />

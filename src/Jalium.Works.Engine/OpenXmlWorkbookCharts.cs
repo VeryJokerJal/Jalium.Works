@@ -83,17 +83,40 @@ internal static partial class OpenXmlFormat
             "pieChart" => WorksheetChartKind.Pie,
             "doughnutChart" => WorksheetChartKind.Doughnut,
             "scatterChart" => WorksheetChartKind.Scatter,
+            "bubbleChart" => WorksheetChartKind.Bubble,
+            "radarChart" => WorksheetChartKind.Radar,
             _ => (WorksheetChartKind)(-1)
         };
-        if (!Enum.IsDefined(kind) || pivot is not null && kind == WorksheetChartKind.Scatter) return null;
+        if (!Enum.IsDefined(kind) || pivot is not null && kind.UsesNumericX()) return null;
+        WorksheetBubbleOptions? bubble = null;
+        var radarStyle = WorksheetRadarStyle.Standard;
+        if (kind == WorksheetChartKind.Bubble)
+        {
+            string scale = Val(group, "bubbleScale") ?? "100";
+            if (!int.TryParse(scale.EndsWith('%') ? scale[..^1] : scale, NumberStyles.None,
+                CultureInfo.InvariantCulture, out int percent) || percent > 300 ||
+                Val(group, "sizeRepresents") is not (null or "area" or "w")) return null;
+            var options = new WorksheetBubbleOptions(percent, ChartFlag(group, "showNegBubbles"), Val(group, "sizeRepresents") == "w");
+            if (options != new WorksheetBubbleOptions()) bubble = options;
+        }
+        if (kind == WorksheetChartKind.Radar)
+        {
+            radarStyle = Val(group, "radarStyle") switch
+            {
+                "standard" or null => WorksheetRadarStyle.Standard, "marker" => WorksheetRadarStyle.Marker,
+                "filled" => WorksheetRadarStyle.Filled, _ => (WorksheetRadarStyle)(-1)
+            };
+            if (!Enum.IsDefined(radarStyle)) return null;
+        }
         bool dates = pivot is null && plot.Element(ChartXml + "dateAx") is not null;
         var series = ImmutableArray.CreateBuilder<WorksheetChartSeries>();
         foreach (var item in group.Elements(ChartXml + "ser").Take(maxSeries + 1))
         {
-            bool scatter = kind == WorksheetChartKind.Scatter;
+            bool numericX = kind.UsesNumericX();
             if (series.Count == maxSeries ||
-                !TryReadChartSource(item.Element(ChartXml + (scatter ? "yVal" : "val")), out var values, maxPoints, pivot is not null) || values is null ||
-                !TryReadChartSource(item.Element(ChartXml + (scatter ? "xVal" : "cat")), out var categories, maxPoints, pivot is not null))
+                !TryReadChartSource(item.Element(ChartXml + (numericX ? "yVal" : "val")), out var values, maxPoints, pivot is not null) || values is null ||
+                !TryReadChartSource(item.Element(ChartXml + (numericX ? "xVal" : "cat")), out var categories, maxPoints, pivot is not null) ||
+                !TryReadChartSource(item.Element(ChartXml + "bubbleSize"), out var sizes, maxPoints, false))
                 return null;
             var title = item.Element(ChartXml + "tx");
             WorksheetChartSource? nameSource = null;
@@ -103,7 +126,7 @@ internal static partial class OpenXmlFormat
             string name = title?.Element(ChartXml + "v")?.Value ?? nameSource?.Cache.FirstOrDefault().Text ?? $"系列 {series.Count + 1}";
             series.Add(new WorksheetChartSeries(package.Identity(identity + ":series:" + series.Count), name, values, categories, nameSource)
             {
-                Formatting = reportWorksheetDesign ? ReadWorksheetSeriesFormatting(item, kind) : null
+                BubbleSizes = sizes, Formatting = reportWorksheetDesign ? ReadWorksheetSeriesFormatting(item, kind) : null
             });
         }
         string titleText = string.Concat(chart!.Element(ChartXml + "title")?.Descendants(A + "t").Select(item => item.Value) ?? []);
@@ -113,12 +136,17 @@ internal static partial class OpenXmlFormat
             Blanks: Val(chart, "dispBlanksAs") == "zero" ? WorksheetChartBlankMode.Zero : WorksheetChartBlankMode.Gap,
             PrintWithSheet: printWithSheet)
         {
+            Bubble = bubble, RadarStyle = radarStyle,
             Formatting = reportWorksheetDesign ? ReadWorksheetChartFormatting(chart, plot, group, kind, dates) : null
         };
         if (!WorkbookCharts.Valid(result, pivotImport: pivot is not null)) return null;
         if (pivot is not null) pivotCharts!.Attach(result.Id, pivot with { Paints = ReadPivotChartPaints(chart!, kind) });
         if (reportWorksheetDesign && (Val(group, "grouping") is { } grouping && grouping is not ("standard" or "clustered") ||
             Val(group, "scatterStyle") is { } style && style != "marker" ||
+            kind == WorksheetChartKind.Bubble && (ChartFlag(group, "bubble3D") ||
+                group.Elements(ChartXml + "ser").Any(s => ChartFlag(s, "bubble3D") || ChartFlag(s, "invertIfNegative"))) ||
+            kind == WorksheetChartKind.Radar && group.Descendants(ChartXml + "marker").Any(marker =>
+                Val(marker, "symbol") is not (null or "auto" or "circle" or "none")) ||
             Val(chart, "dispBlanksAs") == "span" ||
             space.Descendants().Any(item => item.Name.Namespace == ChartXml && (item.Name.LocalName is
                 "externalData" or "style" or "dTable" ||
@@ -133,7 +161,7 @@ internal static partial class OpenXmlFormat
                 item.Name.LocalName == "spPr" && (item.Parent?.Name.LocalName is not ("ser" or "marker") ||
                     !item.Descendants(A + "srgbClr").Any()))) ||
             chart.Element(ChartXml + "title")?.Descendants(ChartXml + "strRef").Any() == true ||
-            plot.Elements(ChartXml + "valAx").Count() > (kind == WorksheetChartKind.Scatter ? 2 : 1)))
+            plot.Elements(ChartXml + "valAx").Count() > (kind.UsesNumericX() ? 2 : 1)))
             notices.Add(Loss("XLS-CHART-DESIGN", file, "图表已载入，部分原始样式、标签或专业坐标轴设置仅随原文件保留。"));
         return result;
     }
@@ -192,6 +220,8 @@ internal static partial class OpenXmlFormat
         var chart = projection.Chart;
         var format = chart.Formatting;
         bool scatter = chart.Kind == WorksheetChartKind.Scatter;
+        bool numericX = chart.Kind.UsesNumericX();
+        bool radar = chart.Kind == WorksheetChartKind.Radar;
         bool horizontal = chart.Kind == WorksheetChartKind.Bar;
         bool pie = chart.Kind is WorksheetChartKind.Pie or WorksheetChartKind.Doughnut;
         bool bar = chart.Kind is WorksheetChartKind.Bar or WorksheetChartKind.Column;
@@ -200,11 +230,16 @@ internal static partial class OpenXmlFormat
         {
             WorksheetChartKind.Line => "lineChart", WorksheetChartKind.Area => "areaChart",
             WorksheetChartKind.Pie => "pieChart", WorksheetChartKind.Doughnut => "doughnutChart",
-            WorksheetChartKind.Scatter => "scatterChart", _ => "barChart"
+            WorksheetChartKind.Scatter => "scatterChart", WorksheetChartKind.Bubble => "bubbleChart",
+            WorksheetChartKind.Radar => "radarChart", _ => "barChart"
         }),
             bar ? ChartValue("barDir", horizontal ? "bar" : "col") : null,
-            !pie && !scatter ? ChartValue("grouping", bar ? "clustered" : "standard") : null,
+            !pie && !numericX && !radar ? ChartValue("grouping", bar ? "clustered" : "standard") : null,
             scatter ? ChartValue("scatterStyle", "marker") : null,
+            radar ? ChartValue("radarStyle", chart.RadarStyle switch
+            {
+                WorksheetRadarStyle.Marker => "marker", WorksheetRadarStyle.Filled => "filled", _ => "standard"
+            }) : null,
             ChartValue("varyColors", pie ? 1 : 0));
         for (int index = 0; index < chart.Series.Length; index++)
         {
@@ -216,18 +251,29 @@ internal static partial class OpenXmlFormat
                 item.NameSource is { } names && names.Formula is not null
                     ? WriteChartSource("tx", names, new WorksheetChartVector([new(FormulaValue.String(values.Name), false)], "General"))
                     : new XElement(ChartXml + "tx", new XElement(ChartXml + "v", values.Name)),
-                WriteWorksheetSeriesPaint(item.Formatting, chart.Kind),
-                scatter ? new XElement(ChartXml + "marker", ChartValue("symbol", "circle"), ChartValue("size", 6),
+                WriteWorksheetSeriesPaint(item.Formatting, radar && chart.RadarStyle != WorksheetRadarStyle.Filled
+                    ? WorksheetChartKind.Line : chart.Kind),
+                scatter || radar && chart.RadarStyle == WorksheetRadarStyle.Marker
+                    ? new XElement(ChartXml + "marker", ChartValue("symbol", "circle"), ChartValue("size", 6),
                     WriteWorksheetSeriesPaint(item.Formatting, WorksheetChartKind.Column)) : null,
                 WriteWorksheetTrend(item.Formatting), WriteWorksheetErrorBars(item.Formatting, chart.Kind),
                 item.Categories is { } categories && values.Categories is { } category
                     ? pivot is not null ? pivot.Source("cat", index, categories, category) :
-                        WriteChartSource(scatter ? "xVal" : "cat", categories, category) : null,
+                        WriteChartSource(numericX ? "xVal" : "cat", categories, category) : null,
                 pivot is not null ? pivot.Source("val", index, item.Values, values.Values) :
-                    WriteChartSource(scatter ? "yVal" : "val", item.Values, values.Values)));
+                    WriteChartSource(numericX ? "yVal" : "val", item.Values, values.Values),
+                item.BubbleSizes is { } sizes && values.BubbleSizes is { } points
+                    ? WriteChartSource("bubbleSize", sizes, points) : null));
         }
         string sourceFormat = projection.Series.FirstOrDefault()?.Values.FormatCode ?? "General";
         group.Add(WriteChartLabels(format?.DataLabels, sourceFormat));
+        if (chart.Kind == WorksheetChartKind.Bubble)
+        {
+            var bubble = chart.Bubble ?? new();
+            group.Add(ChartValue("bubble3D", 0), ChartValue("bubbleScale", bubble.ScalePercent),
+                ChartValue("showNegBubbles", bubble.ShowNegative ? 1 : 0),
+                ChartValue("sizeRepresents", bubble.SizeIsWidth ? "w" : "area"));
+        }
         if (chart.Kind == WorksheetChartKind.Doughnut) group.Add(ChartValue("holeSize", 55));
         if (!pie) group.Add(ChartValue("axId", categoryAxis), ChartValue("axId", valueAxis));
         var plot = new XElement(ChartXml + "plotArea", group);
@@ -235,10 +281,10 @@ internal static partial class OpenXmlFormat
         {
             string dateFormat = projection.Series.FirstOrDefault()?.Categories?.FormatCode ?? "yyyy-mm-dd";
             if (dateFormat == "General") dateFormat = "yyyy-mm-dd";
-            plot.Add(ChartAxis(scatter ? "valAx" : chart.DateAxis ? "dateAx" : "catAx", categoryAxis, valueAxis,
-                horizontal ? "l" : "b", chart.DateAxis ? dateFormat : null, options: format?.CategoryAxis),
+            plot.Add(ChartAxis(numericX ? "valAx" : chart.DateAxis ? "dateAx" : "catAx", categoryAxis, valueAxis,
+                horizontal ? "l" : "b", chart.DateAxis ? dateFormat : null, grid: radar, options: format?.CategoryAxis),
                 ChartAxis("valAx", valueAxis, categoryAxis, horizontal ? "b" : "l", null, grid: true,
-                    crossesCategories: !scatter, options: format?.ValueAxis, sourceFormat: sourceFormat));
+                    crossesCategories: !numericX, options: format?.ValueAxis, sourceFormat: sourceFormat));
         }
         return new XElement(ChartXml + "chartSpace", new XAttribute(XNamespace.Xmlns + "a", A),
             ChartValue("date1904", projection.DateSystem == WorkbookDateSystem.Excel1904 ? 1 : 0),

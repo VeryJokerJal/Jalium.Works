@@ -5,7 +5,9 @@ using System.Xml;
 
 namespace Jalium.Works.Engine;
 
-public enum WorksheetChartKind { Column, Bar, Line, Area, Pie, Doughnut, Scatter }
+public enum WorksheetChartKind { Column, Bar, Line, Area, Pie, Doughnut, Scatter, Bubble, Radar }
+public enum WorksheetRadarStyle { Standard, Marker, Filled }
+public sealed record WorksheetBubbleOptions(int ScalePercent = 100, bool ShowNegative = false, bool SizeIsWidth = false);
 public enum WorksheetChartDataKind { Labels, Numbers }
 public enum WorksheetChartBlankMode { Gap, Zero }
 
@@ -31,6 +33,9 @@ public sealed record WorksheetChartSource(string? Formula, WorksheetChartDataKin
 public sealed record WorksheetChartSeries(Guid Id, string Name, WorksheetChartSource Values,
     WorksheetChartSource? Categories = null, WorksheetChartSource? NameSource = null)
 {
+    /// <summary>Third numeric vector for a bubble series. Categories and Values supply X and Y.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public WorksheetChartSource? BubbleSizes { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public WorksheetChartSeriesFormatting? Formatting { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
@@ -50,6 +55,10 @@ public sealed record WorksheetChart(Guid Id, string Title, WorksheetChartKind Ki
     public WorksheetChartFormatting? Formatting { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public WorksheetPivotChartBinding? Pivot { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public WorksheetBubbleOptions? Bubble { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public WorksheetRadarStyle RadarStyle { get; init; }
 }
 
 public sealed record SetWorksheetChart(Guid SheetId, Guid ChartId, WorksheetChart? Chart) : DocumentEdit
@@ -89,19 +98,58 @@ public sealed record WorksheetChartVector(ImmutableArray<WorksheetChartPoint> Po
     string? Warning = null);
 
 public sealed record WorksheetChartSeriesProjection(string Name, WorksheetChartVector Values, WorksheetChartVector? Categories,
-    string? Warning = null);
+    string? Warning = null)
+{
+    public WorksheetChartVector? BubbleSizes { get; init; }
+}
 
 public sealed record WorksheetChartProjection(WorksheetChart Chart, ImmutableArray<WorksheetChartSeriesProjection> Series,
     WorkbookDateSystem DateSystem)
 {
-    public bool HasWarnings => Series.Any(item => item.Warning is not null || item.Values.Warning is not null || item.Categories?.Warning is not null);
+    public bool HasWarnings => Series.Any(item => item.Warning is not null || item.Values.Warning is not null ||
+        item.Categories?.Warning is not null || item.BubbleSizes?.Warning is not null);
+
+    /// <summary>Counts complete bubbles within the displayed axes, including hidden points only when requested.</summary>
+    public int CountBubbles()
+    {
+        if (Chart.Kind != WorksheetChartKind.Bubble || Chart.Bubble?.ScalePercent == 0) return 0;
+        int count = 0;
+        foreach (var series in Series)
+        {
+            if (series.Categories is not { } x || series.BubbleSizes is not { } sizes) continue;
+            int length = Math.Min(Math.Min(x.Points.Length, series.Values.Points.Length), sizes.Points.Length);
+            for (int i = 0; i < length; i++)
+            {
+                var point = series.Values.Points[i];
+                double? y = point.Value.Kind == FormulaValueKind.Number ? point.Value.Number :
+                    point.Value.Kind == FormulaValueKind.Blank && Chart.Blanks == WorksheetChartBlankMode.Zero ? 0 : null;
+                if (y.HasValue && x.Points[i].Value.Kind == FormulaValueKind.Number &&
+                    (Chart.IncludeHiddenRows || !point.Hidden && !x.Points[i].Hidden) && AcceptsSize(sizes.Points[i]) &&
+                    OnAxis(x.Points[i].Value.Number, Chart.Formatting?.CategoryAxis) && OnAxis(y.Value, Chart.Formatting?.ValueAxis))
+                    count++;
+            }
+        }
+        return count;
+
+        static bool OnAxis(double value, WorksheetChartAxis? axis) =>
+            (axis?.LogarithmicBase is null || value > 0) && !(value < axis?.Minimum || value > axis?.Maximum);
+    }
+
+    internal bool AcceptsSize(WorksheetChartPoint? point) => point is { Value.Kind: FormulaValueKind.Number } &&
+        (Chart.IncludeHiddenRows || !point.Hidden) && (point.Value.Number > 0 || point.Value.Number < 0 && Chart.Bubble?.ShowNegative == true);
 }
 
 public static class WorksheetCharts
 {
-    /// <summary>Creates a chart definition using columns in the selected worksheet range.</summary>
+    public static bool UsesNumericX(this WorksheetChartKind kind) => kind is WorksheetChartKind.Scatter or WorksheetChartKind.Bubble;
+
+    /// <summary>Creates a chart from columns. Bubbles use a shared X column followed by pairs of Y and size columns.</summary>
     public static WorksheetChart FromSelection(WorkbookDocument workbook, Guid sheetId, CellRange range, WorksheetChartKind kind,
-        string title, bool firstRowIsHeader = true, bool firstColumnIsCategories = true)
+        string title, bool firstRowIsHeader = true, bool firstColumnIsCategories = true) =>
+        FromSelection(workbook, sheetId, range, kind, title, firstRowIsHeader, firstColumnIsCategories, null);
+
+    internal static WorksheetChart FromSelection(WorkbookDocument workbook, Guid sheetId, CellRange range, WorksheetChartKind kind,
+        string title, bool firstRowIsHeader, bool firstColumnIsCategories, WorkbookCalculation? current)
     {
         ArgumentNullException.ThrowIfNull(workbook);
         var sheet = workbook.Sheets.FirstOrDefault(item => item.Id == sheetId && !item.IsChartSheet) ??
@@ -110,31 +158,42 @@ public static class WorksheetCharts
         int valueColumn = range.Left + (firstColumnIsCategories && range.Left != range.Right ? 1 : 0);
         int length = range.Bottom - first + 1;
         int count = range.Right - valueColumn + 1;
+        bool hasCategories = valueColumn != range.Left;
+        bool bubbles = kind == WorksheetChartKind.Bubble;
+        if (bubbles)
+        {
+            if (!hasCategories || count < 2 || count % 2 != 0)
+                throw new ArgumentException("气泡图的首列为 X 值，后续每两列依次为 Y 值和气泡大小。", nameof(range));
+            count /= 2;
+        }
         if (!range.Start.IsValid || !range.End.IsValid || length is < 1 or > WorkbookCharts.MaximumPoints ||
             count is < 1 or > WorkbookCharts.MaximumSeries || !Enum.IsDefined(kind))
             throw new ArgumentException("请选择至多 1,024 个数据点和 12 个系列的区域。", nameof(range));
-        bool hasCategories = valueColumn != range.Left;
+        if (kind == WorksheetChartKind.Radar && length < 3)
+            throw new ArgumentException("雷达图至少需要三个类别。", nameof(range));
         if (kind == WorksheetChartKind.Scatter && !hasCategories)
             throw new ArgumentException("散点图需要一列横坐标和至少一列数值。", nameof(range));
         if (kind is WorksheetChartKind.Pie or WorksheetChartKind.Doughnut && count != 1)
             throw new ArgumentException("饼图与环形图需要一个数据系列。", nameof(range));
 
-        bool dateAxis = hasCategories && kind is not (WorksheetChartKind.Scatter or WorksheetChartKind.Pie or WorksheetChartKind.Doughnut) &&
+        bool dateAxis = hasCategories && !kind.UsesNumericX() && kind is not (WorksheetChartKind.Radar or WorksheetChartKind.Pie or WorksheetChartKind.Doughnut) &&
             Enumerable.Range(first, length).Any(row => sheet.Cells.GetValueOrDefault(new CellAddress(row, range.Left))?.Style?.NumberFormat
                 is CellNumberFormat.Date or CellNumberFormat.DateTime);
         var categories = hasCategories ? new WorksheetChartSource(Formula(range.Left, first, range.Bottom),
-            dateAxis || kind == WorksheetChartKind.Scatter ? WorksheetChartDataKind.Numbers : WorksheetChartDataKind.Labels) : null;
-        var calculation = firstRowIsHeader ? new WorkbookCalculation(workbook) : null;
-        var series = Enumerable.Range(valueColumn, count).Select(CreateSeries).ToImmutableArray();
+            dateAxis || kind.UsesNumericX() ? WorksheetChartDataKind.Numbers : WorksheetChartDataKind.Labels) : null;
+        var calculation = !firstRowIsHeader ? null :
+            ReferenceEquals(current?.SourceWorkbook, workbook) ? current : new WorkbookCalculation(workbook);
+        var series = Enumerable.Range(0, count).Select(CreateSeries).ToImmutableArray();
         var chart = new WorksheetChart(Guid.NewGuid(), title, kind,
             new WorksheetChartAnchor(new WorksheetChartMarker(new CellAddress(range.Top, Math.Min(range.Right + 2, CellAddress.ColumnCount - 1)))),
             series, ShowLegend: count > 1 || kind is WorksheetChartKind.Pie or WorksheetChartKind.Doughnut, DateAxis: dateAxis);
         if (!WorkbookCharts.Valid(chart)) throw new ArgumentException("图表标题或数据源无效。", nameof(title));
         return chart;
 
-        WorksheetChartSeries CreateSeries(int column)
+        WorksheetChartSeries CreateSeries(int index)
         {
-            string name = $"系列 {column - valueColumn + 1}";
+            int column = valueColumn + index * (bubbles ? 2 : 1);
+            string name = $"系列 {index + 1}";
             WorksheetChartSource? binding = null;
             if (calculation is not null)
             {
@@ -145,7 +204,10 @@ public static class WorksheetCharts
                     name = label;
                 binding = new WorksheetChartSource(Formula(column, range.Top, range.Top), WorksheetChartDataKind.Labels);
             }
-            return new WorksheetChartSeries(Guid.NewGuid(), name, new WorksheetChartSource(Formula(column, first, range.Bottom)), categories, binding);
+            return new WorksheetChartSeries(Guid.NewGuid(), name, new WorksheetChartSource(Formula(column, first, range.Bottom)), categories, binding)
+            {
+                BubbleSizes = bubbles ? new WorksheetChartSource(Formula(column + 1, first, range.Bottom)) : null
+            };
         }
 
         string Formula(int column, int start, int end)
@@ -175,9 +237,12 @@ internal static class WorkbookCharts
         if (chart.Id == Guid.Empty || !ValidText(chart.Title, 255) || !Enum.IsDefined(chart.Kind) || !Enum.IsDefined(chart.Blanks) ||
             !ValidAnchor(chart.Anchor) ||
             chart.Series.IsDefault || !pivot && chart.Series.IsEmpty || chart.Series.Length > maximumSeries ||
-            chart.Pivot is { } link && (!WorkbookPivotCharts.Valid(link) || chart.Kind == WorksheetChartKind.Scatter || chart.DateAxis) ||
+            pivot && chart.Kind.UsesNumericX() ||
+            chart.Pivot is { } link && (!WorkbookPivotCharts.Valid(link) || chart.DateAxis) ||
+            chart.Bubble is { } bubble && (chart.Kind != WorksheetChartKind.Bubble || bubble.ScalePercent is < 0 or > 300) ||
+            !Enum.IsDefined(chart.RadarStyle) || chart.Kind != WorksheetChartKind.Radar && chart.RadarStyle != WorksheetRadarStyle.Standard ||
             (chart.Kind is WorksheetChartKind.Pie or WorksheetChartKind.Doughnut && chart.Series.Length > 1) ||
-            (chart.DateAxis && chart.Kind is WorksheetChartKind.Pie or WorksheetChartKind.Doughnut or WorksheetChartKind.Scatter) ||
+            (chart.DateAxis && (chart.Kind.UsesNumericX() || chart.Kind is WorksheetChartKind.Pie or WorksheetChartKind.Doughnut or WorksheetChartKind.Radar)) ||
             !ChartFormattingRules.Valid(chart))
             return false;
         var seriesIds = new HashSet<Guid> { chart.Id };
@@ -185,7 +250,10 @@ internal static class WorkbookCharts
             ValidText(series.Name, 255) && series.Values is { Kind: WorksheetChartDataKind.Numbers } && ValidSource(series.Values, maximumPoints) &&
             (series.Categories is null || ValidSource(series.Categories, maximumPoints)) &&
             (series.NameSource is null || ValidSource(series.NameSource, 1)) &&
-            (!(chart.DateAxis || chart.Kind == WorksheetChartKind.Scatter) ||
+            (chart.Kind == WorksheetChartKind.Bubble
+                ? series.BubbleSizes is { Kind: WorksheetChartDataKind.Numbers } sizes && ValidSource(sizes, maximumPoints)
+                : series.BubbleSizes is null) &&
+            (!(chart.DateAxis || chart.Kind.UsesNumericX()) ||
                 series.Categories is { Kind: WorksheetChartDataKind.Numbers }));
 
     }
@@ -262,6 +330,7 @@ internal static class WorkbookCharts
                     {
                         Values = Cache(prior.Values, item.Values, MaximumPoints)!,
                         Categories = Cache(prior.Categories, item.Categories, MaximumPoints),
+                        BubbleSizes = Cache(prior.BubbleSizes, item.BubbleSizes, MaximumPoints),
                         NameSource = Cache(prior.NameSource, item.NameSource, 1)
                     };
                     if (restored != item) series = series.SetItem(k, restored);
@@ -284,7 +353,7 @@ internal static class WorkbookCharts
     }
 
     private static int CacheCount(WorksheetChartSeries value) => value.Values.Cache.Length + (value.Categories?.Cache.Length ?? 0) +
-        (value.NameSource?.Cache.Length ?? 0);
+        (value.NameSource?.Cache.Length ?? 0) + (value.BubbleSizes?.Cache.Length ?? 0);
 
     internal static Worksheet RewriteSources(Worksheet sheet, Func<string, string> change)
     {
@@ -298,7 +367,8 @@ internal static class WorkbookCharts
                 var original = series[item];
                 var updated = original with
                 {
-                    Values = Rewrite(original.Values)!, Categories = Rewrite(original.Categories), NameSource = Rewrite(original.NameSource)
+                    Values = Rewrite(original.Values)!, Categories = Rewrite(original.Categories), NameSource = Rewrite(original.NameSource),
+                    BubbleSizes = Rewrite(original.BubbleSizes)
                 };
                 if (updated != original) series = series.SetItem(item, updated);
             }
@@ -418,10 +488,14 @@ public sealed partial class WorkbookCalculation
             {
                 var name = item.NameSource is { } nameSource ? ChartVector(sheet, nameSource, maximumLength: 1) : null;
                 string title = name?.Points.FirstOrDefault()?.Value.Display(culture: CultureInfo.InvariantCulture) ?? "";
-                return new WorksheetChartSeriesProjection(title.Length != 0 ? title : item.Name,
-                    ChartVector(sheet, item.Values, maximumPoints),
-                    item.Categories is { } category ? ChartVector(sheet, category, maximumPoints) : null,
-                    name?.Warning);
+                var values = ChartVector(sheet, item.Values, maximumPoints);
+                var categories = item.Categories is { } category ? ChartVector(sheet, category, maximumPoints) : null;
+                var sizes = item.BubbleSizes is { } size ? ChartVector(sheet, size, maximumPoints) : null;
+                bool uneven = sizes is not null &&
+                    (sizes.Points.Length != values.Points.Length || categories?.Points.Length != values.Points.Length);
+                return new WorksheetChartSeriesProjection(title.Length != 0 ? title : item.Name, values, categories,
+                    uneven ? "气泡图各列长度不同，仅绘制坐标和大小齐全的数据点。" : name?.Warning)
+                    { BubbleSizes = sizes };
             }).ToImmutableArray();
             return new WorksheetChartProjection(chart, series, DateSystem);
         }

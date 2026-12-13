@@ -4,6 +4,8 @@ Jalium Works 使用 .NET 10 Native AOT 构建 Windows x64 和 Linux x64 的桌�
 
 ## 持续验证
 
+Windows 和 Linux 的无窗口示例 [ExcelBubbleRadarExample](../samples/Jalium.Works.Sdk.Headless/ExcelBubbleRadarExample.cs) 修改源单元格，重开 XLSX 与 JWORK 并导出 PDF，核对气泡大小的公式缓存和填充雷达图的系列。成功输出 `WORKS_EXCEL_BUBBLE_RADAR_OK`。Linux X11 桌面检查选区预览、气泡缩放、类型切换和撤销，分别检查 `WORKS_EXCEL_CHART_BUBBLE_OK`、`WORKS_EXCEL_CHART_RADAR_OK` 和编辑器生命周期的最终结果。
+
 Windows 和 Linux 的独立 NuGet 消费者运行 `--verify-custom-functions`。它先验证未授权回调不会执行，再检查共享结果、依赖重算和编辑期间的迟到结果，成功时输出 `WORKS_EXCEL_CUSTOM_FUNCTIONS_OK` 和 `WORKS_EXCEL_CUSTOM_GENERATION_OK`。Linux X11 还在实际的 Excel 控件模板中调用运行、清除和取消命令，切换工作簿后核对权限消失，对应 `WORKS_EXCEL_CUSTOM_PANEL_OK` 与 `WORKS_EXCEL_CUSTOM_CANCEL_OK`。
 
 设备会话验证使用 `eng/Verify-ServiceSessions.ps1` 在环回地址启动独立服务和合成身份提供方。无窗口示例通过产品 SDK 走授权码、PKCE 回调、令牌内省、会话轮换和注销。脚本检查缺少多因素认证、错误的签发方或受众、未映射账户、错误的客户端及作用域、失效授权、跨租户操作、服务重启和到期后的拒绝行为。它还核对注销前已经取得的共享访问凭据是否随设备失效，并在停止服务后扫描测试输出。此验证不需要真实账户或外部浏览器。

@@ -111,12 +111,20 @@ public partial class ExcelEditor
             Apply = new(ApplyChart, () => CanWrite);
             Delete = new(DeleteChart, () => CanWrite && _loaded is not null && owner.ActiveSheet is not null);
             GoTo = new(GoToChart, () => _loaded is not null && owner.ActiveSheet is not null && owner._grid is not null);
-            Copy = new(CopyChart, () => _loaded is not null);
+            Copy = new(CopyChart, () => CanCopyChart);
             ToggleFormatting = new(() => FormattingOpen = !FormattingOpen);
             NewChartSheet = new(PromoteChart, () => CanWrite && owner.CanEditStructure && owner.ActiveSheet is not null &&
                 owner._workbook?.Sheets.Length < WorksheetManagement.MaximumSheets);
             EmbedChart = new(EmbedSelectedChart, () => CanWrite && owner.CanEditStructure && _loaded is not null &&
                 owner.ActiveTab is { IsChartSheet: true } && _embedIndex < _embedTargets.Length && _embedTargets[_embedIndex].Protection is null);
+            PropertyChanged += (_, change) =>
+            {
+                if (change.PropertyName is nameof(Kind) or nameof(Title) or nameof(Range) or nameof(Header) or nameof(Categories)
+                    or nameof(BubbleScale) or nameof(BubbleMeasure) or nameof(ShowNegative) or nameof(RadarStyle)
+                    or nameof(SeriesIndex) or nameof(SeriesName) or nameof(Values) or nameof(CategoryValues) or nameof(SizeValues)
+                    or nameof(Hidden) or nameof(Dates) or nameof(Zeros) or nameof(Legend) or nameof(FormattingOpen))
+                    QueuePreview();
+            };
         }
 
         public WorksCommand Toggle { get; }
@@ -133,6 +141,8 @@ public partial class ExcelEditor
             {
                 if (!Set(ref _open, value)) return;
                 Notify(nameof(Visibility));
+                if (value) QueuePreview();
+                else SetPreview(null, "");
                 _owner.RefreshChartOverlay();
             }
         }
@@ -202,7 +212,16 @@ public partial class ExcelEditor
         public bool Hidden { get => _hidden; set => Set(ref _hidden, value); }
         public bool Dates { get => _dates; set { if (Set(ref _dates, value)) RefreshFormattingVisibility(); } }
         public bool Zeros { get => _zeros; set => Set(ref _zeros, value); }
-        public int Kind { get => _kind; set { if (value is >= 0 and <= 6 && Set(ref _kind, value)) RefreshFormattingVisibility(); } }
+        public int Kind
+        {
+            get => _kind;
+            set
+            {
+                if (!Enum.IsDefined((WorksheetChartKind)value) || !Set(ref _kind, value)) return;
+                RefreshFormattingVisibility();
+                RefreshKindFields();
+            }
+        }
         public ImmutableArray<string> Items => _items;
         public ImmutableArray<string> SeriesNames => _seriesNames;
         public int ChartIndex
@@ -259,6 +278,7 @@ public partial class ExcelEditor
             var active = charts.FirstOrDefault(chart => chart.Id == _id);
             if (active != _loaded) Load(active);
             ShowSummary(active);
+            if (!ReferenceEquals(_previewCalculation, _owner._calculation)) QueuePreview();
             UpdateCommands();
         }
 
@@ -337,9 +357,15 @@ public partial class ExcelEditor
             _pivotButtons = chart?.Pivot?.Buttons ?? WorksheetPivotChartButtons.None;
             Notify(nameof(PivotReportButtons)); Notify(nameof(PivotCategoryButtons)); Notify(nameof(PivotSeriesButtons)); Notify(nameof(PivotValueButtons));
             Notify(nameof(SeriesSourceVisibility)); Notify(nameof(PivotOptionsVisibility));
+            Notify(nameof(CopyVisibility));
             Notify(nameof(Action));
             Title = chart?.Title ?? "";
             Kind = (int)(chart?.Kind ?? WorksheetChartKind.Column);
+            RadarStyle = (int)(chart?.RadarStyle ?? WorksheetRadarStyle.Standard);
+            BubbleScale = (chart?.Bubble?.ScalePercent ?? 100).ToString(CultureInfo.InvariantCulture);
+            BubbleMeasure = chart?.Bubble?.SizeIsWidth == true ? 1 : 0;
+            ShowNegative = chart?.Bubble?.ShowNegative == true;
+            RefreshKindFields();
             AnchorKind = (int)(chart?.Anchor.Kind ?? WorksheetChartAnchorKind.OneCell);
             LoadPlacement(chart?.Anchor);
             Legend = chart?.ShowLegend ?? true;
@@ -351,6 +377,7 @@ public partial class ExcelEditor
             LoadFormatting(chart?.Formatting);
             if (chart is null) LoadRange();
             else LoadSeries();
+            QueuePreview();
         }
 
         private void LoadPlacement(WorksheetChartAnchor? anchor)
@@ -383,12 +410,10 @@ public partial class ExcelEditor
                 Notify(nameof(SeriesNames));
                 Notify(nameof(SeriesIndex));
             }
-            int visible = projection.Series.Sum(series => series.Values.Points.Count(point =>
-                point.Value.Kind == FormulaValueKind.Number && (chart.IncludeHiddenRows || !point.Hidden)));
-            Summary = $"{projection.Series.Length} 个系列 · {visible} 个数值" +
+            Summary = ChartSummary(projection) +
                 (projection.HasWarnings
-                    ? projection.Series.Any(series => series.Values.UsesCache || series.Categories?.UsesCache == true)
-                        ? "\n部分数据源不可用，显示已保存的缓存。" : "\n部分数据源不可用，请检查系列引用。"
+                    ? projection.Series.Any(series => series.Values.UsesCache || series.Categories?.UsesCache == true || series.BubbleSizes?.UsesCache == true)
+                        ? "\n部分数据源不可用，显示已保存的缓存。" : "\n请检查系列引用和各列长度。"
                     : "");
         }
 
@@ -404,34 +429,35 @@ public partial class ExcelEditor
             SeriesName = value.Name;
             Values = value.Values.Formula ?? "";
             CategoryValues = value.Categories?.Formula ?? "";
+            SizeValues = value.BubbleSizes?.Formula ?? "";
             LoadSeriesFormatting(value.Formatting);
         }
 
-        private void SaveSeries()
+        private void SaveSeries() => _draft = ReadSeries();
+
+        private ImmutableArray<WorksheetChartSeries> ReadSeries()
         {
-            if (_draft.IsEmpty) return;
+            if (_draft.IsEmpty) return _draft;
             var series = _draft[_series];
             if (_loaded?.Pivot is { IsLinked: true })
-            {
-                _draft = _draft.SetItem(_series, series with { Formatting = ReadSeriesFormatting() });
-                return;
-            }
+                return _draft.SetItem(_series, series with { Formatting = ReadSeriesFormatting() });
             string title = SeriesName.Trim();
             var values = Source(series.Values, Values) ?? new WorksheetChartSource(null);
-            _draft = _draft.SetItem(_series, series with
+            return _draft.SetItem(_series, series with
             {
                 Name = title, Values = values, Categories = Source(series.Categories, CategoryValues),
+                BubbleSizes = IsBubble ? Source(series.BubbleSizes, SizeValues, WorksheetChartDataKind.Numbers) : series.BubbleSizes,
                 NameSource = title == series.Name ? series.NameSource : null,
                 Formatting = ReadSeriesFormatting()
             });
 
-            static WorksheetChartSource? Source(WorksheetChartSource? prior, string proposed)
+            static WorksheetChartSource? Source(WorksheetChartSource? prior, string proposed, WorksheetChartDataKind fallback = WorksheetChartDataKind.Labels)
             {
                 string input = proposed.Trim();
                 if (input.Length == 0) return prior is { Formula: null } ? prior : null;
                 if (input[0] != '=') input = "=" + input;
                 if (prior?.Formula == input) return prior;
-                return new WorksheetChartSource(input, prior?.Kind ?? WorksheetChartDataKind.Labels);
+                return new WorksheetChartSource(input, prior?.Kind ?? fallback);
             }
         }
 
@@ -454,30 +480,43 @@ public partial class ExcelEditor
             }
         }
 
-        private WorksheetChart ReadChart(WorkbookDocument workbook, Worksheet sheet)
+        private WorksheetChart ReadChart(WorkbookDocument workbook, Worksheet sheet, bool preview = false)
         {
             var kind = (WorksheetChartKind)Kind;
             WorksheetChart chart;
             if (_loaded is not { } prior)
-                chart = WorksheetCharts.FromSelection(workbook, sheet.Id, ParsedRange(), kind, Title.Trim(), Header, Categories);
+                chart = WorksheetCharts.FromSelection(workbook, sheet.Id, ParsedRange(), kind, Title.Trim(), Header,
+                    kind.UsesNumericX() || Categories, _owner._calculation)
+                    with { ShowLegend = Legend };
             else
             {
-                SaveSeries();
-                bool dateAxis = prior.Pivot is not { IsLinked: true } && Dates && kind is not (WorksheetChartKind.Scatter or WorksheetChartKind.Pie or WorksheetChartKind.Doughnut);
-                var categoryKind = kind == WorksheetChartKind.Scatter || dateAxis ? WorksheetChartDataKind.Numbers : WorksheetChartDataKind.Labels;
-                var series = _draft.Select(item => item with
+                if (prior.Pivot is not null && kind.UsesNumericX())
+                    throw new ArgumentException("透视图需要类别轴，请选择雷达图或其他分类图表。");
+                bool dateAxis = CanUseDates && Dates;
+                var categoryKind = kind.UsesNumericX() || dateAxis ? WorksheetChartDataKind.Numbers : WorksheetChartDataKind.Labels;
+                var series = ReadSeries().Select(item => item with
                 {
-                    Categories = item.Categories is { } source ? source with { Kind = categoryKind } : null
+                    Categories = item.Categories is { } source ? source with { Kind = categoryKind } : null,
+                    BubbleSizes = IsBubble ? item.BubbleSizes : null,
+                    Formatting = CompatibleFormatting(item.Formatting)
                 }).ToImmutableArray();
+                if (kind.UsesNumericX() && series.Any(s => s.Categories is null))
+                    throw new ArgumentException("请为每个系列指定 X 值引用。");
+                if (IsBubble && series.Any(s => s.BubbleSizes is null))
+                    throw new ArgumentException("请为每个系列指定气泡大小引用。");
                 chart = prior with
                 {
                     Title = Title.Trim(), Kind = kind, Series = series, ShowLegend = Legend, IncludeHiddenRows = Hidden,
                     Pivot = prior.Pivot is { } link ? link with { Buttons = _pivotButtons } : null,
                     DateAxis = dateAxis, Blanks = Zeros ? WorksheetChartBlankMode.Zero : WorksheetChartBlankMode.Gap,
-                    Anchor = sheet.IsChartSheet ? prior.Anchor : AcceptedPlacement(sheet, prior.Anchor), PrintWithSheet = Print
+                    Anchor = preview || sheet.IsChartSheet ? prior.Anchor : AcceptedPlacement(sheet, prior.Anchor), PrintWithSheet = Print
                 };
             }
-            return chart with { Formatting = ReadFormatting(chart) };
+            return chart with
+            {
+                Formatting = ReadFormatting(chart), Bubble = IsBubble ? ReadBubbleOptions() : null,
+                RadarStyle = IsRadar ? (WorksheetRadarStyle)RadarStyle : default
+            };
         }
 
         private WorksheetChartAnchor AcceptedPlacement(Worksheet sheet, WorksheetChartAnchor old)

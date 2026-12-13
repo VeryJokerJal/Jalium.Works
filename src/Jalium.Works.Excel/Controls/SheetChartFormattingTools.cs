@@ -31,15 +31,16 @@ public partial class ExcelEditor
         public Visibility FormattingVisibility => UiState.Visible(FormattingOpen);
         public Visibility DataVisibility => UiState.Visible(!FormattingOpen);
         private bool IsPie => (WorksheetChartKind)Kind is WorksheetChartKind.Pie or WorksheetChartKind.Doughnut;
-        private bool AxisIsNumeric => AxisIndex == 0 || (WorksheetChartKind)Kind == WorksheetChartKind.Scatter || Dates;
-        private bool AxisCanLog => AxisIndex == 0 || (WorksheetChartKind)Kind == WorksheetChartKind.Scatter;
+        private bool AxisIsNumeric => AxisCanLog || CanUseDates && Dates;
+        private bool AxisCanLog => AxisIndex == 0 || ((WorksheetChartKind)Kind).UsesNumericX();
         public Visibility AxesVisibility => UiState.Visible(!IsPie);
         public Visibility NumericAxisVisibility => UiState.Visible(AxisIsNumeric);
         public Visibility LogVisibility => UiState.Visible(AxisCanLog);
         public Visibility PercentLabelVisibility => UiState.Visible(IsPie);
         public Visibility SeriesAnalysisVisibility => UiState.Visible(!IsPie && _loaded is not null);
-        public Visibility TrendVisibility => UiState.Visible((WorksheetChartKind)Kind != WorksheetChartKind.Area);
-        public Visibility ErrorSettingsVisibility => UiState.Visible(ErrorKind > 0);
+        public Visibility TrendVisibility => UiState.Visible(!IsRadar && (WorksheetChartKind)Kind != WorksheetChartKind.Area);
+        public Visibility ErrorVisibility => UiState.Visible(!IsRadar);
+        public Visibility ErrorSettingsVisibility => UiState.Visible(!IsRadar && ErrorKind > 0);
         public Visibility AxisCodeVisibility => UiState.Visible(!LinkAxis);
         public Visibility LabelCodeVisibility => UiState.Visible(!LinkLabels);
 
@@ -104,6 +105,8 @@ public partial class ExcelEditor
             Notify(nameof(PercentLabelVisibility));
             Notify(nameof(SeriesAnalysisVisibility));
             Notify(nameof(TrendVisibility));
+            Notify(nameof(ErrorVisibility));
+            Notify(nameof(ErrorSettingsVisibility));
         }
 
         private void LoadFormatting(WorksheetChartFormatting? options)
@@ -117,6 +120,7 @@ public partial class ExcelEditor
             LabelValues = options?.DataLabels?.ShowValue == true;
             LabelCategories = options?.DataLabels?.ShowCategory == true;
             LabelPercent = options?.DataLabels?.ShowPercentage == true;
+            LabelSize = options?.DataLabels?.ShowBubbleSize == true;
             LinkLabels = options?.DataLabels?.LinkNumberFormat != false;
             LabelFormat = options?.DataLabels?.NumberFormat ?? "";
             RefreshFormattingVisibility();
@@ -131,7 +135,7 @@ public partial class ExcelEditor
             MajorUnit = Number(axis?.MajorUnit);
             MinorUnit = Number(axis?.MinorUnit);
             LogBase = Number(axis?.LogarithmicBase);
-            MajorGrid = axis?.MajorGridlines ?? AxisIndex == 0;
+            MajorGrid = axis?.MajorGridlines ?? (AxisIndex == 0 || IsRadar);
             MinorGrid = axis?.MinorGridlines == true;
             ShowTicks = axis?.ShowTickLabels != false;
             ReverseAxis = axis?.Reversed == true;
@@ -150,7 +154,7 @@ public partial class ExcelEditor
             if (major is <= 0 || minor is <= 0) throw new ArgumentException("刻度单位必须大于零。");
             if (basis is not null && (basis is < 2 or > 1000 || min is <= 0 || max is <= 0 || major is not null || minor is not null))
                 throw new ArgumentException("对数底数须在 2 到 1000 之间。上下限须大于零，刻度单位留空。");
-            bool? grid = MajorGrid == (AxisIndex == 0) ? null : MajorGrid;
+            bool? grid = MajorGrid == (AxisIndex == 0 || IsRadar) ? null : MajorGrid;
             var axis = new WorksheetChartAxis(AxisTitle.Trim(), min, max, major, minor, basis, ReverseAxis,
                 grid, MinorGrid && AxisIsNumeric, ShowTicks, OptionalText(AxisFormat), LinkAxis);
             if (AxisIndex == 0) _valueAxis = axis == new WorksheetChartAxis() ? null : axis;
@@ -161,13 +165,14 @@ public partial class ExcelEditor
         {
             if (!IsPie) SaveAxisFields();
             var category = !IsPie ? _categoryAxis : null;
-            if (category is not null && !chart.DateAxis && chart.Kind != WorksheetChartKind.Scatter)
+            if (category is not null && !chart.DateAxis && !chart.Kind.UsesNumericX())
                 category = category with { Minimum = null, Maximum = null, MajorUnit = null, MinorUnit = null, LogarithmicBase = null, MinorGridlines = false };
-            else if (category is not null && chart.Kind != WorksheetChartKind.Scatter)
+            else if (category is not null && !chart.Kind.UsesNumericX())
                 category = category with { LogarithmicBase = null };
             bool percentage = IsPie && LabelPercent;
-            var labels = LabelValues || LabelCategories || percentage
+            var labels = LabelValues || LabelCategories || percentage || IsBubble && LabelSize
                 ? new WorksheetChartDataLabels(LabelValues, LabelCategories, percentage, OptionalText(LabelFormat), LinkLabels)
+                    { ShowBubbleSize = IsBubble && LabelSize }
                 : null;
             var result = new WorksheetChartFormatting(category, IsPie ? null : _valueAxis, labels,
                 (WorksheetChartLegendPosition)LegendPosition, OptionalText(Description));
@@ -190,10 +195,10 @@ public partial class ExcelEditor
             string? color = OptionalText(SeriesColor);
             if (color is not null && (color.Length != 7 || color[0] != '#' || color[1..].Any(character => !Uri.IsHexDigit(character))))
                 throw new ArgumentException("请输入六位 RGB 色值，例如 #246C51。");
-            var trend = Trend && (WorksheetChartKind)Kind != WorksheetChartKind.Area
+            var trend = Trend && !IsRadar && (WorksheetChartKind)Kind != WorksheetChartKind.Area
                 ? _draft[_series].Formatting?.LinearTrend ?? new WorksheetChartLinearTrend() : null;
             WorksheetChartErrorBars? bars = null;
-            if (ErrorKind > 0)
+            if (!IsRadar && ErrorKind > 0)
             {
                 double? amount = ReadNumber(ErrorAmount, "误差量");
                 if (amount is null or < 0) throw new ArgumentException("误差量必须是非负数。");

@@ -48,12 +48,13 @@ internal static partial class OpenDocumentSpreadsheet
             {
                 if (!TryChartAddresses(chart, sheet.Name, out _, out var addresses))
                     Loss("EXPORT-ODS-CHART-SOURCE", $"{location} / {chart.Title}", "只转换绑定到连续工作表区域的图表系列。");
-                else if (chart.IncludeHiddenRows || chart.Blanks != WorksheetChartBlankMode.Gap || !chart.PrintWithSheet ||
+                else if (chart.Bubble is { } bubble && bubble != new WorksheetBubbleOptions() ||
+                    chart.IncludeHiddenRows || chart.Blanks != WorksheetChartBlankMode.Gap || !chart.PrintWithSheet ||
                     chart.Anchor.To is not null || chart.Formatting?.DataLabels is not null ||
                     ChartAxisComplex(chart.Formatting?.CategoryAxis) || ChartAxisComplex(chart.Formatting?.ValueAxis) ||
                     chart.Series.Any(series => series.Formatting is { LinearTrend: not null } or { ErrorBars: not null }) ||
                     addresses.Any(address => address.Label is null) && chart.Series.Any(series => series.NameSource is null))
-                    Loss("EXPORT-ODS-CHART-STYLE", $"{location} / {chart.Title}", "图表的部分锚点、名称、数据标签和高级坐标轴属性会简化。");
+                    Loss("EXPORT-ODS-CHART-STYLE", $"{location} / {chart.Title}", "图表的部分锚点、名称、数据标签、气泡选项和高级坐标轴属性会简化。");
             }
             var testedCodes = new Dictionary<string, bool>(StringComparer.Ordinal);
             foreach (var (address, cell) in sheet.Cells)

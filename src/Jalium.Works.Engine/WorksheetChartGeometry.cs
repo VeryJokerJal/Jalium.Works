@@ -112,11 +112,16 @@ public sealed partial class WorksheetChartGeometry
         var plot = new ChartRect(52 + leftGutter, top, Math.Max(1, ActualWidth - 71 - gutter), Math.Max(1, bottom - top));
         var rows = ReadRows(projection);
         bool pie = projection.Chart.Kind is WorksheetChartKind.Pie or WorksheetChartKind.Doughnut;
-        bool drawn = pie ? DrawPie(context, projection, rows, palette, plot) : DrawCartesian(context, projection, rows, palette, plot);
+        bool drawn = pie ? DrawPie(context, projection, rows, palette, plot) :
+            projection.Chart.Kind == WorksheetChartKind.Radar
+                ? DrawRadar(context, projection, rows, palette, new(8 + leftGutter, top, ActualWidth - 16 - gutter, bottom - top + 12))
+                : DrawCartesian(context, projection, rows, palette, plot);
         using (beginPart?.Invoke(ChartBackground))
         {
             if (!drawn)
-                Text(context, projection.HasWarnings ? "数据源不可用" : "没有可绘制的数据",
+                Text(context, projection.HasWarnings ? "数据源不可用" :
+                    projection.Chart.Kind == WorksheetChartKind.Radar && VisibleIndices(rows).Length < 3
+                        ? "雷达图至少需要三个可见类别" : "没有可绘制的数据",
                     new ChartRect(14, ActualHeight * .45, ActualWidth - 28, 22), 12, Muted, alignment: WorksheetChartTextAlignment.Center);
             if (legend && !pie)
                 DrawLegend(context, projection.Series.Select((series, index) => (series.Name, SeriesBrush(projection.Chart, palette, index))),
@@ -128,25 +133,29 @@ public sealed partial class WorksheetChartGeometry
     private ChartDatum?[][] ReadRows(WorksheetChartProjection projection)
     {
         var result = new ChartDatum?[projection.Series.Length][];
-        bool xNumeric = projection.Chart.DateAxis || projection.Chart.Kind == WorksheetChartKind.Scatter;
+        bool xNumeric = projection.Chart.DateAxis || projection.Chart.Kind.UsesNumericX();
         for (int s = 0; s < result.Length; s++)
         {
             var item = projection.Series[s];
             var values = item.Values.Points;
             var category = item.Categories?.Points ?? [];
+            var sizes = item.BubbleSizes?.Points ?? [];
             var row = result[s] = new ChartDatum?[values.Length];
             for (int i = 0; i < row.Length; i++)
             {
                 var value = values[i];
                 var label = i < category.Length ? category[i] : null;
+                var size = i < sizes.Length ? sizes[i] : null;
                 if (!projection.Chart.IncludeHiddenRows && (value.Hidden || label?.Hidden == true))
+                    continue;
+                if (projection.Chart.Kind == WorksheetChartKind.Bubble && !projection.AcceptsSize(size))
                     continue;
                 double? y = value.Value.Kind == FormulaValueKind.Number ? value.Value.Number :
                     value.Value.Kind == FormulaValueKind.Blank && projection.Chart.Blanks == WorksheetChartBlankMode.Zero ? 0 : null;
                 double? x = !xNumeric ? i : label?.Value.Kind == FormulaValueKind.Number ? label.Value.Number : null;
                 string name = label is not null ? label.Value.Display(projection.Chart.DateAxis ? DateLabel : null, culture, projection.DateSystem) : "";
                 if (name.Length == 0) name = (i + 1).ToString(culture);
-                row[i] = new ChartDatum(x, y, name, value.SourceFormat, label?.SourceFormat);
+                row[i] = new ChartDatum(x, y, name, value.SourceFormat, label?.SourceFormat, size);
             }
         }
         return result;
@@ -157,14 +166,14 @@ public sealed partial class WorksheetChartGeometry
         var chart = projection.Chart;
         bool bar = chart.Kind == WorksheetChartKind.Bar;
         bool column = chart.Kind == WorksheetChartKind.Column;
-        bool scatter = chart.Kind == WorksheetChartKind.Scatter;
+        bool scatter = chart.Kind.UsesNumericX();
+        bool bubble = chart.Kind == WorksheetChartKind.Bubble;
         bool xNumeric = scatter || chart.DateAxis;
         var format = slideChart is null ? chart.Formatting : null;
         var labelsFormat = format?.DataLabels;
         var valueOptions = format?.ValueAxis;
         var categoryOptions = format?.CategoryAxis;
-        int[] visible = Enumerable.Range(0, rows.Max(row => row.Length))
-            .Where(index => rows.Any(row => index < row.Length && row[index] is not null)).ToArray();
+        int[] visible = VisibleIndices(rows);
         var data = rows.SelectMany(row => row.OfType<ChartDatum>()).Where(item => item.X is { } x && item.Y is { } y &&
             (categoryOptions?.LogarithmicBase is null || x > 0) && (valueOptions?.LogarithmicBase is null || y > 0)).ToArray();
         if (data.Length == 0 || visible.Length == 0) return false;
@@ -178,8 +187,11 @@ public sealed partial class WorksheetChartGeometry
         var xValues = data.Select(item => item.X!.Value);
         var oldY = AxisScale.For(yValues, includeZero: !scatter);
         var oldX = AxisScale.For(xValues, includeZero: false);
-        var yAxis = slideChart is null ? ChartNumericAxis.Create(yValues, valueOptions, includeZero: !scatter) : null;
-        var xAxis = slideChart is null && xNumeric ? ChartNumericAxis.Create(xValues, categoryOptions, includeZero: false) : null;
+        double radius = bubble ? Math.Min(plot.Width, plot.Height) * .105 * (chart.Bubble?.ScalePercent ?? 100) / 100 : 0;
+        var yAxis = slideChart is null ? ChartNumericAxis.Create(yValues, valueOptions, includeZero: !scatter,
+            inset: radius / plot.Height, decimalTicks: bubble) : null;
+        var xAxis = slideChart is null && xNumeric ? ChartNumericAxis.Create(xValues, categoryOptions, includeZero: false,
+            inset: radius / plot.Width, decimalTicks: bubble) : null;
         var majorGrid = new ChartPen(Rule, 1);
         var minorGrid = new ChartPen(Rule with { Alpha = 120 }, .7);
         var yTicks = yAxis?.MajorTicks ?? [.. Enumerable.Range(0, 5).Select(tick => new ChartAxisTick(oldY.ValueAt(tick / 4d), tick / 4d))];
@@ -220,6 +232,7 @@ public sealed partial class WorksheetChartGeometry
         double spacing = (bar ? plot.Height : plot.Width) / visible.Length;
         double zero = yAxis?.Baseline ?? oldY.Project(0);
         context.PushClip(plot);
+        if (bubble) DrawBubbles(context, chart, rows, palette, plot, radius, ProjectX, ProjectY);
         for (int s = 0; s < rows.Length; s++)
         {
             using var appearance = beginPart?.Invoke(new SlideAnimationPart(SlideAnimationPartKind.ChartSeries, s));
@@ -267,8 +280,8 @@ public sealed partial class WorksheetChartGeometry
                     continue;
                 }
                 var point = new ChartPoint(plot.Left + position * plot.Width, plot.Bottom - value * plot.Height);
-                if (scatter) context.DrawEllipse(color, null, point, 3.2, 3.2);
-                else points.Add(point);
+                if (!scatter) points.Add(point);
+                else if (!bubble) context.DrawEllipse(color, null, point, 3.2, 3.2);
                 if (ShouldLabel(labelsFormat, visible.Length, rows.Length)) labels.Add((point, datum));
             }
             Flush();
@@ -288,12 +301,15 @@ public sealed partial class WorksheetChartGeometry
             {
                 if (point.X < plot.Left || point.X > plot.Right || point.Y < plot.Top || point.Y > plot.Bottom) continue;
                 double value = datum.Y!.Value;
-                var placement = bar
+                var placement = bubble
+                    ? new ChartRect(Math.Clamp(point.X - 44, plot.Left, Math.Max(plot.Left, plot.Right - 88)), point.Y - 7, 88, 14)
+                    : bar
                     ? new ChartRect(Math.Clamp(point.X + (value < 0 ? -46 : 3), plot.Left, Math.Max(plot.Left, plot.Right - 44)),
                         point.Y - 7, 44, 14)
                     : new ChartRect(point.X - 23, Math.Clamp(point.Y - (value < 0 ? -2 : 15), plot.Top,
                         Math.Max(plot.Top, plot.Bottom - 14)), 46, 14);
-                Text(context, LabelText(labelsFormat, datum, projection.DateSystem, projection.Series[s].Values.FormatCode), placement, 9, Ink,
+                Text(context, LabelText(labelsFormat, datum, projection.DateSystem, projection.Series[s].Values.FormatCode,
+                    sizeCode: projection.Series[s].BubbleSizes?.FormatCode), placement, 9, Ink,
                     alignment: bar ? WorksheetChartTextAlignment.Left : WorksheetChartTextAlignment.Center);
             }
 
@@ -443,7 +459,8 @@ public sealed partial class WorksheetChartGeometry
             }
             return;
         }
-        double width = Math.Min(116, (ActualWidth - 24) / entries.Length);
+        double labelWidth = entries.Max(entry => entry.Name.Take(24).Sum(c => char.IsAscii(c) ? 6 : 11));
+        double width = Math.Min(Math.Min(116, labelWidth + 26), (ActualWidth - 24) / entries.Length);
         double left = (ActualWidth - width * entries.Length) / 2;
         double top = position == WorksheetChartLegendPosition.Top ? titled ? 42 : 13 : ActualHeight - 27;
         foreach (var (name, color) in entries)
@@ -465,7 +482,7 @@ public sealed partial class WorksheetChartGeometry
     }
 
     private bool ShouldLabel(WorksheetChartDataLabels? options, int categories, int series) =>
-        (slideChart?.ShowDataLabels == true || options is { ShowCategory: true } or { ShowValue: true } or { ShowPercentage: true }) &&
+        (slideChart?.ShowDataLabels == true || options is { ShowCategory: true } or { ShowValue: true } or { ShowPercentage: true } or { ShowBubbleSize: true }) &&
         categories * series <= Math.Max(8, ActualWidth * ActualHeight / 3_900);
 
     private string FormatAxisValue(double value, WorksheetChartAxis? options, WorksheetChartVector? source, WorkbookDateSystem dates, bool isDate)
@@ -478,7 +495,7 @@ public sealed partial class WorksheetChartGeometry
     }
 
     private string LabelText(WorksheetChartDataLabels? options, ChartDatum point, WorkbookDateSystem dates, string sourceCode,
-        double? share = null)
+        double? share = null, string? sizeCode = null)
     {
         if (options is null) return point.Y!.Value.ToString("G4", culture);
         var parts = new List<string>(3);
@@ -493,6 +510,9 @@ public sealed partial class WorksheetChartGeometry
         }
         if (options.ShowPercentage && share is { } fraction)
             parts.Add(ChartNumberFormatting.Format(fraction, options.LinkNumberFormat ? "0.0%" : options.NumberFormat ?? "0.0%", culture, dates));
+        if (options.ShowBubbleSize && point.Size is { } size)
+            parts.Add(ChartNumberFormatting.Format(size.Value.Number, options.LinkNumberFormat ? sizeCode : options.NumberFormat, culture, dates,
+                options.LinkNumberFormat ? size.SourceFormat : null));
         return string.Join(" · ", parts);
     }
 
@@ -503,7 +523,12 @@ public sealed partial class WorksheetChartGeometry
             context.DrawText(value, bounds, size, brush, bold, alignment);
     }
 
-    private sealed record ChartDatum(double? X, double? Y, string Label, CellNumberFormat? YFormat, CellNumberFormat? XFormat);
+    private static int[] VisibleIndices(ChartDatum?[][] rows) =>
+        Enumerable.Range(0, rows.Length == 0 ? 0 : rows.Max(row => row.Length))
+            .Where(index => rows.Any(row => index < row.Length && row[index] is not null)).ToArray();
+
+    private sealed record ChartDatum(double? X, double? Y, string Label, CellNumberFormat? YFormat, CellNumberFormat? XFormat,
+        WorksheetChartPoint? Size);
 
     private readonly record struct AxisScale(double Minimum, double Maximum, double Unit)
     {

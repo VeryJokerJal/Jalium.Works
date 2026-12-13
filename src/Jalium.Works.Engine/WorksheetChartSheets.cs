@@ -105,7 +105,8 @@ internal static class WorksheetChartSheets
         {
             Series = [.. chart.Series.Select(series => series with
             {
-                Values = Bind(series.Values)!, Categories = Bind(series.Categories), NameSource = Bind(series.NameSource)
+                Values = Bind(series.Values)!, Categories = Bind(series.Categories), NameSource = Bind(series.NameSource),
+                BubbleSizes = Bind(series.BubbleSizes)
             })]
         };
 
@@ -116,7 +117,8 @@ internal static class WorksheetChartSheets
     internal static bool UsesLocalNames(WorkbookDocument book, Worksheet sheet, WorksheetChart chart)
     {
         var names = LocalNames(book, sheet);
-        return chart.Series.Any(series => Depends(series.Values) || Depends(series.Categories) || Depends(series.NameSource));
+        return chart.Series.Any(series => Depends(series.Values) || Depends(series.Categories) || Depends(series.NameSource) ||
+            Depends(series.BubbleSizes));
 
         bool Depends(WorksheetChartSource? source) => source?.Formula is { } formula &&
             (WorkbookReferences.CopiedNameDependencies(formula, names).Any() ||

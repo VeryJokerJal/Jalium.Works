@@ -13,14 +13,14 @@ internal static partial class OpenXmlFormat
         if (!pie)
         {
             var ids = group.Elements(ChartXml + "axId").Select(item => Attr(item, "val")).ToArray();
-            var categoryKind = kind == WorksheetChartKind.Scatter ? "valAx" : dates ? "dateAx" : "catAx";
+            var categoryKind = kind.UsesNumericX() ? "valAx" : dates ? "dateAx" : "catAx";
             var categoryElement = FindAxis(categoryKind, ids.FirstOrDefault());
             var valueElement = FindAxis("valAx", ids.Skip(1).FirstOrDefault(), categoryElement);
-            category = ReadAxis(categoryElement, defaultGrid: false, fallbackFormat: dates ? "yyyy-mm-dd" : null,
-                numeric: dates || kind == WorksheetChartKind.Scatter, logarithmic: kind == WorksheetChartKind.Scatter);
+            category = ReadAxis(categoryElement, defaultGrid: kind == WorksheetChartKind.Radar, fallbackFormat: dates ? "yyyy-mm-dd" : null,
+                numeric: dates || kind.UsesNumericX(), logarithmic: kind.UsesNumericX());
             value = ReadAxis(valueElement, defaultGrid: true, fallbackFormat: null, numeric: true, logarithmic: true);
         }
-        var labels = ReadChartLabels(group.Element(ChartXml + "dLbls"), pie);
+        var labels = ReadChartLabels(group.Element(ChartXml + "dLbls"), pie, kind == WorksheetChartKind.Bubble);
         var legend = Val(chart.Element(ChartXml + "legend"), "legendPos") switch
         {
             "t" => WorksheetChartLegendPosition.Top, "l" => WorksheetChartLegendPosition.Left,
@@ -58,14 +58,15 @@ internal static partial class OpenXmlFormat
         return parsed == new WorksheetChartAxis() || !ChartFormattingRules.Axis(parsed, numeric, logarithmic) ? null : parsed;
     }
 
-    private static WorksheetChartDataLabels? ReadChartLabels(XElement? xml, bool pie)
+    private static WorksheetChartDataLabels? ReadChartLabels(XElement? xml, bool pie, bool bubble)
     {
         if (xml is null || Val(xml, "delete") is "1" or "true") return null;
         var text = xml.Element(ChartXml + "numFmt");
         bool value = ChartFlag(xml, "showVal"), category = ChartFlag(xml, "showCatName");
         bool percentage = pie && ChartFlag(xml, "showPercent");
-        return value || category || percentage ? new(value, category, percentage, Attr(text, "formatCode"),
-            Attr(text, "sourceLinked") is not ("0" or "false")) : null;
+        bool size = bubble && ChartFlag(xml, "showBubbleSize");
+        return value || category || percentage || size ? new WorksheetChartDataLabels(value, category, percentage, Attr(text, "formatCode"),
+            Attr(text, "sourceLinked") is not ("0" or "false")) { ShowBubbleSize = size } : null;
     }
 
     private static WorksheetChartSeriesFormatting? ReadWorksheetSeriesFormatting(XElement xml, WorksheetChartKind kind)
@@ -132,7 +133,8 @@ internal static partial class OpenXmlFormat
             WriteChartNumbering(labels.NumberFormat, labels.LinkNumberFormat, sourceFormat),
             ChartValue("showLegendKey", 0), ChartValue("showVal", labels.ShowValue ? 1 : 0),
             ChartValue("showCatName", labels.ShowCategory ? 1 : 0), ChartValue("showSerName", 0),
-            ChartValue("showPercent", labels.ShowPercentage ? 1 : 0));
+            ChartValue("showPercent", labels.ShowPercentage ? 1 : 0),
+            labels.ShowBubbleSize ? ChartValue("showBubbleSize", 1) : null);
 
     private static XElement? WriteChartNumbering(string? code, bool linked, string? fallback = null)
     {

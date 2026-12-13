@@ -15,7 +15,11 @@ public sealed record WorksheetChartAxis(string Title = "", double? Minimum = nul
     string? NumberFormat = null, bool LinkNumberFormat = true);
 
 public sealed record WorksheetChartDataLabels(bool ShowValue = true, bool ShowCategory = false, bool ShowPercentage = false,
-    string? NumberFormat = null, bool LinkNumberFormat = true);
+    string? NumberFormat = null, bool LinkNumberFormat = true)
+{
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public bool ShowBubbleSize { get; init; }
+}
 
 public sealed record WorksheetChartFormatting(WorksheetChartAxis? CategoryAxis = null, WorksheetChartAxis? ValueAxis = null,
     WorksheetChartDataLabels? DataLabels = null, WorksheetChartLegendPosition LegendPosition = WorksheetChartLegendPosition.Bottom,
@@ -38,16 +42,17 @@ internal static class ChartFormattingRules
         if (format is not null)
         {
             if (!Enum.IsDefined(format.LegendPosition) || !Text(format.Description, 2048) ||
-                format.DataLabels is { } labels && (!Text(labels.NumberFormat, 255) || labels.ShowPercentage && !pie)) return false;
+                format.DataLabels is { } labels && (!Text(labels.NumberFormat, 255) || labels.ShowPercentage && !pie ||
+                    labels.ShowBubbleSize && chart.Kind != WorksheetChartKind.Bubble)) return false;
             if (pie && (format.CategoryAxis is not null || format.ValueAxis is not null)) return false;
             if (!pie && (!Axis(format.ValueAxis, numeric: true, logarithmic: true) ||
-                !Axis(format.CategoryAxis, numeric: chart.DateAxis || chart.Kind == WorksheetChartKind.Scatter,
-                    logarithmic: chart.Kind == WorksheetChartKind.Scatter))) return false;
+                !Axis(format.CategoryAxis, numeric: chart.DateAxis || chart.Kind.UsesNumericX(),
+                    logarithmic: chart.Kind.UsesNumericX()))) return false;
         }
         return chart.Series.All(series => series is not null && (series.Formatting is not { } style ||
             ((style.Color is null || SlideChart.IsHexColor(style.Color)) &&
-             (style.LinearTrend is null || !pie && chart.Kind != WorksheetChartKind.Area && Text(style.LinearTrend.Name, 255)) &&
-             (style.ErrorBars is null || !pie && Enum.IsDefined(style.ErrorBars.Kind) && Enum.IsDefined(style.ErrorBars.Direction) &&
+             (style.LinearTrend is null || !pie && chart.Kind is not (WorksheetChartKind.Area or WorksheetChartKind.Radar) && Text(style.LinearTrend.Name, 255)) &&
+             (style.ErrorBars is null || !pie && chart.Kind != WorksheetChartKind.Radar && Enum.IsDefined(style.ErrorBars.Kind) && Enum.IsDefined(style.ErrorBars.Direction) &&
                 double.IsFinite(style.ErrorBars.Amount) && style.ErrorBars.Amount >= 0))));
     }
 
@@ -145,7 +150,8 @@ internal sealed class ChartNumericAxis
             ? Ticks(options.MinorUnit / scale ?? major / 5, 96, omit: MajorTicks) : [];
     }
 
-    public static ChartNumericAxis Create(IEnumerable<double> sample, WorksheetChartAxis? options, bool includeZero)
+    public static ChartNumericAxis Create(IEnumerable<double> sample, WorksheetChartAxis? options, bool includeZero,
+        double inset = 0, bool decimalTicks = false)
     {
         double? basis = options?.LogarithmicBase;
         double min = double.PositiveInfinity, max = double.NegativeInfinity;
@@ -169,16 +175,22 @@ internal sealed class ChartNumericAxis
                 if (options?.Maximum is null) high = low + 1;
                 else low = high - 1;
             }
+            Pad(ref low, ref high);
             return new ChartNumericAxis(low, high, 1, basis, options);
         }
         double scale = Math.Max(Math.Abs(min), Math.Abs(max));
         if (scale == 0) scale = 1;
+        // Normalizing by the largest observation can turn round ticks into arbitrary fractions of it.
+        // A power of ten keeps the scale finite while preserving the 1, 2, 5 tick sequence.
+        if (decimalTicks && Math.Pow(10, Math.Floor(Math.Log10(scale))) is > 0 and var magnitude)
+            scale = magnitude;
         double first = min / scale, last = max / scale;
         if (first >= last)
         {
             if (options?.Minimum is null) first = last - .2;
-            if (options?.Maximum is null) last = first + .2;
+            if (options?.Maximum is null) last = inset > 0 && options?.Minimum is null ? last + .2 : first + .2;
         }
+        Pad(ref first, ref last);
         double step = options?.MajorUnit / scale ?? NiceUnit((last - first) / 5);
         if (step is > 0 and < 10)
         {
@@ -186,6 +198,15 @@ internal sealed class ChartNumericAxis
             if (options?.Maximum is null) last = Math.Ceiling(last / step) * step;
         }
         return new ChartNumericAxis(first, last, scale, null, options);
+
+        // Leave room for the full bubble at automatic limits, in linear or logarithmic space.
+        void Pad(ref double start, ref double end)
+        {
+            if (inset <= 0) return;
+            double margin = (end - start) * inset / (1 - 2 * inset);
+            if (options?.Minimum is null) start -= margin;
+            if (options?.Maximum is null) end += margin;
+        }
     }
 
     public double Project(double value)

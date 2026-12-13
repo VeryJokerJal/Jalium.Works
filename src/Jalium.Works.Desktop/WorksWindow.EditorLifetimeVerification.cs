@@ -26,6 +26,7 @@ public partial class WorksWindow
         {
             await VerifyWordBindingAsync();
             await VerifyCustomFunctionsAsync();
+            await VerifyWorksheetChartsAsync();
             await VerifyClosedViewerAsync(new ExcelEditor(), ExcelSdk.Create(),
                 editor => LifetimePart<CellGrid>(editor, "PART_Grid")?.Sheet is not null);
             await VerifyClosedViewerAsync(new PowerPointEditor(), PowerPointSdk.Create(),
@@ -148,6 +149,72 @@ public partial class WorksWindow
         await LifetimeIdleAsync();
         if (observer.Session is not null || observer.SdkSession is not null)
             throw new InvalidOperationException("A disposed document pane attached to another session.");
+    }
+
+    private async Task VerifyWorksheetChartsAsync()
+    {
+        await using var session = ExcelSdk.Create();
+        var sheet = ExcelSdk.GetDocument(session).Sheets[0];
+        string[,] source =
+        {
+            { "单价", "销量", "销售额" }, { "24", "84", "2016" }, { "35", "62", "2170" },
+            { "48", "46", "2208" }, { "76", "57", "4332" }, { "90", "28", "2520" }
+        };
+        var cells = ImmutableDictionary.CreateBuilder<CellAddress, Cell?>();
+        for (int row = 0; row < source.GetLength(0); row++)
+        for (int column = 0; column < source.GetLength(1); column++)
+            cells.Add(new(row, column), new Cell(source[row, column]));
+        session.ApplyCommands(new(session.DocumentId, 0, Guid.NewGuid(), "chart-source", [new SetCells(sheet.Id, cells.ToImmutable())]));
+        using var editor = new ExcelEditor { SdkSession = session };
+        Content = editor;
+        await LifetimeIdleAsync();
+        var before = session.GetSnapshot();
+        Part<CellGrid>("PART_Grid").Select(new(0, 0), new(5, 2), scroll: true);
+        Run("PART_ToggleCharts");
+        await LifetimeIdleAsync();
+        var kind = Part<ComboBox>("PART_ChartKind");
+        var preview = Part<WorksheetChartView>("PART_ChartPreview");
+        kind.SelectedIndex = (int)WorksheetChartKind.Bubble;
+        await LifetimeIdleAsync();
+        var scale = Part<TextBox>("PART_BubbleScale");
+        scale.Text = "125";
+        await LifetimeIdleAsync();
+        if (!ReferenceEquals(before, session.GetSnapshot()) || preview is not { IsVisible: true, ActualWidth: > 150 } ||
+            preview.Projection is not { Chart.Bubble.ScalePercent: 125 } projection || projection.CountBubbles() != 5)
+            throw new InvalidOperationException($"Invalid bubble preview: {preview.Projection?.Chart.Kind} {preview.Projection?.Chart.Bubble} {preview.ActualWidth}.");
+        Run("PART_ApplyChart");
+        await LifetimeIdleAsync();
+        var bubble = ExcelSdk.GetDocument(session).Sheets[0].Charts.Single();
+        var sizeSource = Part<TextBox>("PART_BubbleSource");
+        if (bubble.Kind != WorksheetChartKind.Bubble || bubble.Bubble?.ScalePercent != 125 ||
+            sizeSource.Text != bubble.Series[0].BubbleSizes?.Formula)
+            throw new InvalidOperationException("Bubble settings did not reach the editable series.");
+        Console.WriteLine("WORKS_EXCEL_CHART_BUBBLE_OK");
+        kind.SelectedIndex = (int)WorksheetChartKind.Radar;
+        await LifetimeIdleAsync();
+        Part<ComboBox>("PART_RadarStyle").SelectedIndex = (int)WorksheetRadarStyle.Filled;
+        await LifetimeIdleAsync();
+        if (preview.Projection?.Chart is not { Kind: WorksheetChartKind.Radar, RadarStyle: WorksheetRadarStyle.Filled } ||
+            ExcelSdk.GetDocument(session).Sheets[0].Charts.Single().Kind != WorksheetChartKind.Bubble)
+            throw new InvalidOperationException("Radar preview was missing or committed prematurely.");
+        Run("PART_ApplyChart");
+        await LifetimeIdleAsync();
+        var radar = ExcelSdk.GetDocument(session).Sheets[0].Charts.Single();
+        if (radar.Id != bubble.Id || radar.RadarStyle != WorksheetRadarStyle.Filled || radar.Series[0].BubbleSizes is not null)
+            throw new InvalidOperationException("Switching to radar did not preserve the chart identity and clear sizes.");
+        Console.WriteLine("WORKS_EXCEL_CHART_RADAR_OK");
+        if (!session.Undo() || ExcelSdk.GetDocument(session).Sheets[0].Charts.Single() != bubble)
+            throw new InvalidOperationException("Chart conversion did not undo atomically.");
+        await LifetimeIdleAsync();
+
+        T Part<T>(string name) where T : FrameworkElement =>
+            LifetimePart<T>(editor, name) ?? throw new InvalidOperationException($"Missing chart part {name}.");
+        void Run(string name)
+        {
+            var command = Part<WorkButton>(name).Command;
+            if (command?.CanExecute(null) != true) throw new InvalidOperationException($"Unavailable chart command {name}.");
+            command.Execute(null);
+        }
     }
 
     private async Task VerifyCustomFunctionsAsync()

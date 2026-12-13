@@ -243,7 +243,7 @@ public sealed partial class WorkbookCalculation
                 sheet.ConditionalFormats.Any(rule => WorksheetConditionalFormats.HasFormula(rule.Condition, HasAffectedQualifier)) ||
                 sheet.Charts.Any(chart => chart.Series.Any(series =>
                     HasAffectedQualifier(series.Values.Formula) || HasAffectedQualifier(series.Categories?.Formula) ||
-                    HasAffectedQualifier(series.NameSource?.Formula))))
+                    HasAffectedQualifier(series.BubbleSizes?.Formula) || HasAffectedQualifier(series.NameSource?.Formula))))
                 throw new InvalidOperationException($"工作表「{sheet.Name}」的表格、条件格式或图表需要此链接索引。请先更新引用。");
 
             var cells = sheet.Cells.ToBuilder();

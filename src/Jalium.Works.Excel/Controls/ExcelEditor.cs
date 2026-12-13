@@ -955,6 +955,7 @@ public partial class ExcelEditor : DocumentPane, ICellGridEditHost
         _tools.DataModel.Close();
         _tools.GoalSeek.Dispose();
         _tools.Scenarios.Dispose();
+        _tools.Charts.Close();
         _tools.Calculation.Dispose();
         _tools.Validation.Dispose();
         _tools.Filters.Dispose();

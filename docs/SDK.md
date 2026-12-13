@@ -3134,7 +3134,7 @@ WordSdk.RemoveTableFormula(word, tableId, target);
 
 来自 Word、Excel 或旧版本的通用表格按列宽比例排版，并重新计算行高。单元格图片作为独立对象放在表格下方。原稿图片资源超过 64 个或合计超过 8 MiB，或带原稿格式的编码超过 24 MiB 时，剪贴板会改用通用表格，并在粘贴预览中提示 `SLIDE-TABLE-CAPACITY`。通用数据仍须满足容量限制。 [演示表格往返测试](../tests/Jalium.Works.Tests/PresentationTableClipboardTests.cs)
 
-`ExcelSdk.CopyChart(excel, sheetId, chartId)` 按指定修订计算图表。用 `PowerPointSdk.PreviewPasteChart(deck, slideId, clipboard)` 查看当前幻灯片上的插入位置、类别、系列和转换提示，再调用 `PowerPointSdk.PasteChart`。保留源格式时可携带显式系列颜色。匹配目标格式时应用演示图表默认配色。两种方式都保留可编辑数据，保存 PPTX 时同步写入内嵌工作簿与缓存。跨系列类别差异、工作簿链接和高级图表格式会在预览中列出。散点图仍待支持。
+`ExcelSdk.CopyChart(excel, sheetId, chartId)` 按指定修订计算图表。用 `PowerPointSdk.PreviewPasteChart(deck, slideId, clipboard)` 查看当前幻灯片上的插入位置、类别、系列和转换提示，再调用 `PowerPointSdk.PasteChart`。保留源格式时可携带显式系列颜色。匹配目标格式时应用演示图表默认配色。两种方式都保留可编辑数据，保存 PPTX 时同步写入内嵌工作簿与缓存。跨系列类别差异、工作簿链接和高级图表格式会在预览中列出。散点图、气泡图与雷达图尚不能粘贴为演示图表。
 
 存在转换提示或内容覆盖时，调用方在用户确认后传入 `acceptChanges: true`。预览绑定目标修订，其他编辑使预览失效时可重新生成。提交后的表格、合并、图片与行高可一次撤销。
 
@@ -3650,9 +3650,40 @@ await ExcelSdk.WriteDelimitedAsync(workbook, sheetId, output,
 
 ## Excel 工作表图表
 
-`ExcelSdk.CreateChart` 用工作表选区建立图表，提交 `SetWorksheetChart` 写入、更新或删除。支持柱、条、折线、面积、饼、环和散点图。`ExcelSdk.CalculateChart` 从选定修订读取源值，支持范围、跨表引用、命名区域和结构化表。引用公式与图表缓存分别保存，无法读取某系列的源数据时，结果保留已有缓存与提示。Windows 宿主可给 `WorksheetChartView` 绑定投影并替换其模板。
+`ExcelSdk.CreateChart` 用工作表选区建立图表，提交 `SetWorksheetChart` 写入、更新或删除。支持柱形图、条形图、折线图、面积图、饼图、环形图、散点图、气泡图和雷达图。`ExcelSdk.CalculateChart` 从选定修订读取源值，支持范围、跨表引用、命名区域和结构化表。引用公式与图表缓存分别保存，无法读取某系列的源数据时，结果保留已有缓存与提示。使用 Jalium 的宿主可给 `WorksheetChartView` 绑定投影并替换其模板。
 
 `WorksheetChartFormatting` 携带坐标轴范围、步长、对数基底、网格、图例位置、数据标签和辅助阅读描述。`WorksheetChartSeriesFormatting` 携带颜色、线性趋势线及固定值、百分比或标准差误差线。XLSX 和 JWORK 保留受支持的设置，图表显示可沿用源单元格数字格式或使用显式格式。[Excel 图表格式样例](../samples/Jalium.Works.Sdk.Headless/ExcelChartFormatExample.cs)
+
+### 气泡图与雷达图
+
+在工作表中选中带表头的数据区域，打开「图表」并选择类型。窗格直接预览源数据。修改大小映射、缩放或雷达样式后，点「插入图表」或「应用更改」提交。切换已有图表的类型会保留图表 ID，撤销可恢复原来的绑定和样式。
+
+| 图表 | 列顺序 | 可编辑选项 |
+| --- | --- | --- |
+| 气泡图 | X、Y、大小。多个系列共用第一列，每增加一个系列再加一对 Y、大小列 | 按面积或直径映射，缩放 0% 到 300%，显示负值，标注大小 |
+| 雷达图 | 类别、系列一、系列二等，至少三个可见类别 | 轮廓、带数据标记、填充，径向刻度范围，网格和方向 |
+
+例如 A 列为单价，B 列为销量，C 列为销售额。用下列代码创建按销售额调整面积的气泡图。第一行为标题，第二至六行为数据。
+
+```csharp
+var sheet = ExcelSdk.GetDocument(session).Sheets[0];
+var chart = ExcelSdk.CreateChart(session, sheet.Id, new(new(0, 0), new(5, 2)),
+    WorksheetChartKind.Bubble, "销售额") with
+{
+    Bubble = new WorksheetBubbleOptions(ScalePercent: 115),
+    Formatting = new(DataLabels: new(false) { ShowBubbleSize = true })
+};
+session.ApplyCommands(new(session.DocumentId, session.GetSnapshot().Revision,
+    Guid.NewGuid(), "sales", [new SetWorksheetChart(sheet.Id, chart.Id, chart)]));
+var projection = ExcelSdk.CalculateChart(session, sheet.Id, chart.Id);
+Console.WriteLine(projection.CountBubbles());
+```
+
+`WorksheetChartSeries` 中的 `Categories`、`Values`、`BubbleSizes` 分别是 X、Y 和大小。三列引用可以独立编辑。按相对位置对齐各列，忽略无效坐标、缺失大小和零大小。负值默认不绘制，启用 `ShowNegative` 后按绝对值绘制空心圆。所有系列共享大小比例。引用不可用时可从对应向量的缓存读值，检查 `projection.HasWarnings` 和 `BubbleSizes.UsesCache` 判断是否发生回退。透视图不支持数值 X 轴。
+
+雷达图使用 `WorksheetChartKind.Radar`，可将 `RadarStyle` 设为 `WorksheetRadarStyle.Filled`。隐藏的类别默认不占角度。缺失值会断开轮廓并跳过该系列的填充，可选择将空白格绘为零。雷达图不支持趋势线或误差线。
+
+XLSX 写入可编辑的原生 `bubbleChart` 和 `radarChart`，JWORK 保存绑定和样式。ODS 支持连续区域，气泡的自定义缩放、负值和直径映射等选项会在导出预览中提示简化。编辑器、PDF 和 PNG 共用图表几何。 [完整示例](../samples/Jalium.Works.Sdk.Headless/ExcelBubbleRadarExample.cs) · [Excel 气泡图数据排列](https://support.microsoft.com/en-us/excel/present-your-data-in-a-bubble-chart) · [OpenDocument 1.3 第 11.13 节](https://docs.oasis-open.org/office/OpenDocument/v1.3/os/part3-schema/OpenDocument-v1.3-os-part3-schema.pdf#page=227)
 
 ## Excel 图表工作表
 

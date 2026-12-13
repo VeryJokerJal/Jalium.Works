@@ -251,6 +251,8 @@ exec "$1"
             $lifetimeEvidence | Out-Host
             if ($lifetimeExitCode -ne 0 -or $lifetimeEvidence -notcontains 'WORKS_SDK_EDITOR_LIFETIME_DESKTOP_OK' -or
                 $lifetimeEvidence -notcontains 'WORKS_EXCEL_CUSTOM_PANEL_OK' -or
+                $lifetimeEvidence -notcontains 'WORKS_EXCEL_CHART_BUBBLE_OK' -or
+                $lifetimeEvidence -notcontains 'WORKS_EXCEL_CHART_RADAR_OK' -or
                 $lifetimeEvidence -notcontains 'WORKS_EXCEL_CUSTOM_CANCEL_OK' -or
                 $lifetimeEvidence -notcontains 'WORKS_OBJECT_EDITOR_EVENTS_OK') {
                 throw 'The native Linux SDK editor lifetime check failed.'
@@ -392,6 +394,7 @@ JALIUM_WORKS_VERIFY_COMMANDS=restart "$1"
     $sampleEvidence | Out-Host
     if ($sampleExitCode -ne 0 -or !(Test-Path -LiteralPath $pdf -PathType Leaf) -or
         $sampleEvidence -notcontains 'WORKS_EXCEL_PRINT_SCOPE_OK' -or
+        $sampleEvidence -notcontains 'WORKS_EXCEL_BUBBLE_RADAR_OK' -or
         $sampleEvidence -notcontains 'WORKS_DOCUMENT_OBJECTS_OK' -or
         $sampleEvidence -notcontains 'WORKS_EXCEL_SORT_PREFLIGHT_OK' -or
         $sampleEvidence -notcontains 'WORKS_WORD_EAST_ASIAN_TYPOGRAPHY_OK' -or
