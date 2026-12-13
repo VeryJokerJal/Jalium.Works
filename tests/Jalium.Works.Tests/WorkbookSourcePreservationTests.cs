@@ -102,6 +102,55 @@ public sealed class WorkbookSourcePreservationTests
     }
 
     [Fact]
+    public async Task NativeShapeAndChartAppendsShareDrawingOrderAndSurviveAnotherSave()
+    {
+        var originalChart = new WorksheetChart(Guid.NewGuid(), "Existing", WorksheetChartKind.Column,
+            new(new(At("H12"))), [new(Guid.NewGuid(), "Initial", new(null) { Cache = [FormulaValue.Numeric(4)] })]);
+        var target = Worksheet.Create("Target") with { Charts = [originalChart] };
+        var neighbor = Worksheet.Create("Neighbor") with { Cells = ImmutableDictionary<CellAddress, Cell>.Empty.Add(At("A1"), new("18")) };
+        var original = new WorkbookDocument(Guid.NewGuid(), [target, neighbor]);
+        await using var authored = ExcelSdk.FromDocument(original);
+        var payload = new WorksShapeClipboard(new(Guid.NewGuid(), TextFigureKind.Ellipse, new(0, 0, 80, 55),
+            "Review", Fill: "#7759BD", Stroke: "#4B367E", Text: "Milestone") { AlternateText = "Delivery milestone" }, []);
+        var chartPayload = new WorksChartClipboard(new(WorksheetChartKind.Column, "Pasted chart", ["A", "B"], [new("Value", [1, 2])]),
+            300, 180, "", []);
+        string path = Path.Combine(Path.GetTempPath(), $"native-shape-append-{Guid.NewGuid():N}.xlsx");
+        try
+        {
+            var originalBytes = await Save(authored);
+            var originalParts = Entries(originalBytes);
+            await File.WriteAllBytesAsync(path, originalBytes);
+            await using var workbook = await ExcelSdk.OpenAsync(path);
+            var first = ExcelSdk.PreviewPasteShape(workbook, target.Id, At("D4"), payload);
+            Assert.True(ExcelSdk.PasteShape(workbook, first, WorksPasteFormatting.KeepSource).Changed);
+            var chart = ExcelSdk.PreviewPasteChart(workbook, target.Id, At("A7"), chartPayload);
+            Assert.True(ExcelSdk.PasteChart(workbook, chart, WorksPasteFormatting.KeepSource).Changed);
+            var preview = workbook.PreviewSave(WorksFormat.Xlsx);
+            Assert.Contains(preview.Notices, item => item.Code == "XLS-PACKAGE-SHAPE-APPEND" && item.Impact == CompatibilityImpact.Information);
+            Assert.Contains(preview.Notices, item => item.Code == "XLS-PACKAGE-CHART-APPEND");
+            await workbook.SaveAsync(path);
+
+            var second = ExcelSdk.PreviewPasteShape(workbook, target.Id, At("D7"), payload);
+            Assert.True(ExcelSdk.PasteShape(workbook, second, WorksPasteFormatting.MatchDestination).Changed);
+            await workbook.SaveAsync(path);
+            var after = Entries(await File.ReadAllBytesAsync(path));
+            Assert.Equal(originalParts[Totals], after[Totals]);
+            Assert.Equal(originalParts["xl/charts/chart1.xml"], after["xl/charts/chart1.xml"]);
+            await using var reopened = await ExcelSdk.OpenAsync(path);
+            var sheet = ExcelSdk.GetDocument(reopened).Sheets[0];
+            Assert.Equal([0, 2], sheet.Charts.Select(item => item.DrawingOrder).ToArray());
+            Assert.Equal([1, 3], sheet.Drawings.Select(item => item.DrawingOrder).ToArray());
+            Assert.Equal([first.DrawingIds[0], second.DrawingIds[0]], sheet.Drawings.Select(item => item.Id).ToArray());
+            Assert.Equal(At("D4"), sheet.Drawings[0].Anchor.From.Cell);
+            Assert.Equal("Delivery milestone", sheet.Drawings[0].AlternateText);
+            Assert.Equal((uint)0xFF7759BD, sheet.Drawings[0].Fill);
+            Assert.NotEqual(sheet.Drawings[0].Fill, sheet.Drawings[1].Fill);
+            Assert.Equal(FormulaValue.Numeric(2), ExcelSdk.CalculateChart(reopened, target.Id, chart.ChartId).Series[0].Values.Points[1].Value);
+        }
+        finally { File.Delete(path); }
+    }
+
+    [Fact]
     public async Task NativeWorksheetDeletionRewritesReferencesAndRemovesExclusivePartsAcrossSaves()
     {
         var left = Worksheet.Create("Left") with { Cells = Values(("B2", "10")) };

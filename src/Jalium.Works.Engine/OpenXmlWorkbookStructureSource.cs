@@ -99,7 +99,7 @@ internal static partial class OpenXmlFormat
         int drawingRow = -1, drawingColumn = -1;
         string? drawingPart = null;
         ImmutableArray<string> charts = [];
-        int? chartAppendOrder = ns == S && Child(sheet, "drawing") is null && !relationshipTypes.Contains("drawing") ? 0 : null;
+        int? drawingAppendOrder = ns == S && Child(sheet, "drawing") is null && !relationshipTypes.Contains("drawing") ? 0 : null;
         if (Child(sheet, "drawing") is { } link)
         {
             string? relation = RelationshipId(link);
@@ -112,7 +112,7 @@ internal static partial class OpenXmlFormat
             {
                 if (ns == S && drawing.Name == WorksheetDrawing + "wsDr" &&
                     sheet.Elements(ns + "drawing").Count() == 1 && uniqueDrawings.Contains(drawingPart))
-                    chartAppendOrder = drawing.Elements().Count();
+                    drawingAppendOrder = drawing.Elements().Count();
                 if (Child(sheet, "sheetFormatPr") is { } format && Flag(format, "zeroHeight"))
                     gridBlock ??= WorkbookStructureSave.BlockGrid(part, "默认隐藏行中的绘图锚点需要另外保留。");
                 foreach (var anchor in drawing.Elements())
@@ -139,7 +139,7 @@ internal static partial class OpenXmlFormat
             }
         }
         return new(lastRow, lastColumn, drawingRow, drawingColumn, drawingPart, charts,
-            nativeTables ?? ImmutableDictionary<Guid, string>.Empty, gridBlock) { ChartAppendOrder = chartAppendOrder };
+            nativeTables ?? ImmutableDictionary<Guid, string>.Empty, gridBlock) { DrawingAppendOrder = drawingAppendOrder };
     }
 
     private static ImmutableDictionary<Guid, string>? ReadStructureTables(PackageReader package, string part, XElement sheet,

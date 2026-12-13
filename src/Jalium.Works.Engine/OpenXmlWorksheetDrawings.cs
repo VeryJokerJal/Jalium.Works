@@ -311,7 +311,19 @@ internal static partial class OpenXmlFormat
             else if (item.Drawing is { } drawing)
             {
                 package.Identity(DrawingIdentity(sheetIndex, index), drawing.Id);
-                var visual = WriteWorksheetObject(package, layout, drawing, index, Allocate(drawing.NativeNonvisualId), local, external);
+                string? linkRelation = null, imageRelation = null;
+                if (drawing.Hyperlink is { } url)
+                {
+                    linkRelation = $"rIdObjectLink{index + 1}";
+                    external.Add((linkRelation, "hyperlink", url));
+                }
+                if (drawing.Picture is { } picture)
+                {
+                    imageRelation = $"rIdImage{index + 1}";
+                    string file = package.Raster("xl/media", picture);
+                    local.Add((imageRelation, "image", "../media/" + file));
+                }
+                var visual = WriteWorksheetObject(layout, drawing, Allocate(drawing.NativeNonvisualId), imageRelation, linkRelation);
                 root.Add(CreateWorksheetAnchor(drawing.Anchor, visual, drawing.PrintWithSheet));
             }
         }
@@ -368,17 +380,13 @@ internal static partial class OpenXmlFormat
         return element;
     }
 
-    private static XElement WriteWorksheetObject(PackageWriter package, WorksheetGridLayout layout, DrawingObject item,
-        int order, uint id, List<(string Id, string Type, string Target)> local, List<(string Id, string Type, string Target)> external)
+    private static XElement WriteWorksheetObject(WorksheetGridLayout layout, DrawingObject item, uint id,
+        string? imageRelation = null, string? linkRelation = null)
     {
         var props = new XElement(WorksheetDrawing + "cNvPr", new XAttribute("id", id), new XAttribute("name", item.Name),
             item.AlternateText is { } description ? new XAttribute("descr", description) : null);
-        if (item.Hyperlink is { } url)
-        {
-            string link = $"rIdObjectLink{order + 1}";
-            external.Add((link, "hyperlink", url));
-            props.Add(new XElement(A + "hlinkClick", new XAttribute(R + "id", link)));
-        }
+        if (linkRelation is not null)
+            props.Add(new XElement(A + "hlinkClick", new XAttribute(R + "id", linkRelation)));
         string preset = item.Kind switch
         {
             WorksheetDrawingKind.Ellipse => "ellipse", WorksheetDrawingKind.Line => "line", _ => "rect"
@@ -395,19 +403,14 @@ internal static partial class OpenXmlFormat
             new XElement(A + "prstGeom", new XAttribute("prst", preset), new XElement(A + "avLst")),
             ColorElement(item.Fill),
             new XElement(A + "ln", new XAttribute("w", WorksheetGridLayout.Emus(item.StrokeWidth)), ColorElement(item.Stroke)));
-        if (item.Picture is { } picture)
-        {
-            string relation = $"rIdImage{order + 1}";
-            string file = package.Raster("xl/media", picture);
-            local.Add((relation, "image", "../media/" + file));
+        if (imageRelation is not null)
             return new XElement(WorksheetDrawing + "pic",
                 new XElement(WorksheetDrawing + "nvPicPr", props,
                     new XElement(WorksheetDrawing + "cNvPicPr", new XElement(A + "picLocks", new XAttribute("noChangeAspect", 1)))),
-                new XElement(WorksheetDrawing + "blipFill", new XElement(A + "blip", new XAttribute(R + "embed", relation)),
+                new XElement(WorksheetDrawing + "blipFill", new XElement(A + "blip", new XAttribute(R + "embed", imageRelation)),
                     item.Crop is { } crop ? new XElement(A + "srcRect", CropPercent("l", crop.Left), CropPercent("t", crop.Top),
                         CropPercent("r", crop.Right), CropPercent("b", crop.Bottom)) : null,
                     new XElement(A + "stretch", new XElement(A + "fillRect"))), shape);
-        }
         if (item.Kind == WorksheetDrawingKind.Line)
             return new XElement(WorksheetDrawing + "cxnSp",
                 new XElement(WorksheetDrawing + "nvCxnSpPr", props, new XElement(WorksheetDrawing + "cNvCxnSpPr")), shape);

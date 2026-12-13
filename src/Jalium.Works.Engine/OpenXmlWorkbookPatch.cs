@@ -23,8 +23,8 @@ internal static partial class OpenXmlFormat
         var edit = edits?.Cells;
         var append = edits?.Append;
         var tabs = edits?.Tabs;
-        WorkbookPackageLayout? chartLayout = null;
-        Dictionary<Guid, WorksheetStructureSource>? chartStructures = null;
+        WorkbookPackageLayout? drawingLayout = null;
+        Dictionary<Guid, WorksheetStructureSource>? drawingStructures = null;
         string? identities = null;
         if (removal is not null && layout is not null)
         {
@@ -91,11 +91,11 @@ internal static partial class OpenXmlFormat
             }
             if (edit.NeedsRecalculation || !edit.Grids.IsEmpty || edit.StylesChanged)
                 RefreshPastedChartCaches(package, document, native, parts);
-            if (!edit.ChartAppends.IsEmpty)
+            if (!edit.DrawingAppends.IsEmpty)
             {
-                chartLayout = edit.SavedLayout(native);
-                chartStructures = PatchWorkbookChartAppends(package, document, edit.ChartAppends,
-                    chartLayout, PackageXml(package, parts, identities), parts);
+                drawingLayout = edit.SavedLayout(native);
+                drawingStructures = PatchWorkbookDrawingAppends(package, document, edit.DrawingAppends,
+                    drawingLayout, PackageXml(package, parts, identities), parts);
             }
         }
         if (structure is not null || edit is not null)
@@ -150,9 +150,9 @@ internal static partial class OpenXmlFormat
             parts[workbookPart] = workbook;
         }
         var result = WritePatchedPackage(bytes, parts, deleted, token, binaryCopies);
-        if (chartLayout is not null && chartStructures is not null)
-            chartLayout = UpdatedWorkbookChartLayout(result, document, chartLayout, chartStructures, token);
-        return (result, chartLayout);
+        if (drawingLayout is not null && drawingStructures is not null)
+            drawingLayout = UpdatedWorkbookDrawingLayout(result, document, drawingLayout, drawingStructures, token);
+        return (result, drawingLayout);
     }
 
     private static XElement PackageXml(PackageReader package, Dictionary<string, XElement> parts, string path)

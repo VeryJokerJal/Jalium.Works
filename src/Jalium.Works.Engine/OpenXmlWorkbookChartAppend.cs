@@ -8,16 +8,16 @@ internal static partial class OpenXmlFormat
 {
     private const string AppendedChartPartPrefix = "works-sheet-chart-";
 
-    private static Dictionary<Guid, WorksheetStructureSource> PatchWorkbookChartAppends(PackageReader package, WorkbookDocument book,
-        ImmutableDictionary<Guid, ImmutableArray<WorksheetChart>> appends, WorkbookPackageLayout layout, XElement identities,
+    private static Dictionary<Guid, WorksheetStructureSource> PatchWorkbookDrawingAppends(PackageReader package, WorkbookDocument book,
+        ImmutableDictionary<Guid, WorkbookDrawingAppends> appends, WorkbookPackageLayout layout, XElement identities,
         Dictionary<string, XElement> parts)
     {
         var changes = new Dictionary<Guid, WorksheetStructureSource>();
-        var calculation = new WorkbookCalculation(book);
+        WorkbookCalculation? calculation = null;
         for (int index = 0; index < book.Sheets.Length; index++)
         {
             var sheet = book.Sheets[index];
-            if (!appends.TryGetValue(sheet.Id, out var charts)) continue;
+            if (!appends.TryGetValue(sheet.Id, out var appended)) continue;
             var native = layout.Worksheets[sheet.Id];
             var structure = native.Structure;
             var worksheet = parts.GetValueOrDefault(native.Part) ?? package.Xml(native.Part);
@@ -42,41 +42,61 @@ internal static partial class OpenXmlFormat
                 parts[native.Part] = worksheet;
             }
             int order = drawing.Elements().Count();
-            if (worksheet.Name != S + "worksheet" || drawing.Name != WorksheetDrawing + "wsDr" || order != structure.ChartAppendOrder)
+            if (worksheet.Name != S + "worksheet" || drawing.Name != WorksheetDrawing + "wsDr" || order != structure.DrawingAppendOrder)
                 throw new InvalidDataException("工作表原有绘图与保存预检不一致。");
             var usedIds = drawing.Descendants(WorksheetDrawing + "cNvPr").Select(node =>
                 uint.TryParse(Attr(node, "id"), NumberStyles.None, CultureInfo.InvariantCulture, out var id) ? id : 0u).ToHashSet();
             uint nextId = 1;
             var chartParts = structure.ChartParts.ToBuilder();
             int lastRow = structure.LastDrawingRow, lastColumn = structure.LastDrawingColumn;
-            foreach (var chart in charts)
+            var grid = new WorksheetGridLayout(sheet);
+            var ordered = appended.Charts.Select(chart => (chart.DrawingOrder, Chart: (WorksheetChart?)chart, Shape: (WorksheetDrawing?)null))
+                .Concat(appended.Shapes.Select(shape => (shape.DrawingOrder, Chart: (WorksheetChart?)null, Shape: (WorksheetDrawing?)shape)))
+                .OrderBy(entry => entry.DrawingOrder);
+            foreach (var entry in ordered)
             {
                 package.CheckCancellation();
-                string part = AttachLocalXmlPart(package, drawingPart, $"{AppendedChartPartPrefix}{chart.Id:N}",
-                    OfficeRelationship + "chart", ChartMime, "rIdWorksChart", parts, out string relation);
-                parts.Add(part, WriteWorksheetChart(calculation.CalculateChart(sheet.Id, chart)));
-                chartParts.Add(part);
                 while (!usedIds.Add(nextId)) nextId++;
-                drawing.Add(CreateWorksheetAnchor(chart.Anchor,
-                    WriteWorksheetChartFrame(nextId++, relation, chart.Formatting?.Description), chart.PrintWithSheet));
-                string identity = ChartIdentity(index, order++);
-                identities.Add(new XElement(Id + "object", new XAttribute("key", identity), new XAttribute("id", chart.Id)));
-                for (int series = 0; series < chart.Series.Length; series++)
-                    identities.Add(new XElement(Id + "object", new XAttribute("key", $"{identity}:series:{series}"),
-                        new XAttribute("id", chart.Series[series].Id)));
-                if (chart.Anchor.Absolute is null && chart.Anchor.Behavior != WorksheetChartAnchorBehavior.Fixed)
+                WorksheetChartAnchor anchor;
+                if (entry.Chart is { } chart)
                 {
-                    lastRow = Math.Max(lastRow, Math.Max(chart.Anchor.From.Cell.Row, chart.Anchor.To?.Cell.Row ?? -1));
-                    lastColumn = Math.Max(lastColumn, Math.Max(chart.Anchor.From.Cell.Column, chart.Anchor.To?.Cell.Column ?? -1));
+                    string part = AttachLocalXmlPart(package, drawingPart, $"{AppendedChartPartPrefix}{chart.Id:N}",
+                        OfficeRelationship + "chart", ChartMime, "rIdWorksChart", parts, out string relation);
+                    calculation ??= new WorkbookCalculation(book);
+                    parts.Add(part, WriteWorksheetChart(calculation.CalculateChart(sheet.Id, chart)));
+                    chartParts.Add(part);
+                    anchor = chart.Anchor;
+                    drawing.Add(CreateWorksheetAnchor(anchor,
+                        WriteWorksheetChartFrame(nextId++, relation, chart.Formatting?.Description), chart.PrintWithSheet));
+                    string identity = ChartIdentity(index, order);
+                    AddIdentity(identity, chart.Id);
+                    for (int series = 0; series < chart.Series.Length; series++)
+                        AddIdentity($"{identity}:series:{series}", chart.Series[series].Id);
+                }
+                else
+                {
+                    var shape = entry.Shape!;
+                    anchor = shape.Anchor;
+                    drawing.Add(CreateWorksheetAnchor(anchor, WriteWorksheetObject(grid, shape, nextId++), shape.PrintWithSheet));
+                    AddIdentity(DrawingIdentity(index, order), shape.Id);
+                }
+                order++;
+                if (anchor.Absolute is null && anchor.Behavior != WorksheetChartAnchorBehavior.Fixed)
+                {
+                    lastRow = Math.Max(lastRow, Math.Max(anchor.From.Cell.Row, anchor.To?.Cell.Row ?? -1));
+                    lastColumn = Math.Max(lastColumn, Math.Max(anchor.From.Cell.Column, anchor.To?.Cell.Column ?? -1));
                 }
             }
             changes.Add(sheet.Id, structure with
             {
-                DrawingPart = drawingPart, ChartParts = chartParts.ToImmutable(), ChartAppendOrder = order,
+                DrawingPart = drawingPart, ChartParts = chartParts.ToImmutable(), DrawingAppendOrder = order,
                 LastDrawingRow = lastRow, LastDrawingColumn = lastColumn
             });
         }
         return changes;
+
+        void AddIdentity(string key, Guid id) =>
+            identities.Add(new XElement(Id + "object", new XAttribute("key", key), new XAttribute("id", id)));
     }
 
     private static void RefreshPastedChartCaches(PackageReader package, WorkbookDocument book, WorkbookPackageLayout layout,
@@ -128,7 +148,7 @@ internal static partial class OpenXmlFormat
             !item.HasElements && (item.Name == ChartXml + "ptCount" || item.Name == ChartXml + "formatCode"));
     }
 
-    private static WorkbookPackageLayout UpdatedWorkbookChartLayout(byte[] bytes, WorkbookDocument book, WorkbookPackageLayout layout,
+    private static WorkbookPackageLayout UpdatedWorkbookDrawingLayout(byte[] bytes, WorkbookDocument book, WorkbookPackageLayout layout,
         IReadOnlyDictionary<Guid, WorksheetStructureSource> structures, CancellationToken token)
     {
         using var package = new PackageReader(bytes, token);

@@ -360,5 +360,6 @@ public static partial class WorksClipboard
 [JsonSourceGenerationOptions(GenerationMode = JsonSourceGenerationMode.Metadata)]
 [JsonSerializable(typeof(WorksTableClipboard))]
 [JsonSerializable(typeof(WorksChartClipboard))]
+[JsonSerializable(typeof(WorksShapeClipboard))]
 [JsonSerializable(typeof(WorksClipboardImage))]
 internal sealed partial class WorksClipboardJson : JsonSerializerContext;

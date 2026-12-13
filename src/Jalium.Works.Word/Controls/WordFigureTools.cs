@@ -82,6 +82,7 @@ public partial class WordEditor
             Locate = new(() => _ = LocateAsync(Selected?.Figure.Root.Id, null), () => Selected is not null);
             OpenChartData = new(() => SetDataOpen(true), () => _owner._chartData is not null && Selected?.Figure.Root.Chart is not null);
             CopyChart = new(CopySelectedChart, () => Selected?.Figure.Root.Chart is not null);
+            CopyShape = new(CopySelectedShape, () => Selected?.Figure.Root is { Chart: null });
             PasteChart = new(owner.PasteChartFromClipboard, () => owner.CanPasteBody);
             ReadChartWorkbook = new(parameter => _ = ReadChartWorkbookAsync(parameter as ChartWorkbookRangeRequest), _ => CanEditChart);
             EmbedChartWorkbook = new(EmbedChartWorkbookCache, () => CanEditChart && Selected?.Figure.Root.Chart?.WorkbookLink is not null);
@@ -100,6 +101,7 @@ public partial class WordEditor
         public WorksCommand Locate { get; }
         public WorksCommand OpenChartData { get; }
         public WorksCommand CopyChart { get; }
+        public WorksCommand CopyShape { get; }
         public WorksCommand PasteChart { get; }
         public ImmutableArray<FigureRow> Rows { get; private set; } = [];
 
@@ -110,6 +112,7 @@ public partial class WordEditor
         public Visibility SelectionVisibility => UiState.Visible(Selected is not null && !_chartOpen);
         public Visibility ChartDataVisibility => UiState.Visible(_chartOpen && Selected?.Figure.Root.Chart is not null);
         public Visibility ChartButtonVisibility => UiState.Visible(Selected?.Figure.Root.Chart is not null);
+        public Visibility ShapeButtonVisibility => UiState.Visible(Selected?.Figure.Root is { Chart: null });
         public bool RotationReadOnly => !CanEdit || Selected?.Figure.Root.Chart is not null;
         public Visibility TextVisibility => UiState.Visible(Selected?.Figure.Root.Kind is TextFigureKind.Rectangle or TextFigureKind.Ellipse or TextFigureKind.TextBox or TextFigureKind.WordArt);
         public bool IsReadOnly => !CanEdit;
@@ -129,6 +132,7 @@ public partial class WordEditor
                 Notify(nameof(SelectionVisibility));
                 Notify(nameof(ChartDataVisibility));
                 Notify(nameof(ChartButtonVisibility));
+                Notify(nameof(ShapeButtonVisibility));
                 Notify(nameof(TextVisibility));
                 Requery();
             }
@@ -188,7 +192,7 @@ public partial class WordEditor
             Notify(nameof(IsReadOnly)); Notify(nameof(PositionReadOnly)); Notify(nameof(RotationReadOnly));
             Toggle.Requery(); Insert.Requery(); Apply.Requery(); Delete.Requery(); Group.Requery(); Ungroup.Requery();
             Align.Requery(); Layer.Requery(); Palette.Requery(); Locate.Requery(); OpenChartData.Requery();
-            CopyChart.Requery(); PasteChart.Requery();
+            CopyChart.Requery(); PasteChart.Requery(); CopyShape.Requery();
             UpdateChartPane();
         }
 

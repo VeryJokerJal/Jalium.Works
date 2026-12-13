@@ -20,6 +20,8 @@ public partial class PowerPointEditor
             if (Clipboard.GetDataObject() is not { } data) return;
             if (data.GetDataPresent(WorksClipboard.ChartFormat, autoConvert: false))
                 await PasteChartAsync(data);
+            else if (WorksClipboardHost.ReadShape(data) is { } shape)
+                await PasteShapeAsync(shape);
             else if (WorksClipboardHost.ReadTable(data) is { } table)
                 await PasteTableClipboardAsync(table, null);
             else if (WorksClipboardHost.ReadRichText(data, nativeClipboard: true) is { } rich)

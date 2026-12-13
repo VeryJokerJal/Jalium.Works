@@ -1,0 +1,117 @@
+#if WORKS_VERIFY_EDITOR_LIFETIME
+using Jalium.UI;
+using Jalium.UI.Controls;
+using Jalium.Works.Engine;
+using Jalium.Works.Excel;
+using Jalium.Works.PowerPoint;
+using Jalium.Works.Word;
+
+namespace Jalium.Works.Desktop;
+
+public partial class WorksWindow
+{
+    private async Task VerifyShapeClipboardAsync(string profile)
+    {
+        const string ink = "#7554BE";
+        const string label = "交付计划";
+        const string description = "评审里程碑";
+        string sourcePath = Path.Combine(profile, "图形源.pptx");
+        string wordPath = Path.Combine(profile, "图形审阅.docx");
+        string sheetPath = Path.Combine(profile, "图形汇总.xlsx");
+        var original = new SlideObject(Guid.NewGuid(), SlideObjectKind.Ellipse, new(125, 105, 170, 92),
+            label, 19, "#172A26", ink, Stroke: "#543890", Rotation: 18, AlternateText: description);
+        var slide = new Slide(Guid.NewGuid(), null, [original]);
+        var paragraph = TextParagraph.Create("本页记录项目的评审结果。");
+        await using (var deck = PowerPointSdk.FromDocument(new PresentationDocument(Guid.NewGuid(), [slide])))
+            await deck.SaveAsync(sourcePath);
+        await using (var doc = WordSdk.FromDocument(new TextDocument(Guid.NewGuid(), [paragraph], new())))
+            await doc.SaveAsync(wordPath);
+        await using (var book = ExcelSdk.Create())
+            await book.SaveAsync(sheetPath);
+
+        var presentation = await OpenAsync<PowerPointEditor>(sourcePath);
+        await WaitAsync(() => LifetimePart<SlideStage>(presentation, "PART_Stage") is { IsVisible: true }, "open the source slide");
+        if (!presentation.LocateCompatibilityTarget(new(slide.Id, original.Id)))
+            throw new InvalidOperationException("The source shape could not be selected.");
+        var stage = LifetimePart<SlideStage>(presentation, "PART_Stage")!;
+        stage.Focus();
+        await WaitAsync(() => stage.IsKeyboardFocused, "focus the slide stage");
+        await SendClipboardShortcutAsync("ctrl+c");
+        await WaitAsync(() => Clipboard.GetDataObject() is { } data && WorksClipboardHost.ReadShape(data) is
+            { Root.Text: label, Root.Kind: TextFigureKind.Ellipse, Root.AlternateText: description }, "copy the editable slide shape");
+
+        var word = await OpenAsync<WordEditor>(wordPath);
+        var wordTab = _model.ActiveTab!;
+        if (LifetimePart<WordPageView>(word, "PART_PageView") is not { IsVisible: true })
+        {
+            await WaitAsync(() => Find<WorkButton>(word, button => button.AccessibleName == "页面视图" && button.IsEnabled) is not null,
+                "find the Word page view command");
+            Find<WorkButton>(word, button => button.AccessibleName == "页面视图" && button.IsEnabled)!.PerformClick();
+        }
+        await WaitAsync(() => LifetimePart<WordPageView>(word, "PART_PageView") is { IsVisible: true } page &&
+            Find<WorkButton>(page, button => button.Content is "编辑页面" && button.IsEnabled) is not null, "open the fixed Word page");
+        var pageView = LifetimePart<WordPageView>(word, "PART_PageView")!;
+        Find<WorkButton>(pageView, button => button.Content is "编辑页面")!.PerformClick();
+        await WaitAsync(() => pageView.ChartPastePosition is not null, "locate the Word paste position");
+        if (!word.TryPasteFixedPageShape(pageView))
+            throw new InvalidOperationException("The Word page did not receive the editable shape clipboard.");
+        LifetimePart<Button>(await ReviewAsync(), "PART_PrimaryButton")!.PerformClick();
+        await WaitAsync(() => wordTab.Session.Snapshot.Document is TextDocument { Figures: [{ Root.Text: label, Root.Fill: ink }] },
+            "commit an editable figure in Word");
+        var inserted = ((TextDocument)wordTab.Session.Snapshot.Document).Figures[0];
+        if (!word.LocateCompatibilityTarget(new(inserted.AnchorParagraphId, ObjectId: inserted.Root.Id)))
+            throw new InvalidOperationException("The pasted Word figure could not be selected.");
+        await WaitAsync(() => LifetimePart<WorkButton>(word, "PART_CopyWordShape") is { IsVisible: true, IsEnabled: true },
+            "find the copy shape button");
+        LifetimePart<WorkButton>(word, "PART_CopyWordShape")!.PerformClick();
+        await WaitAsync(() => Clipboard.GetDataObject() is { } data && WorksClipboardHost.ReadShape(data)?.Root.Id == inserted.Root.Id,
+            "copy the editable Word figure");
+
+        var excel = await OpenAsync<ExcelEditor>(sheetPath);
+        var excelTab = _model.ActiveTab!;
+        await WaitAsync(() => LifetimePart<CellGrid>(excel, "PART_Grid")?.Sheet is not null, "open the destination worksheet");
+        var grid = LifetimePart<CellGrid>(excel, "PART_Grid")!;
+        var cell = new CellAddress(4, 2);
+        var before = excelTab.Session.Snapshot;
+        await StartWorksheetPasteAsync();
+        LifetimePart<Button>(await ReviewAsync(), "PART_CloseButton")!.PerformClick();
+        await WaitAsync(() => FindReview() is null, "cancel the worksheet shape paste");
+        if (!ReferenceEquals(before, excelTab.Session.Snapshot))
+            throw new InvalidOperationException("Canceling paste changed the worksheet.");
+        await StartWorksheetPasteAsync();
+        LifetimePart<Button>(await ReviewAsync(), "PART_SecondaryButton")!.PerformClick();
+        await WaitAsync(() => excelTab.Session.Snapshot.Document is WorkbookDocument { Sheets: [{ Drawings: [{ } shape] }] } &&
+            shape.Kind == WorksheetDrawingKind.Ellipse && shape.Text == label && shape.AlternateText == description &&
+            shape.Anchor.From.Cell == cell && shape.Fill.HasValue && shape.Fill != 0xFF7554BEU, "paste a worksheet shape with destination colors");
+        excelTab.UndoCommand.Execute(null);
+        await WaitAsync(() => excelTab.Session.Snapshot.Document is WorkbookDocument { Sheets: [{ Drawings.IsEmpty: true }] },
+            "undo the worksheet shape paste");
+        Console.WriteLine("WORKS_SHAPE_CLIPBOARD_DESKTOP_OK");
+
+        async Task<T> OpenAsync<T>(string path) where T : DocumentPane
+        {
+            await _model.OpenPathAsync(path, remember: false, autoShow: true);
+            await WaitAsync(() => _model.ActiveTab is { Editor: T } tab && tab.Session.Path == path, $"open {Path.GetFileName(path)}");
+            return (T)_model.ActiveTab!.Editor;
+        }
+
+        async Task StartWorksheetPasteAsync()
+        {
+            grid.Select(cell, cell, scroll: true);
+            grid.Focus();
+            await WaitAsync(() => grid.IsKeyboardFocused, "focus the destination cell");
+            await SendClipboardShortcutAsync("ctrl+v");
+        }
+
+        async Task<ContentDialog> ReviewAsync()
+        {
+            await WaitAsync(() => FindReview()?.Content is WorksPasteReview review &&
+                LifetimePart<WorksShapeSurface>(review, "PART_ShapePreview") is
+                    { IsVisible: true, ActualWidth: > 150, Shape: { Text: label } }, "render the vector paste preview");
+            return FindReview()!;
+        }
+
+        ContentDialog? FindReview() => Find<ContentDialog>(this, dialog => dialog.Content is WorksPasteReview);
+    }
+}
+#endif

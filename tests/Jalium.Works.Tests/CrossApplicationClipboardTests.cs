@@ -275,6 +275,121 @@ public sealed class CrossApplicationClipboardTests
     }
 
     [Fact]
+    public async Task WordGroupMovesThroughPowerPointAndFinishesAsEditableWorksheetShapes()
+    {
+        await using var word = WordSdk.Create();
+        var paragraph = WordSdk.GetDocument(word).Paragraphs[0];
+        var label = new TextFigureNode(Guid.NewGuid(), TextFigureKind.Rectangle, new(10, 10, 110, 60), "说明",
+            Fill: "#D3E6D7", Stroke: "#437865", Text: "交付计划") { AlternateText = "项目说明" };
+        var badge = new TextFigureNode(Guid.NewGuid(), TextFigureKind.Ellipse, new(140, 20, 52, 52), "进度",
+            Rotation: 30, Fill: "#725ADD", Stroke: "#5940B4");
+        var group = new TextFigureNode(Guid.NewGuid(), TextFigureKind.Group, new(0, 0, 200, 90), "计划组合",
+            Rotation: 10)
+        {
+            ChildSpace = new LogicalBounds(0, 0, 200, 90),
+            Children = [label, badge]
+        };
+        Apply(word, new SetTextFigure(new(paragraph.Id, new(TextPictureHorizontalReference.Column,
+            TextPictureVerticalReference.Paragraph, 10, 8), group)));
+        var source = WorksClipboard.DecodeShape(WorksClipboard.EncodeShape(WordSdk.CopyShape(word, group.Id)));
+        Assert.Equal("交付计划", WorksClipboard.ShapeText(source));
+
+        await using var deck = PowerPointSdk.Create();
+        var slideId = PowerPointSdk.GetDocument(deck).Slides[0].Id;
+        var paste = PowerPointSdk.PreviewPasteShape(deck, slideId, source);
+        Assert.NotEqual(group.Id, paste.Shape.Id);
+        Assert.NotEqual(label.Id, paste.Shape.Children[0].Id);
+        Assert.True(PowerPointSdk.PasteShape(deck, paste, WorksPasteFormatting.KeepSource).Changed);
+        using var presentation = new MemoryStream();
+        await deck.SaveCopyAsync(presentation, Format.Pptx);
+        presentation.Position = 0;
+        await using var reopenedDeck = await PowerPointSdk.OpenAsync(presentation, new WorksOpenOptions("shapes.pptx"));
+        var slide = Assert.Single(PowerPointSdk.GetDocument(reopenedDeck).Slides);
+        var shape = Assert.Single(slide.Objects);
+        Assert.Equal("计划组合", shape.Group!.Name);
+        Assert.Equal(10, shape.Rotation);
+        Assert.Equal("项目说明", shape.Group.Children[0].AlternateText);
+        Assert.Equal("#D3E6D7", shape.Group.Children[0].Fill);
+        var copied = PowerPointSdk.CopyShapes(reopenedDeck, slide.Id, [shape.Id]);
+
+        await using var workbook = ExcelSdk.Create();
+        var sheet = ExcelSdk.GetDocument(workbook).Sheets[0];
+        var target = new CellAddress(6, 4);
+        var preview = ExcelSdk.PreviewPasteShape(workbook, sheet.Id, target, copied);
+        Assert.Contains(preview.Notices, item => item.Code == "SHAPE-GROUP");
+        Assert.Throws<InvalidOperationException>(() => ExcelSdk.PasteShape(workbook, preview, WorksPasteFormatting.KeepSource));
+        Assert.True(ExcelSdk.PasteShape(workbook, preview, WorksPasteFormatting.KeepSource, acceptChanges: true).Changed);
+        var shapes = ExcelSdk.GetDocument(workbook).Sheets[0].Drawings;
+        Assert.Equal(preview.DrawingIds.ToArray(), shapes.Select(item => item.Id));
+        Assert.Equal((uint)0xFFD3E6D7, shapes[0].Fill);
+        Assert.Equal("交付计划", shapes[0].Text);
+        Assert.Equal("项目说明", shapes[0].AlternateText);
+        Assert.Equal(WorksheetDrawingKind.Ellipse, shapes[1].Kind);
+        Assert.Equal(40, shapes[1].Rotation, 4);
+        Assert.True(shapes.All(item => item.Anchor.From.Cell.Row >= target.Row && item.Anchor.From.Cell.Column >= target.Column));
+        Assert.True(workbook.Undo());
+        Assert.Empty(ExcelSdk.GetDocument(workbook).Sheets[0].Drawings);
+        Assert.True(workbook.Redo());
+        using var spreadsheet = new MemoryStream();
+        await workbook.SaveCopyAsync(spreadsheet, Format.Xlsx);
+        spreadsheet.Position = 0;
+        await using var reopenedWorkbook = await ExcelSdk.OpenAsync(spreadsheet, new WorksOpenOptions("shapes.xlsx"));
+        var reopenedShape = ExcelSdk.GetDocument(reopenedWorkbook).Sheets[0].Drawings.First();
+        Assert.Equal(shapes[0].Id, reopenedShape.Id);
+        Assert.Equal(shapes[0].Fill, reopenedShape.Fill);
+        Assert.Equal("交付计划", reopenedShape.Text);
+    }
+
+    [Fact]
+    public async Task WorksheetShapePastesIntoWordWithDestinationsColorsAndRevisionChecks()
+    {
+        await using var workbook = ExcelSdk.Create();
+        var sheet = ExcelSdk.GetDocument(workbook).Sheets[0];
+        var name = new WorksheetDrawing(Guid.NewGuid(), "路线", WorksheetDrawingKind.TextBox, new(new(new(0, 0))))
+        {
+            Text = "上线评审", Fill = 0xFFDA6D40U, Stroke = 0xFF643024U, AlternateText = "评审节点"
+        };
+        Apply(workbook, new SetWorksheetDrawing(sheet.Id, name.Id, name));
+        var transfer = ExcelSdk.CopyShape(workbook, sheet.Id, name.Id);
+        Assert.Equal("#DA6D40", transfer.Root.Fill);
+        await using var word = WordSdk.Create();
+        var paragraphId = WordSdk.GetDocument(word).Paragraphs[0].Id;
+        var preview = WordSdk.PreviewPasteShape(word, paragraphId, transfer);
+        Assert.True(WordSdk.PasteShape(word, preview, WorksPasteFormatting.MatchDestination).Changed);
+        var inserted = Assert.Single(WordSdk.GetDocument(word).Figures);
+        Assert.Equal(paragraphId, inserted.AnchorParagraphId);
+        Assert.Equal("上线评审", inserted.Root.Text);
+        Assert.NotEqual(transfer.Root.Fill, inserted.Root.Fill);
+        Assert.Equal("REVISION_CONFLICT", Assert.Throws<WorksSdkException>(() =>
+            WordSdk.PasteShape(word, preview, WorksPasteFormatting.MatchDestination)).Diagnostic.Code);
+        using var saved = new MemoryStream();
+        await word.SaveCopyAsync(saved, Format.Docx);
+        saved.Position = 0;
+        await using var reopened = await WordSdk.OpenAsync(saved, new WorksOpenOptions("shapes.docx"));
+        var savedShape = Assert.Single(WordSdk.GetDocument(reopened).Figures).Root;
+        Assert.Equal(inserted.Root.Id, savedShape.Id);
+        Assert.Equal("评审节点", savedShape.AlternateText);
+        Assert.Equal(inserted.Root.Fill, savedShape.Fill);
+    }
+
+    [Fact]
+    public async Task ShapeClipboardRejectsMalformedPayloadsAndUnrepresentableWorksheetTransforms()
+    {
+        Assert.Throws<InvalidDataException>(() => WorksClipboard.DecodeShape("{}"u8));
+        var leaf = new TextFigureNode(Guid.NewGuid(), TextFigureKind.Rectangle, new(3, 4, 50, 70), Rotation: 35, Fill: "#E4E9F1");
+        var group = new TextFigureNode(Guid.NewGuid(), TextFigureKind.Group, new(0, 0, 200, 100))
+        {
+            ChildSpace = new LogicalBounds(0, 0, 100, 100), Children = [leaf]
+        };
+        Assert.Throws<InvalidDataException>(() => WorksClipboard.EncodeShape(new(group with { Children = [leaf, leaf] }, [])));
+        var packet = WorksClipboard.DecodeShape(WorksClipboard.EncodeShape(new(group, [])));
+        await using var workbook = ExcelSdk.Create();
+        var sheet = ExcelSdk.GetDocument(workbook).Sheets[0];
+        Assert.Throws<InvalidOperationException>(() => ExcelSdk.PreviewPasteShape(workbook, sheet.Id, new(0, 0), packet));
+        Assert.Empty(ExcelSdk.GetDocument(workbook).Sheets[0].Drawings);
+    }
+
+    [Fact]
     public async Task UnsupportedChartAndInvalidClipboardPayloadReportFailure()
     {
         Assert.Throws<InvalidDataException>(() => WorksClipboard.DecodeTable("{bad}"u8));

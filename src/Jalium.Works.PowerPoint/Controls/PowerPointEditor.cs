@@ -141,7 +141,7 @@ public partial class PowerPointEditor : DocumentPane
             _stage.RemoveRequested += DeleteObject;
             _stage.ClearCellRequested += ClearTableCell;
             _stage.PasteRequested += PasteRequested;
-            _stage.CopyObjectRequested = () => TryCopyChart() || TryCopyTable(wholeSelection: true);
+            _stage.CopyObjectRequested = () => TryCopySelectedShapes() || TryCopyChart() || TryCopyTable(wholeSelection: true);
             _stage.CopyPictureRequested += CopyPictureRequested;
             _stage.DragOver += PictureDragOver;
             _stage.Drop += PictureDrop;
@@ -240,7 +240,8 @@ public partial class PowerPointEditor : DocumentPane
             _layoutPane?.IsKeyboardFocusWithin == true &&
             e.OriginalSource is WorkButton { DataContext: LayoutTools.ObjectEntry layer } row &&
             ReferenceEquals(row.Command, layer.Activate))
-            e.Handled = layer.Id == ChartForCopy?.Id && TryCopyChart() || layer.Id == TableForCopy?.Id && TryCopyTable();
+            e.Handled = TryCopySelectedShapes(layer.Id) ||
+                layer.Id == ChartForCopy?.Id && TryCopyChart() || layer.Id == TableForCopy?.Id && TryCopyTable();
     }
 
     private void UpdateStage(bool refreshThumbnails)

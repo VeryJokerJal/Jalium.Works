@@ -69,8 +69,23 @@ jobs:
         if: matrix.target == 'Desktop'
         id: regression
         run: |
-          dotnet test tests/Jalium.Works.Tests/Jalium.Works.Tests.csproj -c Release --disable-build-servers `
-            --artifacts-path (Join-Path $env:RUNNER_TEMP 'jalium-works-regression') -p:RestoreLockedMode=true
+          $temporaryRoot = (Resolve-Path -LiteralPath $env:RUNNER_TEMP).ProviderPath
+          $outputPath = Join-Path $temporaryRoot ('jalium-works-regression-' + [Guid]::NewGuid().ToString('N'))
+          try {
+            dotnet test tests/Jalium.Works.Tests/Jalium.Works.Tests.csproj -c Release --disable-build-servers `
+              --artifacts-path $outputPath -p:RestoreLockedMode=true
+            if ($LASTEXITCODE -ne 0) { throw "Managed regression tests failed with exit code $LASTEXITCODE." }
+          } finally {
+            if (Test-Path -LiteralPath $outputPath) {
+              $output = Get-Item -LiteralPath $outputPath -Force
+              if (!$output.PSIsContainer -or $output.FullName -ne [IO.Path]::GetFullPath($outputPath) -or
+                  $output.Parent.FullName -ne [IO.Path]::TrimEndingDirectorySeparator($temporaryRoot) -or
+                  $output.Attributes.HasFlag([IO.FileAttributes]::ReparsePoint)) {
+                throw 'Unexpected managed regression output directory.'
+              }
+              Remove-Item -LiteralPath $output.FullName -Recurse -Force
+            }
+          }
       - name: Verify Native AOT
         if: ${{ !cancelled() && (runner.os != 'Linux' || steps.linux_dependencies.outcome == 'success') && (matrix.target == 'SDK' || steps.regression.outcome == 'success' || steps.regression.outcome == 'failure') }}
         env:

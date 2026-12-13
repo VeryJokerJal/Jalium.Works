@@ -5110,6 +5110,9 @@
                           <sdk:WorkButton Height="32" Content="复制图片" Margin="6,0,0,0" Command="{Binding Drawings.CopyPicture}" />
                         </StackPanel>
                       </StackPanel>
+                      <sdk:WorkButton x:Name="PART_CopyWorksheetShape" Height="32" Margin="0,7,0,0"
+                                      Content="复制图形" Command="{Binding Drawings.CopyShape}"
+                                      Visibility="{Binding Drawings.ShapeVisibility}" />
                     </StackPanel>
                   </StackPanel>
                 </ScrollViewer>

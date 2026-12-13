@@ -3239,6 +3239,22 @@ Excel 在选中单元格处插入图表，并在工作簿末尾创建「图表�
 
 桌面可从工作表图表、Word 图形或 PowerPoint 工具栏选择「复制图表」，再通过「粘贴图表」或 Ctrl+V 打开实际图表预览。Word 的连续正文与分页编辑均可定位图表粘贴位置。受支持的柱形、条形、折线、面积、饼和环形图在 DOCX 与 PPTX 中保存为可编辑的原生图表，并写入缓存和内嵌工作簿。 [无窗口示例](../samples/Jalium.Works.Sdk.Headless/ChartClipboardExample.cs)
 
+### 可编辑图形剪贴板
+
+`WordSdk.CopyShape` 复制正文图形，`ExcelSdk.CopyShape` 复制工作表图形，`PowerPointSdk.CopyShapes` 复制同一图层的图形。三款 SDK 都使用 `WorksShapeClipboard`。源应用可用 `WorksClipboard.EncodeShape` 传输图形快照，有文字的形状还可用 `ShapeText` 提供纯文本剪贴板内容。
+
+```csharp
+var copied = WordSdk.CopyShape(word, figureId);
+var transfer = WorksClipboard.DecodeShape(WorksClipboard.EncodeShape(copied));
+var preview = ExcelSdk.PreviewPasteShape(workbook, sheetId, destinationCell, transfer);
+if (!preview.RequiresConfirmation)
+    ExcelSdk.PasteShape(workbook, preview, WorksPasteFormatting.KeepSource);
+```
+
+`PreviewPasteShape` 绑定修订与目标位置，`PasteShape` 在一次可撤销编辑中提交。普通矩形、椭圆、线条和文本框保留基本外观、文字及替代文字。可选择沿用源配色或匹配目标主题。Word 和 PowerPoint 可保留组合，Excel 在目标单元格附近插入可分别编辑的成员。斜切等超出工作表图形模型的变换会在预览阶段报告。调整尺寸、图形样式或连接关系时，预览提供相应说明，宿主可在用户确认后传入 `acceptChanges: true`。
+
+桌面可在 Word 和 Excel 的图形面板选择「复制图形」，PowerPoint 在画布选中图形后使用 Ctrl+C。三款编辑器通过 Ctrl+V 打开带图形预览的确认对话框，Word 支持连续正文与分页编辑。图形可保存为 DOCX、XLSX 或 PPTX 的原生对象。源 XLSX 的绘图部件可安全扩展时，追加图形可随原包保存。 [无窗口示例](../samples/Jalium.Works.Sdk.Headless/ShapeClipboardExample.cs)
+
 ### Excel 单元格复制粘贴
 
 `ExcelSdk.CopyCells` 按指定修订捕获单元格输入、计算结果、直接样式、条件格式和完整合并区域。`WorksheetCellClipboard.Encode` / `Decode` 可将快照带到另一会话或进程。单次最多 20,000 个单元格。默认压缩筛选或隐藏的源行列，宿主可传入 `visibleOnly: false` 按物理位置复制。Windows 的 `Ctrl+C` 同时提供制表符文本、支持的 HTML 表格及 Works 单元格数据。

@@ -851,6 +851,12 @@ public partial class ExcelEditor : DocumentPane, ICellGridEditHost
                     await ReviewChartPasteAsync(ExcelSdk.PreviewPasteChart(session.Snapshot, sheet.Id, grid.Anchor, chart), session, grid);
                 return;
             }
+            if (WorksClipboardHost.ReadShape(data) is { } shape)
+            {
+                if (RequireSingleWorksheet())
+                    await ReviewShapePasteAsync(ExcelSdk.PreviewPasteShape(session.Snapshot, sheet.Id, grid.Anchor, shape), session, grid);
+                return;
+            }
             if (HasSheetGroup)
             {
                 if (ReadWorksheetClipboard(data) is { } groupedCells)

@@ -102,6 +102,7 @@ public partial class ExcelEditor
             AddPicture = new(() => _ = PickPictureAsync(replace: false), () => Writable);
             ReplacePicture = new(() => _ = PickPictureAsync(replace: true), () => Writable && _loaded?.Kind == WorksheetDrawingKind.Picture);
             CopyPicture = new(CopyCurrentPicture, () => _loaded?.Picture is not null);
+            CopyShape = new(CopyCurrentShape, () => _loaded is { Kind: not WorksheetDrawingKind.Picture });
             Save = new(Apply, () => Writable && _loaded is not null);
             Delete = new(() => { if (_loaded is { } item) Write(item.Id, null); }, () => Writable && _loaded is not null);
             MoveFront = new(() => ChangeLayer(front: true), () => Writable && _loaded is not null);
@@ -114,6 +115,7 @@ public partial class ExcelEditor
         public WorksCommand AddPicture { get; }
         public WorksCommand ReplacePicture { get; }
         public WorksCommand CopyPicture { get; }
+        public WorksCommand CopyShape { get; }
         public WorksCommand Save { get; }
         public WorksCommand Delete { get; }
         public WorksCommand MoveFront { get; }
@@ -127,6 +129,7 @@ public partial class ExcelEditor
         public Visibility Visibility => UiState.Visible(IsOpen);
         public Visibility EditingVisibility => UiState.Visible(_loaded is not null);
         public Visibility PictureVisibility => UiState.Visible(_loaded?.Kind == WorksheetDrawingKind.Picture);
+        public Visibility ShapeVisibility => UiState.Visible(_loaded is { Kind: not WorksheetDrawingKind.Picture });
         public Visibility TextVisibility => UiState.Visible(_loaded?.Kind is WorksheetDrawingKind.TextBox or WorksheetDrawingKind.Rectangle or WorksheetDrawingKind.Ellipse);
         public Visibility CellAnchorVisibility => UiState.Visible(AnchorMode != 2);
         public ImmutableArray<DrawingEntry> Items { get => _items; private set => Set(ref _items, value); }
@@ -205,15 +208,28 @@ public partial class ExcelEditor
             Crop = drawing?.Crop is { } crop ? string.Join("; ", Number(crop.Left * 100), Number(crop.Top * 100),
                 Number(crop.Right * 100), Number(crop.Bottom * 100)) : "";
             Status = "";
-            Notify(nameof(EditingVisibility)); Notify(nameof(PictureVisibility)); Notify(nameof(TextVisibility));
+            Notify(nameof(EditingVisibility)); Notify(nameof(PictureVisibility)); Notify(nameof(ShapeVisibility)); Notify(nameof(TextVisibility));
             Requery();
             _owner.RefreshChartOverlay();
         }
 
         private void Requery()
         {
-            foreach (var command in new[] { Toggle, AddShape, AddPicture, ReplacePicture, CopyPicture, Save, Delete, MoveFront, MoveBack, UseSelection })
+            foreach (var command in new[] { Toggle, AddShape, AddPicture, ReplacePicture, CopyPicture, CopyShape, Save, Delete, MoveFront, MoveBack, UseSelection })
                 command.Requery();
+        }
+
+        private void CopyCurrentShape()
+        {
+            _owner.CommitPendingInput();
+            if (_loaded is not { Kind: not WorksheetDrawingKind.Picture } shape || _owner.ActiveSheet is not { } sheet ||
+                _owner._calculation is not { } calculation) return;
+            try
+            {
+                WorksClipboardHost.CopyShape(ExcelSdk.CopyShape(calculation, sheet.Id, shape.Id));
+                Status = "已复制工作表图形。";
+            }
+            catch (Exception error) when (error is not OutOfMemoryException) { Status = error.Message; }
         }
 
         private void CopyCurrentPicture()

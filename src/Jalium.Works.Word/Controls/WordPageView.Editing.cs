@@ -345,7 +345,7 @@ public sealed partial class WordPageView
     {
         try
         {
-            if (EditingHost?.TryPasteFixedPageChart(this) == true) return;
+            if (EditingHost?.TryPasteFixedPageChart(this) == true || EditingHost?.TryPasteFixedPageShape(this) == true) return;
             if (Clipboard.GetText() is { Length: > 0 } text) ApplyText(text);
         }
         catch (Exception error) when (error is not OutOfMemoryException) { _tools.Message = error.Message; }

@@ -3083,6 +3083,8 @@
                                 Command="{Binding Figures.Toggle}" AccessibleName="关闭图形" />
                 <sdk:WorkButton x:Name="PART_CopyWordChart" DockPanel.Dock="Right" Content="复制图表" Height="28" Margin="0,0,6,0"
                                 Command="{Binding Figures.CopyChart}" Visibility="{Binding Figures.ChartButtonVisibility}" />
+                <sdk:WorkButton x:Name="PART_CopyWordShape" DockPanel.Dock="Right" Content="复制图形" Height="28" Margin="0,0,6,0"
+                                Command="{Binding Figures.CopyShape}" Visibility="{Binding Figures.ShapeButtonVisibility}" />
                 <TextBlock Style="{StaticResource Works.SectionTitle}" Text="图形" FontSize="18" VerticalAlignment="Center" />
               </DockPanel>
               <WrapPanel DockPanel.Dock="Top" Margin="0,0,0,8">

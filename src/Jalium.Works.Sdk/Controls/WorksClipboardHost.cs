@@ -79,11 +79,23 @@ internal static partial class WorksClipboardHost
         Clipboard.SetDataObject(data, copy: true);
     }
 
+    internal static void CopyShape(WorksShapeClipboard shape)
+    {
+        var data = new DataObject();
+        data.SetData(WorksClipboard.ShapeFormat, WorksClipboard.EncodeShape(shape), autoConvert: false);
+        var text = WorksClipboard.ShapeText(shape);
+        if (text.Length != 0) data.SetData(DataFormats.UnicodeText, text);
+        Clipboard.SetDataObject(data, copy: true);
+    }
+
     internal static WorksTableClipboard? ReadTable(IDataObject data) =>
         Read(data, WorksClipboard.TableFormat) is { } bytes ? WorksClipboard.DecodeTable(bytes.AsSpan().TrimEnd((byte)0)) : null;
 
     internal static WorksChartClipboard? ReadChart(IDataObject data) =>
         Read(data, WorksClipboard.ChartFormat) is { } bytes ? WorksClipboard.DecodeChart(bytes.AsSpan().TrimEnd((byte)0)) : null;
+
+    internal static WorksShapeClipboard? ReadShape(IDataObject data) =>
+        Read(data, WorksClipboard.ShapeFormat) is { } bytes ? WorksClipboard.DecodeShape(bytes.AsSpan().TrimEnd((byte)0)) : null;
 
     private static byte[]? Read(IDataObject data, string format)
     {
@@ -92,7 +104,7 @@ internal static partial class WorksClipboardHost
     }
 
     internal static async Task<WorksPasteFormatting?> ConfirmAsync(string title, string summary, IEnumerable<WorksPasteNotice> notices,
-        SlideChart? chartPreview = null)
+        SlideChart? chartPreview = null, TextFigureNode? shapePreview = null)
     {
         string details = string.Join("\n", notices.Select(item => $"• {item.Message}"));
         var result = await new ContentDialog
@@ -103,7 +115,8 @@ internal static partial class WorksClipboardHost
                 Summary = summary,
                 Details = details,
                 DetailsVisibility = details.Length == 0 ? Visibility.Collapsed : Visibility.Visible,
-                ChartPreview = chartPreview
+                ChartPreview = chartPreview,
+                ShapePreview = shapePreview
             },
             PrimaryButtonText = "保留源格式",
             SecondaryButtonText = "匹配目标格式",

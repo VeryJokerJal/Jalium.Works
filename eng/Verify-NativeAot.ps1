@@ -261,6 +261,7 @@ exec "$1"
                 $lifetimeEvidence -notcontains 'WORKS_LINKED_CHART_WORKBOOK_DESKTOP_OK' -or
                 $lifetimeEvidence -notcontains 'WORKS_WORD_LINKED_CHART_DESKTOP_OK' -or
                 $lifetimeEvidence -notcontains 'WORKS_CHART_CLIPBOARD_DESKTOP_OK' -or
+                $lifetimeEvidence -notcontains 'WORKS_SHAPE_CLIPBOARD_DESKTOP_OK' -or
                 $lifetimeEvidence -notcontains 'WORKS_TEMPLATE_GALLERY_OK' -or
                 $lifetimeEvidence -notcontains 'WORKS_EXCEL_STACK_PANEL_OK' -or
                 $lifetimeEvidence -notcontains 'WORKS_EMBEDDED_STACK_PANEL_OK' -or
@@ -412,6 +413,7 @@ JALIUM_WORKS_VERIFY_COMMANDS=restart "$1"
         $sampleEvidence -notcontains 'WORKS_LINKED_CHART_WORKBOOK_SDK_OK' -or
         $sampleEvidence -notcontains 'WORKS_WORD_LINKED_CHART_SDK_OK' -or
         $sampleEvidence -notcontains 'WORKS_CHART_CLIPBOARD_SDK_OK' -or
+        $sampleEvidence -notcontains 'WORKS_SHAPE_CLIPBOARD_SDK_OK' -or
         $sampleEvidence -notcontains 'WORKS_FILE_SOURCE_SDK_OK' -or
         $sampleEvidence -notcontains 'WORKS_TEMPLATE_LIBRARY_OK' -or
         $sampleEvidence -notcontains 'WORKS_EXCEL_STACK_OK' -or

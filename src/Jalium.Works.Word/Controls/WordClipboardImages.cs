@@ -22,6 +22,8 @@ public partial class WordEditor
             if (Clipboard.GetDataObject() is not { } data) return false;
             if (WorksClipboardHost.ReadChart(data) is { } chart)
                 _ = PasteChartAsync(chart);
+            else if (WorksClipboardHost.ReadShape(data) is { } shape)
+                _ = PasteShapeAsync(shape);
             else if (WorksClipboardHost.ReadRichText(data, nativeClipboard: true) is { } rich)
                 _ = PasteRichClipboardAsync(rich);
             else if (WorksClipboardHost.ReadImages(data, preferPlainText: true) is { } images)
