@@ -246,9 +246,10 @@ export NO_AT_BRIDGE=1 XDG_SESSION_TYPE=x11 JALIUM_WINDOW_SYSTEM=x11
 export JALIUM_WORKS_DATA="$2" JALIUM_WORKS_VERIFY_EDITOR_LIFETIME=1
 exec "$1"
 '
-            $lifetimeEvidence = & timeout --kill-after=8s 90s xvfb-run --auto-servernum '--server-args=-screen 0 1920x1080x24 -dpi 96' bash -c $lifetimeProbe editor-lifetime $desktop $lifetimeProfile
+            # One process exercises the editor lifetimes and the clipboard transfer across three editors.
+            & timeout --kill-after=8s 150s xvfb-run --auto-servernum '--server-args=-screen 0 1920x1080x24 -dpi 96' bash -c $lifetimeProbe editor-lifetime $desktop $lifetimeProfile |
+                Tee-Object -Variable lifetimeEvidence | Out-Host
             $lifetimeExitCode = $LASTEXITCODE
-            $lifetimeEvidence | Out-Host
             if ($lifetimeExitCode -ne 0 -or $lifetimeEvidence -notcontains 'WORKS_SDK_EDITOR_LIFETIME_DESKTOP_OK' -or
                 $lifetimeEvidence -notcontains 'WORKS_EXCEL_CUSTOM_PANEL_OK' -or
                 $lifetimeEvidence -notcontains 'WORKS_EXCEL_CHART_BUBBLE_OK' -or
@@ -265,7 +266,7 @@ exec "$1"
                 $lifetimeEvidence -notcontains 'WORKS_EMBEDDED_STACK_PANEL_OK' -or
                 $lifetimeEvidence -notcontains 'WORKS_EXCEL_CUSTOM_CANCEL_OK' -or
                 $lifetimeEvidence -notcontains 'WORKS_OBJECT_EDITOR_EVENTS_OK') {
-                throw 'The native Linux SDK editor lifetime check failed.'
+                throw "The native Linux SDK editor lifetime check failed (process exit code $lifetimeExitCode)."
             }
             $commandProfile = Join-Path $work 'command-profile'
             [void][IO.Directory]::CreateDirectory($commandProfile)
