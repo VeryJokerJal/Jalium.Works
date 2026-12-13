@@ -60,15 +60,51 @@ public partial class WorksWindow
             var doc = new RemoteDocument(id, name, DocumentKind.Text, RemoteDocumentRole.Editor, version, []);
             var location = new RemoteSearchLocation(RemoteSearchLocationKind.Paragraph, paragraph.Id,
                 Start: content.IndexOf("预算", StringComparison.Ordinal), Length: 2);
-            var service = new TestStorage(doc, location, bytes);
+            var service = new TestStorage(doc, location, bytes, me);
             var endpoint = new Uri("http://127.0.0.1:5184/");
             using var http = new HttpClient(service, false) { BaseAddress = endpoint };
             _model.RemoteFilesCommand.Execute(null);
             await Until(() => _model.CurrentContent is RemoteFilesWorkspace, "file space");
             var files = (RemoteFilesWorkspace)_model.CurrentContent;
+            await Until(() => Find(files, "使用组织登录")?.Command?.CanExecute(null) == true &&
+                Find(files, "使用令牌连接文件空间") is not null &&
+                Part<TextBox>(files, "PART_DeviceName") is { ActualWidth: > 100, Text.Length: > 0 }, "device login");
+            Console.WriteLine("WORKS_DEVICE_LOGIN_OK");
             files.UseTestServer(http, new(1, me, [], [], [
                 new(id, name, DocumentKind.Text, RemoteDocumentRole.Editor, 3, bytes.Length, DateTimeOffset.UtcNow,
-                    null, null, false, null, null)]));
+                    null, null, false, null, null)]) { TenantId = service.Organization });
+            var devices = Part<WorksDevicePanel>(files, "PART_DevicePanel") ?? throw new InvalidOperationException("Missing device panel.");
+            for (int visit = 0; visit < 3; visit++)
+            {
+                await Until(() => Find(files, "管理登录设备")?.Command?.CanExecute(null) == true, "device entry");
+                Find(files, "管理登录设备")!.Command!.Execute(null);
+                await Until(() => Part<TextBlock>(devices, "PART_ThisDevice")?.Text == "设计工作站" &&
+                    Find(devices, "注销设备 会议室电脑") is not null && Find(devices, "注销其他所有设备") is not null, "device list");
+                if (visit == 0) Console.WriteLine("WORKS_DEVICE_LIST_OK");
+                Find(devices, "注销其他所有设备")!.Command!.Execute(null);
+                await Until(() => Find(devices, "取消注销") is not null, "review sign out");
+                Find(devices, "取消注销")!.Command!.Execute(null);
+                await Until(() => Find(devices, "确认注销") is null && Find(devices, "注销设备 会议室电脑")?.Command?.CanExecute(null) == true,
+                    "canceled device confirmation");
+                if (service.Logouts != 0) throw new InvalidOperationException("A canceled logout modified a device.");
+                if (visit < 2)
+                {
+                    Find(files, "从登录设备返回文件空间")!.Command!.Execute(null);
+                    await Until(() => !devices.IsVisible && devices.Snapshot is null, "clear device panel");
+                }
+            }
+            Console.WriteLine("WORKS_DEVICE_REOPEN_OK");
+            Find(devices, "注销设备 会议室电脑")!.Command!.Execute(null);
+            await Until(() => Find(devices, "确认注销") is not null &&
+                Part<TextBlock>(devices, "PART_Question")?.Text.Contains("会议室电脑") == true, "confirm one device");
+            Console.WriteLine("WORKS_DEVICE_CONFIRM_OK");
+            Find(devices, "确认注销")!.Command!.Execute(null);
+            await Until(() => service.Logouts == 1 && devices.Snapshot?.Devices.Length == 1 &&
+                Part<TextBlock>(devices, "PART_NoDevices")?.IsVisible == true, "confirmed logout");
+            Find(files, "从登录设备返回文件空间")!.Command!.Execute(null);
+            await Until(() => !devices.IsVisible && devices.Snapshot is null &&
+                Find(files, "打开全文搜索")?.Command?.CanExecute(null) == true, "return to files");
+            Console.WriteLine("WORKS_DEVICE_PANEL_OK");
             await Until(() => Find(files, "打开全文搜索") is not null, "search entry");
             Find(files, "打开全文搜索")!.Command!.Execute(null);
             await Until(() => Part<WorksDocumentSearch>(files, "PART_DocumentSearch") is { IsVisible: true } box &&
@@ -272,8 +308,11 @@ public partial class WorksWindow
 
     // This handler never opens a socket. It deliberately returns one inaccessible hit and an
     // ambiguous write failure so the real client, templates and on-disk draft protocol run together.
-    private sealed class TestStorage(RemoteDocument document, RemoteSearchLocation location, byte[] content) : HttpMessageHandler
+    private sealed class TestStorage(RemoteDocument document, RemoteSearchLocation location, byte[] content, Guid owner) : HttpMessageHandler
     {
+        internal Guid Organization { get; } = Guid.NewGuid();
+        private readonly Guid _current = Guid.NewGuid(), _meetingRoom = Guid.NewGuid();
+        internal int Logouts;
         private readonly object _gate = new();
         private RemoteDocumentVersion _head = document.CurrentVersion;
         private readonly List<(string Key, string Digest)> _attempts = [];
@@ -287,6 +326,21 @@ public partial class WorksWindow
         {
             var path = request.RequestUri!.AbsolutePath;
             var json = WorksProtocolJson.Default;
+            if (path == "/v1/sessions" && request.Method == HttpMethod.Get)
+            {
+                var now = DateTimeOffset.UtcNow;
+                var current = new RemoteDevice(_current, "设计工作站", true, true, now.AddMinutes(-12), now, now.AddHours(7));
+                var room = new RemoteDevice(_meetingRoom, "会议室电脑", true, true, now.AddHours(-3), now.AddMinutes(-7), now.AddHours(3));
+                return Reply(new RemoteDeviceDirectory(Organization, owner, _current, Logouts == 0 ? [current, room] : [current]),
+                    json.RemoteDeviceDirectory);
+            }
+            if (path.StartsWith("/v1/sessions/", StringComparison.Ordinal))
+            {
+                if (request.Method != HttpMethod.Delete || path != $"/v1/sessions/{_meetingRoom:D}")
+                    throw new InvalidOperationException("The wrong device was selected for logout.");
+                Interlocked.Increment(ref Logouts);
+                return new(HttpStatusCode.NoContent);
+            }
             if (path.EndsWith("/search", StringComparison.Ordinal))
             {
                 Interlocked.Increment(ref Searches);

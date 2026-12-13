@@ -726,7 +726,8 @@ internal sealed partial class ConversionQueue : BackgroundService
             start.ArgumentList.Add(start.FileName);
             start.FileName = "dotnet";
         }
-        foreach (var name in new[] { "JALIUM_WORKS_SERVICE_KEYS", "JALIUM_WORKS_SERVICE_DATA", "ASPNETCORE_URLS" })
+        foreach (var name in new[] { "JALIUM_WORKS_SERVICE_KEYS", "JALIUM_WORKS_SERVICE_DATA", "JALIUM_WORKS_IDENTITY",
+            "JALIUM_WORKS_IDENTITY_SECRET", "ASPNETCORE_URLS" })
             start.Environment.Remove(name);
         long outputBudget = entry.OutputBudgetBytes ?? throw new InvalidOperationException("The job has no output reservation.");
         start.Environment[WorkerArtifactOutputLimit.EnvironmentVariable] = outputBudget.ToString(CultureInfo.InvariantCulture);

@@ -32,7 +32,7 @@ internal static partial class SharedRoutes
             CancellationToken token) =>
         {
             var request = await DocumentRoutes.ReadJson(context, WorksProtocolJson.Default.RemoteLinkUnlock, token, 4096);
-            var (grant, ticket) = await archive.UnlockFolderLinkAsync(authenticated(context), request, token);
+            var (grant, ticket) = await archive.UnlockFolderLinkAsync(authenticated(context), request, token, SessionRoutes.Device(context));
             await RecordUnlockAsync(context, audit, ticket, null, token);
             return grant;
         }).WithMetadata(new SharedRoute(Unlock: true)).RequireRateLimiting("share-unlock");

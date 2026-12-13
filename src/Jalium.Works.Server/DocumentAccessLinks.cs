@@ -16,6 +16,7 @@ internal sealed partial class DocumentArchive
     private const int TicketSignatureBytes = 32;
     private const int SignedTicketBytes = TicketPayloadBytes + TicketSignatureBytes;
     private const int CapacityTicketBytes = SignedTicketBytes + 16;
+    private const int DeviceTicketBytes = CapacityTicketBytes + 16;
     private static readonly TimeSpan MaximumLinkLifetime = TimeSpan.FromDays(90);
     private static readonly TimeSpan TicketLifetime = TimeSpan.FromMinutes(45);
     private readonly byte[] _linkSigningKey = RandomNumberGenerator.GetBytes(32);
@@ -107,7 +108,7 @@ internal sealed partial class DocumentArchive
     }, token);
 
     internal async Task<(RemoteLinkGrant Grant, LinkTicket Ticket)> UnlockLinkAsync(ServicePrincipal? caller, RemoteLinkUnlock request,
-        CancellationToken token)
+        CancellationToken token, Guid? deviceId = null)
     {
         var (identity, digest) = ReadAccessKey(request.Key);
         Guid actor = LinkActor(caller, identity);
@@ -121,7 +122,7 @@ internal sealed partial class DocumentArchive
         return await Locked(async () =>
         {
             var (record, stored) = await FindActiveLink(identity, actor, token);
-            var ticket = await AdmitSharedAsync(record, stored, new(identity, actor, LinkSessionExpiry(stored)),
+            var ticket = await AdmitSharedAsync(record, stored, new(identity, actor, LinkSessionExpiry(stored), DeviceId: deviceId),
                 request.SessionId, token);
             return (CreateDocumentGrant(record, stored, ticket), ticket);
         }, token);
@@ -164,7 +165,8 @@ internal sealed partial class DocumentArchive
         if (!AuthenticationHeaderValue.TryParse(request.Headers.Authorization, out var header) ||
             !string.Equals(header.Scheme, "Bearer", StringComparison.OrdinalIgnoreCase) ||
             (!TryDecode(header.Parameter, SignedTicketBytes, out var bytes) &&
-             !TryDecode(header.Parameter, CapacityTicketBytes, out bytes)) ||
+             !TryDecode(header.Parameter, CapacityTicketBytes, out bytes) &&
+             !TryDecode(header.Parameter, DeviceTicketBytes, out bytes)) ||
             !CryptographicOperations.FixedTimeEquals(HMACSHA256.HashData(_linkSigningKey, bytes.AsSpan(0, bytes.Length - TicketSignatureBytes)),
                 bytes.AsSpan(bytes.Length - TicketSignatureBytes)))
             throw Error(401, "SHARE_SESSION_REQUIRED", "请重新打开共享链接。", "获取新的链接会话。");
@@ -172,9 +174,12 @@ internal sealed partial class DocumentArchive
         if (seconds <= DateTimeOffset.UtcNow.ToUnixTimeSeconds())
             throw Error(401, "SHARE_SESSION_EXPIRED", "共享会话已到期。", "重新打开链接后继续。");
         var file = new Guid(bytes.AsSpan(73, 16));
-        Guid? capacityId = bytes.Length == CapacityTicketBytes ? new Guid(bytes.AsSpan(TicketPayloadBytes, 16)) : null;
+        Guid capacityId = bytes.Length >= CapacityTicketBytes ? new Guid(bytes.AsSpan(TicketPayloadBytes, 16)) : Guid.Empty;
+        Guid? device = bytes.Length == DeviceTicketBytes ? new Guid(bytes.AsSpan(TicketPayloadBytes + 16, 16)) : null;
+        if (device is { } id && !_configuration.Devices.IsActive(id)) throw DeviceSessions.InvalidGrant();
         return new(ReadIdentity(bytes), new Guid(bytes.AsSpan(48, 16)), DateTimeOffset.FromUnixTimeSeconds(seconds),
-            IsFolderGrant: bytes[72] == 1, FolderFileId: file == Guid.Empty ? null : file, CapacityId: capacityId);
+            IsFolderGrant: bytes[72] == 1, FolderFileId: file == Guid.Empty ? null : file,
+            CapacityId: capacityId == Guid.Empty ? null : capacityId, DeviceId: device);
     }
 
     internal Task<RemoteSharedDocument> GetSharedAsync(LinkTicket ticket, CancellationToken token) => Locked(async () =>
@@ -392,14 +397,16 @@ internal sealed partial class DocumentArchive
 
     private string Sign(LinkTicket ticket)
     {
-        Span<byte> bytes = stackalloc byte[ticket.CapacityId.HasValue ? CapacityTicketBytes : SignedTicketBytes];
+        Span<byte> bytes = stackalloc byte[ticket.DeviceId.HasValue ? DeviceTicketBytes :
+            ticket.CapacityId.HasValue ? CapacityTicketBytes : SignedTicketBytes];
         WriteIdentity(ticket.Identity, bytes);
         ticket.Subject.TryWriteBytes(bytes[48..64]);
         BinaryPrimitives.WriteInt64LittleEndian(bytes[64..72], ticket.ExpiresAt.ToUnixTimeSeconds());
         bytes[72] = ticket.IsFolderGrant ? (byte)1 : (byte)0;
         ticket.FolderFileId.GetValueOrDefault().TryWriteBytes(bytes[73..TicketPayloadBytes]);
         int payloadLength = bytes.Length - TicketSignatureBytes;
-        if (ticket.CapacityId is { } capacityId) capacityId.TryWriteBytes(bytes[TicketPayloadBytes..payloadLength]);
+        if (bytes.Length >= CapacityTicketBytes) ticket.CapacityId.GetValueOrDefault().TryWriteBytes(bytes[TicketPayloadBytes..payloadLength]);
+        if (ticket.DeviceId is { } device) device.TryWriteBytes(bytes[(TicketPayloadBytes + 16)..payloadLength]);
         HMACSHA256.HashData(_linkSigningKey, bytes[..payloadLength], bytes[payloadLength..]);
         return Base64Url.EncodeToString(bytes);
     }
@@ -475,7 +482,7 @@ internal sealed partial class DocumentArchive
         Guid? DelegationId = null);
     internal readonly record struct LinkIdentity(Guid Tenant, Guid TargetId, Guid Link);
     internal sealed record LinkTicket(LinkIdentity Identity, Guid Subject, DateTimeOffset ExpiresAt,
-        bool IsFolderGrant = false, Guid? FolderFileId = null, Guid? CapacityId = null)
+        bool IsFolderGrant = false, Guid? FolderFileId = null, Guid? CapacityId = null, Guid? DeviceId = null)
     {
         internal ServicePrincipal Principal => new(Identity.Tenant, Subject);
         internal Guid ResourceId => FolderFileId ?? Identity.TargetId;

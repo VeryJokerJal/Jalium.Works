@@ -130,6 +130,7 @@ internal sealed partial class DocumentArchive
         }
 
         if (ticket.ExpiresAt <= now || ticket.ResourceId != record.Id ||
+            ticket.DeviceId is { } device && !_configuration.Devices.IsActive(device) ||
             ticket.Subject != ticket.Identity.Link && !_configuration.ContainsSubject(record.Tenant, ticket.Subject)) return null;
         if (!ticket.IsFolderGrant)
             return ActiveDirectLink(record, ticket.Identity, ticket.Subject, now)?.Public.Access;
@@ -189,6 +190,7 @@ internal sealed partial class DocumentArchive
     {
         internal bool Matches(ServicePrincipal caller, LinkTicket? other) =>
             Caller == caller && Ticket?.Identity == other?.Identity && Ticket?.IsFolderGrant == other?.IsFolderGrant &&
-            Ticket?.FolderFileId == other?.FolderFileId && Ticket?.Subject == other?.Subject && Ticket?.CapacityId == other?.CapacityId;
+            Ticket?.FolderFileId == other?.FolderFileId && Ticket?.Subject == other?.Subject &&
+            Ticket?.CapacityId == other?.CapacityId && Ticket?.DeviceId == other?.DeviceId;
     }
 }

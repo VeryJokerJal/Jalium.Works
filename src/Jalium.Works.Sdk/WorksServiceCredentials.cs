@@ -35,6 +35,15 @@ public sealed class WorksServiceCredentials
 
     public Uri ServiceAddress { get; }
 
+    internal sealed class DeviceStore(Func<CancellationToken, ValueTask<string?>> read) : IWorksServiceCredentialStore
+    {
+        public ValueTask<string?> ReadAsync(string target, CancellationToken token) => read(token);
+        public ValueTask WriteAsync(string target, string bearerToken, CancellationToken token) =>
+            throw new InvalidOperationException("设备令牌由会话管理。");
+        public ValueTask DeleteAsync(string target, CancellationToken token) =>
+            throw new InvalidOperationException("请注销设备会话。");
+    }
+
     /// <summary>Opens a profile backed by the current user's Windows Credential Manager.</summary>
     public static WorksServiceCredentials OpenWindows(Uri serviceAddress, string profile = "default")
     {
@@ -76,6 +85,7 @@ public sealed class WorksServiceCredentials
         token.ThrowIfCancellationRequested();
         string? bearer;
         try { bearer = await _store.ReadAsync(_target, token).ConfigureAwait(false); }
+        catch (WorksSdkException) when (_store is DeviceStore) { throw; }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { throw new OperationCanceledException(token); }
         catch (Exception error) when (error is not OutOfMemoryException) { throw StorageError(); }
         if (bearer is null || !IsBearer(bearer))

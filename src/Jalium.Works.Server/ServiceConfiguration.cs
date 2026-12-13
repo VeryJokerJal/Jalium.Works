@@ -1,8 +1,6 @@
 using System.Collections.Immutable;
 using System.Globalization;
 using System.Net.Http.Headers;
-using System.Security.Cryptography;
-using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Jalium.Works.Engine;
@@ -16,6 +14,9 @@ internal sealed record SharedCapacityPolicy(int Editors, int Viewers, int Writes
 internal sealed class ServiceConfiguration
 {
     private readonly Dictionary<string, ServicePrincipal> _principals;
+    internal required DeviceSessions Devices { get; init; }
+    internal OrganizationIdentity? Identity { get; private init; }
+    private HashSet<string> ConversionKeys { get; init; } = new(StringComparer.Ordinal);
     private readonly Dictionary<(Guid Tenant, Guid Subject), string?> _subjects;
     private HashSet<(Guid Tenant, Guid Subject)> Administrators { get; init; } = [];
     private ServiceAdministration? _administration;
@@ -62,7 +63,7 @@ internal sealed class ServiceConfiguration
             throw new InvalidOperationException("找不到转换工作进程。请检查 JALIUM_WORKS_WORKER。");
         var root = Path.GetFullPath(Require("JALIUM_WORKS_SERVICE_DATA"));
         var entries = ReadKeyEntries(authPath);
-        var principals = entries.ToDictionary(entry => entry.TokenSha256.ToUpperInvariant(),
+        var principals = entries.Where(entry => entry.TokenSha256 is not null).ToDictionary(entry => entry.TokenSha256!.ToUpperInvariant(),
             entry => new ServicePrincipal(entry.TenantId, entry.SubjectId), StringComparer.Ordinal);
         var subjects = entries.GroupBy(entry => (entry.TenantId, entry.SubjectId))
             .ToDictionary(group => group.Key, group => group.Select(entry => entry.DisplayName).FirstOrDefault(name => name is not null));
@@ -78,11 +79,16 @@ internal sealed class ServiceConfiguration
         }
 
         const long mib = 1024 * 1024;
+        int sessionMinutes = JobLimit("JALIUM_WORKS_SESSION_MINUTES", 720, 1, 1440);
+        int accessMinutes = JobLimit("JALIUM_WORKS_ACCESS_MINUTES", 15, 1, 60);
         long jobStoreBytes = JobLimit("JALIUM_WORKS_JOB_STORE_MIB", 8192, 1, 65_536) * mib;
         return new ServiceConfiguration(root, worker, concurrency, principals, subjects,
             Mebibytes("JALIUM_WORKS_UPLOAD_STORE_MIB", 768), Mebibytes("JALIUM_WORKS_UPLOAD_TENANT_MIB", 256),
             ReadSharedCapacity(values))
         {
+            Devices = new(TimeProvider.System, TimeSpan.FromMinutes(accessMinutes), TimeSpan.FromMinutes(sessionMinutes)),
+            Identity = OrganizationIdentity.Load(values["JALIUM_WORKS_IDENTITY"], entries),
+            ConversionKeys = entries.Where(entry => entry.ConversionOnly).Select(entry => entry.TokenSha256!.ToUpperInvariant()).ToHashSet(StringComparer.Ordinal),
             Administrators = entries.Where(entry => entry.Administrator).Select(entry => (entry.TenantId, entry.SubjectId)).ToHashSet(),
             JobStoreBytes = jobStoreBytes,
             JobTenantBytes = Math.Min(jobStoreBytes, JobLimit("JALIUM_WORKS_JOB_TENANT_MIB", 2048, 1, 65_536) * mib),
@@ -140,16 +146,21 @@ internal sealed class ServiceConfiguration
             throw new InvalidOperationException("服务密钥清单为空或超过数量预算。");
         var digests = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var names = new Dictionary<(Guid Tenant, Guid Subject), string>();
-        var roles = new Dictionary<(Guid Tenant, Guid Subject), bool>();
+        var roles = new Dictionary<(Guid Tenant, Guid Subject), (bool Administrator, bool ConversionOnly, string? ExternalSubject)>();
+        var external = new HashSet<string>(StringComparer.Ordinal);
         foreach (var entry in entries)
         {
-            if (entry is null || entry.TenantId == Guid.Empty || entry.SubjectId == Guid.Empty || entry.TokenSha256 is not { Length: 64 } hex
-                || !hex.All(Uri.IsHexDigit) || !digests.Add(hex))
+            if (entry is null || entry.TenantId == Guid.Empty || entry.SubjectId == Guid.Empty ||
+                (entry.TokenSha256 is null) == (entry.ExternalSubject is null) ||
+                entry.TokenSha256 is { } hex && (hex.Length != 64 || !hex.All(Uri.IsHexDigit) || !digests.Add(hex)) ||
+                entry.ExternalSubject is { } sub && (sub.Length is < 1 or > 256 || sub.Trim() != sub || sub.Any(char.IsControl) || !external.Add(sub)) ||
+                entry.ConversionOnly && (entry.Administrator || entry.TokenSha256 is null))
                 throw new InvalidOperationException("服务密钥清单包含无效或重复的条目。");
             var identity = (entry.TenantId, entry.SubjectId);
-            if (roles.TryGetValue(identity, out bool role) && role != entry.Administrator)
-                throw new InvalidOperationException("同一账户的管理员角色配置不一致。");
-            roles[identity] = entry.Administrator;
+            var grants = (entry.Administrator, entry.ConversionOnly, entry.ExternalSubject);
+            if (roles.TryGetValue(identity, out var role) && role != grants)
+                throw new InvalidOperationException("同一账户的登录方式或权限配置不一致。");
+            roles[identity] = grants;
             if (entry.DisplayName is { } name)
             {
                 var subject = (entry.TenantId, entry.SubjectId);
@@ -162,14 +173,30 @@ internal sealed class ServiceConfiguration
         return entries;
     }
 
-    internal ServicePrincipal? Authenticate(HttpRequest request)
+    internal static string? CredentialDigest(HttpRequest request)
     {
         if (!AuthenticationHeaderValue.TryParse(request.Headers.Authorization, out var header) ||
             !string.Equals(header.Scheme, "Bearer", StringComparison.OrdinalIgnoreCase)
             || header.Parameter is not { Length: >= 32 and <= 240 } value)
             return null;
-        var digest = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(value)));
-        return _principals.GetValueOrDefault(digest);
+        return DeviceSessions.Digest(value);
+    }
+
+    internal ServicePrincipal? Authenticate(HttpContext context)
+    {
+        if (CredentialDigest(context.Request) is not { } digest) return null;
+        if (_principals.TryGetValue(digest, out var principal))
+        {
+            if (ConversionKeys.Contains(digest) &&
+                context.GetEndpoint()?.Metadata.GetMetadata<ServiceAuditOperation>()?.Value is not
+                    (RemoteServiceOperation.SubmitJob or RemoteServiceOperation.ReadJob or RemoteServiceOperation.CancelJob or
+                     RemoteServiceOperation.RetryJob or RemoteServiceOperation.ReplayJob or RemoteServiceOperation.DownloadJob))
+                throw ConversionQueue.Failure(403, "JOB_ACCOUNT_ONLY", "此凭据仅可操作转换与验证作业。", "请使用个人账户登录。");
+            return principal;
+        }
+        var device = Devices.Authenticate(digest, out var id);
+        if (id.HasValue) SessionRoutes.SetDevice(context, id.Value);
+        return device;
     }
 
     internal bool ContainsSubject(Guid tenant, Guid subject) => _subjects.ContainsKey((tenant, subject));
@@ -177,5 +204,6 @@ internal sealed class ServiceConfiguration
     internal string? DisplayName(Guid tenant, Guid subject) => _subjects.GetValueOrDefault((tenant, subject));
 
     [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
-    internal sealed record KeyEntry(Guid TenantId, Guid SubjectId, string TokenSha256, string? DisplayName = null, bool Administrator = false);
+    internal sealed record KeyEntry(Guid TenantId, Guid SubjectId, string? TokenSha256 = null, string? DisplayName = null,
+        bool Administrator = false, bool ConversionOnly = false, string? ExternalSubject = null);
 }

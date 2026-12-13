@@ -6,6 +6,11 @@ namespace Jalium.Works.Sdk;
 [JsonSourceGenerationOptions(JsonSerializerDefaults.Web, AllowOutOfOrderMetadataProperties = true,
     GenerationMode = JsonSourceGenerationMode.Metadata)]
 [JsonSerializable(typeof(WorksDiagnostic))]
+[JsonSerializable(typeof(RemoteDeviceDirectory))]
+[JsonSerializable(typeof(DeviceGrant))]
+[JsonSerializable(typeof(DeviceLogin))]
+[JsonSerializable(typeof(OrganizationLogin))]
+[JsonSerializable(typeof(OrganizationCode))]
 [JsonSerializable(typeof(WorksJob))]
 [JsonSerializable(typeof(RemoteDocument))]
 [JsonSerializable(typeof(RemoteBeginDocumentUpload))]

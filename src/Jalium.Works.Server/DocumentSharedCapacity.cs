@@ -70,7 +70,7 @@ internal sealed partial class DocumentArchive
 
         Guid session = Guid.NewGuid();
         var issued = ticket with { CapacityId = session };
-        room.Add(session, new(issued, clientSessionId, requested, effective, policy.IdleSeconds, operations));
+        room.Add(session, new(issued, clientSessionId, requested, effective, policy.IdleSeconds, operations, _configuration.Devices));
         return issued;
     }
 
@@ -156,7 +156,7 @@ internal sealed partial class DocumentArchive
     }
 
     private static bool SameSharedAuthority(LinkTicket issued, LinkTicket current) =>
-        issued.Identity == current.Identity && issued.Subject == current.Subject &&
+        issued.Identity == current.Identity && issued.Subject == current.Subject && issued.DeviceId == current.DeviceId &&
         issued.IsFolderGrant == current.IsFolderGrant && issued.FolderFileId == current.FolderFileId;
 
     private static JobFailure SharedCapacityFull() =>
@@ -196,7 +196,7 @@ internal sealed partial class DocumentArchive
     }
 
     private sealed class SharedAdmission(LinkTicket ticket, Guid? clientSessionId, RemoteLinkAccess requested,
-        RemoteLinkAccess effective, int idleSeconds, SharedOperationBudget? operations)
+        RemoteLinkAccess effective, int idleSeconds, SharedOperationBudget? operations, DeviceSessions devices)
     {
         private long _lastActivity = Stopwatch.GetTimestamp();
         private int _activeWrites;
@@ -208,6 +208,7 @@ internal sealed partial class DocumentArchive
         internal RemoteLinkAccess EffectiveAccess { get; } = effective;
 
         internal bool IsActive(DateTimeOffset now) => !_released && Ticket.ExpiresAt > now &&
+            (Ticket.DeviceId is not { } device || devices.IsActive(device)) &&
             (Volatile.Read(ref _activeWrites) > 0 ||
              Stopwatch.GetElapsedTime(Volatile.Read(ref _lastActivity)).TotalSeconds < idleSeconds);
 

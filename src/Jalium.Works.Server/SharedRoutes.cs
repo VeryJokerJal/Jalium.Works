@@ -38,7 +38,7 @@ internal static partial class SharedRoutes
         app.MapPost("/v1/shared/open", async (HttpContext context, DocumentArchive archive, ServiceAuditJournal audit, CancellationToken token) =>
         {
             var request = await DocumentRoutes.ReadJson(context, WorksProtocolJson.Default.RemoteLinkUnlock, token, 4096);
-            var (grant, ticket) = await archive.UnlockLinkAsync(authenticated(context), request, token);
+            var (grant, ticket) = await archive.UnlockLinkAsync(authenticated(context), request, token, SessionRoutes.Device(context));
             await RecordUnlockAsync(context, audit, ticket, grant.Document.Version.Revision, token);
             return grant;
         }).WithMetadata(new SharedRoute(Unlock: true)).RequireRateLimiting("share-unlock");

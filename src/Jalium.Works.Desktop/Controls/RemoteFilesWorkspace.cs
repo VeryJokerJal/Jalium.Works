@@ -13,6 +13,7 @@ namespace Jalium.Works.Desktop;
 [TemplatePart(Name = "PART_FileSpaceSurface", Type = typeof(FrameworkElement))]
 [TemplatePart(Name = "PART_FileSpaceToken", Type = typeof(PasswordBox))]
 [TemplatePart(Name = "PART_DocumentSearch", Type = typeof(WorksDocumentSearch))]
+[TemplatePart(Name = "PART_DevicePanel", Type = typeof(WorksDevicePanel))]
 internal sealed partial class RemoteFilesWorkspace : Control, IDisposable
 {
     private readonly CancellationTokenSource _lifetime = new();
@@ -25,6 +26,7 @@ internal sealed partial class RemoteFilesWorkspace : Control, IDisposable
 
     // The search control is instantiated only by the deferred file-space template.
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicParameterlessConstructor, typeof(WorksDocumentSearch))]
+    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicParameterlessConstructor, typeof(WorksDevicePanel))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(View))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(Choice))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(FileRow))]
@@ -51,6 +53,7 @@ internal sealed partial class RemoteFilesWorkspace : Control, IDisposable
 
     public override void OnApplyTemplate()
     {
+        AttachDevices(null);
         DetachSearch();
         _password?.Clear();
         _surface?.ClearValue(DataContextProperty);
@@ -58,6 +61,7 @@ internal sealed partial class RemoteFilesWorkspace : Control, IDisposable
         _surface = GetTemplateChild("PART_FileSpaceSurface") as FrameworkElement;
         _password = GetTemplateChild("PART_FileSpaceToken") as PasswordBox;
         if (_surface is not null && !_disposed) _surface.DataContext = TemplateState;
+        if (!_disposed) AttachDevices(GetTemplateChild("PART_DevicePanel") as WorksDevicePanel);
         if (!_disposed && GetTemplateChild("PART_DocumentSearch") is WorksDocumentSearch panel)
         {
             _search = panel;
@@ -79,6 +83,7 @@ internal sealed partial class RemoteFilesWorkspace : Control, IDisposable
     {
         if (_disposed) return;
         _disposed = true;
+        AttachDevices(null);
         DetachSearch();
         Unloaded -= OnUnloaded;
         _password?.Clear();
@@ -129,7 +134,11 @@ internal sealed partial class RemoteFilesWorkspace : Control, IDisposable
             SaveOffline = Command(PinOfflineAsync, () => ActiveFile && _files is not null);
             SyncOffline = Command(SyncOfflineAsync, () => _files is not null && OfflineRows.Length != 0);
             Connect = Command(ConnectAsync, () => _http is null);
-            Disconnect = new(DisconnectNow, () => _http is not null && _operation is null);
+            OrganizationLogin = new(() => _ = RunAsync(ConnectOrganizationAsync, useTimeout: false),
+                () => _http is null && _operation is null);
+            Devices = Command(OpenDevicesAsync, () => _documents is not null && DeviceDirectory is null);
+            BackToFiles = new(() => ShowDirectory(null), () => _operation is null && DeviceDirectory is not null);
+            Disconnect = Command(DisconnectAsync, () => _http is not null);
             Cancel = new(() => _operation?.Cancel(), () => _operation is not null);
             Refresh = Command(RefreshAsync, () => _files is not null);
             Upload = Command(UploadAsync, () => _files is not null && InFolderView);
@@ -231,7 +240,7 @@ internal sealed partial class RemoteFilesWorkspace : Control, IDisposable
         };
         public string Count => $"{Rows.Length} 项";
         public Visibility LoginVisible => UiState.Visible(!_showOffline && _snapshot is null);
-        public Visibility BrowserVisible => UiState.Visible(!_showOffline && _snapshot is not null);
+        public Visibility BrowserVisible => UiState.Visible(!_showOffline && _snapshot is not null && DeviceDirectory is null);
         public Visibility TitleActions => BrowserVisible;
         public Visibility AdministrationVisible => UiState.Visible(_snapshot?.CanAdministerService == true);
         public Visibility BusyVisible => UiState.Visible(_operation is not null);
@@ -261,30 +270,28 @@ internal sealed partial class RemoteFilesWorkspace : Control, IDisposable
 
         private async Task ConnectAsync(CancellationToken token)
         {
-            if (!Uri.TryCreate(Endpoint.Trim().TrimEnd('/') + "/", UriKind.Absolute, out var address)) throw new InvalidOperationException("请输入有效的服务地址。");
+            var address = ServiceAddress();
             string password = _owner.TakePassword();
             bool persistent = OperatingSystem.IsWindows();
             if (!persistent && password.Length == 0)
                 throw new InvalidOperationException("请输入本次连接的服务令牌。");
             string profile = Profile.Trim();
             var credentials = persistent ? WorksServiceCredentials.OpenWindows(address, profile) : new(address, new TemporaryCredential(), profile);
-            var candidate = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false }) { BaseAddress = address, Timeout = TimeSpan.FromSeconds(35) };
+            var authentication = persistent && password.Length != 0 ? new WorksServiceCredentials(address, new TemporaryCredential(), profile) : credentials;
+            if (password.Length != 0)
+                await authentication.SaveAsync(password, token);
+            WorksDeviceSession? session;
             try
             {
-                var authentication = persistent && password.Length != 0 ? new WorksServiceCredentials(address, new TemporaryCredential(), profile) : credentials;
-                if (password.Length != 0)
-                    await authentication.SaveAsync(password, token);
-                var snapshot = await new WorksFileSpaceClient(candidate, authentication).GetAsync(token);
-                if (!ReferenceEquals(authentication, credentials)) await credentials.SaveAsync(password, token);
-                _http = candidate;
-                _shareCredentials = credentials;
-                _files = new(candidate, credentials);
-                _documents = new(candidate, credentials);
-                ApplySnapshot(snapshot);
-                await LoadUploadQueueAsync(token);
-                Status = "已连接文件空间。";
+                session = await WorksDeviceSession.SignInAsync(authentication, DeviceName.Trim(), token);
             }
-            finally { if (!ReferenceEquals(candidate, _http)) candidate.Dispose(); }
+            catch (WorksSdkException error) when (error.Diagnostic.Code == "SERVICE_404")
+            {
+                // Servers predating the device endpoint accept the service key directly.
+                session = null;
+            }
+            await ConnectAccountAsync(session, session?.Credentials ?? authentication,
+                ReferenceEquals(authentication, credentials) ? null : ct => credentials.SaveAsync(password, ct), token);
         }
 
         private async Task OpenAdministrationAsync(CancellationToken token)
@@ -345,12 +352,15 @@ internal sealed partial class RemoteFilesWorkspace : Control, IDisposable
 
         private void DisconnectNow()
         {
+            if (_deviceSession is { } device) _ = device.DisposeAsync();
+            _deviceSession = null;
             _http?.Dispose();
             _http = null;
             _shareCredentials = null;
             _files = null;
             _documents = null;
             _snapshot = null;
+            ShowDirectory(null);
             SetUploadQueue([]);
             _selected = null;
             _team = _folder = null;
@@ -627,7 +637,11 @@ internal sealed partial class RemoteFilesWorkspace : Control, IDisposable
             Notify(nameof(BusyVisible));
             Requery();
             try { await action(source.Token); }
-            catch (WorksSdkException error) { Status = error.Diagnostic.Message; }
+            catch (WorksSdkException error)
+            {
+                if (_deviceSession is not null && error.Diagnostic.Code is "SESSION_EXPIRED" or "AUTH_REQUIRED") DisconnectNow();
+                Status = error.Diagnostic.Message;
+            }
             catch (OperationCanceledException)
             {
                 if (!_lifetime.IsCancellationRequested)
@@ -652,6 +666,9 @@ internal sealed partial class RemoteFilesWorkspace : Control, IDisposable
 
         private void Requery()
         {
+            OrganizationLogin.Requery();
+            Devices.Requery();
+            BackToFiles.Requery();
             ShowSearch.Requery();
             foreach (var action in new[] { Connect, Disconnect, Cancel, Refresh, Upload, OpenLocal, Download, History, Favorite, Rename, Trash, Restore, ChooseMove, Move,
                 Parent, Organize, CreateTeam, CreateFolder, RenameFolder, DeleteFolder, AddMember, RemoveMember, Export, ShareRead, ShareEdit, Revoke,
@@ -668,7 +685,12 @@ internal sealed partial class RemoteFilesWorkspace : Control, IDisposable
             foreach (var item in UploadRows) { item.Continue.Requery(); item.Discard.Requery(); }
         }
 
-        public void Dispose() => _http?.Dispose();
+        public void Dispose()
+        {
+            if (_deviceSession is { } device) _ = device.DisposeAsync();
+            _deviceSession = null;
+            _http?.Dispose();
+        }
 
         private static string Role(RemoteDocumentRole role) => role switch { RemoteDocumentRole.Owner => "所有者", RemoteDocumentRole.Editor => "可编辑", _ => "可读" };
         private static string Glyph(DocumentKind kind) => kind switch { DocumentKind.Workbook => "\uE80A", DocumentKind.Presentation => "\uE7F8", DocumentKind.Pdf => "\uEA90", _ => "\uE8A5" };

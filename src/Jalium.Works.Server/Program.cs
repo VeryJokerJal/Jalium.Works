@@ -37,6 +37,11 @@ builder.Services.AddHostedService(services => services.GetRequiredService<Docume
 builder.Services.AddRateLimiter(options =>
 {
     options.RejectionStatusCode = 429;
+    options.AddPolicy("device-login", context => RateLimitPartition.GetFixedWindowLimiter(
+        context.Connection.RemoteIpAddress?.ToString() ?? "unknown", _ => new FixedWindowRateLimiterOptions
+        {
+            PermitLimit = 60, Window = TimeSpan.FromMinutes(1), QueueLimit = 0
+        }));
     options.AddPolicy("share-unlock", context => RateLimitPartition.GetFixedWindowLimiter(
         context.Connection.RemoteIpAddress?.ToString() ?? "unknown", _ => new FixedWindowRateLimiterOptions
         {
@@ -80,8 +85,8 @@ app.Use(async (context, next) =>
             throw ConversionQueue.Failure(403, "TRANSPORT_REQUIRED", "远程请求需要 HTTPS。", "使用服务的 HTTPS 入口。");
         var shareRoute = context.GetEndpoint()?.Metadata.GetMetadata<SharedRoute>();
         var ticket = shareRoute is { Unlock: false } ? access.ReadLinkTicket(context.Request) : null;
-        var principal = ticket?.Principal ?? configuration.Authenticate(context.Request);
-        if (principal is null && shareRoute is not { Unlock: true })
+        var principal = ticket?.Principal ?? configuration.Authenticate(context);
+        if (principal is null && shareRoute is not { Unlock: true } && !SessionRoutes.AcceptsSignIn(context))
             throw ConversionQueue.Failure(401, "AUTH_REQUIRED", "需要有效的服务凭据。", "使用管理员分配的访问令牌。");
         context.Items[subjectKey] = principal;
         if (ticket is not null) context.Items[SharedRoutes.TicketKey] = ticket;
@@ -260,6 +265,7 @@ ApprovalRoutes.Map(app, Principal);
 ServicePortabilityRoutes.Map(app, Principal);
 ServiceAuditRoutes.Map(app, Principal);
 AdministrationRoutes.Map(app, Principal);
+SessionRoutes.Map(app, configuration, Principal);
 
 app.MapGet("/healthz", () => TypedResults.Ok(new HealthStatus("ready")));
 app.MapPost("/v1/render-jobs", async (HttpContext ctx, ConversionQueue queue, CancellationToken token) =>

@@ -15,7 +15,7 @@ public enum RemoteServiceOperation
     NameDocumentVersion, CompareDocumentVersions, SetSharedReviewResolution, RepairSharedReviewAnchor,
     ReadInbox, UpdateInbox, ReadReviewRecipients, AssignReviewTask, ReadReviewTasks, UpdateReviewTask,
     ReadDocumentApprovals, SubmitDocumentApproval, DecideDocumentApproval, ReleaseSharedCapacity, RetryJob,
-    ReadAdministration, ChangeTenantPolicy
+    ReadAdministration, ChangeTenantPolicy, SignIn, ReadDevices, RevokeDevice, RevokeOtherDevices, RefreshDevice
 }
 
 [JsonConverter(typeof(JsonStringEnumConverter<RemoteAuditStage>))]

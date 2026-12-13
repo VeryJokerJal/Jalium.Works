@@ -38,7 +38,7 @@ internal sealed partial class RemoteFilesWorkspace
         internal void BindSearch()
         {
             if (_owner._search is not { } panel) return;
-            bool available = !_showOffline && !_organizing && _selected is null && _snapshot is not null;
+            bool available = DeviceDirectory is null && !_showOffline && !_organizing && _selected is null && _snapshot is not null;
             panel.Client = available ? _documents : null;
             panel.FileSpace = available ? _snapshot : null;
         }

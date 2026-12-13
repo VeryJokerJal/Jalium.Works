@@ -4,6 +4,10 @@ Jalium Works 使用 .NET 10 Native AOT 构建 Windows x64 和 Linux x64 的桌�
 
 ## 持续验证
 
+设备会话验证使用 `eng/Verify-ServiceSessions.ps1` 在环回地址启动独立服务和合成身份提供方。无窗口示例通过产品 SDK 走授权码、PKCE 回调、令牌内省、会话轮换和注销。脚本检查缺少多因素认证、错误的签发方或受众、未映射账户、错误的客户端及作用域、失效授权、跨租户操作、服务重启和到期后的拒绝行为。它还核对注销前已经取得的共享访问凭据是否随设备失效，并在停止服务后扫描测试输出。此验证不需要真实账户或外部浏览器。
+
+桌面检查 `WORKS_DEVICE_LOGIN_OK`、`WORKS_DEVICE_LIST_OK`、`WORKS_DEVICE_CONFIRM_OK` 和 `WORKS_DEVICE_PANEL_OK`，覆盖登录控件、当前设备、批量注销取消、单台注销确认和返回文件空间。
+
 桌面验证借助独立配置里的合成图片检查来源读取。打开图片属性时不应产生记录。选择「更新预览」后，`WORKS_SOURCE_PROMPT_OK` 表示模板已显示解析后的来源。`WORKS_SOURCE_REVIEW_OK` 表示已验证拒绝、单次批准、历史切换和关闭面板取消。`WORKS_SOURCE_POLICY_SDK_OK` 来自独立 NuGet 消费者的 `--excel-external-link-sample`，检查宿主批准的本地来源和读取记录。随后验证 XLSX、JWORK 缓存和撤销操作。常规回归测试还用环回服务统计网络请求，检查图片重定向、来源策略和依赖查询。
 
 桌面验收构建使用 `WorksVerifyServiceRecovery=true`。脚本 `eng/Invoke-DesktopProbe.ps1` 在独立配置中启动验证进程。进程内的模拟服务使用合成文档，不读取用户账户或发出网络请求。日志中的 `WORKS_SEARCH_FILTER_OK`、`WORKS_SEARCH_ACCESS_OK`、`WORKS_SEARCH_TARGETS_OK` 分别验证可见计数、只读文字选区和表格及幻灯片定位。`WORKS_SEARCH_OUTAGE_OK` 验证检索失败时仍可编辑、保存并重开本地 DOCX。`WORKS_SHARED_CHECKPOINT_OK` 和 `WORKS_SHARED_OFFLINE_OK` 验证离线草稿重开、待确认载荷重放与后续修订确认。

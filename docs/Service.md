@@ -4,7 +4,7 @@
 
 ## 本地启动
 
-构建解决方案。在仅当前账户可访问的目录中创建 JSON 密钥清单，每条记录包含 `tenantId`、`subjectId` 和 `tokenSha256`。为每位调用方分配使用安全随机源生成的高熵令牌，服务保存令牌的 UTF-8 SHA-256 十六进制摘要。每个租户和调用方使用 GUID。可以通过可选的 `displayName` 为同一账户配置协作者列表和通知中的显示名。调用方可通过 SDK 将实际令牌保存在 Windows 凭据管理器，或使用宿主的系统凭据库。下面的命令使用已准备好的密钥清单。[SDK 凭据配置](SDK.md#远程转换)
+构建解决方案。在仅当前账户可访问的目录中创建 JSON 身份清单。每条记录包含 `tenantId` 和 `subjectId`，两者各用一个 GUID。个人服务令牌和作业账户还需提供 `tokenSha256`。为这些账户分配使用安全随机源生成的高熵令牌，服务保存令牌的 UTF-8 SHA-256 十六进制摘要。[组织账户](#组织登录和设备会话)使用 `externalSubject`。可选的 `displayName` 用于协作者列表和通知。调用方可通过 SDK 将实际令牌保存在 Windows 凭据管理器，或使用宿主的系统凭据库。下面的命令使用已准备好的身份清单。[SDK 凭据配置](SDK.md#远程转换)
 
 ```powershell
 dotnet build Jalium.Works.slnx --no-restore
@@ -45,6 +45,67 @@ dotnet run --project src/Jalium.Works.Server --no-build -- --urls http://127.0.0
     -WorkerPath artifacts/cli-win-x64-aot/Jalium.Works.Cli.exe -OutputDirectory artifacts/backup-proof
 ```
 
+## 组织登录和设备会话
+
+个人账户可以用已有服务令牌签入。组织账户通过系统浏览器登录，Works 不接收组织密码。每个账户最多保留 12 个活动设备会话。服务进程最多保留 4096 个会话，每个会话最多轮换 256 次。重启服务会注销全部设备，备份和还原不会复活会话。每个会话默认有效 12 小时，短期访问令牌默认有效 15 分钟，均受会话到期时间限制。
+
+| 配置 | 用途 |
+| --- | --- |
+| `JALIUM_WORKS_SESSION_MINUTES` | 会话绝对时限，1 至 1440 分钟。刷新不会延长时限 |
+| `JALIUM_WORKS_ACCESS_MINUTES` | 单个访问令牌时限，1 至 60 分钟 |
+| `JALIUM_WORKS_IDENTITY` | 可选的组织配置 JSON 文件路径。存在组织账户时必须设置 |
+| `JALIUM_WORKS_IDENTITY_SECRET` | 由宿主的密钥管理服务在启动时注入进程环境。应用读取后清除此环境变量，转换工作进程不继承该值 |
+
+### 配置组织身份
+
+在身份提供方登记 Works 客户端，允许授权码流程、S256 PKCE 和回调地址 `http://127.0.0.1:{随机端口}/works/callback`。浏览器使用[原生应用环回回调](https://www.rfc-editor.org/rfc/rfc8252.html#section-7.3)和 [PKCE](https://www.rfc-editor.org/rfc/rfc7636.html)。令牌交换与[令牌内省](https://www.rfc-editor.org/rfc/rfc7662.html)在服务端完成，两者使用相同客户端的 HTTP Basic 认证。实际部署使用 HTTPS。测试环境还允许地址为 `127.0.0.1` 的 HTTP 身份服务。
+
+下面是组织配置文件示例。每个服务进程使用一个签发方。客户端密钥通过上表中的环境变量单独注入。
+
+```json
+{
+  "issuer": "https://login.example.com",
+  "audience": "works-api",
+  "clientId": "works",
+  "authorizeEndpoint": "https://login.example.com/authorize",
+  "tokenEndpoint": "https://login.example.com/token",
+  "introspectionEndpoint": "https://login.example.com/introspect",
+  "scope": "works",
+  "requireMfa": true
+}
+```
+
+在 `JALIUM_WORKS_SERVICE_KEYS` 的 JSON 数组中为该账户加入一条组织映射。将示例主体替换为身份提供方返回的稳定 `sub`。一个外部主体只能对应一个 Works 账户，组织账户不能再配置个人服务令牌。
+
+```json
+{
+  "tenantId": "d133319f-3d56-42cc-8595-5490a1b9eb40",
+  "subjectId": "727f0876-7735-4b26-bfe1-d8f817963b78",
+  "externalSubject": "employee-1037",
+  "displayName": "林然"
+}
+```
+
+身份提供方应在授权时执行多因素认证，并在内省响应的 `amr` 中返回 [`mfa` 标记](https://www.rfc-editor.org/rfc/rfc8176.html)。`requireMfa` 默认为真。登录还会校验 `active`、`iss`、`sub`、`aud`、`client_id`、`scope`、`exp` 和可选的 `nbf`。组织会话的到期时间不会晚于该次授权的到期时间。Works 当前仅在登录时执行内省。需要立即注销时使用 Works 设备管理，身份服务后续单独撤销授权不会主动通知 Works。
+
+### 限制作业账户
+
+为自动转换创建独立的租户内主体，在令牌摘要条目上设置 `"conversionOnly": true`。该账户只能提交转换及验证作业，查看、取消、重试或重放自己的作业并下载自己的制品。禁止访问文件空间、共享链接、会话和组织管理。作业账户不能具有管理员权限。同一主体的多条令牌记录必须具有相同的授权范围。
+
+### 设备接口
+
+| 方法与路径 | 操作 |
+| --- | --- |
+| `POST /v1/sessions` | 用个人服务令牌及 JSON 字段 `deviceName` 创建会话。现有设备会话不能再派生会话 |
+| `GET /v1/sessions/organization` | 返回组织授权页地址、签发方、客户端 ID、作用域与多因素要求 |
+| `POST /v1/sessions/organization` | SDK 提交设备名、授权码、环回端口和 PKCE 校验值。服务只访问配置的身份服务端点 |
+| `POST /v1/sessions/refresh` | 在 Bearer 请求头中传入当前刷新令牌。返回新的访问和刷新令牌 |
+| `GET /v1/sessions` | 查询当前账户的设备、登录方式、最近认证和到期时间。设备请求同时返回当前设备 ID |
+| `DELETE /v1/sessions/{id}` | 注销本账户指定设备 |
+| `DELETE /v1/sessions/others` | 注销除当前设备之外的会话 |
+
+刷新使用[单次轮换和重放检测](https://www.rfc-editor.org/rfc/rfc9700.html#section-4.14)。服务在内存中保留令牌摘要。重用旧刷新令牌会注销对应设备。注销后，原访问和刷新令牌均不可用，从该设备打开的共享文档、共享文件夹及其子文件的访问凭据也会失效。已完成的下载、原始共享链接和个人服务令牌各自独立。要撤销原始链接或替换个人令牌，需通过相应的链接管理或服务密钥清单操作。
+
 ## 组织管理与服务控制台
 
 在服务端密钥清单中，为指定账户的条目添加 `"administrator": true`，然后重启服务。同一租户中同一账户的所有凭据条目必须指定相同角色。省略该字段时为普通成员。普通成员不能读写控制台，同一组织的文档所有者也须单独获得管理员角色。管理入口不会授予读取其他成员文档、下载制品或访问其他组织的权限。
@@ -72,7 +133,7 @@ dotnet run --project src/Jalium.Works.Server --no-build -- --urls http://127.0.0
 
 未授权访问会返回 `ADMIN_REQUIRED`，提交被策略暂停时返回 `POLICY_DENIED`，旧版本写入返回 `REVISION_CONFLICT`。网络中断时可在保留窗口内用原请求标识及相同内容重试。切换组织或收到冲突后请先刷新并核对当前版本。
 
-该版本通过服务配置管理组织和管理员身份。控制台支持成员提交权限、作业与上传策略。单点登录、设备策略、连接器和模板管理尚未接入。
+该版本通过服务配置管理组织和管理员身份。控制台支持成员提交权限、作业与上传策略。成员可在文件空间单独管理自己的设备。连接器和模板管理尚未接入。
 
 ## v1 接口
 

@@ -153,7 +153,8 @@ try {
         '{"initialized":true,"recoveryEnabled":true}' | Set-Content -LiteralPath (Join-Path $probeHome 'workspace.json') -Encoding utf8
         $result = & (Join-Path $PSScriptRoot 'Invoke-DesktopProbe.ps1') -Desktop $desktop -Root $probeHome -Mode service
         $result | Out-Host
-        foreach ($marker in 'WORKS_SEARCH_FILTER_OK','WORKS_SEARCH_ACCESS_OK','WORKS_SEARCH_TARGETS_OK',
+        foreach ($marker in 'WORKS_DEVICE_LOGIN_OK','WORKS_DEVICE_LIST_OK','WORKS_DEVICE_REOPEN_OK','WORKS_DEVICE_CONFIRM_OK','WORKS_DEVICE_PANEL_OK',
+                'WORKS_SEARCH_FILTER_OK','WORKS_SEARCH_ACCESS_OK','WORKS_SEARCH_TARGETS_OK',
                 'WORKS_SEARCH_OUTAGE_OK','WORKS_SOURCE_PROMPT_OK','WORKS_SOURCE_REVIEW_OK',
                 'WORKS_SHARED_CHECKPOINT_OK','WORKS_SHARED_OFFLINE_OK') {
             if ($result -notcontains $marker) { throw "Missing desktop recovery evidence $marker." }
@@ -428,6 +429,7 @@ JALIUM_WORKS_VERIFY_COMMANDS=restart "$1"
     }
     Remove-VerificationOutput 'consumer'
 
+    & "$PSScriptRoot/Verify-ServiceSessions.ps1" -ServerPath $server -WorkerPath $worker -SdkSamplePath $sample -OutputDirectory $work
     & "$PSScriptRoot/Verify-Service.ps1" -ServerPath $server -WorkerPath $worker -SdkSamplePath $sample -OutputDirectory $work
     Remove-VerificationOutput 'publish/Jalium.Works.Sdk.Headless'
     & "$PSScriptRoot/Verify-ServiceQueue.ps1" -ServerPath $server -WorkerPath $worker -OutputDirectory $work

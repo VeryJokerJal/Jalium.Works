@@ -2238,6 +2238,41 @@ static async Task ReviewLimitsAsync(WorksDocumentClient client, CancellationToke
 
 [管理员配置与配额](Service.md#组织管理与服务控制台) · [独立测试组织中的 SDK 调用](../samples/Jalium.Works.Sdk.Headless/AdministrationExample.cs)
 
+## 设备登录与注销
+
+`WorksDeviceSession` 管理单台设备的短期访问令牌和轮换刷新令牌。应用可以传入个人服务凭据，也可在浏览器中完成组织登录。调用方管理业务请求使用的 `HttpClient`，禁用自动重定向，设置与凭据一致的服务地址。多个产品和文件空间客户端可共用同一个 `session.Credentials`。
+
+```csharp
+using Jalium.Works.Sdk;
+
+var endpoint = new Uri("https://works.example.com/");
+using var http = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false })
+    { BaseAddress = endpoint };
+await using var session = await WorksDeviceSession.SignInWithOrganizationAsync(
+    endpoint, "设计工作站", (uri, ct) =>
+    {
+        ct.ThrowIfCancellationRequested();
+        using var process = System.Diagnostics.Process.Start(
+            new System.Diagnostics.ProcessStartInfo(uri.AbsoluteUri) { UseShellExecute = true });
+        return Task.CompletedTask;
+    }, cancellationToken);
+
+var documents = new WorksDocumentClient(http, session.Credentials);
+var devices = await documents.GetDevicesAsync(cancellationToken);
+foreach (var device in devices.Devices)
+    Console.WriteLine($"{device.Name}  {device.ExpiresAt:u}  本机 {device.Id == devices.CurrentId}");
+```
+
+浏览器回调负责打开授权页，启动后即可返回。SDK 在 IPv4 环回地址监听随机端口，最长等待四分钟。使用个人令牌时，先按[远程转换](#远程转换)配置凭据库，再调用 `WorksDeviceSession.SignInAsync(credentials, deviceName, cancellationToken)`。个人令牌与设备令牌各有独立生命周期。设备会话不把新令牌写入凭据库。
+
+SDK 在读取凭据时按需刷新。并发请求共用一次刷新。宿主可用 `RefreshAsync` 主动刷新。刷新响应丢失时，SDK 放弃本次登录，避免重复发送可能已消费的令牌。业务请求收到 `AUTH_REQUIRED` 或 `SESSION_EXPIRED` 时，提示重新登录。不要自动重发未确认的写入操作。
+
+- `RevokeDeviceAsync(id)` 注销当前账户的指定设备。传入的 ID 来自设备列表，设备名称仅供识别。
+- `RevokeOtherDevicesAsync()` 保留发出请求的设备。此操作需要设备会话。
+- `SignOutAsync()` 主动注销本机并清除内存凭据。需要确认结果时应显式等待此方法。网络不可用时，在其他设备复查。释放会话也会尝试注销，最多等待五秒。
+
+`Jalium.Works.Sdk.UI.WorksDevicePanel` 是可换肤的 Lookless 控件。给 `Snapshot` 提供 `RemoteDeviceDirectory`，在 `Requested` 事件中处理刷新、单台注销和批量注销。注销命令经过二次确认才发出事件。完成后重新读取并设置快照，失败时调用 `ReportFailure`。控件仅展示会话信息，网络连接和凭据由宿主管理。默认模板位于 `Foundation.jalxaml`，替换模板时保留 `PART_DeviceSurface`。
+
 ## 远程转换
 
 将指向服务地址的 `HttpClient` 传给 `WorksJobClient`。调用 `SubmitAsync` 上传文件，`GetAsync` 查询状态，`CancelAsync` 请求取消，成功后调用 `DownloadAsync` 写入宿主提供的流。每次调用都可独立取消。宿主继续拥有 `HttpClient` 和输入输出流，并负责调度轮询。 [转换服务](Service.md)

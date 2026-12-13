@@ -637,6 +637,94 @@
     </Setter>
   </Style>
 
+  <DataTemplate x:Key="Works.DeviceItem">
+    <Border Background="{DynamicResource Works.Surface}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="1"
+            CornerRadius="10" Padding="14,11" Margin="0,0,0,8">
+      <DockPanel LastChildFill="True">
+        <Border DockPanel.Dock="Left" Background="{DynamicResource Works.Rail}" Width="36" Height="36" CornerRadius="10"
+                VerticalAlignment="Center" Margin="0,0,12,0">
+          <works:WorkGlyph Text="&#xE7F4;" Foreground="{DynamicResource Works.Muted}" FontSize="19"
+                           HorizontalAlignment="Center" VerticalAlignment="Center" />
+        </Border>
+        <works:WorkButton DockPanel.Dock="Right" Content="注销" Command="{Binding Revoke}" AccessibleName="{Binding AccessibleName}"
+                          Height="32" Padding="14,0" VerticalAlignment="Center" Margin="12,0,0,0" Style="{StaticResource Works.Outline}" />
+        <StackPanel VerticalAlignment="Center" ToolTip="{Binding Details}">
+          <TextBlock Text="{Binding Name}" Style="{StaticResource Works.BodyText}" FontSize="14" FontWeight="SemiBold"
+                     TextTrimming="CharacterEllipsis" ToolTip="{Binding Name}" />
+          <TextBlock Text="{Binding Method}" Margin="0,4,0,0" Style="{StaticResource Works.SecondaryText}" />
+          <TextBlock Text="{Binding Date}" Margin="0,2,0,0" Style="{StaticResource Works.SecondaryText}" />
+        </StackPanel>
+      </DockPanel>
+    </Border>
+  </DataTemplate>
+
+  <Style TargetType="{x:Type works:WorksDevicePanel}">
+    <Setter Property="Template">
+      <ControlTemplate TargetType="{x:Type works:WorksDevicePanel}">
+        <Grid x:Name="PART_DeviceSurface">
+          <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" /><RowDefinition Height="Auto" /><RowDefinition Height="*" />
+            <RowDefinition Height="Auto" /><RowDefinition Height="Auto" />
+          </Grid.RowDefinitions>
+          <Border Visibility="{Binding Here}" CornerRadius="13" Padding="15" Margin="0,0,0,14"
+                  Background="{DynamicResource Works.GreenTint}">
+            <DockPanel LastChildFill="True">
+              <Border DockPanel.Dock="Left" Width="42" Height="42" Background="{DynamicResource Works.Surface}"
+                      CornerRadius="12" VerticalAlignment="Center" Margin="0,0,13,0">
+                <works:WorkGlyph Text="&#xE8D7;" Foreground="{DynamicResource Works.Accent}" FontSize="23"
+                                 HorizontalAlignment="Center" VerticalAlignment="Center" />
+              </Border>
+              <works:WorkButton DockPanel.Dock="Right" Content="注销本机" Command="{Binding ThisDevice}" Style="{StaticResource Works.Outline}"
+                                AccessibleName="注销当前设备" Height="32" Padding="11,0" Margin="10,0,0,0" VerticalAlignment="Center" />
+              <StackPanel>
+                <DockPanel LastChildFill="True">
+                  <TextBlock DockPanel.Dock="Left" Style="{StaticResource Works.GroupLabel}" Text="本机" FontWeight="SemiBold"
+                             Foreground="{DynamicResource Works.Accent}" VerticalAlignment="Center" Margin="0,0,8,0" />
+                  <TextBlock x:Name="PART_ThisDevice" Style="{StaticResource Works.SectionTitle}" Text="{Binding Name}"
+                             FontSize="16" ToolTip="{Binding Name}" TextTrimming="CharacterEllipsis" />
+                </DockPanel>
+                <TextBlock Style="{StaticResource Works.SecondaryText}" Foreground="{DynamicResource Works.Green}"
+                           Text="{Binding Method}" Margin="0,5,0,3" />
+                <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Expires}" />
+              </StackPanel>
+            </DockPanel>
+          </Border>
+          <DockPanel Grid.Row="1" LastChildFill="True" Margin="1,0,1,9">
+            <works:WorkButton DockPanel.Dock="Right" Icon="&#xE72C;" Style="{StaticResource Works.IconButton}" Width="32" Height="32"
+                              AccessibleName="刷新登录设备" ToolTip="刷新登录设备" Command="{Binding Refresh}" />
+            <works:WorkButton DockPanel.Dock="Right" Content="注销其他设备" Visibility="{Binding Bulk}" Command="{Binding Others}"
+                              Padding="10,0" Height="32" Margin="0,0,6,0" AccessibleName="注销其他所有设备" />
+            <TextBlock Style="{StaticResource Works.BodyText}" Text="{Binding Heading}" FontWeight="SemiBold" VerticalAlignment="Center" />
+          </DockPanel>
+          <ScrollViewer Grid.Row="2" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" MaxHeight="375">
+            <StackPanel>
+              <works:WorkItemsControl ItemsSource="{Binding Rows}" ItemTemplate="{StaticResource Works.DeviceItem}" />
+              <Border Visibility="{Binding Empty}" CornerRadius="10" Padding="16,21" Background="{DynamicResource Works.Paper}">
+                <TextBlock x:Name="PART_NoDevices" Text="没有其他已登录的设备" Style="{StaticResource Works.SecondaryText}"
+                           HorizontalAlignment="Center" />
+              </Border>
+            </StackPanel>
+          </ScrollViewer>
+          <Border Grid.Row="3" Visibility="{Binding Review}" Background="{DynamicResource Works.WarnTint}"
+                  CornerRadius="10" Padding="14" Margin="0,8,0,0">
+            <StackPanel>
+              <TextBlock x:Name="PART_Question" Text="{Binding Question}" Style="{StaticResource Works.BodyText}" TextWrapping="Wrap"
+                         Foreground="{DynamicResource Works.Warn}" FontWeight="SemiBold" automation:AutomationProperties.LiveSetting="Polite" />
+              <TextBlock Text="{Binding Consequence}" Style="{StaticResource Works.SecondaryText}" TextWrapping="Wrap" Margin="0,5,0,10" />
+              <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                <works:WorkButton Content="取消" Command="{Binding Cancel}" Style="{StaticResource Works.Outline}" Height="32" Margin="0,0,8,0"
+                                  AccessibleName="取消注销" />
+                <works:WorkButton Content="确认注销" Command="{Binding Confirm}" Style="{StaticResource Works.Primary}" Height="32" AccessibleName="确认注销" />
+              </StackPanel>
+            </StackPanel>
+          </Border>
+          <TextBlock Grid.Row="4" Visibility="{Binding Notice}" Text="{Binding Message}" TextWrapping="Wrap" Margin="0,10,0,0"
+                     Style="{StaticResource Works.SecondaryText}" automation:AutomationProperties.LiveSetting="Polite" />
+        </Grid>
+      </ControlTemplate>
+    </Setter>
+  </Style>
+
   <Style TargetType="{x:Type works:WorksServiceConsole}">
     <Setter Property="Template">
       <ControlTemplate TargetType="{x:Type works:WorksServiceConsole}">

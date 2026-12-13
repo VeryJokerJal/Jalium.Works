@@ -48,7 +48,7 @@ internal sealed partial class DocumentArchive
     }, token);
 
     internal async Task<(RemoteFolderLinkGrant Grant, LinkTicket Ticket)> UnlockFolderLinkAsync(ServicePrincipal? caller,
-        RemoteLinkUnlock request, CancellationToken token)
+        RemoteLinkUnlock request, CancellationToken token, Guid? deviceId = null)
     {
         var (identity, digest) = ReadAccessKey(request.Key);
         Guid actor = LinkActor(caller, identity);
@@ -63,7 +63,7 @@ internal sealed partial class DocumentArchive
         {
             var share = await FindActiveFolderLinkAsync(identity, actor, token);
             var ticket = new LinkTicket(identity, actor, LinkSessionExpiry(share.Link), IsFolderGrant: true,
-                CapacityId: request.SessionId == Guid.Empty ? null : request.SessionId);
+                CapacityId: request.SessionId == Guid.Empty ? null : request.SessionId, DeviceId: deviceId);
             var grant = new RemoteFolderLinkGrant(DescribeFolder(share), ticket.ExpiresAt, Sign(ticket));
             return (grant, ticket);
         }, token);
