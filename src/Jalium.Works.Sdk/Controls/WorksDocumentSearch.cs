@@ -25,6 +25,10 @@ public sealed class WorksDocumentSearch : Control
     static WorksDocumentSearch() => DefaultStyleKeyProperty.OverrideMetadata(typeof(WorksDocumentSearch),
         new FrameworkPropertyMetadata(typeof(WorksDocumentSearch)));
 
+    // The search template can be used without loading a DocumentPane.
+    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicConstructors | DynamicallyAccessedMemberTypes.PublicProperties, typeof(WorkButton))]
+    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicConstructors | DynamicallyAccessedMemberTypes.PublicProperties, typeof(WorkGlyph))]
+    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicConstructors | DynamicallyAccessedMemberTypes.PublicProperties, typeof(WorkItemsControl))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(SearchState))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(Filter))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(Result))]

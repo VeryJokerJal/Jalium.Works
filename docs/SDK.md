@@ -2268,6 +2268,8 @@ search.OpenRequested += (_, e) =>
 
 无窗口应用可直接调用 `WorksDocumentClient.SearchAsync`，在用户选择后调用 `ResolveSearchHitAsync`。位置的起点和长度以 UTF-16 代码单元计。`ToEditorLocation()` 可转为 `RemoteTextPresence`、`RemoteCellPresence` 或 `RemoteSlidePresence`。相应的 Word、Excel、PowerPoint 编辑器用 `SelectSearchResult` 选中段落文字、单元格或幻灯片对象。名称和部分批注没有可选中的范围，宿主可打开文档并提示用户手动查找。 [字段和部分结果](Service.md#全文搜索与索引恢复)
 
+若仅在延迟加载的 JALXAML 模板里声明搜索控件，Native AOT 宿主应在实际执行的宿主构造函数上加 `[DynamicDependency(DynamicallyAccessedMemberTypes.PublicParameterlessConstructor, typeof(WorksDocumentSearch))]`。该特性位于 `System.Diagnostics.CodeAnalysis`。直接用示例中的 `new WorksDocumentSearch` 创建控件时已保留这个入口。控件自身会保留默认模板依赖的按钮、图标、列表和绑定属性。
+
 ### 服务故障与恢复状态
 
 按账户和操作分别持有一个 `WorksServiceCircuit`。每次调用 `ExecuteAsync` 最多执行一次传入的操作。读 `Snapshot` 可取得 `State`、`ConsecutiveFailures`、`RetryAfter` 和 `CanAttempt`。短暂故障后进入 `CoolingDown`，到期后为 `ProbeReady`，仅允许一个请求进入 `Probing`。成功后恢复 `Ready`。默认三次恢复尝试用完后进入 `Paused`。可调用 `Pause()` 暂停，`Resume()` 允许下次调用立即探测。调用方取消操作不会消耗重试次数。

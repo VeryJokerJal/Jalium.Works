@@ -23,6 +23,8 @@ internal sealed partial class RemoteFilesWorkspace : Control, IDisposable
 
     static RemoteFilesWorkspace() => DefaultStyleKeyProperty.OverrideMetadata(typeof(RemoteFilesWorkspace), new FrameworkPropertyMetadata(typeof(RemoteFilesWorkspace)));
 
+    // The search control is instantiated only by the deferred file-space template.
+    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicParameterlessConstructor, typeof(WorksDocumentSearch))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(View))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(Choice))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(FileRow))]
