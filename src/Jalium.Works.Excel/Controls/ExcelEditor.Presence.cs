@@ -53,6 +53,20 @@ public partial class ExcelEditor : IWorksPresenceSurface
         return true;
     }
 
+    public override bool LocateCompatibilityTarget(CompatibilityTarget target)
+    {
+        ArgumentNullException.ThrowIfNull(target);
+        if (PresenceSheet(target.ContainerId) is not { } sheet) return false;
+        var cell = new CellAddress(0, 0);
+        if (target.ObjectId is { } id)
+        {
+            var drawing = sheet.DrawingPassthrough.FirstOrDefault(item => item.Id == id);
+            if (drawing?.Anchor is not { } anchor) return false;
+            cell = anchor.From.Cell;
+        }
+        return SelectSearchResult(new(sheet.Id, cell.Row, cell.Column, cell.Row, cell.Column, cell.Row, cell.Column));
+    }
+
     private Worksheet? PresenceSheet(Guid id) =>
         _workbook?.Sheets.FirstOrDefault(sheet => sheet.Id == id && sheet.IsVisible && !sheet.IsChartSheet);
 }

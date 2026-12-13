@@ -130,6 +130,9 @@ public abstract class DocumentPane : Control, IDisposable
 
     public virtual void Activate() { }
 
+    /// <summary>Reveals an object referred to by an import or save finding.</summary>
+    public virtual bool LocateCompatibilityTarget(CompatibilityTarget target) => false;
+
     /// <summary>Lists the current editor's toolbar actions on its UI thread. Query again after
     /// changing documents or editing modes. The returned commands recheck availability when invoked.</summary>
     public IReadOnlyList<EditorCommand> GetEditorCommands()

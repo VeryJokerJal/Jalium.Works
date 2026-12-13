@@ -385,7 +385,8 @@
           <Border Grid.Row="1" Visibility="{Binding NoticeVisibility}" Background="{DynamicResource Works.WarnTint}"
                   BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,0,0,1" Padding="18,3">
             <DockPanel LastChildFill="True">
-              <widgets:WorkButton DockPanel.Dock="Right" Command="{Binding NoticesCommand}" Content="查看报告" Height="29" />
+              <widgets:WorkButton x:Name="PART_CompatibilityReport" DockPanel.Dock="Right" Command="{Binding NoticesCommand}"
+                                  IsCurrent="{Binding CompatibilityIsOpen}" Content="查看报告" Height="29" />
               <TextBlock Style="{StaticResource Works.BodyText}" Foreground="{DynamicResource Works.Warn}" Text="{Binding NoticeHeading}" VerticalAlignment="Center" />
             </DockPanel>
           </Border>
@@ -396,6 +397,8 @@
                               HorizontalAlignment="Stretch" VerticalAlignment="Stretch" />
             <ContentPresenter Grid.Column="1" Content="{Binding PresencePane}" Visibility="{Binding PresenceVisibility}"
                               HorizontalAlignment="Stretch" VerticalAlignment="Stretch" />
+            <ContentPresenter Grid.Column="1" Content="{Binding CompatibilityPane}" Visibility="{Binding CompatibilityVisibility}"
+                              Width="372" HorizontalAlignment="Stretch" VerticalAlignment="Stretch" />
             <ContentPresenter Grid.Column="1" Content="{Binding ExtensionPane}" Visibility="{Binding ExtensionVisibility}"
                               Width="372" HorizontalAlignment="Stretch" VerticalAlignment="Stretch" />
           </Grid>

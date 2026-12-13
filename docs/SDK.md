@@ -2153,6 +2153,12 @@ if (preview.Batch is { } batch)
 - `ExportAsync` 绑定请求的修订；需要内容降级时抛出带报告的 `EXPORT_LOSS_BLOCKED`。确认兼容差异后宿主可传入 `allowLoss: true`。
 - `WorksSdkException.Diagnostic` 包含代码、位置、级别、可重试性、追踪标识和补救建议。长任务支持 `CancellationToken`。关闭会话时取消活跃任务，等待操作退出，并停止变更订阅。
 
+## 兼容性复核
+
+`WorksSession.GetCompatibilityReport(revision)` 将源文件的导入告知解析到指定修订。各项保留诊断代码、影响级别、原始部件位置和描述。可定位的条目还给出 `CompatibilityTarget`，使用幻灯片、段落或工作表 ID，并在适用时带有对象 ID 和时间线分组。调用方可在同一文档的编辑器中将目标交给 `LocateCompatibilityTarget`，它会在当前编辑位置重新解析。已删除对象和隐藏绘图可根据 `CanLocate` 显示禁用状态。保存预检通过 `Notices` 返回与此次写入相关的差异，涉及模型或图片转换时也包含目标。
+
+`PowerPointSdk.PreviewPosterConversion` 检查可编辑幻灯片上的三维模型或有限显示的 SVG 是否有可用的栅格预览。显示返回的 `Poster` 并经用户确认后，再将这份计划交给 `PowerPointSdk.ConvertToPoster`。计划绑定文档会话与修订，内容改变后需重新预览。转换保留对象 ID、几何和动画引用，通过一次编辑提交，可撤销。已打开的 Office 演示源文件应保留，转成图片后的结果需要新路径。保存兼容副本时按预检结果确认差异。 [无窗口兼容性示例](../samples/Jalium.Works.Sdk.Headless/CompatibilityReviewExample.cs)
+
 ## 保存预检
 
 `WorksSession.PreflightSave` 可按文件路径或输出流格式检查当前文档。结果包含文档 ID、修订号、目标格式、保存状态和带位置的兼容性告知。路径预检还返回规范化的目标路径，并标明是否写回原件。

@@ -60,9 +60,10 @@ internal static partial class OpenXmlFormat
             bool svgLink = link is not null && (LinkId(vectorRef) is not null || SvgImageAsset.IsSvgPath(link));
             var asset = imagePart is null || directSvg ? null : LoadAsset(imagePart);
             if ((svg is not null || svgLink) && asset?.Id == VisualPlaceholder.Id) asset = null;
+            var pictureId = package.Identity(WordPictureKey(paragraphId, index));
             if (svg?.Drawing.Limited == true)
                 notices.Add(new("DOC-SVG-PREVIEW", part, CompatibilityImpact.Limited,
-                    "SVG 含当前渲染器未支持的特性。保留矢量原件和可用预览。"));
+                    "SVG 含当前渲染器未支持的特性。保留矢量原件和可用预览。") { Targets = [new(paragraphId, pictureId)] });
             if (link is null && asset is null && svg is null)
             {
                 if (linkedId is null && imagePart is null) notices.Add(Loss("DOC-PICTURE", part, "找不到图片资源。"));
@@ -100,7 +101,7 @@ internal static partial class OpenXmlFormat
                 || Child(imageProperties, "tile") is not null || Child(options, "hlinkClick") is not null)
                 notices.Add(Loss("DOC-PICTURE-STYLE", imagePart ?? part, "图片的特殊裁剪、翻转或其他效果仍随原件保留。"));
             _count++;
-            return new TextPicture(package.Identity(WordPictureKey(paragraphId, index)), asset?.Id ?? Guid.Empty, Math.Clamp(width, .01, 14_400),
+            return new TextPicture(pictureId, asset?.Id ?? Guid.Empty, Math.Clamp(width, .01, 14_400),
                 Math.Clamp(height, .01, 14_400), crop is { IsValid: true } && crop != new ImageCrop(0, 0, 0, 0) ? crop : null,
                 Number(Attr(transform, "rot")) / 60_000, alternative[..Math.Min(alternative.Length, 4096)])
             { Anchor = anchor, LinkTarget = link, Svg = svg, IsSvgLink = svgLink, Opacity = opacity, ColorAdjustments = color };

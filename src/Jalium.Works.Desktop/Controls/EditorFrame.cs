@@ -83,6 +83,7 @@ internal sealed partial class DocumentTab : Bindable, IDisposable
         TogglePresence = new(() =>
         {
             CloseExtension();
+            CloseCompatibility();
             _presenceVisible = !_presenceVisible;
             if (_presenceVisible) _reviewVisible = false;
             NotifySidebars();
@@ -96,6 +97,7 @@ internal sealed partial class DocumentTab : Bindable, IDisposable
         ToggleReview = new(() =>
         {
             CloseExtension();
+            CloseCompatibility();
             _reviewVisible = !_reviewVisible;
             if (_reviewVisible) _presenceVisible = false;
             NotifySidebars();
@@ -117,7 +119,7 @@ internal sealed partial class DocumentTab : Bindable, IDisposable
         ExportCommand = new(() => _ = _workspace.Run(() => _workspace.ExportAsync(this)), () => !Busy);
         ValidatePdfCommand = new(() => _ = _workspace.Run(() => _workspace.ValidatePdfAsync(this)), () => !Busy);
         PreviewCommand = new(() => _ = _workspace.Run(() => _workspace.PreviewAsync(this)), () => !Busy);
-        NoticesCommand = new(() => _ = _workspace.Run(() => _workspace.ShowNoticesAsync(this)));
+        NoticesCommand = new(ToggleCompatibility, () => !Busy && !Session.Notices.IsDefaultOrEmpty);
         FileSourceCommand = new(() => _ = _workspace.Run(() => _workspace.ShowFileSourceAsync(this)), () => !Busy);
         ZoomOutCommand = new(() => ChangeZoom(-0.1), () => DisplayedZoom > 0.5);
         ZoomInCommand = new(() => ChangeZoom(0.1), () => DisplayedZoom < 2.0);
@@ -219,7 +221,7 @@ internal sealed partial class DocumentTab : Bindable, IDisposable
     public Visibility ExportVisibility => WorkspaceModel.Visible(Kind != DocumentKind.Pdf);
     public Visibility PdfValidationVisibility => WorkspaceModel.Visible(Kind == DocumentKind.Pdf);
     public Visibility NoticeVisibility => WorkspaceModel.Visible(!Session.Notices.IsDefaultOrEmpty);
-    public string NoticeHeading => $"格式差异 · {Session.Notices.Length}";
+    public string NoticeHeading => $"兼容性提示 · {Session.Notices.Length}";
     public bool IsCurrent { get => _current; set => Set(ref _current, value); }
     public bool IsReadingView => Editor.IsReadingView;
 
@@ -227,6 +229,7 @@ internal sealed partial class DocumentTab : Bindable, IDisposable
     {
         if (IsReadingView == reading) return;
         Editor.IsReadingView = reading;
+        if (reading) CloseCompatibility();
         Notify(nameof(IsReadingView));
     }
     public bool Busy
@@ -300,6 +303,7 @@ internal sealed partial class DocumentTab : Bindable, IDisposable
             if (ExtensionPane?.Preview is { } preview && eventArgs.Revision > preview.Revision)
                 ExtensionPane.InvalidatePreview("文档已更新，请关闭后重新预览。");
             Presence?.RefreshSurface();
+            _compatibilityReview?.Refresh();
             RefreshStorageState();
         }
     }
@@ -370,12 +374,15 @@ internal sealed partial class DocumentTab : Bindable, IDisposable
     {
         NormalizeTextWidth.Requery();
         FileSourceCommand.Requery();
+        NoticesCommand.Requery();
+        _compatibilityReview?.Requery();
         CloseCommand.Requery(); SaveCommand.Requery(); SaveAsCommand.Requery(); SavePasswordCommand.Requery(); UndoCommand.Requery();
         RedoCommand.Requery(); ExportCommand.Requery(); ValidatePdfCommand.Requery(); PreviewCommand.Requery();
     }
 
     public void Dispose()
     {
+        CloseCompatibility();
         CloseExtension();
         _extensionRequest.Dispose();
         Document.Release(this, Presence?.CloseAsync() ?? Task.CompletedTask);

@@ -71,6 +71,7 @@ internal sealed partial class WorkspaceModel : Bindable, IDisposable
             Folio = new BitmapImage(new Uri(brandPath));
 
         HomeCommand = new(GoHome);
+        HelpCommand = new(() => _ = Run(ShowHelpAsync));
         FilesCommand = new(() => Navigate(WorkspacePage.Files));
         TemplatesCommand = new(() => _ = Run(ShowTemplatesAsync));
         SaveTemplateCommand = new(() => _ = Run(() => SaveTemplateAsync(_window.ShowContentDialogAsync)), () => CanPublishTemplate(ActiveTab));
@@ -153,6 +154,7 @@ internal sealed partial class WorkspaceModel : Bindable, IDisposable
     internal TemplateGalleryModel Gallery { get; }
     public WorksCommand SaveTemplateCommand { get; }
     public WorksCommand HomeCommand { get; }
+    public WorksCommand HelpCommand { get; }
     public WorksCommand FilesCommand { get; }
     public WorksCommand TemplatesCommand { get; }
     public WorksCommand OpenLocalTemplateCommand { get; }
@@ -827,15 +829,7 @@ internal sealed partial class WorkspaceModel : Bindable, IDisposable
             string fileName = Path.GetFileName(path);
             if (confirmLoss)
             {
-                string title = preflight.IsOriginal ? "保存格式差异" : "保存兼容副本";
-                string message = confirmReplacement
-                    ? $"「{fileName}」已存在。请检查替换文件时会改变的内容。"
-                    : $"请检查保存「{fileName}」时会改变的内容。";
-                string action = confirmReplacement ? "替换并保存" : preflight.IsOriginal ? "保存" : "保存副本";
-                var answer = await Prompt(title, message, action, null, "取消",
-                    string.Join(Environment.NewLine, preflight.Notices.Select(item => "• " + item.Message).Distinct()),
-                    defaultButton: confirmReplacement ? ContentDialogButton.Close : null);
-                if (answer != ContentDialogResult.Primary) return false;
+                if (!await ConfirmCompatibilitySaveAsync(tab, preflight, fileName, confirmReplacement)) return false;
             }
             else if (confirmReplacement)
             {
@@ -1166,9 +1160,6 @@ internal sealed partial class WorkspaceModel : Bindable, IDisposable
         var answer = await Prompt("保存修改", $"「{tab.Title}」还有未保存的内容。", "保存", "放弃修改", "取消");
         return answer == ContentDialogResult.Secondary || answer == ContentDialogResult.Primary && await SaveAsync(tab, confirmExit: confirmExit);
     }
-
-    internal Task ShowNoticesAsync(DocumentTab tab) => Prompt("格式与兼容性", "打开文件时检测到以下格式差异。", null, null, "关闭",
-        string.Join(Environment.NewLine, tab.Session.Notices.Select(notice => $"• {notice.Message}（{notice.Location}）")));
 
     internal async Task OpenPdfLinkAsync(DocumentTab tab, Uri address)
     {

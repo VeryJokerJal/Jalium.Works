@@ -86,6 +86,26 @@ public sealed class WordSvgPictureTests
         Assert.Equal(.5, picture.Opacity);
     }
 
+    [Fact]
+    public async Task LimitedSvgNoticeLocatesTheImportedPicture()
+    {
+        await using var word = WordSdk.Create();
+        var paragraph = Body(word).Paragraphs[0];
+        const string limited = """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 72"><style>.fill{fill:#343061}</style><rect class="fill" width="120" height="72"/></svg>""";
+        WordSdk.InsertSvgPicture(word, new(paragraph.Id, 0), SvgImageAsset.Read(Encoding.UTF8.GetBytes(limited)),
+            140, 84, "Process diagram");
+        using var output = new MemoryStream();
+        await word.SaveCopyAsync(output, Format.Docx);
+        output.Position = 0;
+
+        await using var reopened = await WordSdk.OpenAsync(output, new("review.docx"));
+        var finding = Assert.Single(reopened.GetCompatibilityReport().Items, item => item.Notice.Code == "DOC-SVG-PREVIEW");
+        var location = Assert.Single(finding.Locations);
+        Assert.True(location.CanLocate);
+        Assert.Equal(new(paragraph.Id, Picture(Body(reopened)).Id), location.Target);
+        Assert.Contains("Process diagram", location.Label);
+    }
+
     [Theory]
     [InlineData(Format.Docx)]
     [InlineData(Format.Odt)]

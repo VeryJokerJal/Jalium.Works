@@ -85,7 +85,8 @@ internal static partial class OpenXmlFormat
             notices.Add(Loss("XLS-DRAWING-OBJECT", drawingPart, "绘图对象包含超出支持范围的内容或关系，需要在源文件中保留。"));
         }
         if (preserved.Count != 0)
-            notices.Add(new("XLS-DRAWING-PRESERVED", drawingPart, CompatibilityImpact.Limited, "原始绘图及其资源随工作簿保留。此类对象当前仅在兼容客户端显示。"));
+            notices.Add(new("XLS-DRAWING-PRESERVED", drawingPart, CompatibilityImpact.Limited, "原始绘图及其资源随工作簿保留。此类对象当前仅在兼容客户端显示。")
+                { Targets = [.. preserved.Select(item => new CompatibilityTarget(package.Identity($"sheet:{sheetIndex}"), item.Id))] });
         return new(charts.ToImmutable(), editable.ToImmutable(), preserved.ToImmutable());
     }
 

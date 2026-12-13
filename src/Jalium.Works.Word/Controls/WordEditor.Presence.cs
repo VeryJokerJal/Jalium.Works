@@ -1,4 +1,5 @@
 using Jalium.UI.Documents;
+using Jalium.Works.Engine;
 using Jalium.Works.Sdk;
 using Jalium.Works.Sdk.UI;
 
@@ -76,6 +77,20 @@ public partial class WordEditor : IWorksPresenceSurface
         if (bounds.IsEmpty) return false;
         editor.BringIntoView(bounds);
         return true;
+    }
+
+    public override bool LocateCompatibilityTarget(CompatibilityTarget target)
+    {
+        ArgumentNullException.ThrowIfNull(target);
+        if (!TryCommitPendingInput() || Session?.Snapshot.Document is not TextDocument document ||
+            TextComments.Paragraphs(document).FirstOrDefault(paragraph => paragraph.Id == target.ContainerId) is not { } source)
+            return false;
+
+        if (IsPageViewOpen) ClosePageView(restoreFocus: false);
+        if (target.ObjectId is not { } objectId) return NavigateTo(source.Id, 0, 0);
+        if (!source.Runs.Any(run => run.Picture?.Id == objectId)) return false;
+        if (UnfoldForVisibleParagraphs([source.Id])) RefreshFolds();
+        return LocatePicture(source.Id, objectId) || NavigateTo(source.Id, 0, 0);
     }
 
     private Dictionary<Guid, Paragraph> ProjectedPresenceParagraphs()

@@ -95,6 +95,11 @@ public sealed class WorksheetDrawingTests
         Assert.Equal(title.Rotation, importedTitle.Rotation);
         Assert.Equal(chart.Id, Assert.Single(imported.Charts).Id);
         var raw = Assert.Single(imported.DrawingPassthrough);
+        var notice = Assert.Single(editable.GetCompatibilityReport().Items, item => item.Notice.Code == "XLS-DRAWING-PRESERVED");
+        var location = Assert.Single(notice.Locations);
+        Assert.True(location.CanLocate);
+        Assert.Equal(new(imported.Id, raw.Id), location.Target);
+        Assert.Equal("Drawing samples · C3", location.Label);
         var originalPixels = Assert.Single(raw.Parts).Bytes;
         Assert.Equal(image.Picture!.Bytes.ToArray(), originalPixels.ToArray());
         Assert.Equal("ellipse", (string?)XElement.Parse(raw.Xml).Descendants(Art + "prstGeom").Single().Attribute("prst"));

@@ -37,7 +37,7 @@ internal static partial class OpenXmlFormat
             wordLayout = null;
             presentationLayout = null;
             var binaryWorkbook = ReadXlsbWorkbook(package, root, notices, out xlsbLayout);
-            return (binaryWorkbook, DocumentFormat.Xlsb, notices.DistinctBy(notice => (notice.Code, notice.Location)).ToImmutableArray(), true);
+            return (binaryWorkbook, DocumentFormat.Xlsb, UniqueNotices(notices), true);
         }
         var main = package.Xml(root, mainDocument: true);
         var format = main.Name.LocalName switch
@@ -79,7 +79,7 @@ internal static partial class OpenXmlFormat
         var unmodeled = package.UnmodeledParts(format).Take(12).ToArray();
         foreach (var unknown in unmodeled)
             notices.Add(Loss("OOXML-PART", unknown, "此包部件仅随原文件保留。"));
-        var distinct = notices.DistinctBy(notice => (notice.Code, notice.Location)).ToImmutableArray();
+        var distinct = UniqueNotices(notices);
         workbookLayout = inspector?.Layout();
         return (document, format, distinct, true);
 
@@ -106,6 +106,14 @@ internal static partial class OpenXmlFormat
             notices.Add(Loss("PPT-PACKAGE-TYPE", root, "主部件类型无法识别，另存时将使用所选的标准 PowerPoint 格式。"));
             return DocumentFormat.Pptx;
         }
+    }
+
+    private static ImmutableArray<CompatibilityNotice> UniqueNotices(ImmutableArray<CompatibilityNotice>.Builder notices)
+    {
+        var parts = new HashSet<(string Code, string Location)>();
+        var objects = new HashSet<CompatibilityNotice>();
+        return [.. notices.Where(notice => notice.Targets.IsDefaultOrEmpty
+            ? parts.Add((notice.Code, notice.Location)) : objects.Add(notice))];
     }
 
     internal static byte[] Write(OfficeDocument document, DocumentFormat format, CancellationToken token)

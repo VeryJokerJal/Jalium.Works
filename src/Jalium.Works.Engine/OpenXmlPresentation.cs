@@ -120,7 +120,7 @@ internal static partial class OpenXmlFormat
             var mediaObjects = SlideObjectTree.All(shapes).Where(shape => shape.Media is not null).Select(shape => shape.Id).ToHashSet();
             var mediaIds = nativeShapeIds.Where(entry => mediaObjects.Contains(entry.Value))
                 .Select(entry => entry.Key).ToHashSet();
-            var animations = ReadSlideAnimations(slide, slidePart, slides.Count, nativeShapeIds, shapes, mediaIds, package, notices);
+            var animations = ReadSlideAnimations(slide, slidePart, slides.Count, slideId, nativeShapeIds, shapes, mediaIds, package, notices);
             slides.Add(new Slide(slideId, background ?? "#FFFFFF", shapes, notes, Attr(slide, "show") is "0" or "false")
             {
                 Design = designBinding,
@@ -249,8 +249,9 @@ internal static partial class OpenXmlFormat
                     }
                     if (ModelElement(shape) is { } model)
                     {
-                        var (visual, posterPart) = visualReader.Model(shape, model, slidePart);
+                        var (visual, posterPart) = visualReader.Model(shape, model, slidePart, new(slideId, package.Identity(shapeIdentity)));
                         var poster = images.Read(posterPart, slidePart, required: true);
+                        if (visual is not null && poster?.Id == VisualPlaceholder.Id) poster = null;
                         if (poster is not null || visual is not null)
                             AppendShape(items, shape, new SlideObject(package.Identity(shapeIdentity), SlideObjectKind.Image, bounds,
                                 Rotation: Number(Attr(transform, "rot")) / 60_000, AssetId: poster?.Id)
@@ -264,9 +265,10 @@ internal static partial class OpenXmlFormat
                         var blip = Child(pictureFill, "blip");
                         var imageId = EmbedId(blip);
                         var imagePart = imageId is null ? null : package.Related(slidePart, "image", imageId);
-                        var visual = media is null ? visualReader.Svg(blip, slidePart) : null;
+                        var visual = media is null ? visualReader.Svg(blip, slidePart, new(slideId, package.Identity(shapeIdentity))) : null;
                         var asset = imagePart?.EndsWith(".svg", StringComparison.OrdinalIgnoreCase) == true && visual is not null
                             ? null : images.Read(imagePart, slidePart, media is null && visual is null || imageId is not null);
+                        if (visual is not null && asset?.Id == VisualPlaceholder.Id) asset = null;
                         if (asset is null && media is null && visual is null) continue;
                         var crop = PictureCrop(pictureFill);
                         var mask = ReadPictureMask(properties, out var maskAdjustments, out var pictureOutline, out bool limitedMask);

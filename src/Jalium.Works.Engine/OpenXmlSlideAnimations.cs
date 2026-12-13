@@ -6,7 +6,7 @@ namespace Jalium.Works.Engine;
 
 internal static partial class OpenXmlFormat
 {
-    private static ImmutableArray<SlideAnimation> ReadSlideAnimations(XElement slide, string part, int slideIndex,
+    private static ImmutableArray<SlideAnimation> ReadSlideAnimations(XElement slide, string part, int slideIndex, Guid slideId,
         IReadOnlyDictionary<uint, Guid> shapes, ImmutableArray<SlideObject> objects, IReadOnlySet<uint> mediaIds, PackageReader package,
         ImmutableArray<CompatibilityNotice>.Builder notices)
     {
@@ -16,6 +16,7 @@ internal static partial class OpenXmlFormat
             .Any(item => item.Descendants(ns + "timing").Any());
         var supported = ImmutableArray.CreateBuilder<SlideAnimation>();
         var unsupportedGroups = new List<string>();
+        var unsupportedTargets = ImmutableArray.CreateBuilder<CompatibilityTarget>();
         int pathSegments = 0;
         var targets = timing is null ? null : SlideObjectTree.All(objects).ToDictionary(shape => shape.Id);
         if (timing is not null)
@@ -70,7 +71,8 @@ internal static partial class OpenXmlFormat
         {
             string groups = unsupportedGroups.Count == 0 ? "" : $"涉及{string.Join("、", unsupportedGroups)}。";
             notices.Add(Loss("PPT-ANIMATION", part,
-                "部分动画组、触发条件或分段效果只随未改动的原 PPTX 保留。受支持的独立动画组可放映和编辑。" + groups));
+                "部分动画组、触发条件或分段效果只随未改动的原 PPTX 保留。受支持的独立动画组可放映和编辑。" + groups) with
+                { Targets = unsupportedTargets.Count == 0 ? [new(slideId)] : unsupportedTargets.ToImmutable() });
         }
         return supported.ToImmutable();
 
@@ -79,9 +81,14 @@ internal static partial class OpenXmlFormat
             limited = true;
             if (unsupportedGroups.Count >= 12) return;
             var ids = element.Descendants(ns + "spTgt").Select(target => Attr(target, "spid"))
-                .Where(value => uint.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out _)).Distinct().Take(6);
+                .Where(value => uint.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out _)).Distinct().Take(6).ToArray();
             string list = string.Join("、", ids);
             unsupportedGroups.Add(list.Length == 0 ? label : $"{label}（对象 {list}）");
+            int before = unsupportedTargets.Count;
+            foreach (var number in ids)
+                if (shapes.TryGetValue(uint.Parse(number!, CultureInfo.InvariantCulture), out Guid objectId))
+                    unsupportedTargets.Add(new(slideId, objectId, label));
+            if (unsupportedTargets.Count == before) unsupportedTargets.Add(new(slideId, Segment: label));
         }
 
         bool IsMediaNode(XElement element) => element.Name.LocalName is "audio" or "video" &&

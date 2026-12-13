@@ -42,7 +42,7 @@ internal static partial class OpenXmlFormat
         private long _bytes;
         internal ImmutableDictionary<Guid, SlideVisualAsset> Assets => _assets.ToImmutable();
 
-        internal SlideVisual? Svg(XElement? blip, string slidePart)
+        internal SlideVisual? Svg(XElement? blip, string slidePart, CompatibilityTarget? target = null)
         {
             var reference = SvgReference(blip);
             if (reference is null && EmbedId(blip) is { } id &&
@@ -53,11 +53,14 @@ internal static partial class OpenXmlFormat
             if (asset is null) return null;
             if (SlideSvgDrawing.Read(asset.Bytes.AsSpan()).Limited)
                 notices.Add(new("PPT-SVG-PREVIEW", slidePart, CompatibilityImpact.Limited,
-                    "SVG 含当前渲染器未支持的特性，将显示兼容预览图并保留矢量原件。"));
+                    "SVG 含当前渲染器未支持的特性。保留矢量原件，并显示可用的预览图。")
+                {
+                    Targets = target is null ? default : [target]
+                });
             return new(SlideVisualKind.Svg, asset.Id);
         }
 
-        internal (SlideVisual? Visual, string? PosterPart) Model(XElement shape, XElement model, string slidePart)
+        internal (SlideVisual? Visual, string? PosterPart) Model(XElement shape, XElement model, string slidePart, CompatibilityTarget target)
         {
             var wrapper = shape.Parent?.Name == MarkupCompatibility + "Choice" ? shape.Parent.Parent : null;
             var fallback = wrapper?.Element(MarkupCompatibility + "Fallback")?.Element(P + "pic");
@@ -74,7 +77,7 @@ internal static partial class OpenXmlFormat
                 string markup = copy.ToString(System.Xml.Linq.SaveOptions.DisableFormatting);
                 _ = ReadProtectedModelMarkup(markup);
                 notices.Add(new("PPT-MODEL3D-POSTER", slidePart, CompatibilityImpact.Limited,
-                    "三维模型和原生视图已保留，编辑器、放映和固定页显示静态预览图。"));
+                    "三维模型和原生视图已保留。编辑器、放映和固定页使用可用的静态预览图。") { Targets = [target] });
                 return (new(SlideVisualKind.Model3D, asset.Id, markup), posterPart);
             }
             catch (InvalidDataException error)

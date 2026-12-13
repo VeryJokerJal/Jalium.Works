@@ -70,6 +70,10 @@ public sealed partial class WorksSession : IAsyncDisposable
     }
 
     public ImmutableArray<CompatibilityNotice> Compatibility => _compatibility;
+
+    /// <summary>Resolves original file findings to objects in the requested revision.</summary>
+    public WorksCompatibilityReport GetCompatibilityReport(long? revision = null) =>
+        WorksCompatibility.Review(GetSnapshot(revision), Compatibility);
     private DocumentSession Engine => _session ?? throw WorksSdk.Error("SESSION_CLOSED", "session", "文档会话已关闭。", "打开新的会话。");
     public bool IsDirty
     {

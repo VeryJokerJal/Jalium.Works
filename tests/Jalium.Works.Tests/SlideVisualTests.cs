@@ -137,7 +137,11 @@ public sealed class SlideVisualTests
         ValidatePptx(pptx, FileFormatVersions.Office2007);
         pptx.Position = 0;
         await using var native = await PowerPointSdk.OpenAsync(pptx, new WorksOpenOptions("model.pptx"));
-        Assert.Contains(native.Compatibility, notice => notice.Code == "PPT-MODEL3D-POSTER");
+        var review = native.GetCompatibilityReport().Items.Single(item => item.Notice.Code == "PPT-MODEL3D-POSTER");
+        var location = Assert.Single(review.Locations);
+        Assert.True(location.CanLocate);
+        Assert.Equal(slide.Id, location.Target.ContainerId);
+        Assert.Equal(PowerPointSdk.GetVisuals(native, slide.Id).Single().Id, location.Target.ObjectId);
         using var works = new MemoryStream();
         await native.SaveCopyAsync(works, Engine.DocumentFormat.Works, allowLoss: true);
         works.Position = 0;
@@ -150,6 +154,50 @@ public sealed class SlideVisualTests
         await reopened.RenderPagePngAsync(png, new PngPageOptions(Dpi: 72));
         using var image = SKBitmap.Decode(png.ToArray());
         Assert.Equal(new SKColor(110, 58, 153), image.GetPixel(45, 45));
+    }
+
+    [Fact]
+    public async Task CompatibilityReviewConvertsOnlyTheSelectedModelAndProtectsTheSource()
+    {
+        var folder = Directory.CreateTempSubdirectory("works-visual-review-").FullName;
+        string source = Path.Combine(folder, "layout.pptx");
+        try
+        {
+            var slide = DocumentFactory.CreateSlide();
+            var model = SlideVisualAsset.ReadGlb(Glb("""{"asset":{"version":"2.0"},"scenes":[{}],"scene":0}"""));
+            var poster = Poster(new SKColor(70, 105, 186));
+            await using var author = PowerPointSdk.FromDocument(new Deck(Guid.NewGuid(), [slide]));
+            PowerPointSdk.InsertVisual(author, slide.Id, model, poster, new(40, 10, 280, 60), "展台模型");
+            PowerPointSdk.InsertVisual(author, slide.Id, model, poster, new(20, 180, 280, 60), "家具模型");
+            await author.SaveAsync(source);
+            var originalBytes = await File.ReadAllBytesAsync(source);
+
+            await using var native = await PowerPointSdk.OpenAsync(source);
+            await using var other = await PowerPointSdk.OpenAsync(source);
+            var objects = PowerPointSdk.GetVisuals(native, slide.Id);
+            var target = objects[0];
+            var review = native.GetCompatibilityReport();
+            Assert.Equal(2, review.Items.Count(item => item.Notice.Code == "PPT-MODEL3D-POSTER"));
+            Assert.Contains(review.Items, item => item.Locations.Any(location => location.CanLocate && location.Target.ObjectId == target.Id));
+
+            var conversion = PowerPointSdk.PreviewPosterConversion(native, slide.Id, target.Id)!;
+            Assert.Equal("REVISION_CONFLICT", Assert.Throws<WorksSdkException>(() => PowerPointSdk.ConvertToPoster(other, conversion)).Diagnostic.Code);
+            PowerPointSdk.ConvertToPoster(native, conversion);
+            var changed = PowerPointSdk.GetDocument(native).Slides[0].Objects;
+            Assert.Equal(target with { Visual = null }, changed[0]);
+            Assert.Equal(objects[1], changed[1]);
+            Assert.Equal(SavePreflightState.RequiresNewDestination, native.PreflightSave(source).State);
+            await Assert.ThrowsAsync<WorksSdkException>(() => native.SaveAsync(source, new Engine.SaveOptions(AllowLoss: true, Overwrite: true)));
+            Assert.Equal(originalBytes, await File.ReadAllBytesAsync(source));
+            Assert.True(native.Undo());
+            Assert.Equal(objects.ToArray(), PowerPointSdk.GetVisuals(native, slide.Id).ToArray());
+
+            Assert.Equal("REVISION_CONFLICT", Assert.Throws<WorksSdkException>(() => PowerPointSdk.ConvertToPoster(native, conversion)).Diagnostic.Code);
+            using var input = new MemoryStream(originalBytes);
+            await using var reader = await PowerPointSdk.OpenAsync(input, new("layout.pptx", ReadOnly: true));
+            Assert.Null(PowerPointSdk.PreviewPosterConversion(reader, slide.Id, target.Id));
+        }
+        finally { Directory.Delete(folder, recursive: true); }
     }
 
     [Fact]

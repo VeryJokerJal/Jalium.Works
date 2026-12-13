@@ -113,6 +113,7 @@ internal sealed partial class WorkspaceModel
         yield return Action("new.excel", "新建电子表格", "新建", "\uE80A", "工作簿 new excel xlsx", NewSheetCommand);
         yield return Action("new.powerpoint", "新建演示文稿", "新建", "\uE7F8", "幻灯片 new powerpoint pptx", NewDeckCommand);
         yield return Action("workspace.templates", "从模板新建", "工作区", "\uE8A9", "templates", TemplatesCommand);
+        yield return Action("workspace.help", "帮助与兼容性", "工作区", "\uE946", "离线帮助 快捷键 help compatibility", HelpCommand, "F1");
         yield return Action("workspace.home", "返回主页", "工作区", "\uE80F", "工作区 home", HomeCommand);
         yield return Action("workspace.settings", "设置与外观", "工作区", "\uE713", "主题 配色 settings appearance", SettingsCommand);
         yield return Action("workspace.display", "显示设备与恢复", "工作区", "\uE7F4", "显卡 软件绘制 DPI GPU rendering", DisplaySettingsCommand);

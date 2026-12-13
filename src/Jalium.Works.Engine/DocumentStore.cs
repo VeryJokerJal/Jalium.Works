@@ -19,7 +19,29 @@ public sealed record DocumentSourceInfo(string? FileName, string? LocalPath, Doc
 
 internal sealed class UnrecognizedDocumentFormatException() : NotSupportedException("未识别到可打开的文档格式。");
 
-public sealed record CompatibilityNotice(string Code, string Location, CompatibilityImpact Impact, string Message);
+/// <summary>Identifies a location in the editable model by slide, worksheet or paragraph.</summary>
+public sealed record CompatibilityTarget(Guid ContainerId, Guid? ObjectId = null, string? Segment = null);
+
+public sealed record CompatibilityNotice(string Code, string Location, CompatibilityImpact Impact, string Message)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public ImmutableArray<CompatibilityTarget> Targets { get; init; }
+
+    public bool Equals(CompatibilityNotice? other) => other is not null &&
+        Code == other.Code && Location == other.Location && Impact == other.Impact && Message == other.Message &&
+        Targets.AsSpan().SequenceEqual(other.Targets.AsSpan());
+
+    public override int GetHashCode()
+    {
+        var hash = new HashCode();
+        hash.Add(Code);
+        hash.Add(Location);
+        hash.Add(Impact);
+        hash.Add(Message);
+        foreach (var target in Targets.AsSpan()) hash.Add(target);
+        return hash.ToHashCode();
+    }
+}
 public sealed record SavePreview(DocumentFormat Format, ImmutableArray<CompatibilityNotice> Notices)
 {
     public bool RequiresConfirmation => Notices.Any(notice => notice.Impact == CompatibilityImpact.PotentialLoss);
@@ -693,6 +715,9 @@ public static partial class DocumentStore
                     ? format != source.Format : source is null or { FromExternal: true })));
         if (plan.Blocked is { } blocked)
             notices.Add(blocked);
+        if (document is PresentationDocument revised && source is { Original: PresentationDocument original } &&
+            source.Format.IsPresentationPackage())
+            notices.AddRange(SlidePosterConversions.SaveNotices(original, revised));
         if (format != DocumentFormat.Works && document is WorkbookDocument withBinaryCaches &&
             OpenXmlFormat.HasUnresolvedXlsbFormulas(withBinaryCaches))
             notices.Add(new("XLSB-CACHED-VALUES", "公式缓存", CompatibilityImpact.PotentialLoss, "转换后的文件使用无法解释的二进制公式的缓存值。"));

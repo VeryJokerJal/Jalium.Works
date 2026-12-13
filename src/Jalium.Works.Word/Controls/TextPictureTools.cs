@@ -73,31 +73,32 @@ public partial class WordEditor
 
     private static string PictureFileUri(string path) => new Uri(System.IO.Path.GetFullPath(path)).AbsoluteUri;
 
-    private void LocatePicture(Guid paragraphId, Guid pictureId)
+    private bool LocatePicture(Guid paragraphId, Guid pictureId)
     {
         if (_editor is not { } editor)
-            return;
+            return false;
         var paragraph = editor.Document.Blocks.OfType<Paragraph>()
             .FirstOrDefault(item => _paragraphMap.TryGetValue(item, out var identity) && identity.Id == paragraphId);
         if (paragraph is null)
-            return;
-        var runs = ReadInlines(paragraph.Inlines).ToImmutableArray();
+            return false;
+
         int offset = 0;
-        foreach (var run in runs)
+        foreach (var run in ReadInlines(paragraph.Inlines))
         {
             if (run.Picture is { } picture && picture.Id == pictureId)
             {
-                if (GetBodyPosition(paragraph, offset) is { } first && GetBodyPosition(paragraph, offset + 1) is { } last)
-                {
-                    editor.Focus();
-                    editor.Selection.Select(first, last);
-                    if (editor is WordTextCanvas canvas) canvas.BringPictureIntoView(first, picture);
-                    editor.InvalidateVisual();
-                }
-                return;
+                if (GetBodyPosition(paragraph, offset) is not { } first || GetBodyPosition(paragraph, offset + 1) is not { } last)
+                    return false;
+
+                editor.Focus();
+                editor.Selection.Select(first, last);
+                if (editor is WordTextCanvas canvas) canvas.BringPictureIntoView(first, picture);
+                editor.InvalidateVisual();
+                return true;
             }
             offset += run.Picture is null ? run.Text.Length : 1;
         }
+        return false;
     }
 
     private sealed class PictureTools : Bindable

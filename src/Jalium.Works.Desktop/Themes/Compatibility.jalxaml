@@ -1,0 +1,192 @@
+<ResourceDictionary xmlns="http://schemas.jalium.ui/2024"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                    xmlns:works="clr-namespace:Jalium.Works.Desktop"
+                    xmlns:widgets="clr-namespace:Jalium.Works.Sdk.UI;assembly=Jalium.Works.Sdk"
+                    xmlns:automation="clr-namespace:Jalium.UI.Automation;assembly=Jalium.UI.Managed">
+
+  <DataTemplate x:Key="Works.CompatibilityItem">
+    <widgets:WorkButton Height="56" HorizontalContentAlignment="Stretch" Padding="11,5" Margin="0,0,0,3"
+                        IsCurrent="{Binding Current}" Command="{Binding Select}" AccessibleName="{Binding AccessibleName}" ToolTip="{Binding AccessibleName}">
+      <StackPanel VerticalAlignment="Center">
+        <TextBlock Text="{Binding Title}" Style="{StaticResource Works.BodyText}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+        <TextBlock Text="{Binding Detail}" Style="{StaticResource Works.SecondaryText}" Margin="0,4,0,0" TextTrimming="CharacterEllipsis" />
+      </StackPanel>
+    </widgets:WorkButton>
+  </DataTemplate>
+
+  <DataTemplate x:Key="Works.CompatibilityLocation">
+    <widgets:WorkButton Style="{StaticResource Works.Outline}" MinHeight="37" Height="Auto" Padding="9,7" Margin="0,0,0,5"
+                        HorizontalContentAlignment="Stretch" Command="{Binding Locate}" AccessibleName="{Binding Label}"
+                        ToolTip="定位到此处">
+      <DockPanel LastChildFill="True">
+        <widgets:WorkGlyph DockPanel.Dock="Right" Text="&#xE76C;" Foreground="{DynamicResource Works.Secondary}" FontSize="10"
+                           VerticalAlignment="Center" Margin="10,0,1,0" />
+        <TextBlock Text="{Binding Label}" Style="{StaticResource Works.BodyText}" TextWrapping="Wrap" />
+      </DockPanel>
+    </widgets:WorkButton>
+  </DataTemplate>
+
+  <Style TargetType="{x:Type works:CompatibilityReviewPane}">
+    <Setter Property="Template">
+      <ControlTemplate TargetType="{x:Type works:CompatibilityReviewPane}">
+        <Border Background="{DynamicResource Works.Surface}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="1,0,0,0">
+          <Grid>
+            <Grid.RowDefinitions>
+              <RowDefinition Height="Auto" /><RowDefinition Height="Auto" /><RowDefinition Height="*" /><RowDefinition Height="Auto" />
+            </Grid.RowDefinitions>
+            <DockPanel Margin="15,12,13,11" LastChildFill="True">
+              <widgets:WorkButton DockPanel.Dock="Right" Style="{StaticResource Works.IconButton}" Height="32" Width="33"
+                                  Icon="&#xE711;" AccessibleName="关闭兼容报告" ToolTip="关闭兼容报告" Command="{Binding Close}" />
+              <StackPanel>
+                <TextBlock Text="兼容报告" Style="{StaticResource Works.SectionTitle}" FontSize="18" />
+                <TextBlock Text="{Binding Count}" Style="{StaticResource Works.SecondaryText}" Margin="0,4,0,0" />
+              </StackPanel>
+            </DockPanel>
+            <Border Grid.Row="1" Background="{DynamicResource Works.Paper}" BorderBrush="{DynamicResource Works.Line}"
+                    BorderThickness="1" CornerRadius="10" Margin="14,0,14,10" Padding="5">
+              <ScrollViewer MaxHeight="194" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                <widgets:WorkItemsControl ItemsSource="{Binding Rows}" ItemTemplate="{StaticResource Works.CompatibilityItem}"
+                                          automation:AutomationProperties.Name="兼容性记录" />
+              </ScrollViewer>
+            </Border>
+            <ScrollViewer Grid.Row="2" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
+                          Visibility="{Binding SelectionVisibility}" Margin="14,0,14,6">
+              <StackPanel Margin="2,4,3,8">
+                <TextBlock Text="{Binding Severity}" Style="{StaticResource Works.GroupLabel}" Foreground="{DynamicResource Works.Warn}" />
+                <TextBlock Text="{Binding Title}" Style="{StaticResource Works.SectionTitle}" FontSize="16" TextWrapping="Wrap" Margin="0,5,0,7" />
+                <TextBlock Text="{Binding Message}" Style="{StaticResource Works.BodyText}" TextWrapping="Wrap" LineHeight="20" />
+                <StackPanel Visibility="{Binding LocationsVisibility}" Margin="0,12,0,9">
+                  <TextBlock Text="文档中的位置" Style="{StaticResource Works.GroupLabel}" Margin="0,0,0,6" />
+                  <widgets:WorkItemsControl x:Name="PART_CompatibilityLocations" ItemsSource="{Binding Locations}"
+                                            ItemTemplate="{StaticResource Works.CompatibilityLocation}" />
+                </StackPanel>
+                <TextBlock Text="{Binding Source}" Style="{StaticResource Works.SecondaryText}" TextWrapping="Wrap" Margin="0,7,0,4" />
+                <TextBlock Text="{Binding Code}" Style="{StaticResource Works.SecondaryText}" FontSize="11" TextTrimming="CharacterEllipsis" />
+              </StackPanel>
+            </ScrollViewer>
+            <Border Grid.Row="3" Visibility="{Binding ConversionVisibility}" BorderBrush="{DynamicResource Works.Line}"
+                    BorderThickness="0,1,0,0" Padding="14,10,14,11">
+              <widgets:WorkButton x:Name="PART_ConvertPoster" Style="{StaticResource Works.Primary}" Content="转为静态图片"
+                                  Command="{Binding Convert}" Height="38" />
+            </Border>
+          </Grid>
+        </Border>
+      </ControlTemplate>
+    </Setter>
+  </Style>
+
+  <Style TargetType="{x:Type works:PosterConversionPane}">
+    <Setter Property="Template">
+      <ControlTemplate TargetType="{x:Type works:PosterConversionPane}">
+        <StackPanel MinWidth="345" MaxWidth="425">
+          <Border Background="{DynamicResource Works.Stage}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="1"
+                  Height="185" CornerRadius="10" Padding="17,13">
+            <Image x:Name="PART_PosterPreview" Source="{Binding Picture}" Stretch="Uniform" automation:AutomationProperties.Name="转换后的图片预览" />
+          </Border>
+          <StackPanel Margin="1,12,1,0">
+            <TextBlock Text="{Binding Type}" Style="{StaticResource Works.SectionTitle}" FontSize="16" />
+            <TextBlock Text="{Binding Dimensions}" Style="{StaticResource Works.SecondaryText}" Margin="0,3,0,9" />
+            <TextBlock Text="使用预览图替换选中的对象，保留位置、尺寸和对象引用。此项修改可以撤销。"
+                       Style="{StaticResource Works.BodyText}" TextWrapping="Wrap" />
+            <TextBlock Text="{Binding SaveAdvice}" Style="{StaticResource Works.SecondaryText}" TextWrapping="Wrap" Margin="0,7,0,0" />
+          </StackPanel>
+        </StackPanel>
+      </ControlTemplate>
+    </Setter>
+  </Style>
+
+  <DataTemplate x:Key="Works.SaveCompatibilityItem">
+    <Border Background="{DynamicResource Works.Paper}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="1"
+            CornerRadius="9" Padding="12,10" Margin="0,0,0,7">
+      <StackPanel>
+        <TextBlock Text="{Binding Severity}" Style="{StaticResource Works.GroupLabel}" Foreground="{DynamicResource Works.Warn}" />
+        <TextBlock Text="{Binding Title}" Style="{StaticResource Works.BodyText}" FontWeight="SemiBold" Margin="0,5,0,0" TextWrapping="Wrap" />
+        <TextBlock Text="{Binding Message}" Style="{StaticResource Works.SecondaryText}" Margin="0,5,0,5" TextWrapping="Wrap" />
+        <widgets:WorkItemsControl ItemsSource="{Binding Locations}" ItemTemplate="{StaticResource Works.CompatibilityLocation}" />
+      </StackPanel>
+    </Border>
+  </DataTemplate>
+
+  <Style TargetType="{x:Type works:SaveCompatibilityPane}">
+    <Setter Property="Template">
+      <ControlTemplate TargetType="{x:Type works:SaveCompatibilityPane}">
+        <StackPanel MinWidth="390" MaxWidth="520">
+          <DockPanel Margin="0,0,0,8">
+            <Border DockPanel.Dock="Right" Background="{DynamicResource Works.Rail}" CornerRadius="6" Padding="9,3" Margin="10,0,0,0">
+              <TextBlock Text="{Binding Format}" Style="{StaticResource Works.GroupLabel}" />
+            </Border>
+            <TextBlock Text="{Binding FileName}" Style="{StaticResource Works.SectionTitle}" FontSize="16" VerticalAlignment="Center"
+                       TextTrimming="CharacterEllipsis" ToolTip="{Binding FileName}" />
+          </DockPanel>
+          <TextBlock Text="核对保存会改变的内容。选择文档中的位置会取消这次保存。"
+                     Style="{StaticResource Works.SecondaryText}" TextWrapping="Wrap" Margin="0,0,0,11" />
+          <ScrollViewer MaxHeight="340" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+            <widgets:WorkItemsControl ItemsSource="{Binding Items}" ItemTemplate="{StaticResource Works.SaveCompatibilityItem}" />
+          </ScrollViewer>
+        </StackPanel>
+      </ControlTemplate>
+    </Setter>
+  </Style>
+
+  <Style x:Key="Works.HelpKey" TargetType="TextBlock" BasedOn="{StaticResource Works.BodyText}">
+    <Setter Property="FontWeight" Value="SemiBold" />
+    <Setter Property="FontSize" Value="12" />
+    <Setter Property="Margin" Value="0,6,12,6" />
+  </Style>
+  <Style x:Key="Works.HelpAction" TargetType="TextBlock" BasedOn="{StaticResource Works.SecondaryText}">
+    <Setter Property="VerticalAlignment" Value="Center" />
+    <Setter Property="TextWrapping" Value="Wrap" />
+  </Style>
+  <DataTemplate x:Key="Works.HelpCapability">
+    <Border BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,0,0,1" Padding="1,8,1,8">
+      <Grid>
+        <Grid.ColumnDefinitions><ColumnDefinition Width="62" /><ColumnDefinition Width="90" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+        <TextBlock Text="{Binding Operation}" Style="{StaticResource Works.BodyText}" FontWeight="SemiBold" />
+        <TextBlock Grid.Column="1" Text="{Binding Support}" Style="{StaticResource Works.SecondaryText}" />
+        <TextBlock Grid.Column="2" Text="{Binding Scope}" Style="{StaticResource Works.SecondaryText}" TextWrapping="Wrap" />
+      </Grid>
+    </Border>
+  </DataTemplate>
+
+  <Style TargetType="{x:Type works:WorkspaceHelpPane}">
+    <Setter Property="Template">
+      <ControlTemplate TargetType="{x:Type works:WorkspaceHelpPane}">
+        <ScrollViewer MaxHeight="450" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+          <StackPanel MinWidth="445" MaxWidth="548" Margin="0,0,6,0">
+            <Border Padding="15,11" BorderBrush="{DynamicResource Works.Line}" BorderThickness="1"
+                    CornerRadius="10" Background="{DynamicResource Works.Paper}">
+              <StackPanel>
+                <TextBlock Text="常用操作" Style="{StaticResource Works.SectionTitle}" FontSize="16" Margin="0,0,0,6" />
+                <Grid>
+                  <Grid.ColumnDefinitions><ColumnDefinition Width="114" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                  <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" /><RowDefinition Height="Auto" /><RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" /><RowDefinition Height="Auto" /><RowDefinition Height="Auto" />
+                  </Grid.RowDefinitions>
+                  <TextBlock Text="Ctrl+O" Style="{StaticResource Works.HelpKey}" />
+                  <TextBlock Grid.Column="1" Text="打开本机、组织、共享或最近的文件" Style="{StaticResource Works.HelpAction}" />
+                  <TextBlock Grid.Row="1" Text="Ctrl+Shift+P" Style="{StaticResource Works.HelpKey}" />
+                  <TextBlock Grid.Row="1" Grid.Column="1" Text="查找当前文档和工作区命令" Style="{StaticResource Works.HelpAction}" />
+                  <TextBlock Grid.Row="2" Text="Ctrl+S" Style="{StaticResource Works.HelpKey}" />
+                  <TextBlock Grid.Row="2" Grid.Column="1" Text="保存当前文件或提交共享修订" Style="{StaticResource Works.HelpAction}" />
+                  <TextBlock Grid.Row="3" Text="Ctrl+Shift+S" Style="{StaticResource Works.HelpKey}" />
+                  <TextBlock Grid.Row="3" Grid.Column="1" Text="另存文件并检查格式差异" Style="{StaticResource Works.HelpAction}" />
+                  <TextBlock Grid.Row="4" Text="Ctrl+Z" Style="{StaticResource Works.HelpKey}" />
+                  <TextBlock Grid.Row="4" Grid.Column="1" Text="撤销最近的编辑" Style="{StaticResource Works.HelpAction}" />
+                  <TextBlock Grid.Row="5" Text="F11" Style="{StaticResource Works.HelpKey}" />
+                  <TextBlock Grid.Row="5" Grid.Column="1" Text="在编辑器中切换全屏阅读" Style="{StaticResource Works.HelpAction}" />
+                </Grid>
+              </StackPanel>
+            </Border>
+            <StackPanel Visibility="{Binding CapabilitiesVisibility}" Margin="1,17,0,0">
+              <TextBlock Text="{Binding Title}" Style="{StaticResource Works.SectionTitle}" FontSize="16" TextTrimming="CharacterEllipsis" />
+              <TextBlock Text="会话能力" Style="{StaticResource Works.GroupLabel}" Margin="0,5,0,5" />
+              <widgets:WorkItemsControl x:Name="PART_HelpCapabilities" ItemsSource="{Binding Capabilities}"
+                                        ItemTemplate="{StaticResource Works.HelpCapability}" />
+            </StackPanel>
+          </StackPanel>
+        </ScrollViewer>
+      </ControlTemplate>
+    </Setter>
+  </Style>
+</ResourceDictionary>

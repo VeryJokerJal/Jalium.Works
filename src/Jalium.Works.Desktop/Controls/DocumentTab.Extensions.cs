@@ -46,6 +46,7 @@ internal sealed partial class DocumentTab
                 _extensionSession = session;
                 _extension = registration;
                 _reviewVisible = _presenceVisible = false;
+                CloseCompatibility();
                 NotifySidebars();
                 ExtensionPane = pane;
                 displayed = true;

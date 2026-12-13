@@ -4,6 +4,8 @@ Jalium Works 使用 .NET 10 Native AOT 构建 Windows x64 和 Linux x64 的桌�
 
 ## 持续验证
 
+无窗口 SDK 打开含受限 SVG 的 PPTX，定位对象，转换为静态图，再核对保存确认、重开和撤销。Linux X11 桌面用实际控件打开会话帮助和兼容窗格，从警告定位到第二张幻灯片，操作保留、取消和确认按钮，核对撤销及原路径的保护。成功标记分别为 `WORKS_COMPATIBILITY_REVIEW_SDK_OK` 与 `WORKS_COMPATIBILITY_REVIEW_DESKTOP_OK`。 [兼容性验证示例](../samples/Jalium.Works.Sdk.Headless/CompatibilityReviewExample.cs)
+
 [FileSourceExample](../samples/Jalium.Works.Sdk.Headless/FileSourceExample.cs) 在 Windows 和 Linux 用 `.eml` 文件名打开 XLSX 流，检查只读状态并重新打开正确命名的副本，输出 `WORKS_FILE_SOURCE_SDK_OK`。Linux X11 桌面验证文件信息、最近记录中的实际格式、组织文件的内存只读快照和失效链接的替换提示，输出 `WORKS_FILE_SOURCE_DESKTOP_OK`。
 
 [DocumentTemplateExample](../samples/Jalium.Works.Sdk.Headless/DocumentTemplateExample.cs) 在 Windows 和 Linux 创建组织模板并渲染首页，修改第一份文档后核对第二份及再次打开的模板，成功输出 `WORKS_TEMPLATE_LIBRARY_OK`。Linux X11 通过桌面模板库检索系统模板、连接组织目录、切换版本、填写必填字段并核对独立文档标签。保存个人模板时先验证名称，再核对源文档修订、保存路径和未保存状态，重新打开模板库后输出 `WORKS_TEMPLATE_GALLERY_OK`。

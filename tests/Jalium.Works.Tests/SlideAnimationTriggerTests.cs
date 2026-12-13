@@ -216,6 +216,11 @@ public sealed class SlideAnimationTriggerTests
         await using var reopened = await PowerPointSdk.OpenAsync(payload, new("unsupported-trigger.pptx"));
         var notice = Assert.Single(reopened.Compatibility, issue => issue.Code == "PPT-ANIMATION");
         Assert.Contains("对象 2", notice.Message);
+        var location = reopened.GetCompatibilityReport().Items.Single(item => item.Notice == notice)
+            .Locations.Single(item => item.Target.ObjectId == target.Id);
+        Assert.True(location.CanLocate);
+        Assert.Equal(page.Id, location.Target.ContainerId);
+        Assert.Contains("时间线", location.Target.Segment);
         Assert.Equal(page.Animations[0], Assert.Single(PowerPointSdk.GetAnimations(reopened, page.Id)));
     }
 

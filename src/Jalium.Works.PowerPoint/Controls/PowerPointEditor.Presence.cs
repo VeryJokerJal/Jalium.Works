@@ -1,3 +1,4 @@
+using Jalium.Works.Engine;
 using Jalium.Works.Sdk;
 using Jalium.Works.Sdk.UI;
 
@@ -40,6 +41,21 @@ public partial class PowerPointEditor : IWorksPresenceSurface
         if (CurrentSlide?.Id != result.SlideId) return false;
         Picked(this, new SlidePick(target));
         return _picked == target;
+    }
+
+    public override bool LocateCompatibilityTarget(CompatibilityTarget target)
+    {
+        ArgumentNullException.ThrowIfNull(target);
+        if (!TryCommitPendingInput() || _document?.Slides.FirstOrDefault(slide => slide.Id == target.ContainerId) is not { } slide)
+            return false;
+        if (target.ObjectId is { } id && SlideObjectTree.Find(slide.Objects, id) is not { IsVisible: true })
+            return false;
+
+        Select(slide.Id);
+        if (CurrentSlide?.Id != target.ContainerId) return false;
+        Picked(this, new SlidePick(target.ObjectId));
+        return target.ObjectId is null || _picked == target.ObjectId ||
+            _tools.Layout.FocusedLocation(slide)?.Source.Id == target.ObjectId;
     }
 
     private int? PresenceSlideIndex(Guid id)

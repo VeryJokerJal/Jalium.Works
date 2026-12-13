@@ -314,6 +314,8 @@
                     BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,0,1,0" Visibility="{Binding LibraryVisibility}">
               <DockPanel Margin="15,24,15,16" LastChildFill="True">
                 <StackPanel DockPanel.Dock="Bottom">
+                  <widgets:WorkButton Style="{StaticResource Works.Nav}" Content="帮助" Icon="&#xE946;" Accent="{DynamicResource Works.Secondary}"
+                                    Command="{Binding HelpCommand}" ToolTip="帮助与兼容性（F1）" />
                   <widgets:WorkButton Style="{StaticResource Works.Nav}" Content="设置" Icon="&#xE713;" Accent="{DynamicResource Works.Secondary}"
                                     Command="{Binding SettingsCommand}" IsCurrent="{Binding SettingsCurrent}" />
                   <Border BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,1,0,0" Margin="2,12,2,0" Padding="7,13,2,1">

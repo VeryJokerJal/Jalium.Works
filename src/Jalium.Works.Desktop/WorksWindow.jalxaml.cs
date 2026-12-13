@@ -158,6 +158,12 @@ public partial class WorksWindow : Window
             return;
         }
         var modifiers = e.KeyboardModifiers;
+        if (e.Key == Key.F1 && modifiers == ModifierKeys.None)
+        {
+            e.Handled = true;
+            _model.HelpCommand.Execute(null);
+            return;
+        }
         if (e.Key == Key.F11 && modifiers == ModifierKeys.None && ToggleReadingFullScreen())
         {
             e.Handled = true;
