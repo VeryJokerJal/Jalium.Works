@@ -140,6 +140,7 @@ internal static partial class OpenXmlFormat
         if (package.HasPackageSignatures) throw InvalidPresentationPatch();
         var parts = new Dictionary<string, XElement>(StringComparer.OrdinalIgnoreCase);
         var binaries = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase);
+        var binaryEdits = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase);
         ImmutableDictionary<Guid, PresentationSourceSlide>.Builder? updatedSlides = null;
         string identities = PreservePackageIdentityScope(package, parts, "ppt/works-source-identities");
         var showNumbers = edit.Shows is { } shows ? PatchCustomShows(package, parts, identities, shows) : null;
@@ -149,7 +150,8 @@ internal static partial class OpenXmlFormat
             token.ThrowIfCancellationRequested();
             if (slide.Hidden.HasValue || !slide.Shapes.IsEmpty || !slide.ShapeAppends.IsEmpty)
             {
-                var root = PackageXml(package, parts, slide.Part);
+                bool changesSlide = slide.Hidden.HasValue || !slide.ShapeAppends.IsEmpty || slide.Shapes.Any(shape => shape.ChangesSlide);
+                var root = changesSlide ? PackageXml(package, parts, slide.Part) : package.Xml(slide.Part);
                 if (slide.Hidden is { } hide) root.SetAttributeValue("show", hide ? "0" : "1");
                 var tree = Child(Child(root, "cSld"), "spTree");
                 var native = UniquePresentationShapes(tree);
@@ -161,11 +163,11 @@ internal static partial class OpenXmlFormat
                     if (!shape.Cells.IsEmpty) PatchPresentationCells(element, shape.Cells, token);
                     if (shape.Position is { } position) PatchPresentationTransform(element, position);
                     if (shape.Connector is { } connector) PatchPresentationConnector(element, connector, native);
-                    if (shape.ChartCache is { } chart)
+                    if (shape.Chart is { } chart)
                     {
                         if (RelationshipId(SlideChartElement(element)) is not { } id ||
-                            package.Related(slide.Part, "chart", id) != chart.Part) throw InvalidPresentationPatch();
-                        PatchLinkedChartCache(PackageXml(package, parts, chart.Part), chart.Chart);
+                            package.Related(slide.Part, "chart", id) != chart.Source.Part) throw InvalidPresentationPatch();
+                        PatchOfficeChart(package, chart, parts, binaryEdits);
                     }
                     if (shape.AlternativeText is { } description)
                         (SlideNonVisualProperties(element) ?? throw InvalidPresentationPatch()).SetAttributeValue("descr", description);
@@ -211,7 +213,8 @@ internal static partial class OpenXmlFormat
             }
         }
         if (edit.Handout is { } handout) PatchHandoutMaster(package, parts, handout, token);
-        return (WritePatchedPackage(bytes, parts, new HashSet<string>(StringComparer.OrdinalIgnoreCase), token, binaryAdditions: binaries),
+        return (WritePatchedPackage(bytes, parts, new HashSet<string>(StringComparer.OrdinalIgnoreCase), token,
+            binaryEdits: binaryEdits, binaryAdditions: binaries),
             updatedSlides is null ? null : layout with { Slides = updatedSlides.ToImmutable() });
     }
 
@@ -242,9 +245,10 @@ internal static partial class OpenXmlFormat
             package.CheckCancellation();
             int number = numbers[item.Id];
             identity($"slide:{edit.SlideIndex}:shape:{shapeIndex++}", item.Id);
+            OfficeChartPackageSource? chartSource = null;
             XElement element = item.Group is { } group ? WriteGroup(item, group, number, null, group.Children.Select(Write))
                 : item.Chart is { } chart ? WriteSlideChartFrame(item, number,
-                    AppendOfficeChart(package, edit.Part, "ppt", item.Id, chart, parts, binaries))
+                    AppendOfficeChart(package, edit.Part, "ppt", item.Id, chart, parts, binaries, out chartSource))
                 : item.Table is { } table ? WriteSlideTable(item, table, number, action: null, pictures: null)
                 : item.Connector is { } connector ? WritePresentationConnector(item, connector, number, null, numbers)
                 : WriteSlideObject(item, number);
@@ -252,7 +256,8 @@ internal static partial class OpenXmlFormat
             sources.Add(item.Id, InspectSourceShape(element, (uint)number, item) with
             {
                 ConnectorEditable = item.Connector is not null,
-                NativeConnectionSites = HasNativeConnectionSites(element, item.Kind)
+                NativeConnectionSites = HasNativeConnectionSites(element, item.Kind),
+                ChartSource = chartSource
             });
             return element;
         }

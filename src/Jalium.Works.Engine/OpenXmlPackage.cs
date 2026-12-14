@@ -349,6 +349,11 @@ internal static partial class OpenXmlFormat
             .GroupBy(target => target, StringComparer.OrdinalIgnoreCase).Where(group => group.Count() == 1)
             .Select(group => group.Key).ToHashSet(StringComparer.OrdinalIgnoreCase);
 
+        private HashSet<string>? _exclusivelyRelated;
+        internal bool IsExclusivelyRelated(string part) =>
+            (_exclusivelyRelated ??= LocalRelationships().GroupBy(edge => edge.Target, StringComparer.OrdinalIgnoreCase)
+                .Where(group => group.Count() == 1).Select(group => group.Key).ToHashSet(StringComparer.OrdinalIgnoreCase)).Contains(part);
+
         internal string? ExternalHyperlink(string from, string relationshipId)
             => ExternalRelationship(from, relationshipId, "hyperlink");
 

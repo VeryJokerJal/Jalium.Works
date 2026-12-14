@@ -218,9 +218,9 @@ internal static partial class OpenXmlFormat
                     {
                         try
                         {
-                            string? chartPart = null;
+                            OfficeChartPackageSource? chartSource = null;
                             var chart = ReadSlideChart(package, slidePart, chartElement, shapeIdentity,
-                                new(slideId, package.Identity(shapeIdentity)), notices, editable => chartPart = editable);
+                                new(slideId, package.Identity(shapeIdentity)), notices, editable => chartSource = editable);
                             if (chart is null)
                                 throw new InvalidDataException("当前图表类型、数据或关系超出可编辑范围。");
                             chartCells += (long)chart.Categories.Length * (chart.Series.Length + 1);
@@ -229,7 +229,7 @@ internal static partial class OpenXmlFormat
                             AppendShape(items, shape, new SlideObject(package.Identity(shapeIdentity), SlideObjectKind.Chart, bounds,
                                 Rotation: Number(Attr(transform, "rot")) / 60_000)
                                 { Chart = chart, ClickAction = actionReader.Read(shape) }, transform,
-                                chartCachePart: chartPart is not null && HasUniqueChartReference(chartElement, chartPart) ? chartPart : null);
+                                chartSource: chartSource is not null && HasUniqueChartReference(chartElement, chartSource.Part) ? chartSource : null);
                         }
                         catch (InvalidDataException error)
                         {
@@ -368,7 +368,7 @@ internal static partial class OpenXmlFormat
             }
 
             void AppendShape(ImmutableArray<SlideObject>.Builder owner, XElement native, SlideObject shape, XElement? transform,
-                bool connectorEditable = false, string? chartCachePart = null)
+                bool connectorEditable = false, OfficeChartPackageSource? chartSource = null)
             {
                 var properties = SlideNonVisualProperties(native);
                 var model = ReadShapeAccessibility(properties, shape with
@@ -386,7 +386,7 @@ internal static partial class OpenXmlFormat
                     {
                         ConnectorEditable = connectorEditable,
                         NativeConnectionSites = connectionSites,
-                        ChartCachePart = chartCachePart
+                        ChartSource = chartSource
                     });
                 if (uint.TryParse(Attr(properties, "id"), System.Globalization.NumberStyles.None,
                        System.Globalization.CultureInfo.InvariantCulture, out uint key) && !ambiguousShapeIds.Contains(key) &&

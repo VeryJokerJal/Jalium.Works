@@ -15,12 +15,12 @@ internal static partial class OpenXmlFormat
         ? shape.Element(A + "graphic")?.Element(A + "graphicData")?.Element(ChartXml + "chart") : null;
 
     private static SlideChart? ReadSlideChart(PackageReader package, string slidePart, XElement link, string identity,
-        CompatibilityTarget target, ImmutableArray<CompatibilityNotice>.Builder notices, Action<string> canUpdateCache) =>
-        ReadEmbeddedOfficeChart(package, slidePart, link, identity, "PPT", notices, out _, target, canUpdateCache);
+        CompatibilityTarget target, ImmutableArray<CompatibilityNotice>.Builder notices, Action<OfficeChartPackageSource> nativeSource) =>
+        ReadEmbeddedOfficeChart(package, slidePart, link, identity, "PPT", notices, out _, target, nativeSource);
 
     private static SlideChart? ReadEmbeddedOfficeChart(PackageReader package, string hostPart, XElement link, string identity,
         string hostCode, ImmutableArray<CompatibilityNotice>.Builder notices, out bool sourceUnavailable,
-        CompatibilityTarget? chartTarget = null, Action<string>? canUpdateCache = null)
+        CompatibilityTarget? chartTarget = null, Action<OfficeChartPackageSource>? nativeSource = null)
     {
         sourceUnavailable = false;
         if (RelationshipId(link) is not { } id || package.Related(hostPart, "chart", id) is not { } part ||
@@ -50,6 +50,7 @@ internal static partial class OpenXmlFormat
 
         Worksheet? dataSheet = null;
         WorkbookCalculation? calculation = null;
+        EmbeddedChartWorkbook? embeddedData = null;
         if (workbookLink is not null)
         {
             sourceUnavailable = true;
@@ -58,20 +59,25 @@ internal static partial class OpenXmlFormat
         {
             try
             {
-                string embedded = RelationshipId(external) is { } relationship
-                    ? package.Related(part, "package", relationship) ?? "" : "";
-                if (!embedded.EndsWith(".xlsx", StringComparison.OrdinalIgnoreCase))
+                if (RelationshipId(external) is not { } relationship || package.Related(part, "package", relationship) is not { } embedded ||
+                    !embedded.EndsWith(".xlsx", StringComparison.OrdinalIgnoreCase))
                     throw new InvalidDataException("图表数据源不是嵌入的 XLSX。");
                 byte[] bytes = package.ReadEmbeddedPart(embedded, MaximumEmbeddedChartBytes);
                 using var workbookPackage = new PackageReader(bytes, package.Cancellation);
                 if (workbookPackage.Related("", "officeDocument") is not { } workbookPart ||
                     workbookPackage.Xml(workbookPart) is not { } workbookXml || workbookXml.Name != S + "workbook")
                     throw new InvalidDataException("嵌入数据部件不是 XLSX 工作簿。");
-                var workbook = ReadWorkbook(workbookPackage, workbookPart, workbookXml, ImmutableArray.CreateBuilder<CompatibilityNotice>());
+                var inspector = nativeSource is not null && !workbookPackage.HasPackageSignatures &&
+                    package.IsExclusivelyRelated(part) && package.IsExclusivelyRelated(embedded) &&
+                    root.Elements(ChartXml + "externalData").Count() == 1
+                    ? new WorkbookPackageInspector(workbookPackage, workbookPart, workbookXml) : null;
+                var workbook = ReadWorkbook(workbookPackage, workbookPart, workbookXml, ImmutableArray.CreateBuilder<CompatibilityNotice>(),
+                    inspector: inspector);
+                if (inspector is not null) embeddedData = new(embedded, relationship, bytes, workbook, inspector.Layout());
                 dataSheet = workbook.Sheets.FirstOrDefault();
                 calculation = new WorkbookCalculation(workbook);
                 reduced |= workbook.Sheets.Length != 1 || workbook.Sheets.Any(sheet => sheet.Cells.Values.Any(cell => cell.IsFormula)) ||
-                    workbookPackage.HasUnmodeledExternalRelationships;
+                    workbookPackage.HasUnmodeledExternalRelationships || workbookPackage.HasPackageSignatures;
             }
             catch (Exception error) when (error is InvalidDataException or NotSupportedException or XmlException or EndOfStreamException)
             {
@@ -93,8 +99,8 @@ internal static partial class OpenXmlFormat
         if (count is < 1 or > SlideChart.MaximumCategories) return null;
         var category = resolved.FirstOrDefault(item => !item.Categories.IsEmpty).Categories;
         if (category.IsDefault) category = [];
-        if (resolved.Any(item => !item.Categories.IsEmpty && !item.Categories.SequenceEqual(category)))
-            reduced = true;
+        bool differentCategories = resolved.Any(item => !item.Categories.IsEmpty && !item.Categories.SequenceEqual(category));
+        reduced |= differentCategories;
 
         var labels = Enumerable.Range(0, count).Select(index => index < category.Length
             ? category[index].Display(culture: CultureInfo.InvariantCulture) : (index + 1).ToString(CultureInfo.InvariantCulture)).ToImmutableArray();
@@ -124,7 +130,11 @@ internal static partial class OpenXmlFormat
         { Grouping = model.Grouping, WorkbookLink = workbookLink };
         result.Validate();
         if (workbookLink is { CanRefresh: true } && LinkedChartCaches(root, workbookLink) is not null)
-            canUpdateCache?.Invoke(part);
+            nativeSource?.Invoke(new(part));
+        else if (embeddedData is not null && !differentCategories && resolved.All(DataMatchesModel) &&
+            chartTarget?.ObjectId is { } chartId &&
+            InspectEmbeddedChart(package, part, root, model, result, chartId, embeddedData) is { } embeddedSource)
+            nativeSource?.Invoke(embeddedSource);
         if (workbookLink is not null && chartTarget is not null)
             notices.Add(new(hostCode + "-CHART-LINK", part, CompatibilityImpact.Limited,
                 "此图表使用演示文稿内保存的数据缓存。可在图表数据面板选择工作簿并刷新。")
@@ -134,6 +144,13 @@ internal static partial class OpenXmlFormat
                 ? "图表的部分样式、轴设置、原始数据公式或外部来源只随原件保留。编辑副本将可见数据写入新嵌入工作簿。"
                 : "此图表的部分样式或轴设置只能随原件保留。编辑副本将保留数据链接和当前缓存。"));
         return result;
+
+        static bool DataMatchesModel((WorksheetChartSeries item, ImmutableArray<FormulaValue> Values,
+            ImmutableArray<FormulaValue> Categories, ImmutableArray<FormulaValue> Names) resolved) =>
+            resolved.Names is [var name] && !string.IsNullOrWhiteSpace(name.Display(culture: CultureInfo.InvariantCulture)) &&
+            resolved.Values.All(value => value.Kind is FormulaValueKind.Number or FormulaValueKind.Blank) &&
+            (resolved.item.Categories is not { Kind: WorksheetChartDataKind.Numbers } labels ||
+                resolved.Categories.SequenceEqual(labels.Cache));
 
         ImmutableArray<FormulaValue> ReadSource(WorksheetChartSource? source)
         {
@@ -219,7 +236,7 @@ internal static partial class OpenXmlFormat
     }
 
     private static string AppendOfficeChart(PackageReader package, string owner, string directory, Guid objectId, SlideChart chart,
-        Dictionary<string, XElement> parts, Dictionary<string, byte[]> binaries)
+        Dictionary<string, XElement> parts, Dictionary<string, byte[]> binaries, out OfficeChartPackageSource source)
     {
         if (chart.WorkbookLink is not null) throw new InvalidDataException("原包只能追加带内嵌数据的图表。");
         string stem = $"works-chart-{objectId:N}";
@@ -229,6 +246,7 @@ internal static partial class OpenXmlFormat
             OfficeRelationship + "package", EmbeddedWorkbookMime, "rIdWorkbook", parts, binaries, out string workbookRelationship);
         binaries.Add(workbookPath, Write(BuildChartWorkbook(objectId, chart), DocumentFormat.Xlsx, package.Cancellation));
         parts.Add(chartPath, WriteOfficeChartPart(objectId, chart, workbookRelationship));
+        source = new(chartPath, new(workbookPath, workbookRelationship, true, []));
         return relationship;
     }
 

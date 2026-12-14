@@ -1,3 +1,5 @@
+using System.IO.Compression;
+using System.Xml.Linq;
 using Jalium.Works.Engine;
 using Jalium.Works.Excel;
 using Jalium.Works.PowerPoint;
@@ -42,6 +44,22 @@ internal static class ShapeClipboardExample
         var transfer = WorksClipboard.DecodeShape(WorksClipboard.EncodeShape(WordSdk.CopyShape(loadedWord, wordPaste.Shape.Id)));
         if (WorksClipboard.ShapeText(transfer) != label || transfer.Root.Children[0].AlternateText != description)
             throw new InvalidOperationException("The shape clipboard lost the label or alternative text.");
+        var revisedChart = chart with
+        {
+            Title = "交付复盘", Kind = WorksheetChartKind.Column, ShowDataLabels = true,
+            Categories = ["试点", "上线", "复盘"], Series = [new("完成", [18, null, 39], "#7355C6")]
+        };
+        if (!WordSdk.SetChart(loadedWord, chartDraft.FigureId, revisedChart).Changed)
+            throw new InvalidOperationException("Word did not edit the reopened chart.");
+        using var revisedWord = new MemoryStream();
+        var wordEdit = await loadedWord.SaveCopyAsync(revisedWord, Format.Docx, cancellationToken: token);
+        if (!wordEdit.Preview.Notices.Any(notice => notice.Code == "DOC-PACKAGE-PRESERVED"))
+            throw new InvalidOperationException("Word did not update the embedded chart in place.");
+        await VerifyWorkbookAsync(revisedWord, new(3, 1), "39", token);
+        revisedWord.Position = 0;
+        await using var editedWord = await WordSdk.OpenAsync(revisedWord, new WorksOpenOptions("revised.docx"), token);
+        if (!revisedChart.HasSameData(WordSdk.GetChart(editedWord, chartDraft.FigureId)))
+            throw new InvalidOperationException("Word lost the saved chart style or data.");
 
         using var sourcePresentation = new MemoryStream();
         await using (var blank = PowerPointSdk.Create())
@@ -52,7 +70,7 @@ internal static class ShapeClipboardExample
         var slidePaste = PowerPointSdk.PreviewPasteShape(deck, slide.Id, transfer);
         if (!PowerPointSdk.PasteShape(deck, slidePaste, WorksPasteFormatting.KeepSource).Changed)
             throw new InvalidOperationException("PowerPoint did not commit the editable shape group.");
-        var chartFromWord = WordSdk.CopyChart(loadedWord, chartDraft.FigureId);
+        var chartFromWord = WordSdk.CopyChart(editedWord, chartDraft.FigureId);
         var slideChart = PowerPointSdk.PreviewPasteChart(deck, slide.Id, chartFromWord);
         if (!PowerPointSdk.PasteChart(deck, slideChart, WorksPasteFormatting.KeepSource).Changed)
             throw new InvalidOperationException("PowerPoint did not commit the editable chart from Word.");
@@ -60,10 +78,41 @@ internal static class ShapeClipboardExample
         var slideSave = await deck.SaveCopyAsync(presentation, Format.Pptx, cancellationToken: token);
         if (!slideSave.Preview.Notices.Any(notice => notice.Code == "PPT-PACKAGE-PRESERVED"))
             throw new InvalidOperationException("PowerPoint did not append the objects to the original package.");
+        var officeChart = XNamespace.Get("http://schemas.openxmlformats.org/drawingml/2006/chart");
+        var vendor = XNamespace.Get("urn:example:retained-chart-metadata");
+        presentation.Position = 0;
+        using (var zip = new ZipArchive(presentation, ZipArchiveMode.Update, leaveOpen: true))
+        {
+            var chartPart = FindChartPart(zip);
+            XElement xml;
+            using (var input = chartPart.Open()) xml = XElement.Load(input);
+            xml.Add(new XElement(officeChart + "extLst", new XElement(officeChart + "ext", new XAttribute("uri", vendor.NamespaceName),
+                new XElement(vendor + "note", "Original chart metadata"))));
+            using var output = chartPart.Open();
+            output.SetLength(0);
+            xml.Save(output);
+        }
         presentation.Position = 0;
         await using var loadedDeck = await PowerPointSdk.OpenAsync(presentation, new WorksOpenOptions("clipboard.pptx"), token);
-        if (!chart.HasSameData(PowerPointSdk.GetChart(loadedDeck, slide.Id, slideChart.ObjectId)))
+        if (!revisedChart.HasSameData(PowerPointSdk.GetChart(loadedDeck, slide.Id, slideChart.ObjectId)))
             throw new InvalidOperationException("The chart did not reopen with its embedded data.");
+        var deckChart = revisedChart with { Series = [revisedChart.Series[0] with { Values = [21, 25, null] }] };
+        if (!PowerPointSdk.SetChart(loadedDeck, slide.Id, slideChart.ObjectId, deckChart).Changed)
+            throw new InvalidOperationException("PowerPoint did not edit the imported chart values.");
+        using var revisedPresentation = new MemoryStream();
+        var deckEdit = await loadedDeck.SaveCopyAsync(revisedPresentation, Format.Pptx, cancellationToken: token);
+        if (!deckEdit.Preview.Notices.Any(notice => notice.Code == "PPT-PACKAGE-PRESERVED"))
+            throw new InvalidOperationException("PowerPoint did not preserve the imported chart package.");
+        await VerifyWorkbookAsync(revisedPresentation, new(2, 1), "25", token);
+        revisedPresentation.Position = 0;
+        using (var zip = new ZipArchive(revisedPresentation, ZipArchiveMode.Read, leaveOpen: true))
+        using (var input = FindChartPart(zip).Open())
+        {
+            var xml = XElement.Load(input);
+            if (xml.Descendants(vendor + "note").Single().Value != "Original chart metadata" ||
+                !xml.Descendants(officeChart + "numCache").Single().Descendants(officeChart + "v").Select(point => point.Value).SequenceEqual(["21", "25"]))
+                throw new InvalidOperationException("PowerPoint did not preserve the chart extension and synchronize its cache.");
+        }
         var fromSlide = PowerPointSdk.CopyShapes(loadedDeck, slide.Id, [slidePaste.Shape.Id]);
         if (fromSlide.Root.Children.Length != 2 || fromSlide.Root.Children[1].Fill != dot.Fill)
             throw new InvalidOperationException("The presentation lost the native group or source color.");
@@ -89,6 +138,20 @@ internal static class ShapeClipboardExample
         if (!reopened.Select(shape => shape.Id).SequenceEqual(paste.DrawingIds) || reopened[1].Kind != WorksheetDrawingKind.Ellipse)
             throw new InvalidOperationException("The new shapes did not reopen as native worksheet drawing objects.");
         Console.WriteLine("WORKS_NATIVE_OBJECT_APPEND_SDK_OK");
+        Console.WriteLine("WORKS_EMBEDDED_CHART_EDIT_SDK_OK");
         Console.WriteLine("WORKS_SHAPE_CLIPBOARD_SDK_OK");
+    }
+
+    private static ZipArchiveEntry FindChartPart(ZipArchive zip) => zip.Entries.Single(entry =>
+        entry.FullName.Contains("/charts/", StringComparison.Ordinal) && entry.Name.EndsWith(".xml", StringComparison.Ordinal));
+
+    private static async Task VerifyWorkbookAsync(MemoryStream package, CellAddress address, string expected, CancellationToken token)
+    {
+        package.Position = 0;
+        using var zip = new ZipArchive(package, ZipArchiveMode.Read, leaveOpen: true);
+        using var workbookStream = zip.Entries.Single(entry => entry.Name.EndsWith(".xlsx", StringComparison.Ordinal)).Open();
+        await using var workbook = await ExcelSdk.OpenAsync(workbookStream, new WorksOpenOptions("chart-data.xlsx"), token);
+        if (ExcelSdk.GetDocument(workbook).Sheets[0].Cells.GetValueOrDefault(address)?.Input != expected)
+            throw new InvalidOperationException("The chart's embedded workbook did not retain the edited value.");
     }
 }

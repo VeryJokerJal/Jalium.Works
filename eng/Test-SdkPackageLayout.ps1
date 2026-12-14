@@ -199,7 +199,10 @@ foreach ($product in $packageKinds) {
             }
             if ($firstPartyRuntime) {
                 $allowedAssemblies = $frameworkAssemblies + $worksDependencies
-                $allowedNativeModules = if ($product -eq 'Output') { 'dwrite.dll' }
+                $allowedNativeModules = switch ($product) {
+                    'Engine' { 'libc' } # Exclusive file publication on Unix
+                    'Output' { 'dwrite.dll' }
+                }
                 $unexpected = @($assembly.References | Where-Object { $_ -notin $allowedAssemblies }) +
                     @($assembly.NativeModules | Where-Object { $_ -notin $allowedNativeModules })
                 if ($unexpected.Count) { throw "$id references third-party runtime libraries for ${target}: $($unexpected -join ', ')." }

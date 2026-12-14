@@ -490,7 +490,10 @@ public static partial class DocumentStore
         if (format.IsWordPackage() && document is TextDocument text && source is
             { Format: var wordFormat, FromExternal: true, Original: TextDocument originalText, WordLayout: { } wordLayout } &&
             wordFormat == format && !notices.Any(notice => notice.Code is "OOXML-SIGNATURE" or "DOC-PACKAGE-TYPE"))
-            return new(TextEdits: WordBodySave.ForChanges(originalText, text, wordLayout));
+        {
+            var changes = WordBodySave.ForChanges(originalText, text, wordLayout, out var blockedChart);
+            return new(TextEdits: changes, Blocked: blockedChart);
+        }
         if (format.IsPresentationPackage() && document is PresentationDocument deck && source is
             { Format: var deckFormat, FromExternal: true, Original: PresentationDocument originalDeck, PresentationLayout: { } deckLayout } &&
             deckFormat == format && originalDeck.IsMarkedAsFinal == deck.IsMarkedAsFinal &&
@@ -498,7 +501,8 @@ public static partial class DocumentStore
         {
             var changes = PresentationPackageEdit.ForChanges(originalDeck, deck, deckLayout, out var dependency);
             return new(PresentationEdits: changes,
-                Blocked: notices.Any(notice => notice.Impact == CompatibilityImpact.PotentialLoss) ? dependency : null);
+                Blocked: dependency?.Code == "PPT-PACKAGE-CHART" || notices.Any(notice => notice.Impact == CompatibilityImpact.PotentialLoss)
+                    ? dependency : null);
         }
         if (!format.IsWorkbookPackage() || source is not { Format: var sourceFormat, FromExternal: true, Original: WorkbookDocument original } ||
             sourceFormat != format || document is not WorkbookDocument book || notices.Any(notice => notice.Code is
@@ -669,7 +673,9 @@ public static partial class DocumentStore
             string message = textEdits switch
             {
                 { FigureAppends.IsEmpty: false } => "保存将在原 Word 包追加可编辑图形或内嵌数据图表，保留已有绘图与关联部件。",
-                { ChartCaches.IsEmpty: false } => "保存将在原 Word 包中更新图表缓存及本次可保留的改动。",
+                { ChartEdits.IsEmpty: false } when textEdits.ChartEdits.Values.Any(chart => chart.Source.Embedded is not null)
+                    => "保存将在原 Word 包中更新图表和可编辑的内嵌数据，保留无关的部件与关系。",
+                { ChartEdits.IsEmpty: false } => "保存将在原 Word 包中更新图表缓存及本次可保留的改动。",
                 { Settings: not null } => "保存将在原 Word 包中更新编辑限制或修订设置，保留无关的设置与部件。",
                 { Bibliography: not null } or { Citations.IsEmpty: false } => "保存将在原 Word 包中应用文献和引用修改。",
                 { Structure: not null } => "保存将在原包插入或删除正文段落并更新文字，继续使用原文件的表格、分节和相关部件。",
@@ -700,7 +706,7 @@ public static partial class DocumentStore
             return new SavePreview(format, [new("PPT-PACKAGE-PRESERVED", "演示文稿", CompatibilityImpact.Information,
                 presentationEdits.Slides.Any(slide => !slide.ShapeAppends.IsEmpty)
                     ? "保存将在原演示包追加可编辑对象。未涉及的对象、关系、扩展与资源继续使用原内容。"
-                    : "保存将在原包更新相关幻灯片、表格或讲者备注。未涉及的对象、关系、扩展与资源继续使用原内容。")]);
+                    : "保存将在原包更新相关幻灯片、图表数据、表格或讲者备注。未涉及的对象、关系、扩展与资源继续使用原内容。")]);
         if (plan.XlsbValues is { } binary)
             return new SavePreview(format, [new("XLSB-PACKAGE-PRESERVED", "工作簿", CompatibilityImpact.Information,
                 "保存会修补已编辑的二进制单元格，沿用相关公式、图表、样式及其他原生部件。受影响的工作表索引可由 Excel 重建。"),

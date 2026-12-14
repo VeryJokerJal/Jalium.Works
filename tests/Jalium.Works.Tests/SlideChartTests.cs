@@ -131,12 +131,14 @@ public sealed class SlideChartTests
 
         PowerPointSdk.SetChart(reopened, slide.Id, original.Id, chart with { Title = "Delivery trend corrected" });
         using var saved = new MemoryStream();
-        await reopened.SaveCopyAsync(saved, Engine.DocumentFormat.Pptx);
+        var save = await reopened.SaveCopyAsync(saved, Engine.DocumentFormat.Pptx);
+        Assert.Contains(save.Preview.Notices, notice => notice.Code == "PPT-PACKAGE-PRESERVED");
         saved.Position = 0;
         using var normalized = new ZipArchive(saved, ZipArchiveMode.Read);
         var normalizedChart = XDocument.Load(normalized.Entries.Single(entry => entry.FullName.StartsWith("ppt/charts/") &&
             !entry.FullName.Contains("_rels/")).Open());
         Assert.Equal("901.25", normalizedChart.Descendants(C + "numCache").First().Element(C + "pt")!.Value);
+        Assert.Contains(normalizedChart.Descendants(C + "title"), title => title.Value == "Delivery trend corrected");
     }
 
     [Fact]

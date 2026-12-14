@@ -46,6 +46,35 @@ public sealed class RecoverableSaveTests : IDisposable
     }
 
     [Fact]
+    public async Task ConcurrentPublishersCommitOnlyTheWinningBytesWithoutLeavingStages()
+    {
+        string path = InFolder("并发发布.bin");
+        byte[][] contents = ["first complete version"u8.ToArray(), "second complete version"u8.ToArray()];
+        var ready = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        int count = 0;
+
+        async Task<bool> PublishAsync(byte[] content)
+        {
+            try
+            {
+                await AtomicFile.WriteVerifiedAsync(path, content, overwrite: false, token =>
+                {
+                    if (Interlocked.Increment(ref count) == contents.Length) ready.SetResult();
+                    return ready.Task.WaitAsync(token);
+                }, deadline.Token);
+                return true;
+            }
+            catch (IOException) { return false; }
+        }
+
+        bool[] committed = await Task.WhenAll(contents.Select(PublishAsync));
+        Assert.Single(committed, value => value);
+        Assert.Equal(contents[Array.IndexOf(committed, true)], await File.ReadAllBytesAsync(path));
+        Assert.Equal(path, Assert.Single(_folder.EnumerateFiles()).FullName);
+    }
+
+    [Fact]
     public async Task WindowsRenameRetriesAndChecksTheDestinationAgain()
     {
         if (!OperatingSystem.IsWindows()) return;

@@ -4,6 +4,8 @@ Jalium Works 源码采用 Apache-2.0。项目文件和 NuGet 锁文件记录实�
 
 `Jalium.Works.Output` 运行时只引用 .NET 和仓库内的 `Jalium.Works.Engine`。独立 CLI 直接引用这两个 Works 项目。固定页面的字体读取、排版、图形、图片解码及 PDF 和 PNG 写入由 Works 实现，Windows 也可使用系统 DirectWrite。发布检查读取 NuGet 清单和程序集元数据，核对托管与原生库引用。PDF/A 和 PDF/UA 校验可由宿主显式提供本地 veraPDF。 [发布包依赖检查](../eng/Test-SdkPackageLayout.ps1)
 
+`Jalium.Works.Engine` 在 Linux 和 macOS 上调用操作系统的 C 库，以原子方式发布新文件。NuGet 包包含 Works 程序集，系统库由运行平台提供。
+
 | 依赖 | 用途 | 许可证 |
 | --- | --- | --- |
 | [Jalium.UI](https://github.com/VeryJokerJal/Jalium.UI) | 桌面控件、JALXAML 和渲染 | MIT |

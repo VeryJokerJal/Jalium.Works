@@ -34,12 +34,13 @@ internal static partial class OpenXmlFormat
         private readonly ImmutableArray<TextFigure>.Builder _figures = ImmutableArray.CreateBuilder<TextFigure>();
         private readonly XElement? _themeColors = package.Related(part, "theme") is { } themePath
             ? package.TryXml(themePath)?.Descendants(A + "clrScheme").FirstOrDefault() : null;
-        private readonly ImmutableDictionary<Guid, string>.Builder _chartParts = ImmutableDictionary.CreateBuilder<Guid, string>();
+        private readonly ImmutableDictionary<Guid, OfficeChartPackageSource>.Builder _chartSources =
+            ImmutableDictionary.CreateBuilder<Guid, OfficeChartPackageSource>();
         private HashSet<string>? _uniqueChartParts, _uniqueChartRelationships;
         private int _nodeCount, _chartCells;
 
         internal ImmutableArray<TextFigure> Figures => _figures.ToImmutable();
-        internal ImmutableDictionary<Guid, string> LinkedChartParts => _chartParts.ToImmutable();
+        internal ImmutableDictionary<Guid, OfficeChartPackageSource> ChartSources => _chartSources.ToImmutable();
 
         internal bool Read(XElement drawing, Guid paragraph)
         {
@@ -64,8 +65,8 @@ internal static partial class OpenXmlFormat
                 int index = _sizes.GetValueOrDefault(paragraph);
                 string key = FigureKey(paragraph, index);
                 int available = TextFigures.MaximumNodes - _nodeCount;
-                string? chartPart = null;
-                var root = isChart ? ReadChart(contents, frame, key, paragraph, out chartPart) :
+                OfficeChartPackageSource? chartSource = null;
+                var root = isChart ? ReadChart(contents, frame, key, paragraph, out chartSource) :
                     ReadNode(contents, key, depth: 0, ref available, Child(frame, "docPr"), Child(frame, "extent"));
                 var newIds = new HashSet<Guid>();
                 int count = 0;
@@ -78,22 +79,22 @@ internal static partial class OpenXmlFormat
                 _nodeCount += count;
                 _chartCells += chartCells;
                 _figures.Add(new(paragraph, placement, root));
-                if (chartPart is not null) _chartParts.Add(root.Id, chartPart);
+                if (chartSource is not null) _chartSources.Add(root.Id, chartSource);
                 _sizes[paragraph] = index + 1;
             }
             catch (InvalidDataException error) { figuresLoss(error.Message); }
             return true;
         }
 
-        private TextFigureNode ReadChart(XElement contents, XElement frame, string key, Guid paragraph, out string? chartPart)
+        private TextFigureNode ReadChart(XElement contents, XElement frame, string key, Guid paragraph, out OfficeChartPackageSource? chartSource)
         {
             Guid id = package.Identity(key);
             var target = new CompatibilityTarget(paragraph, id);
-            string? candidate = null;
+            OfficeChartPackageSource? candidate = null;
             if (ReadEmbeddedOfficeChart(package, part, contents, key, "DOC", notices, out bool unavailable,
                     target, editable => candidate = editable) is not { } chart)
                 throw new InvalidDataException("该图表缺少可读取的数据或使用暂未支持的图表类型，原始对象随源文件保留。");
-            chartPart = candidate is not null && HasUniqueChartReference(contents, candidate) ? candidate : null;
+            chartSource = candidate is not null && HasUniqueChartReference(contents, candidate.Part) ? candidate : null;
             if (frame.Name.LocalName == "inline")
                 notices.Add(Loss("DOC-CHART-INLINE", part, "行内图表以段落中的上下环绕对象显示。") with { Targets = [target] });
             bool cacheOnly = unavailable && chart.WorkbookLink is null;

@@ -3243,6 +3243,12 @@ Excel 在选中单元格处插入图表，并在工作簿末尾创建「图表�
 
 桌面可从工作表图表、Word 图形或 PowerPoint 工具栏选择「复制图表」，再通过「粘贴图表」或 Ctrl+V 打开实际图表预览。Word 的连续正文与分页编辑均可定位图表粘贴位置。受支持的柱形、条形、折线、面积、饼和环形图在 DOCX 与 PPTX 中保存为可编辑的原生图表，并写入缓存和内嵌工作簿。 [无窗口示例](../samples/Jalium.Works.Sdk.Headless/ChartClipboardExample.cs)
 
+#### 保存内嵌图表的后续编辑
+
+重开 DOCX 或 PPTX 后，继续用 `WordSdk.SetChart` 或 `PowerPointSdk.SetChart` 修改图表。原样保存过的 Works 图表支持修改类型、样式、类别和系列数量。保存会同时更新原图表部件和内嵌 XLSX，沿用图表身份、部件路径及宿主关系。
+
+导入图表可在原样式下修改数据。可更新的数据区域由内嵌工作簿中的直接单元格引用确定，支持文本系列名、文本类别及数值系列。数值类别轴沿用原有标签和格式，系列数值可继续编辑。已有图表扩展、无关单元格、工作表和部件随原包保留。公式驱动、共享数据、无法安全扩展的结构或样式变更会通过 `DOC-PACKAGE-CHART` 或 `PPT-PACKAGE-CHART` 给出图表位置与另存提示。 [内嵌图表原包用例](../tests/Jalium.Works.Tests/EmbeddedOfficeChartTests.cs)
+
 ### 可编辑图形剪贴板
 
 `WordSdk.CopyShape` 复制正文图形，`ExcelSdk.CopyShape` 复制工作表图形，`PowerPointSdk.CopyShapes` 复制同一图层的图形。三款 SDK 都使用 `WorksShapeClipboard`。源应用可用 `WorksClipboard.EncodeShape` 传输图形快照，有文字的形状还可用 `ShapeText` 提供纯文本剪贴板内容。

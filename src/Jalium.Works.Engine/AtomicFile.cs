@@ -2,8 +2,8 @@ using System.Security.Cryptography;
 
 namespace Jalium.Works.Engine;
 
-/// <summary>Writes a file beside its destination and publishes it with a single rename after the write is complete.</summary>
-public static class AtomicFile
+/// <summary>Publishes a complete file staged beside its destination in a single filesystem operation.</summary>
+public static partial class AtomicFile
 {
     private const int AccessDenied = unchecked((int)0x80070005);
     private const int SharingViolation = unchecked((int)0x80070020);
@@ -62,8 +62,7 @@ public static class AtomicFile
                 await stream.FlushAsync(token).ConfigureAwait(false);
                 stream.Flush(flushToDisk: true);
             }
-            await PublishAsync(temporary, path, overwrite, result, verifyStaged, verifyDestination, token).ConfigureAwait(false);
-            created = false;
+            created = await PublishAsync(temporary, path, overwrite, result, verifyStaged, verifyDestination, token).ConfigureAwait(false);
             return result;
         }
         finally
@@ -77,7 +76,7 @@ public static class AtomicFile
         }
     }
 
-    private static async Task PublishAsync<T>(string temporary, string destination, bool overwrite, T result,
+    private static async Task<bool> PublishAsync<T>(string temporary, string destination, bool overwrite, T result,
         Func<Stream, T, CancellationToken, Task>? verifyStaged, Func<CancellationToken, Task>? verifyDestination, CancellationToken token)
     {
         for (int attempt = 0; ; attempt++)
@@ -85,15 +84,17 @@ public static class AtomicFile
             token.ThrowIfCancellationRequested();
             try
             {
-                // Keep the verified bytes open through rename without sharing them with other writers.
+                // Keep the verified bytes open through publication without sharing them with other writers.
                 await using var staged = verifyStaged is null ? null :
                     new FileStream(temporary, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete, 65_536,
                         FileOptions.Asynchronous | FileOptions.SequentialScan);
                 if (staged is not null) await verifyStaged!(staged, result, token).ConfigureAwait(false);
                 if (verifyDestination is not null) await verifyDestination(token).ConfigureAwait(false);
                 token.ThrowIfCancellationRequested();
+                if (!overwrite && (OperatingSystem.IsLinux() || OperatingSystem.IsMacOS()))
+                    return PublishNewUnixFile(temporary, destination);
                 File.Move(temporary, destination, overwrite);
-                return;
+                return false;
             }
             catch (Exception error) when (OperatingSystem.IsWindows() && attempt < PublishRetries &&
                 error is IOException or UnauthorizedAccessException &&

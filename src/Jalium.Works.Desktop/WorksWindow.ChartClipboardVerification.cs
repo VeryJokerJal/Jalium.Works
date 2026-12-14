@@ -76,6 +76,24 @@ public partial class WorksWindow
         await WaitAsync(() => wordTab.Session.Snapshot.Document is TextDocument { Figures: [{ Root.Chart: not null } figure] } &&
             figure.AnchorParagraphId == anchor.Id && figure.Root.Chart.Series[0] is { Color: color } &&
             LifetimePart<WordChartDataPane>(wordEditor, "PART_ChartData") is { IsVisible: true }, "insert the reviewed Word chart");
+        var wordChart = ((TextDocument)wordTab.Session.Snapshot.Document).Figures[0].Root.Id;
+        if (!await _model.SaveAsync(wordTab, saveAs: false))
+            throw new InvalidOperationException("The pasted Word chart could not be saved to the current file.");
+        var wordData = LifetimePart<WordChartDataPane>(wordEditor, "PART_ChartData")!;
+        await WaitAsync(() => Find<TextBox>(wordData, box => !box.IsReadOnly && box.Text == "18") is not null,
+            "find the editable Word chart value");
+        Find<TextBox>(wordData, box => !box.IsReadOnly && box.Text == "18")!.Text = "24";
+        await ClickAsync(wordData, "PART_ApplyChart");
+        await WaitAsync(() => wordTab.Session.Snapshot.Document is TextDocument { Figures: [{ Root.Chart: { } chart }] } &&
+            chart.Series[0].Values[0] == 24, "apply the Word chart data edit");
+        if (!await _model.SaveAsync(wordTab, saveAs: false) || wordTab.Session.IsDirty)
+            throw new InvalidOperationException("The Word chart data edit could not be saved in place.");
+        await using (var savedWord = await WordSdk.OpenAsync(wordPath))
+            if (WordSdk.GetChart(savedWord, wordChart).Series[0].Values[0] != 24)
+                throw new InvalidOperationException("The saved Word chart did not retain its edited data.");
+        wordTab.UndoCommand.Execute(null);
+        await WaitAsync(() => wordTab.Session.Snapshot.Document is TextDocument { Figures: [{ Root.Chart: { } chart }] } &&
+            chart.Series[0].Values[0] == 18, "undo the Word chart data edit");
         await ClickAsync(wordEditor, "PART_CopyWordChart");
         await WaitAsync(() => ClipboardChart() is { AlternateText: description, Chart.Series.Length: 1, Notices.IsEmpty: true },
             "copy the editable chart from Word");
@@ -87,6 +105,25 @@ public partial class WorksWindow
         await WaitAsync(() => slidesTab.Session.Snapshot.Document is PresentationDocument { Slides: [{ Objects: [{ Chart: { } chart }] }] } &&
             chart.Series[0].Values.SequenceEqual(new double?[] { 18, 27, 42 }) && chart.Series[0].Color is null,
             "match the PowerPoint theme and preserve the chart values");
+        var chartSlide = ((PresentationDocument)slidesTab.Session.Snapshot.Document).Slides[0];
+        var slideChart = chartSlide.Objects[0].Id;
+        if (!await _model.SaveAsync(slidesTab, saveAs: false))
+            throw new InvalidOperationException("The pasted PowerPoint chart could not be saved to the current file.");
+        var slideData = LifetimePart<SlideChartPane>(presentation, "PART_SlideCharts")!;
+        await WaitAsync(() => Find<TextBox>(slideData, box => !box.IsReadOnly && box.Text == "18") is not null,
+            "find the editable PowerPoint chart value");
+        Find<TextBox>(slideData, box => !box.IsReadOnly && box.Text == "18")!.Text = "33";
+        await ClickAsync(slideData, "PART_ApplyChart");
+        await WaitAsync(() => slidesTab.Session.Snapshot.Document is PresentationDocument { Slides: [{ Objects: [{ Chart: { } chart }] }] } &&
+            chart.Series[0].Values[0] == 33, "apply the PowerPoint chart data edit");
+        if (!await _model.SaveAsync(slidesTab, saveAs: false) || slidesTab.Session.IsDirty)
+            throw new InvalidOperationException("The PowerPoint chart data edit could not be saved in place.");
+        await using (var savedDeck = await PowerPointSdk.OpenAsync(slidesPath))
+            if (PowerPointSdk.GetChart(savedDeck, chartSlide.Id, slideChart).Series[0].Values[0] != 33)
+                throw new InvalidOperationException("The saved PowerPoint chart did not retain its edited data.");
+        slidesTab.UndoCommand.Execute(null);
+        await WaitAsync(() => slidesTab.Session.Snapshot.Document is PresentationDocument { Slides: [{ Objects: [{ Chart: { } chart }] }] } &&
+            chart.Series[0].Values[0] == 18, "undo the PowerPoint chart data edit");
         await ClickAsync(presentation, "PART_CopySlideChart");
         await WaitAsync(() => ClipboardChart() is { AlternateText: description } copy && copy.Chart.Series[0].Color is null,
             "copy the editable chart from PowerPoint");
@@ -159,6 +196,7 @@ public partial class WorksWindow
         excelTab.UndoCommand.Execute(null);
         await WaitAsync(() => excelTab.Session.Snapshot.Document is WorkbookDocument { Sheets: [{ Charts.Length: 1 }] },
             "undo the worksheet chart and its data sheet together");
+        Console.WriteLine("WORKS_EMBEDDED_CHART_EDIT_DESKTOP_OK");
         Console.WriteLine("WORKS_CHART_CLIPBOARD_DESKTOP_OK");
 
         async Task<T> OpenAsync<T>(string path) where T : DocumentPane

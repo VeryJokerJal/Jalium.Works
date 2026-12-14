@@ -8,7 +8,8 @@ internal sealed record WordPackageLayout(ImmutableDictionary<Guid, WordSourcePar
     ImmutableArray<WordSourceBodyBlock> Body, ImmutableDictionary<Guid, int> ListIds, ImmutableHashSet<string> CharacterStyles,
     bool CanPatchFieldSpans = false, bool CanPatchEditingSettings = false, bool CanPatchPunctuationCompression = false)
 {
-    internal ImmutableDictionary<Guid, string> LinkedChartParts { get; init; } = ImmutableDictionary<Guid, string>.Empty;
+    internal ImmutableDictionary<Guid, OfficeChartPackageSource> ChartSources { get; init; } =
+        ImmutableDictionary<Guid, OfficeChartPackageSource>.Empty;
     internal bool CanAppendFigures { get; init; }
 }
 
@@ -25,36 +26,46 @@ internal sealed record WordBodySave(ImmutableArray<WordParagraphTextChange> Para
     ImmutableArray<WordParagraphRunChange> RunChanges, ImmutableArray<WordDirectoryParagraphChange> DirectoryChanges,
     WordBodyStructureSave? Structure, WordFieldSpanSave? Spans, WordBibliographyStoreSave? Bibliography,
     ImmutableArray<WordCitationParagraphChange> Citations, WordEditingSettingsSave? Settings,
-    ImmutableArray<WordParagraphTypographyChange> Typography, ImmutableDictionary<string, SlideChart> ChartCaches,
+    ImmutableArray<WordParagraphTypographyChange> Typography, ImmutableDictionary<string, OfficeChartPackageEdit> ChartEdits,
     ImmutableArray<WordFigureAppend> FigureAppends)
 {
-    private static bool TryPlanChartCaches(ImmutableArray<TextFigure> before, ImmutableArray<TextFigure> after,
-        ImmutableDictionary<Guid, string> parts, out ImmutableDictionary<string, SlideChart> edits)
+    private static bool TryPlanChartEdits(ImmutableArray<TextFigure> before, ImmutableArray<TextFigure> after,
+        ImmutableDictionary<Guid, OfficeChartPackageSource> sources, out ImmutableDictionary<string, OfficeChartPackageEdit> edits,
+        out CompatibilityNotice? blocked)
     {
-        edits = ImmutableDictionary<string, SlideChart>.Empty;
+        blocked = null;
+        edits = ImmutableDictionary<string, OfficeChartPackageEdit>.Empty;
         if (before == after) return true;
         if (before.Length > after.Length) return false;
 
-        var changes = ImmutableDictionary.CreateBuilder<string, SlideChart>(StringComparer.OrdinalIgnoreCase);
+        var changes = ImmutableDictionary.CreateBuilder<string, OfficeChartPackageEdit>(StringComparer.OrdinalIgnoreCase);
         for (int index = 0; index < before.Length; index++)
         {
             var previous = before[index];
             var next = after[index];
             if (previous == next) continue;
             if (previous.Root.Chart is not { } original || next.Root.Chart is not { } revised ||
-                (next with { Root = next.Root with { Chart = original } }) != previous ||
-                !parts.TryGetValue(previous.Root.Id, out string? part) ||
-                !SlideChartWorkbookLink.CanReplaceCache(original, revised) || !changes.TryAdd(part, revised))
+                (next with { Root = next.Root with { Chart = original } }) != previous)
                 return false;
+            sources.TryGetValue(previous.Root.Id, out var source);
+            if (source?.Plan(previous.Root.Id, original, revised) is not { } plan || !changes.TryAdd(plan.Source.Part, plan))
+            {
+                if (original.WorkbookLink is null && revised.WorkbookLink is null)
+                    blocked = new CompatibilityNotice("DOC-PACKAGE-CHART", source?.Part ?? previous.Root.Name,
+                        CompatibilityImpact.PotentialLoss, "图表的源样式、数据区域或关系超出可原位保存的范围。可将编辑后的图表另存为兼容副本。")
+                        { Targets = [new(previous.AnchorParagraphId, previous.Root.Id)] };
+                return false;
+            }
         }
         edits = changes.ToImmutable();
         return true;
     }
 
-    internal static WordBodySave? ForChanges(TextDocument before, TextDocument after, WordPackageLayout layout)
+    internal static WordBodySave? ForChanges(TextDocument before, TextDocument after, WordPackageLayout layout, out CompatibilityNotice? blocked)
     {
+        blocked = null;
         if (!WordBibliographyStoreSave.TryChanges(before.CustomXmlItems, after.CustomXmlItems, out var bibliography) ||
-            !TryPlanChartCaches(before.Figures, after.Figures, layout.LinkedChartParts, out var chartCaches)) return null;
+            !TryPlanChartEdits(before.Figures, after.Figures, layout.ChartSources, out var chartEdits, out blocked)) return null;
         var settings = WordEditingSettingsSave.ForChanges(before, after);
         if (settings is not null && (!layout.CanPatchEditingSettings ||
             settings.CompressionChanged && !layout.CanPatchPunctuationCompression)) return null;
@@ -121,7 +132,7 @@ internal sealed record WordBodySave(ImmutableArray<WordParagraphTextChange> Para
             appends = added.MoveToImmutable();
         }
         return new(changes.ToImmutable(), runChanges.ToImmutable(), directoryChanges.ToImmutable(), structure, spans, bibliography,
-            citations.ToImmutable(), settings, typography.ToImmutable(), chartCaches, appends);
+            citations.ToImmutable(), settings, typography.ToImmutable(), chartEdits, appends);
 
         bool CollectParagraphs(ImmutableArray<TextParagraph> originals, ImmutableArray<TextParagraph> updates, bool body = false)
         {

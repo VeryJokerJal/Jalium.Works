@@ -15,7 +15,7 @@ internal sealed record PresentationSourceShape(uint NativeId, bool LocalTransfor
 {
     internal bool ConnectorEditable { get; init; }
     internal bool NativeConnectionSites { get; init; }
-    internal string? ChartCachePart { get; init; }
+    internal OfficeChartPackageSource? ChartSource { get; init; }
 }
 
 internal sealed record PresentationTextSource(ImmutableArray<int> BlockedParagraphs, bool CanResize)
@@ -61,10 +61,10 @@ internal sealed record PresentationShapeEdit(uint NativeId, PresentationTextEdit
     ImmutableArray<PresentationCellEdit> Cells, PresentationShapeTransform? Position, string? AlternativeText,
     PresentationCustomShowActionEdit? CustomShowAction, SlideObject? Name, bool? Hidden, PresentationConnectorEdit? Connector)
 {
-    internal PresentationChartCacheEdit? ChartCache { get; init; }
+    internal OfficeChartPackageEdit? Chart { get; init; }
+    internal bool ChangesSlide => Text is not null || !Cells.IsEmpty || Position is not null || AlternativeText is not null ||
+        CustomShowAction is not null || Name is not null || Hidden.HasValue || Connector is not null;
 }
-
-internal sealed record PresentationChartCacheEdit(string Part, SlideChart Chart);
 
 internal sealed record PresentationSlideEdit(Guid SlideId, int SlideIndex, string Part, string? NotesPart, PresentationTextEdit? Notes,
     bool? Hidden, ImmutableArray<PresentationShapeEdit> Shapes, ImmutableArray<SlideObject> ShapeAppends);
@@ -143,7 +143,7 @@ internal sealed record PresentationPackageEdit(ImmutableArray<PresentationSlideE
                 }
                 revised = revised.Slice(0, previous.Objects.Length);
             }
-            if (!PlanShapes(previous.Objects, revised, source, shapes, out blocked)) return null;
+            if (!PlanShapes(previous.Id, previous.Objects, revised, source, shapes, out blocked)) return null;
             bool? hidden = previous.Hidden == current.Hidden ? null : current.Hidden;
             if (notes is not null || hidden.HasValue || shapes.Count != 0 || !appends.IsEmpty)
                 edits.Add(new(previous.Id, index, source.Part, source.NotesPart, notes, hidden, shapes.ToImmutable(), appends));
@@ -165,7 +165,7 @@ internal sealed record PresentationPackageEdit(ImmutableArray<PresentationSlideE
             _ => false
         });
 
-    private static bool PlanShapes(ImmutableArray<SlideObject> before, ImmutableArray<SlideObject> after, PresentationSourceSlide source,
+    private static bool PlanShapes(Guid slideId, ImmutableArray<SlideObject> before, ImmutableArray<SlideObject> after, PresentationSourceSlide source,
         ImmutableArray<PresentationShapeEdit>.Builder edits, out CompatibilityNotice? blocked)
     {
         blocked = null;
@@ -183,12 +183,16 @@ internal sealed record PresentationPackageEdit(ImmutableArray<PresentationSlideE
                 !PlanShape(previous, current, shape, source.Shapes, out var edit))
             {
                 var location = shape is null ? source.Part : $"{source.Part}#shape-{shape.NativeId}";
-                blocked = Unsupported(location, "此对象的修改超出原部件可保留的编辑范围。");
+                blocked = previous.Chart is { WorkbookLink: null } && current.Chart is { WorkbookLink: null } && previous.Chart != current.Chart
+                    ? new CompatibilityNotice("PPT-PACKAGE-CHART", shape?.ChartSource?.Part ?? location,
+                        CompatibilityImpact.PotentialLoss, "图表的源样式、数据区域或关系超出可原位保存的范围。可将编辑后的图表另存为兼容副本。")
+                        { Targets = [new(slideId, previous.Id)] }
+                    : Unsupported(location, "此对象的修改超出原部件可保留的编辑范围。");
                 return false;
             }
             if (edit is not null) edits.Add(edit);
             if (previous.Group is { } oldGroup && current.Group is { } newGroup &&
-                !PlanShapes(oldGroup.Children, newGroup.Children, source, edits, out blocked))
+                !PlanShapes(slideId, oldGroup.Children, newGroup.Children, source, edits, out blocked))
                 return false;
         }
         return true;
@@ -200,12 +204,11 @@ internal sealed record PresentationPackageEdit(ImmutableArray<PresentationSlideE
         edit = null;
         var group = after.Group is { } updatedGroup && before.Group is { } originalGroup
             ? updatedGroup with { Children = originalGroup.Children, Name = originalGroup.Name } : after.Group;
-        PresentationChartCacheEdit? chartCache = null;
+        OfficeChartPackageEdit? chartEdit = null;
         if (before.Chart != after.Chart)
         {
-            if (source.ChartCachePart is not { } part || before.Chart is not { } original || after.Chart is not { } updated ||
-                !SlideChartWorkbookLink.CanReplaceCache(original, updated)) return false;
-            chartCache = new(part, updated);
+            if (before.Chart is not { } original || after.Chart is not { } updated ||
+                (chartEdit = source.ChartSource?.Plan(before.Id, original, updated)) is null) return false;
         }
         if (after with { Text = before.Text, RichText = before.RichText, Table = before.Table, Group = group, Chart = before.Chart,
                 Bounds = before.Bounds, Rotation = before.Rotation, FlipHorizontal = before.FlipHorizontal,
@@ -249,9 +252,9 @@ internal sealed record PresentationPackageEdit(ImmutableArray<PresentationSlideE
             before.MorphKey != after.MorphKey ? after : null;
         bool? hidden = before.Hidden != after.Hidden ? after.Hidden : null;
         if (text is not null || !cells.IsEmpty || moved || description is not null || action is not null ||
-            name is not null || hidden is not null || connector is not null || chartCache is not null)
+            name is not null || hidden is not null || connector is not null || chartEdit is not null)
             edit = new(source.NativeId, text, cells, moved ? new(before, after) : null, description, action, name, hidden, connector)
-            { ChartCache = chartCache };
+            { Chart = chartEdit };
         return true;
 
         bool TryReference(SlideConnectorAnchor? previous, SlideConnectorAnchor? current, out PresentationConnectorReference? reference)
