@@ -176,9 +176,9 @@ internal static partial class OpenXmlFormat
         private readonly ILookup<Guid, (SlideCommentThread Thread, int Order)> _threads = deck.CommentThreads
             .Select((thread, order) => (Thread: thread, Order: order)).ToLookup(item => item.Thread.Anchor.SlideId);
 
-        internal void WriteSlide(PackageWriter package, Slide slide, int number, List<(string Id, string Type, string Target)> relations)
+        internal string? WriteSlide(PackageWriter package, Slide slide, int number, List<(string Id, string Type, string Target)> relations)
         {
-            if (!_threads.Contains(slide.Id)) return;
+            if (!_threads.Contains(slide.Id)) return null;
             string file = $"comments/comment{number}.xml";
             var shapes = SlideObjectTree.Project(slide.Objects, includeGroups: true).ToDictionary(item => item.Id);
             var list = new XElement(P + "cmLst", new XAttribute(XNamespace.Xmlns + "p", P),
@@ -216,6 +216,7 @@ internal static partial class OpenXmlFormat
             }
             package.Add("ppt/" + file, list, DeckMime + "comments+xml");
             relations.Add(("rIdComments", "comments", "../" + file));
+            return "ppt/" + file;
         }
 
         internal void WriteAuthors(PackageWriter package, List<(string Id, string Type, string Target)> relations)

@@ -1,4 +1,6 @@
 #if WORKS_VERIFY_EDITOR_LIFETIME
+using System.IO.Compression;
+using System.Xml.Linq;
 using Jalium.UI;
 using Jalium.UI.Controls;
 using Jalium.Works.Engine;
@@ -28,6 +30,20 @@ public partial class WorksWindow
             Sections = [new(Guid.NewGuid(), "里程碑", [slide.Id]), new(Guid.NewGuid(), "结论", [overview.Id])]
         }))
             await deck.SaveAsync(sourcePath);
+        XNamespace pptx = "http://schemas.openxmlformats.org/presentationml/2006/main";
+        XNamespace vendor = "urn:example:slide-copy-verification";
+        using (var package = ZipFile.Open(sourcePath, ZipArchiveMode.Update))
+        {
+            const string part = "ppt/slides/slide2.xml";
+            var entry = package.GetEntry(part)!;
+            XElement body;
+            using (var input = entry.Open()) body = XElement.Load(input);
+            body.Add(new XElement(pptx + "extLst", new XElement(pptx + "ext", new XAttribute("uri", vendor.NamespaceName),
+                new XElement(vendor + "origin", "保留评审记录"))));
+            entry.Delete();
+            using var output = package.CreateEntry(part).Open();
+            body.Save(output);
+        }
         await using (var doc = WordSdk.FromDocument(new TextDocument(Guid.NewGuid(), [paragraph], new())))
             await doc.SaveAsync(wordPath);
         await using (var book = ExcelSdk.Create())
@@ -171,6 +187,17 @@ public partial class WorksWindow
                 throw new InvalidOperationException("The current PPTX lost the inserted slide, copied notes, or original identity.");
         }
         Console.WriteLine("WORKS_NATIVE_SLIDE_INSERTION_DESKTOP_OK");
+        using (var package = ZipFile.OpenRead(sourcePath))
+        {
+            int occurrences = 0;
+            foreach (var entry in package.Entries.Where(entry => entry.FullName.StartsWith("ppt/slides/slide", StringComparison.Ordinal)))
+            {
+                using var input = entry.Open();
+                if (XElement.Load(input).Descendants(vendor + "origin").Any(node => node.Value == "保留评审记录")) occurrences++;
+            }
+            if (occurrences != 2) throw new InvalidOperationException("The desktop copy lost the original slide extension.");
+        }
+        Console.WriteLine("WORKS_NATIVE_SLIDE_COPY_DESKTOP_OK");
 
         async Task<T> OpenAsync<T>(string path) where T : DocumentPane
         {

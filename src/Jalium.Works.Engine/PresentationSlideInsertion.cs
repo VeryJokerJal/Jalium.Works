@@ -5,16 +5,16 @@ namespace Jalium.Works.Engine;
 internal sealed record PresentationSlideInsertionSource(bool CanWritePages, ImmutableDictionary<Guid, string> Layouts,
     string? DefaultLayout, string? NotesMaster, bool CanWriteNotes, string? CommentAuthors, bool CanWriteComments);
 
-internal sealed record PresentationSlideAddition(Guid Id, int Index, string Layout);
+internal sealed record PresentationSlideAddition(Guid Id, int Index, string Layout, PresentationNativeSlideCopy? Copy);
 
 internal sealed record PresentationSlideInsertion(PresentationDocument Document, ImmutableArray<PresentationSlideAddition> Pages)
 {
     internal static PresentationSlideInsertion? Create(PresentationDocument before, PresentationDocument after,
-        PresentationPackageLayout layout, out CompatibilityNotice? blocked)
+        PresentationPackageLayout layout, ImmutableHashSet<Guid> removed, PresentationSlideRemoval? removal, out CompatibilityNotice? blocked)
     {
         blocked = null;
-        var existing = before.Slides.Select(slide => slide.Id).ToHashSet();
-        var added = after.Slides.Select((slide, index) => (slide, index)).Where(item => !existing.Contains(item.slide.Id)).ToArray();
+        var existing = before.Slides.Select((slide, index) => (Slide: slide, Index: index)).ToDictionary(item => item.Slide.Id);
+        var added = after.Slides.Select((slide, index) => (slide, index)).Where(item => !existing.ContainsKey(item.slide.Id)).ToArray();
         if (added.Length == 0) return null;
 
         var source = layout.Insertion;
@@ -46,14 +46,19 @@ internal sealed record PresentationSlideInsertion(PresentationDocument Document,
         }
 
         var pages = ImmutableArray.CreateBuilder<PresentationSlideAddition>(added.Length);
+        PresentationNativeSlideCopyPlanner? copies = null;
         foreach (var (slide, index) in added)
         {
             string? copiedLayout = null;
-            if (slide.DuplicateSourceId is { } origin && layout.Slides.TryGetValue(origin, out var opened))
+            PresentationNativeSlideCopy? copy = null;
+            Guid? origin = slide.DuplicateSourceId is { } direct && existing.ContainsKey(direct) ? direct : slide.DuplicateOriginId;
+            if (origin is { } original && layout.Slides.TryGetValue(original, out var opened) && existing.TryGetValue(original, out var prior))
             {
-                if (opened.CopyDependency is { } dependency)
+                copies ??= new(layout, removed, removal, [.. before.Slides.Select(item => item.Id)], after.Slides.Length);
+                copy = copies.Plan(opened, prior.Slide, prior.Index, slide, index, out var problem, out bool canRegenerate);
+                if (copy is null && (!canRegenerate || opened.CopyDependency is not null))
                 {
-                    blocked = Dependency(dependency, origin, "源页包含无法复制为可编辑对象的原生扩展。");
+                    blocked = problem ?? Dependency(opened.CopyDependency ?? opened.Part, original, "源页包含无法复制为可编辑对象的原生扩展。");
                     return null;
                 }
                 copiedLayout = opened.LayoutPart;
@@ -66,7 +71,7 @@ internal sealed record PresentationSlideInsertion(PresentationDocument Document,
                 blocked = Dependency(layout.MainPart, slide.Id, "新增页面找不到可对应的原生版式。");
                 return null;
             }
-            pages.Add(new(slide.Id, index, slideLayout));
+            pages.Add(new(slide.Id, index, slideLayout, copy));
         }
         return new(after, pages.MoveToImmutable());
     }

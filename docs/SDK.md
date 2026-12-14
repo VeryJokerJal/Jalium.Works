@@ -1959,7 +1959,7 @@ WordSdk.SetPageBandLink(session, anchor, header: true, TextPageVariant.First, li
 
 删除源 PPTX 中的幻灯片时，原包保存会清除其页面和独占的备注、批注及已识别资源，更新分节、自定义放映和可识别的跳转链接。其余页面继续使用原来的部件与标识。若仍有无法安全移除的扩展引用，预览会指出引用所在的部件。删除后失去引用而保留在包中的资源会列在 `PPT-PACKAGE-RETAINED-PART` 提示中。
 
-`PowerPointSdk.InsertSlide` 按从零开始的位置插入页面。`CreateFromLayout` 可由现有版式创建带可编辑占位符的页面。对可原包保存的 PPTX，插入或复制的页面沿用原版式，创建独立的页面、图表及内嵌工作簿、备注和批注部件。保存预检会定位超出当前复制能力的原生扩展。
+`PowerPointSdk.InsertSlide` 按从零开始的位置插入页面。`CreateFromLayout` 可由现有版式创建带可编辑占位符的页面。对可原包保存的 PPTX，插入或复制的页面沿用原版式，创建独立的页面、图表及内嵌工作簿、备注和批注部件。`PPT-PACKAGE-NATIVE-SLIDE-COPY` 表示副本保留了源页的原生绘图与扩展、部件关系和附随资源。保存预检会定位未解析的部件、不能独立复制的批注和语义不明的跨页关系。 [PowerPoint 页面创建标识](https://learn.microsoft.com/en-us/openspecs/office_standards/ms-pptx/82a107dd-beeb-4646-8bd2-48f433e1d62e) [绘图元素创建标识](https://learn.microsoft.com/en-us/openspecs/office_standards/ms-odrawxml/7b70d634-1469-4275-bc1f-f77375d39641)
 
 ```csharp
 var deck = PowerPointSdk.GetDocument(session);

@@ -4,7 +4,8 @@ namespace Jalium.Works.Engine;
 
 internal sealed record PresentationSlideRemovalSource(ImmutableArray<PackageLocalRelationship> Relationships,
     ImmutableDictionary<Guid, string> DeckRelationships, ImmutableHashSet<string> OpaqueDeckReferences,
-    ImmutableHashSet<(string Part, string Relationship)> DetachableLinks, bool OpaqueShows);
+    ImmutableHashSet<(string Part, string Relationship)> DetachableLinks, bool OpaqueShows,
+    ImmutableHashSet<string> UnresolvedRelationshipOwners, ImmutableHashSet<string> UntypedParts);
 
 internal sealed record PresentationSlideRemoval(ImmutableHashSet<string> Parts,
     ImmutableArray<PackageLocalRelationship> Relationships, ImmutableArray<CompatibilityNotice> Notices)

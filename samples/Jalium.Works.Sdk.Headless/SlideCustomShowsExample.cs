@@ -109,6 +109,30 @@ internal static class SlideCustomShowsExample
             throw new InvalidDataException("The copied slide lost editable content, notes, or its own identity.");
         Console.WriteLine("WORKS_NATIVE_SLIDE_INSERTION_SDK_OK");
 
+        Guid nativeCopy = Guid.NewGuid();
+        PowerPointSdk.DuplicateSlide(copied, first.Id, nativeCopy);
+        using var rawDuplicate = new MemoryStream();
+        var nativeSave = await copied.SaveCopyAsync(rawDuplicate, DocumentFormat.Pptx, cancellationToken: token);
+        if (!nativeSave.Preview.Notices.Any(notice => notice.Code == "PPT-PACKAGE-NATIVE-SLIDE-COPY") ||
+            !unchanged.SequenceEqual(SlideBytes(rawDuplicate.ToArray(), slidePart)))
+            throw new InvalidDataException("Copying the slide with an extension did not preserve the original part.");
+        rawDuplicate.Position = 0;
+        using (var archive = new ZipArchive(rawDuplicate, ZipArchiveMode.Read, leaveOpen: true))
+        {
+            int occurrences = 0;
+            foreach (var entry in archive.Entries.Where(entry => entry.FullName.StartsWith("ppt/slides/slide", StringComparison.Ordinal)))
+            {
+                using var input = entry.Open();
+                if (XElement.Load(input).Descendants(vendor + "record").Any(node => node.Value == "保留项目评审记录")) occurrences++;
+            }
+            if (occurrences != 2) throw new InvalidDataException("The opaque extension did not follow the copied slide.");
+        }
+        rawDuplicate.Position = 0;
+        await using var readNativeCopy = await PowerPointSdk.OpenAsync(rawDuplicate, new("复制原生扩展.pptx"), token);
+        if (!PowerPointSdk.GetDocument(readNativeCopy).Slides.Select(page => page.Id).SequenceEqual([first.Id, nativeCopy, added.Id, copyId]))
+            throw new InvalidDataException("The native extension copy lost slide identities or order.");
+        Console.WriteLine("WORKS_NATIVE_SLIDE_COPY_SDK_OK");
+
         static byte[] SlideBytes(byte[] originalBytes, string part)
         {
             using var bytes = new MemoryStream(originalBytes);

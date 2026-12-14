@@ -718,6 +718,9 @@ public static partial class DocumentStore
                 _ => "保存将在原包更新相关幻灯片、图表数据、表格或讲者备注。未涉及的对象、关系、扩展与资源继续使用原内容。"
             };
             return new SavePreview(format, [new("PPT-PACKAGE-PRESERVED", "演示文稿", CompatibilityImpact.Information, message),
+                .. presentationEdits.Insertion?.Pages.Where(page => page.Copy is not null).Select(page =>
+                    new CompatibilityNotice("PPT-PACKAGE-NATIVE-SLIDE-COPY", page.Copy!.Source, CompatibilityImpact.Information,
+                        "副本沿用源页的原生内容，并为需要独立编辑的部件分配新路径。") { Targets = [new(page.Id)] }) ?? [],
                 .. presentationEdits.Removal?.Notices ?? []]);
         }
         if (plan.XlsbValues is { } binary)

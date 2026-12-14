@@ -131,8 +131,10 @@ internal static partial class OpenXmlFormat
             string notes = "";
             string? notesPart = notesBySlide[slidePart];
             PresentationTextSource? notesSource = null;
+            bool nativeNotesReadable = notesPart is null;
             if (notesPart is not null && package.TryXml(notesPart) is { } notesContent)
             {
+                nativeNotesReadable = notesContent.Name == P + "notes";
                 orderInspector.Inspect(notesPart, notesContent, slideId);
                 var bodies = PresentationNotesBodies(notesContent).ToArray();
                 notes = string.Join('\n', bodies.SelectMany(body => Items(body, "p"))
@@ -154,9 +156,12 @@ internal static partial class OpenXmlFormat
                 Rehearsal = ReadSlideRehearsal(slide, transition, animations, nativeShapeIds, slidePart, notices),
                 ReadingOrder = ReadSlideReadingOrder(slide, nativeShapeIds, slidePart, notices)
             });
+            int noticesBeforeComments = notices.Count;
             comments.Read(slidePart, slideId);
+            string? classicComments = package.Related(slidePart, "comments");
             string? copyDependency = notices.Skip(noticesBeforeSlide)
                 .FirstOrDefault(notice => notice.Impact == CompatibilityImpact.PotentialLoss)?.Location;
+            if (!nativeNotesReadable && copyDependency is null) copyDependency = notesPart;
             if (copyDependency is null && package.RelationshipTypes(slidePart).Any(type =>
                 type is not ("slideLayout" or "notesSlide" or "image" or "audio" or "video" or "media" or "hyperlink" or "slide" or "chart" or "comments")))
                 copyDependency = slidePart;
@@ -164,6 +169,9 @@ internal static partial class OpenXmlFormat
             {
                 LayoutPart = layout?.Name == P + "sldLayout" && master?.Name == P + "sldMaster" ? layoutPath : null,
                 CopyDependency = copyDependency,
+                NativeNotesReadable = nativeNotesReadable,
+                CopyableComments = !notices.Skip(noticesBeforeComments).Any(notice => notice.Impact == CompatibilityImpact.PotentialLoss) &&
+                    (classicComments is null || package.RelationshipTypes(classicComments).Count == 0),
                 ShapeAppendIndex = slide.Name == P + "sld" && tree?.Name == P + "spTree" &&
                     tree.Element(P + "nvGrpSpPr") is not null && tree.Element(P + "grpSpPr") is not null ? sourceIndex : null
             });
@@ -625,6 +633,8 @@ internal static partial class OpenXmlFormat
         }
 
         internal void WriteAuthors(List<(string Id, string Type, string Target)> relations) => _comments.WriteAuthors(package, relations);
+
+        internal string? WriteCopiedSlideComments(Slide slide, int index) => _comments.WriteSlide(package, slide, index + 1, []);
     }
 
     private static XAttribute[] DeckNamespaces() => [new(XNamespace.Xmlns + "p", P), new(XNamespace.Xmlns + "a", A), new(XNamespace.Xmlns + "r", R)];

@@ -318,6 +318,25 @@ internal static partial class OpenXmlFormat
                 }
         }
 
+        internal IEnumerable<string> UnresolvedRelationshipOwners(ILookup<string, PackageLocalRelationship> resolved)
+        {
+            foreach (var (owner, edges) in _relations)
+                if (edges.Count(edge => !edge.External) != resolved[owner].Count()) yield return owner;
+        }
+
+        internal ImmutableHashSet<string> PartsWithoutContentType()
+        {
+            var overrides = _contentTypeTable.Elements(Types + "Override")
+                .Where(item => !string.IsNullOrWhiteSpace(Attr(item, "ContentType"))).Select(item => Attr(item, "PartName"))
+                .OfType<string>().Select(Uri.UnescapeDataString)
+                .ToHashSet(StringComparer.OrdinalIgnoreCase);
+            var defaults = _contentTypeTable.Elements(Types + "Default")
+                .Where(item => !string.IsNullOrWhiteSpace(Attr(item, "ContentType"))).Select(item => Attr(item, "Extension"))
+                .ToHashSet(StringComparer.OrdinalIgnoreCase);
+            return _parts.Keys.Where(part => !overrides.Contains("/" + part) && !defaults.Contains(Path.GetExtension(part).TrimStart('.')))
+                .ToImmutableHashSet(StringComparer.OrdinalIgnoreCase);
+        }
+
         internal IReadOnlyList<string> RelationshipTypes(string from)
             => _relations.TryGetValue(from, out var values) ? values.Select(value => value.Type.Split('/')[^1]).ToArray() : [];
 
@@ -341,7 +360,7 @@ internal static partial class OpenXmlFormat
         internal string? ContentTypeOf(string part)
         {
             var declared = _contentTypeTable.Elements(Types + "Override").FirstOrDefault(item =>
-                string.Equals(Attr(item, "PartName"), "/" + part, StringComparison.OrdinalIgnoreCase));
+                Attr(item, "PartName") is { } name && string.Equals(Uri.UnescapeDataString(name), "/" + part, StringComparison.OrdinalIgnoreCase));
             return Attr(declared, "ContentType") ?? Attr(_contentTypeTable.Elements(Types + "Default").FirstOrDefault(item =>
                 string.Equals(Attr(item, "Extension"), Path.GetExtension(part).TrimStart('.'), StringComparison.OrdinalIgnoreCase)), "ContentType");
         }
@@ -432,10 +451,10 @@ internal static partial class OpenXmlFormat
             return image;
         }
 
-        internal byte[] ReadEmbeddedPart(string path, int limit)
+        internal byte[] ReadEmbeddedPart(string path, int limit, bool allowEmpty = false)
         {
             CheckCancellation();
-            if (!_parts.TryGetValue(path, out var entry) || entry.Length <= 0 || entry.Length > limit)
+            if (!_parts.TryGetValue(path, out var entry) || entry.Length == 0 && !allowEmpty || entry.Length > limit)
                 throw new InvalidDataException("嵌入的 Office 部件缺失或超出预算。");
             using var input = entry.Open();
             var bytes = GC.AllocateUninitializedArray<byte>((int)entry.Length);

@@ -24,7 +24,7 @@ internal static partial class OpenXmlFormat
 
     private sealed record AttachedPresentationSlide(string Part, string Relationship, uint NativeId);
 
-    private sealed class PresentationInsertionWriter
+    private sealed partial class PresentationInsertionWriter
     {
         private const string DonorMain = "ppt/presentation.xml";
         private const string DonorNotesMaster = "ppt/notesMasters/notesMaster1.xml";
@@ -87,19 +87,26 @@ internal static partial class OpenXmlFormat
                     continue;
                 }
                 while (!used.Add(next)) next = next == int.MaxValue ? 256 : next + 1;
-                string target = Allocate(donor);
+                string target;
+                if (added.Copy is null)
+                {
+                    target = Allocate(donor);
+                    _slideLayouts.Add(donor, added.Layout);
+                }
+                else
+                    _targets.Add(donor, target = Reserve(donor));
                 string relationship = AddLocalPartRelationship(package, layout.MainPart, PresentationPartTarget(target),
                     OfficeRelationship + "slide", "rIdWorksSlide", parts);
                 Pages.Add(slide, new(target, relationship, next));
                 _native.Add(NativePresentationSlideId(index + 1), next);
-                _slideLayouts.Add(donor, added.Layout);
             }
         }
 
-        internal void Write(IReadOnlyDictionary<Guid, uint> showNumbers)
+        internal void Write(IReadOnlyDictionary<Guid, uint> showNumbers, PresentationSlideOrderEdit order)
         {
             var plan = _edit.Document;
-            bool needsNotes = _edit.Pages.Any(page => plan.Slides[page.Index].Notes.Length != 0);
+            bool needsNotes = _edit.Pages.Any(page => page.Copy is null && plan.Slides[page.Index].Notes.Length != 0);
+            var copiedComments = new Dictionary<Guid, string>();
             using var stream = new MemoryStream();
             using (var writer = new PackageWriter(stream, plan.Id, _package.Cancellation))
             {
@@ -108,7 +115,13 @@ internal static partial class OpenXmlFormat
                 var slides = new PresentationSlideWriter(writer, plan, visuals, pageNumbers, showNumbers);
                 var mainRelationships = new List<(string Id, string Type, string Target)>();
                 foreach (var page in _edit.Pages)
-                    slides.Write(plan.Slides[page.Index], page.Index, "../slideLayouts/slideLayout1.xml");
+                {
+                    var slide = plan.Slides[page.Index];
+                    if (page.Copy is null)
+                        slides.Write(slide, page.Index, "../slideLayouts/slideLayout1.xml");
+                    else if (slides.WriteCopiedSlideComments(slide, page.Index) is { } comments)
+                        copiedComments.Add(page.Id, comments);
+                }
                 if (needsNotes && _layout.Insertion.NotesMaster is null)
                     WritePrintMaster(writer, plan, plan.NotesMaster, true, "theme2.xml", visuals, mainRelationships);
                 slides.WriteAuthors(mainRelationships);
@@ -135,6 +148,10 @@ internal static partial class OpenXmlFormat
             foreach (var page in donor.Xml(donor.IdentityPart ?? throw InvalidPresentationPatch()).Elements(Id + "object"))
                 if (Attr(page, "key") is { } key && PresentationSlideOrderEdit.IsSlideIdentity(key))
                     _identities.Add(new XElement(page));
+            foreach (var page in _edit.Pages)
+                if (page.Copy is { } copy)
+                    WriteNativeCopy(page.Id, copy, order, showNumbers,
+                        copiedComments.TryGetValue(page.Id, out var comments) ? Allocate(comments) : null);
 
             while (_pending.TryDequeue(out var from))
             {
@@ -197,17 +214,25 @@ internal static partial class OpenXmlFormat
         private string Allocate(string from)
         {
             if (_targets.TryGetValue(from, out var target)) return target;
-            target = from;
-            int extension = from.LastIndexOf('.');
-            if (extension < 0) throw InvalidPresentationPatch();
-            for (int suffix = 1; _reserved.Contains(target) || _reserved.Contains(WorksheetRelationshipsPath(target)); suffix++)
-                target = from[..extension] + "-works" + suffix.ToString(CultureInfo.InvariantCulture) + from[extension..];
-            _reserved.Add(target);
-            _reserved.Add(WorksheetRelationshipsPath(target));
+            target = Reserve(from);
             _targets.Add(from, target);
             _pending.Enqueue(from);
             return target;
         }
+
+        private string Reserve(string from)
+        {
+            string target = from;
+            int extension = from.LastIndexOf('.');
+            if (extension <= from.LastIndexOf('/')) extension = from.Length;
+            for (int suffix = 1; Occupied(target) || Occupied(WorksheetRelationshipsPath(target)); suffix++)
+                target = from[..extension] + "-works" + suffix.ToString(CultureInfo.InvariantCulture) + from[extension..];
+            _reserved.Add(target);
+            _reserved.Add(WorksheetRelationshipsPath(target));
+            return target;
+        }
+
+        private bool Occupied(string part) => _reserved.Contains(part) || _parts.ContainsKey(part) || _binaries.ContainsKey(part);
     }
 
     private static string PresentationPartTarget(string path) =>

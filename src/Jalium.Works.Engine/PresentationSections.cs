@@ -40,23 +40,8 @@ public sealed record DuplicatePresentationSlide(Guid SourceSlideId, Guid CopyId)
         if (CopyId == Guid.Empty || deck.Slides.Any(slide => slide.Id == CopyId))
             throw new ArgumentException("复制页的标识无效。", nameof(CopyId));
         var slide = deck.Slides[source];
+        var copy = CopySlide(slide, CopyId, out var ids);
         string scope = CopyId.ToString("N");
-        var ids = SlideObjectTree.All(slide.Objects).ToDictionary(item => item.Id, item => StableIds.From(scope, $"shape:{item.Id:N}"));
-        var copy = slide with
-        {
-            Id = CopyId,
-            DuplicateSourceId = slide.DuplicateSourceId ?? SourceSlideId,
-            Objects = SlideObjectTree.Map(slide.Objects, item => SlideConnectorGeometry.RemapAnchors(item, ids) with { Id = ids[item.Id] }),
-            Animations = [.. slide.Animations.Select(effect => effect with
-            {
-                Id = StableIds.From(scope, $"animation:{effect.Id:N}"), ObjectId = ids[effect.ObjectId],
-                TriggerObjectId = effect.TriggerObjectId is { } trigger ? ids[trigger] : null
-            })],
-            Rehearsal = slide.Rehearsal is { ObjectClicks.IsDefaultOrEmpty: false } take
-                ? take with { ObjectClicks = [.. take.ObjectClicks.Select(click => click with { ObjectId = ids[click.ObjectId] })] }
-                : slide.Rehearsal,
-            ReadingOrder = [.. slide.ReadingOrder.Where(ids.ContainsKey).Select(id => ids[id])]
-        };
         var updated = (PresentationDocument)new SetSlides(deck.Slides.Insert(source + 1, copy)).Apply(deck);
         var comments = deck.CommentThreads.Where(thread => thread.Anchor.SlideId == slide.Id).Select(thread => thread with
         {
@@ -76,6 +61,31 @@ public sealed record DuplicatePresentationSlide(Guid SourceSlideId, Guid CopyId)
 
         Guid MessageId(Guid id) => StableIds.From(scope, $"message:{id:N}");
     }
+
+    internal static Slide CopySlide(Slide slide, Guid copyId, out Dictionary<Guid, Guid> objectIds)
+    {
+        var ids = SlideObjectTree.All(slide.Objects).ToDictionary(item => item.Id, item => CopyObjectId(copyId, item.Id));
+        objectIds = ids;
+        return slide with
+        {
+            Id = copyId,
+            DuplicateSourceId = slide.Id,
+            DuplicateOriginId = slide.DuplicateOriginId ?? slide.Id,
+            Objects = SlideObjectTree.Map(slide.Objects, item => SlideConnectorGeometry.RemapAnchors(item, ids) with { Id = ids[item.Id] }),
+            Animations = [.. slide.Animations.Select(effect => effect with
+            {
+                Id = CopyAnimationId(copyId, effect.Id), ObjectId = ids[effect.ObjectId],
+                TriggerObjectId = effect.TriggerObjectId is { } trigger ? ids[trigger] : null
+            })],
+            Rehearsal = slide.Rehearsal is { ObjectClicks.IsDefaultOrEmpty: false } take
+                ? take with { ObjectClicks = [.. take.ObjectClicks.Select(click => click with { ObjectId = ids[click.ObjectId] })] }
+                : slide.Rehearsal,
+            ReadingOrder = [.. slide.ReadingOrder.Where(ids.ContainsKey).Select(id => ids[id])]
+        };
+    }
+
+    internal static Guid CopyObjectId(Guid slideId, Guid objectId) => StableIds.From(slideId.ToString("N"), $"shape:{objectId:N}");
+    internal static Guid CopyAnimationId(Guid slideId, Guid animationId) => StableIds.From(slideId.ToString("N"), $"animation:{animationId:N}");
 }
 
 internal static class PresentationSections

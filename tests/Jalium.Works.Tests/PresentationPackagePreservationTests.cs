@@ -383,7 +383,12 @@ public sealed class PresentationPackagePreservationTests : IDisposable
 
         Guid duplicate = Guid.NewGuid();
         PowerPointSdk.DuplicateSlide(session, page.Id, duplicate);
-        Assert.Equal(SavePreflightState.PreservesSource, session.PreflightSave(path).State);
+        var draft = PowerPointSdk.GetDocument(session).Slides;
+        var copiedChart = chart with { Series = [new("Units", [18, 42], "#7657C6")] };
+        Apply(session, draft.SetItem(2, draft[2] with { Objects = draft[2].Objects.SetItem(1, draft[2].Objects[1] with { Chart = copiedChart }) }));
+        var copyPreview = session.PreflightSave(path);
+        Assert.Equal(SavePreflightState.PreservesSource, copyPreview.State);
+        Assert.Contains(copyPreview.Notices, item => item.Code == "PPT-PACKAGE-NATIVE-SLIDE-COPY");
         Assert.True((await session.SaveAsync(path)).SourceCommitted);
         var second = Parts(path);
         AssertUnchanged(first, second, "[Content_Types].xml", "ppt/presentation.xml", "ppt/_rels/presentation.xml.rels",
@@ -397,7 +402,8 @@ public sealed class PresentationPackagePreservationTests : IDisposable
             Assert.Equal(page.Notes, copy.Notes);
             Assert.NotEqual(title.Id, copy.Objects[0].Id);
             Assert.NotEqual(column.Id, copy.Objects[1].Id);
-            Assert.True(chart.HasSameData(copy.Objects[1].Chart));
+            Assert.True(chart.HasSameData(deck.Slides[1].Objects[1].Chart));
+            Assert.True(copiedChart.HasSameData(copy.Objects[1].Chart));
             Assert.NotEqual(page.Animations[0].Id, Assert.Single(copy.Animations).Id);
             Assert.Equal(copy.Objects[0].Id, copy.Animations[0].ObjectId);
             var annotation = Assert.Single(deck.CommentThreads, item => item.Anchor.SlideId == duplicate);
@@ -416,12 +422,118 @@ public sealed class PresentationPackagePreservationTests : IDisposable
         Assert.Equal("Release notes", PowerPointSdk.GetDocument(final).Slides[2].Objects[0].Text);
     }
 
+    [Fact]
+    public async Task CopiesOpaqueSlideMarkupAndNestedPartsAndRebasesItsNativeIdentities()
+    {
+        const string main = "ppt/presentation.xml";
+        const string sourcePart = "ppt/slides/slide1.xml";
+        const string originalNotes = "ppt/notesSlides/notesSlide1.xml";
+        const string binary = "ppt/embeddings/opaque.bin";
+        const string childFile = "评审记录.bin";
+        const string child = "ppt/embeddings/" + childFile;
+        const string binaryRelationships = "ppt/embeddings/_rels/opaque.bin.rels";
+        XNamespace creationNamespace = "http://schemas.microsoft.com/office/drawing/2014/main";
+        Guid drawingId = Guid.NewGuid();
+        string path = await Fixture(withStructure: true);
+        using (var zip = ZipFile.Open(path, ZipArchiveMode.Update))
+        {
+            var source = ReadPart(zip, sourcePart);
+            var extension = source.Descendants(Vendor + "record").Single();
+            extension.SetAttributeValue(R + "id", "rIdOpaque");
+            extension.SetAttributeValue("drawing", drawingId.ToString("B"));
+            extension.Parent!.Parent!.Add(new XElement(P + "ext", new XAttribute("uri", "{BB962C8B-B14F-4D97-AF65-F5344CB8AC3E}"),
+                new XElement(P14 + "creationId", new XAttribute("val", 417))));
+            var properties = source.Descendants(P + "cNvPr").Skip(1).First();
+            properties.Add(new XElement(A + "extLst", new XElement(A + "ext", new XAttribute("uri", "{FF2B5EF4-FFF2-40B4-BE49-F238E27FC236}"),
+                new XElement(creationNamespace + "creationId", new XAttribute("id", drawingId.ToString("B"))))));
+            WritePart(zip, sourcePart, source);
+            var notes = ReadPart(zip, originalNotes);
+            notes.Add(new XElement(P + "extLst", new XElement(P + "ext", new XAttribute("uri", Vendor.NamespaceName),
+                new XElement(Vendor + "notesData", "keep alongside editable speaker notes"))));
+            WritePart(zip, originalNotes, notes);
+
+            var types = ReadPart(zip, "[Content_Types].xml");
+            types.Add(new XElement(types.Name.Namespace + "Override", new XAttribute("PartName", "/ppt/embeddings/" + Uri.EscapeDataString(childFile)),
+                new XAttribute("ContentType", "application/octet-stream")));
+            WritePart(zip, "[Content_Types].xml", types);
+            using (var payload = zip.CreateEntry(child).Open()) payload.Write([95, 62, 11]);
+            var rel = ReadPart(zip, "ppt/slides/_rels/slide1.xml.rels").Name.Namespace;
+            WritePart(zip, binaryRelationships, new XElement(rel + "Relationships",
+                new XElement(rel + "Relationship", new XAttribute("Id", "rIdChild"),
+                    new XAttribute("Type", "urn:example:opaque-child"), new XAttribute("Target", Uri.EscapeDataString(childFile)))));
+        }
+
+        var original = Parts(path);
+        await using var session = await PowerPointSdk.OpenAsync(path);
+        var baseline = PowerPointSdk.GetDocument(session).Slides[0];
+        Guid duplicate = Guid.NewGuid();
+        PowerPointSdk.DuplicateSlide(session, baseline.Id, duplicate);
+        var draft = PowerPointSdk.GetDocument(session).Slides;
+        Apply(session, draft.SetItem(1, draft[1] with
+        {
+            Notes = "Review the revised summary.",
+            Objects = draft[1].Objects.SetItem(0, draft[1].Objects[0] with { AlternateText = "Independent cover" })
+        }));
+        var decision = session.PreflightSave(path);
+        Assert.Equal(SavePreflightState.PreservesSource, decision.State);
+        Assert.Contains(decision.Notices, item => item.Code == "PPT-PACKAGE-NATIVE-SLIDE-COPY" && item.Location == sourcePart &&
+            item.Targets.Any(target => target.ContainerId == duplicate));
+        Assert.True((await session.SaveAsync(path)).SourceCommitted);
+
+        var saved = Parts(path);
+        AssertUnchanged(original, saved, "[Content_Types].xml", "_rels/.rels", main, "ppt/_rels/presentation.xml.rels");
+        string copiedSlide = Assert.Single(saved.Keys.Except(original.Keys), name =>
+            name.StartsWith("ppt/slides/slide", StringComparison.Ordinal));
+        var root = Parse(saved[copiedSlide]);
+        var duplicateRecord = Assert.Single(root.Descendants(Vendor + "record"));
+        Assert.Equal("preserve slide extension", duplicateRecord.Value);
+        Assert.Equal("rIdOpaque", (string?)duplicateRecord.Attribute(R + "id"));
+        Guid copiedDrawing = Guid.Parse((string)root.Descendants(creationNamespace + "creationId").Single().Attribute("id")!);
+        Assert.NotEqual(drawingId, copiedDrawing);
+        Assert.Equal(copiedDrawing, Guid.Parse((string)duplicateRecord.Attribute("drawing")!));
+        Assert.NotEqual(417u, (uint)root.Descendants(P14 + "creationId").Single().Attribute("val")!);
+
+        string copiedRel = "ppt/slides/_rels/" + Path.GetFileName(copiedSlide) + ".rels";
+        var relationships = Parse(saved[copiedRel]).Elements().ToArray();
+        string copiedBinary = ((string)relationships.Single(link => (string?)link.Attribute("Id") == "rIdOpaque").Attribute("Target")!).TrimStart('/');
+        Assert.NotEqual(binary, copiedBinary);
+        Assert.Equal(original[binary], saved[copiedBinary]);
+        var children = Parse(saved["ppt/embeddings/_rels/" + Path.GetFileName(copiedBinary) + ".rels"]).Elements().Single();
+        string copiedChild = Uri.UnescapeDataString(((string)children.Attribute("Target")!).TrimStart('/'));
+        Assert.NotEqual(child, copiedChild);
+        Assert.Equal(original[child], saved[copiedChild]);
+        string copiedNotes = ((string)relationships.Single(link => (string?)link.Attribute("Type") == R.NamespaceName + "/notesSlide")
+            .Attribute("Target")!).TrimStart('/');
+        Assert.Equal("keep alongside editable speaker notes", Parse(saved[copiedNotes]).Descendants(Vendor + "notesData").Single().Value);
+        var notesBack = Parse(saved["ppt/notesSlides/_rels/" + Path.GetFileName(copiedNotes) + ".rels"]).Elements()
+            .Single(link => (string?)link.Attribute("Type") == R.NamespaceName + "/slide");
+        Assert.Equal("/" + copiedSlide, (string?)notesBack.Attribute("Target"));
+
+        await using var reopened = await PowerPointSdk.OpenAsync(path);
+        var output = PowerPointSdk.GetDocument(reopened).Slides[1];
+        Assert.Equal(duplicate, output.Id);
+        Assert.Equal("Review the revised summary.", output.Notes);
+        Assert.Equal("Independent cover", output.Objects[0].AlternateText);
+        Assert.NotEqual(baseline.Objects[0].Id, output.Objects[0].Id);
+        Assert.NotEqual(baseline.Animations[0].Id, Assert.Single(output.Animations).Id);
+        PowerPointSdk.DuplicateSlide(reopened, output.Id, Guid.NewGuid());
+        Assert.Equal(SavePreflightState.PreservesSource, reopened.PreflightSave(path).State);
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public async Task CopyingOpaquePageLocatesTheDependencyBeforeAnOriginalSave(bool removeIntermediateCopy)
     {
         string path = await Fixture(withStructure: true);
+        using (var zip = ZipFile.Open(path, ZipArchiveMode.Update))
+        {
+            const string relationships = "ppt/slides/_rels/slide1.xml.rels";
+            var rel = ReadPart(zip, relationships);
+            rel.Add(new XElement(rel.Name.Namespace + "Relationship", new XAttribute("Id", "rIdOtherPage"),
+                new XAttribute("Type", "urn:example:opaque-page-reference"), new XAttribute("Target", "slide2.xml")));
+            WritePart(zip, relationships, rel);
+        }
         var original = Parts(path);
         await using var session = await PowerPointSdk.OpenAsync(path);
         Guid source = PowerPointSdk.GetDocument(session).Slides[0].Id;

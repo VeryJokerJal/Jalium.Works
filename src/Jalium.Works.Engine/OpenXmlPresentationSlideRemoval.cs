@@ -42,7 +42,9 @@ internal static partial class OpenXmlFormat
                     string.Equals((string?)link.Attribute("action"), SlidePartAction, StringComparison.OrdinalIgnoreCase)))
                     links.Add((edge.Owner, edge.Id));
         }
-        return new(edges, relationships.ToImmutable(), opaque, links.ToImmutable(), opaqueShows);
+        var resolved = edges.ToLookup(edge => edge.Owner, StringComparer.OrdinalIgnoreCase);
+        return new(edges, relationships.ToImmutable(), opaque, links.ToImmutable(), opaqueShows,
+            package.UnresolvedRelationshipOwners(resolved).ToImmutableHashSet(StringComparer.OrdinalIgnoreCase), package.PartsWithoutContentType());
 
         bool IsMembership(XAttribute attribute)
         {

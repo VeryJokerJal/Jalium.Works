@@ -11,6 +11,8 @@ internal sealed record PresentationSourceSlide(string Part, string? NotesPart, P
     internal int? ShapeAppendIndex { get; init; }
     internal string? LayoutPart { get; init; }
     internal string? CopyDependency { get; init; }
+    internal bool NativeNotesReadable { get; init; }
+    internal bool CopyableComments { get; init; }
 }
 
 internal sealed record PresentationSourceShape(uint NativeId, bool LocalTransform, PresentationTextSource? Text,
@@ -105,7 +107,9 @@ internal sealed record PresentationPackageEdit(ImmutableArray<PresentationSlideE
         var previousSlides = before.Slides.ToDictionary(slide => slide.Id);
         var remaining = after.Slides.Select(slide => slide.Id).ToHashSet();
         var removed = before.Slides.Where(slide => !remaining.Contains(slide.Id)).Select(slide => slide.Id).ToImmutableHashSet();
-        var insertion = PresentationSlideInsertion.Create(before, after, layout, out blocked);
+        var removal = PresentationSlideRemoval.Create(removed, layout, showsChanged, out blocked);
+        if (blocked is not null) return null;
+        var insertion = PresentationSlideInsertion.Create(before, after, layout, removed, removal, out blocked);
         if (blocked is not null) return null;
         if (after with { HandoutMaster = before.HandoutMaster, Slides = before.Slides,
                 Sections = before.Sections, Assets = before.Assets, MediaAssets = before.MediaAssets, VisualAssets = before.VisualAssets,
@@ -118,8 +122,6 @@ internal sealed record PresentationPackageEdit(ImmutableArray<PresentationSlideE
             return null;
         }
 
-        var removal = PresentationSlideRemoval.Create(removed, layout, showsChanged, out blocked);
-        if (blocked is not null) return null;
         var slideOrder = PresentationSlideOrderEdit.Create(before, after, layout, defaultChanged, removal, out blocked);
         if (blocked is not null) return null;
 
@@ -187,7 +189,7 @@ internal sealed record PresentationPackageEdit(ImmutableArray<PresentationSlideE
             _ => false
         });
 
-    private static bool PlanShapes(Guid slideId, ImmutableArray<SlideObject> before, ImmutableArray<SlideObject> after, PresentationSourceSlide source,
+    internal static bool PlanShapes(Guid slideId, ImmutableArray<SlideObject> before, ImmutableArray<SlideObject> after, PresentationSourceSlide source,
         ImmutableHashSet<Guid> removed, ImmutableArray<PresentationShapeEdit>.Builder edits, out CompatibilityNotice? blocked)
     {
         blocked = null;

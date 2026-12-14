@@ -173,26 +173,13 @@ internal static partial class OpenXmlFormat
                 {
                     token.ThrowIfCancellationRequested();
                     if (!native.TryGetValue(shape.NativeId, out var element)) throw InvalidPresentationPatch();
-                    if (shape.Text is { } text) PatchDrawingTextBody(Child(element, "txBody"), text, token);
-                    if (!shape.Cells.IsEmpty) PatchPresentationCells(element, shape.Cells, token);
-                    if (shape.Position is { } position) PatchPresentationTransform(element, position);
-                    if (shape.Connector is { } connector) PatchPresentationConnector(element, connector, native);
+                    PatchPresentationShape(element, shape, native, showNumbers, token);
                     if (shape.Chart is { } chart)
                     {
                         if (RelationshipId(SlideChartElement(element)) is not { } id ||
                             package.Related(slide.Part, "chart", id) != chart.Source.Part) throw InvalidPresentationPatch();
                         PatchOfficeChart(package, chart, parts, binaryEdits);
                     }
-                    if (shape.AlternativeText is { } description)
-                        (SlideNonVisualProperties(element) ?? throw InvalidPresentationPatch()).SetAttributeValue("descr", description);
-                    if (shape.Name is not null || shape.Hidden is not null)
-                    {
-                        var properties = SlideNonVisualProperties(element) ?? throw InvalidPresentationPatch();
-                        if (shape.Name is { } name) WriteShapeName(properties, name, replaceDefault: true);
-                        if (shape.Hidden is { } hidden) properties.SetAttributeValue("hidden", hidden ? "1" : null);
-                    }
-                    if (shape.CustomShowAction is { } action)
-                        PatchCustomShowAction(element, action.Action, showNumbers ?? throw InvalidPresentationPatch());
                 }
                 if (!slide.ShapeAppends.IsEmpty)
                 {
@@ -220,14 +207,10 @@ internal static partial class OpenXmlFormat
             }
 
             if (slide.Notes is { } notes)
-            {
-                var root = PackageXml(package, parts, slide.NotesPart ?? throw InvalidPresentationPatch());
-                if (PresentationNotesBodies(root).Take(2).ToArray() is not [var body]) throw InvalidPresentationPatch();
-                PatchDrawingTextBody(body, notes, token);
-            }
+                PatchPresentationNoteText(PackageXml(package, parts, slide.NotesPart ?? throw InvalidPresentationPatch()), notes, token);
         }
         if (edit.Handout is { } handout) PatchHandoutMaster(package, parts, handout, token);
-        if (insertion is not null) insertion.Write(showNumbers ?? throw InvalidPresentationPatch());
+        if (insertion is not null) insertion.Write(showNumbers ?? throw InvalidPresentationPatch(), edit.SlideOrder ?? throw InvalidPresentationPatch());
         var revised = updatedSlides is null && ReferenceEquals(orderSource, layout.SlideOrder) ? null :
             layout with { Slides = updatedSlides?.ToImmutable() ?? layout.Slides, SlideOrder = orderSource };
         byte[] result = WritePatchedPackage(bytes, parts, deleted, token, binaryEdits: binaryEdits, binaryAdditions: binaries);
@@ -251,6 +234,31 @@ internal static partial class OpenXmlFormat
             revised = current with { SlideOrder = orderSource };
         }
         return (result, revised);
+    }
+
+    private static void PatchPresentationNoteText(XElement root, PresentationTextEdit notes, CancellationToken token)
+    {
+        if (PresentationNotesBodies(root).Take(2).ToArray() is not [var body]) throw InvalidPresentationPatch();
+        PatchDrawingTextBody(body, notes, token);
+    }
+
+    private static void PatchPresentationShape(XElement element, PresentationShapeEdit shape, IReadOnlyDictionary<uint, XElement> native,
+        IReadOnlyDictionary<Guid, uint>? showNumbers, CancellationToken token)
+    {
+        if (shape.Text is { } text) PatchDrawingTextBody(Child(element, "txBody"), text, token);
+        if (!shape.Cells.IsEmpty) PatchPresentationCells(element, shape.Cells, token);
+        if (shape.Position is { } position) PatchPresentationTransform(element, position);
+        if (shape.Connector is { } connector) PatchPresentationConnector(element, connector, native);
+        if (shape.AlternativeText is { } description)
+            (SlideNonVisualProperties(element) ?? throw InvalidPresentationPatch()).SetAttributeValue("descr", description);
+        if (shape.Name is not null || shape.Hidden is not null)
+        {
+            var properties = SlideNonVisualProperties(element) ?? throw InvalidPresentationPatch();
+            if (shape.Name is { } name) WriteShapeName(properties, name, replaceDefault: true);
+            if (shape.Hidden is { } hidden) properties.SetAttributeValue("hidden", hidden ? "1" : null);
+        }
+        if (shape.CustomShowAction is { } action)
+            PatchCustomShowAction(element, action.Action, showNumbers ?? throw InvalidPresentationPatch());
     }
 
     private static PresentationSourceSlide AppendPresentationShapes(XElement tree, PresentationSlideEdit edit,
