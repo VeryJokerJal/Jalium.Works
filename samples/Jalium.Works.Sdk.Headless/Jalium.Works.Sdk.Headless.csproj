@@ -13,7 +13,13 @@
   </PropertyGroup>
   <ItemGroup>
     <None Update="VerticalPdfFont.OFL.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
-    <PackageReference Include="Jalium.Works.Word;Jalium.Works.Excel;Jalium.Works.PowerPoint;Jalium.Works.Pdf;Jalium.Works.Notes;Jalium.Works.Mail;Jalium.Works.Project" Version="[$(Version)]" />
+    <ProjectReference Include="../../src/Jalium.Works.Word/Jalium.Works.Word.csproj" />
+    <ProjectReference Include="../../src/Jalium.Works.Excel/Jalium.Works.Excel.csproj" />
+    <ProjectReference Include="../../src/Jalium.Works.PowerPoint/Jalium.Works.PowerPoint.csproj" />
+    <ProjectReference Include="../../src/Jalium.Works.Pdf/Jalium.Works.Pdf.csproj" />
+    <ProjectReference Include="../../src/Jalium.Works.Notes/Jalium.Works.Notes.csproj" />
+    <ProjectReference Include="../../src/Jalium.Works.Mail/Jalium.Works.Mail.csproj" />
+    <ProjectReference Include="../../src/Jalium.Works.Project/Jalium.Works.Project.csproj" />
     <PackageReference Include="SkiaSharp" Version="[3.119.4]" />
   </ItemGroup>
   <ItemGroup Condition="$([MSBuild]::IsOSPlatform('Linux'))">
