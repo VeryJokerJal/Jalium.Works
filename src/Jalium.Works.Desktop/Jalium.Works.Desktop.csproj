@@ -51,6 +51,9 @@
   <PropertyGroup Condition="'$(WorksLinuxDesktop)' == 'true' and '$(WorksVerifyEditorLifetime)' == 'true'">
     <DefineConstants>$(DefineConstants);WORKS_VERIFY_EDITOR_LIFETIME</DefineConstants>
   </PropertyGroup>
+  <ItemGroup Condition="'$(WorksLinuxDesktop)' == 'true' and '$(WorksVerifyEditorLifetime)' == 'true'">
+    <Compile Include="../../samples/Jalium.Works.Sdk.Headless/ModernSlideReviewFixture.cs" Link="Verification/ModernSlideReviewFixture.cs" />
+  </ItemGroup>
   <PropertyGroup Condition="'$(WorksVerifyDisplayRecovery)' == 'true'">
     <DefineConstants>$(DefineConstants);WORKS_VERIFY_DISPLAY_RECOVERY</DefineConstants>
   </PropertyGroup>

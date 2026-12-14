@@ -66,6 +66,7 @@ internal static partial class OpenXmlFormat
         var sections = ReadPresentationSections(package, part, main, nativeSlideIds, slideOrder, notices);
         var sectionIds = sections.Select(section => section.Id).ToHashSet();
         var comments = new PresentationCommentReader(package, part, notices);
+        var slideNumbers = nativeSlideIds.ToDictionary(item => item.Value, item => item.Key);
         var mediaReader = new PresentationMediaReader(package, notices);
         HashSet<string>? uniqueChartParts = null;
         foreach (var (slidePart, slideId) in slideParts)
@@ -125,7 +126,7 @@ internal static partial class OpenXmlFormat
             var shapes = ResolvePresentationConnectors(ReadObjects(tree, 0), nativeConnectors, nativeShapeIds, nativeConnectionSites,
                 sourceShapes, slidePart, notices);
             if (limited || Items(Child(slide, "extLst"), "ext").Any(extension =>
-                    Attr(extension, "uri") is not (ReadingOrderExtensionUri or RehearsalExtensionUri)))
+                    Attr(extension, "uri") is not (ReadingOrderExtensionUri or RehearsalExtensionUri or ModernCommentsExtension)))
                 notices.Add(Loss("PPT-OBJECTS", slidePart, "部分高级对象、组合属性或扩展仅随原件保留。"));
 
             string notes = "";
@@ -157,7 +158,7 @@ internal static partial class OpenXmlFormat
                 ReadingOrder = ReadSlideReadingOrder(slide, nativeShapeIds, slidePart, notices)
             });
             int noticesBeforeComments = notices.Count;
-            comments.Read(slidePart, slideId);
+            comments.Read(slidePart, slide, slideId, slideNumbers.GetValueOrDefault(slideId), shapes, nativeShapeIds, uniqueNativeElements);
             string? classicComments = package.Related(slidePart, "comments");
             string? copyDependency = notices.Skip(noticesBeforeSlide)
                 .FirstOrDefault(notice => notice.Impact == CompatibilityImpact.PotentialLoss)?.Location;

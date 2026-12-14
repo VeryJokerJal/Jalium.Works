@@ -46,7 +46,8 @@ internal static partial class OpenXmlFormat
             identities.Add(new XElement(Id + "object", new XAttribute("key", PresentationReviewIdentity.OrderPrefix + index.ToString(CultureInfo.InvariantCulture)),
                 new XAttribute("id", edit.ThreadOrder[index])));
         var identityEntries = identities.Elements(Id + "object").Where(item => Attr(item, "key") is { } key &&
-            key.StartsWith("ppt-review-native:", StringComparison.Ordinal)).ToLookup(item => Attr(item, "key")!, StringComparer.Ordinal);
+            (key.StartsWith("ppt-review-native:", StringComparison.Ordinal) || key.StartsWith("ppt-review-modern:", StringComparison.Ordinal)))
+            .ToLookup(item => Attr(item, "key")!, StringComparer.Ordinal);
 
         foreach (var page in edit.Pages)
         {
@@ -127,6 +128,7 @@ internal static partial class OpenXmlFormat
 
             XElement Find(Guid message) => byKey[page.Source.Messages[message].Key].SingleOrDefault() ?? throw InvalidPresentationPatch();
         }
+        if (edit.Modern is { } modern) PatchModernPresentationReview(package, layout, modern, parts, deleted, Remember);
         return authorsPart;
 
         void Remember(string key, Guid id, bool removed)

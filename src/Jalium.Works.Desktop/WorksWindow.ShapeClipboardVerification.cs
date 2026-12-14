@@ -220,6 +220,41 @@ public partial class WorksWindow
                 throw new InvalidOperationException("The current PPTX lost the review comment.");
         Console.WriteLine("WORKS_NATIVE_PRESENTATION_REVIEW_DESKTOP_OK");
 
+        string modernPath = Path.Combine(profile, "现代批注.pptx");
+        var textBox = new SlideObject(Guid.NewGuid(), SlideObjectKind.Text, new(36, 48, 200, 72), "源数据");
+        var modernSlide = new Slide(Guid.NewGuid(), null, [textBox]);
+        await using (var seed = PowerPointSdk.FromDocument(new PresentationDocument(Guid.NewGuid(), [modernSlide])))
+            await seed.SaveAsync(modernPath);
+        using (var package = ZipFile.Open(modernPath, ZipArchiveMode.Update)) ModernSlideReviewFixture.Attach(package);
+        var modernEditor = await OpenAsync<PowerPointEditor>(modernPath);
+        var modernTab = _model.ActiveTab!;
+        await WaitAsync(() => LifetimePart<WorkButton>(modernEditor, "PART_ShowSlideComments") is { IsVisible: true, IsEnabled: true },
+            "show imported modern review");
+        LifetimePart<WorkButton>(modernEditor, "PART_ShowSlideComments")!.PerformClick();
+        await WaitAsync(() => LifetimePart<SlideCommentsPane>(modernEditor, "PART_SlideComments") is { IsVisible: true } pane &&
+            Find<WorkButton>(pane, button => button.Content is "重新打开" && button.IsEnabled) is not null, "find the imported modern thread");
+        var modernPane = LifetimePart<SlideCommentsPane>(modernEditor, "PART_SlideComments")!;
+        Find<WorkButton>(modernPane, button => button.Content is "重新打开" && button.IsEnabled)!.PerformClick();
+        await WaitAsync(() => Find<WorkButton>(modernPane, button => button.Content is "回复" && button.IsEnabled) is not null,
+            "enable the modern reply command");
+        Find<WorkButton>(modernPane, button => button.Content is "回复" && button.IsEnabled)!.PerformClick();
+        const string modernReply = "已复核这项数据。";
+        LifetimePart<TextBox>(modernPane, "PART_CommentBody")!.SetCurrentValue(TextBox.TextProperty, modernReply);
+        await WaitAsync(() => LifetimePart<WorkButton>(modernPane, "PART_SendComment") is { IsEnabled: true, Content: "发送回复" },
+            "enter the modern reply");
+        LifetimePart<WorkButton>(modernPane, "PART_SendComment")!.PerformClick();
+        await WaitAsync(() => modernTab.Session.Snapshot.Document is PresentationDocument deck &&
+            deck.CommentThreads is [{ Resolved: false, Messages.Length: 3 }], "commit the modern reply");
+        if (!await _model.SaveAsync(modernTab, saveAs: false) || modernTab.Session.IsDirty)
+            throw new InvalidOperationException("The modern reply did not save into the original PPTX.");
+        await using (var saved = await PowerPointSdk.OpenAsync(modernPath))
+        {
+            var modern = PowerPointSdk.GetCommentThreads(saved).Single();
+            if (modern.Resolved || modern.Anchor.ObjectId != textBox.Id || modern.Messages[2].Body != modernReply)
+                throw new InvalidOperationException("The current PPTX lost the modern review state, anchor or reply.");
+        }
+        Console.WriteLine("WORKS_NATIVE_MODERN_PRESENTATION_REVIEW_DESKTOP_OK");
+
         async Task<T> OpenAsync<T>(string path) where T : DocumentPane
         {
             await _model.OpenPathAsync(path, remember: false, autoShow: true);
