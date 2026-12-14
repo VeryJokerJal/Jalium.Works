@@ -22,6 +22,7 @@ internal static partial class OpenXmlFormat
             if (editable.TryGetValue(paragraph, out Guid id))
             {
                 var ns = paragraph.Name.Namespace;
+                bool figureAnchor = ns == W && paragraph.Parent == body;
                 bool knownStyles = paragraph.Elements(ns + "r").All(run =>
                     Attr(Child(Child(run, "rPr"), "rStyle"), "val") is not { } style || characterStyles.Contains(style));
                 bool canPatchTypography = CanPatchWordParagraphTypography(paragraph);
@@ -32,9 +33,14 @@ internal static partial class OpenXmlFormat
                     bool directoryCache = !literal && !rewritable && paragraph.Parent == body && CanRewriteWordDirectoryCache(paragraph);
                     bool directoryMarks = literal || rewritable || !directoryCache && ReadNativeDirectoryMarks(paragraph) is not null;
                     bool citations = !literal && !rewritable && CanPatchWordCitations(paragraph);
-                    positions.Add(id, new(position, literal, rewritable, directoryMarks, directoryCache, citations, canPatchTypography));
+                    positions.Add(id, new(position, literal, rewritable, directoryMarks, directoryCache, citations, canPatchTypography)
+                    {
+                        CanAnchorFigure = figureAnchor,
+                        CanPatchFigureText = !literal && figureAnchor && ReadWordLiteralTextNodes(paragraph, null, allowFigureRuns: true)
+                    });
                 }
-                else positions.Add(id, new(position, false, false, false, false, CanPatchTypography: canPatchTypography));
+                else positions.Add(id, new(position, false, false, false, false, CanPatchTypography: canPatchTypography)
+                    { CanAnchorFigure = figureAnchor });
             }
             position++;
         }
@@ -44,10 +50,10 @@ internal static partial class OpenXmlFormat
     private static XElement[]? WordLiteralTextNodes(XElement paragraph)
     {
         var texts = new List<XElement>();
-        return ReadWordLiteralTextNodes(paragraph, texts) ? texts.ToArray() : null;
+        return ReadWordLiteralTextNodes(paragraph, texts, allowFigureRuns: true) ? texts.ToArray() : null;
     }
 
-    private static bool ReadWordLiteralTextNodes(XElement paragraph, List<XElement>? texts)
+    private static bool ReadWordLiteralTextNodes(XElement paragraph, List<XElement>? texts, bool allowFigureRuns = false)
     {
         var ns = paragraph.Name.Namespace;
         if (paragraph.Name != ns + "p") return false;
@@ -57,6 +63,9 @@ internal static partial class OpenXmlFormat
             if (first && element.Name == ns + "pPr") { first = false; continue; }
             first = false;
             if (element.Name != ns + "r") return false;
+            if (allowFigureRuns && element.Element(ns + "drawing") is { } drawing && FigureContent(drawing) is not null &&
+                element.Elements().All(child => child == drawing || child.Name == ns + "rPr" && child.Element(ns + "rPrChange") is null))
+                continue;
             bool opening = true;
             foreach (var text in element.Elements())
             {
@@ -150,7 +159,7 @@ internal static partial class OpenXmlFormat
         WordPackageLayout layout, DocumentFormat format, CancellationToken token)
     {
         bool bodyChanged = !edit.Paragraphs.IsEmpty || !edit.RunChanges.IsEmpty || !edit.DirectoryChanges.IsEmpty || !edit.Typography.IsEmpty ||
-            !edit.Citations.IsEmpty || edit.Structure is not null || edit.Spans is { } spanPlan &&
+            !edit.Citations.IsEmpty || !edit.FigureAppends.IsEmpty || edit.Structure is not null || edit.Spans is { } spanPlan &&
                 (spanPlan.Paragraphs.Count > 0 || !spanPlan.Before.SequenceEqual(spanPlan.After));
         if (!bodyChanged && edit.Bibliography is null && edit.Settings is null && edit.ChartCaches.IsEmpty) return (bytes, null);
         using var package = new PackageReader(bytes, token);
@@ -187,6 +196,7 @@ internal static partial class OpenXmlFormat
             PatchWordParagraphTypography(paragraphs[change.Position], change);
         }
         var parts = new Dictionary<string, XElement>(StringComparer.OrdinalIgnoreCase);
+        var binaries = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase);
         if (bodyChanged) parts.Add(part, root);
         if (edit.Bibliography is { } bibliography) PatchWordBibliographyStore(package, part, root.Name.Namespace, parts, bibliography);
         if (edit.Settings is { } settings) PatchWordEditingSettings(package, part, root.Name.Namespace, parts, settings);
@@ -216,7 +226,7 @@ internal static partial class OpenXmlFormat
             PatchWordFieldSpans(body, paragraphs, spans, Identify, BookmarkNumber, token);
         WordPackageLayout? saved = null;
         if (edit.Structure is not null || !edit.RunChanges.IsEmpty || !edit.DirectoryChanges.IsEmpty ||
-            !edit.Citations.IsEmpty || edit.Spans?.Paragraphs.Count > 0)
+            !edit.Citations.IsEmpty || !edit.FigureAppends.IsEmpty || edit.Spans?.Paragraphs.Count > 0)
         {
             var editable = new Dictionary<XElement, Guid>(layout.TextParagraphs.Count, ReferenceEqualityComparer.Instance);
             foreach (var (id, source) in layout.TextParagraphs) editable.Add(paragraphs[source.Position], id);
@@ -227,6 +237,26 @@ internal static partial class OpenXmlFormat
                     key.StartsWith("paragraph:", StringComparison.Ordinal) && int.TryParse(key.AsSpan("paragraph:".Length), out _)).Remove();
                 for (int i = 0; i < structure.ParagraphIds.Length; i++)
                     identityMap.Add(new XElement(Id + "object", new XAttribute("key", $"paragraph:{i}"), new XAttribute("id", structure.ParagraphIds[i])));
+            }
+            if (!edit.FigureAppends.IsEmpty)
+            {
+                if (body.Name != W + "body" || !layout.CanAppendFigures) throw InvalidParagraph();
+                var byId = editable.ToDictionary(pair => pair.Value, pair => pair.Key);
+                var used = WordDrawingIds(package, part, root);
+                int nextId = 500_001;
+                var writer = new WordFigureWriter(Identify, (_, id, chart) => AppendOfficeChart(package, part, "word", id, chart, parts, binaries),
+                    () =>
+                    {
+                        while (!used.Add(nextId)) nextId++;
+                        return nextId++;
+                    });
+                foreach (var append in edit.FigureAppends)
+                {
+                    token.ThrowIfCancellationRequested();
+                    if (!byId.TryGetValue(append.Figure.AnchorParagraphId, out var destination) || destination.Parent != body ||
+                        destination.Name != W + "p") throw InvalidParagraph();
+                    destination.Add(writer.WriteAt(append.Figure, append.Index));
+                }
             }
             var elements = body.Elements().ToArray();
             var counts = edit.Structure?.SavedParagraphCounts;
@@ -240,7 +270,7 @@ internal static partial class OpenXmlFormat
                 Body = blocks.MoveToImmutable()
             };
         }
-        return (WritePatchedPackage(bytes, parts, new HashSet<string>(StringComparer.OrdinalIgnoreCase), token), saved);
+        return (WritePatchedPackage(bytes, parts, new HashSet<string>(StringComparer.OrdinalIgnoreCase), token, binaryAdditions: binaries), saved);
 
         void Identify(string key, Guid id)
         {
@@ -270,6 +300,15 @@ internal static partial class OpenXmlFormat
             while (!usedBookmarks.Add(nextBookmark)) nextBookmark++;
             return nextBookmark++;
         }
+    }
+
+    private static HashSet<int> WordDrawingIds(PackageReader package, string mainPart, XElement main)
+    {
+        var storyParts = new[] { "header", "footer", "footnotes", "endnotes", "comments" }
+            .SelectMany(type => package.RelatedParts(mainPart, type)).Distinct(StringComparer.OrdinalIgnoreCase);
+        return storyParts.Select(path => package.TryXml(path)).OfType<XElement>().Prepend(main).SelectMany(root => root.Descendants())
+            .Where(node => node.Name == WordDrawing + "docPr" || node.Name.LocalName == "cNvPr")
+            .Select(node => Integer(Attr(node, "id"), 0)).ToHashSet();
     }
 
     private static void RewriteWordBody(XElement body, WordBodyStructureSave structure,

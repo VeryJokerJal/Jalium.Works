@@ -320,7 +320,7 @@ internal static partial class OpenXmlFormat
         private static bool State(string? value, bool fallback) => value switch { "true" or "1" or "on" => true, "false" or "0" or "off" => false, _ => fallback };
     }
 
-    private static XElement WriteSlideTable(SlideObject item, SlideTable table, int id, XElement? action, PresentationBulletWriter pictures)
+    private static XElement WriteSlideTable(SlideObject item, SlideTable table, int id, XElement? action, PresentationBulletWriter? pictures)
     {
         var bounds = item.Bounds;
         var groups = table.MergeMap();

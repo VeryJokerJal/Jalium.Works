@@ -343,14 +343,23 @@ internal static partial class OpenXmlFormat
 
     private static string AttachLocalXmlPart(PackageReader package, string ownerPart, string nameStem, string type,
         string contentType, string preferredId, Dictionary<string, XElement> parts, out string relationship)
+        => AttachPackagePart(package, ownerPart, ownerPart[..(ownerPart.LastIndexOf('/') + 1)], nameStem, ".xml", type,
+            contentType, preferredId, parts, binaryAdditions: null, out relationship);
+
+    private static string AttachPackagePart(PackageReader package, string ownerPart, string directory, string nameStem,
+        string extension, string type, string contentType, string preferredId, Dictionary<string, XElement> parts,
+        IReadOnlyDictionary<string, byte[]>? binaryAdditions, out string relationship)
     {
-        int slash = ownerPart.LastIndexOf('/') + 1;
-        string owner = ownerPart[..slash];
-        string name = nameStem + ".xml";
-        for (int suffix = 1; package.ContainsPart(owner + name) || parts.ContainsKey(owner + name); suffix++) name = $"{nameStem}-{suffix}.xml";
-        relationship = AddLocalPartRelationship(package, ownerPart, name, type, preferredId, parts);
-        string path = owner + name;
-        PackageXml(package, parts, "[Content_Types].xml").Add(new XElement(Types + "Override",
+        var types = PackageXml(package, parts, "[Content_Types].xml");
+        var reserved = types.Elements(Types + "Override").Select(part => Attr(part, "PartName")).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        string name = nameStem + extension;
+        for (int suffix = 1; package.ContainsPart(directory + name) || parts.ContainsKey(directory + name) ||
+            binaryAdditions?.ContainsKey(directory + name) == true || reserved.Contains("/" + directory + name); suffix++)
+            name = $"{nameStem}-{suffix}{extension}";
+        string path = directory + name;
+        string target = ownerPart.AsSpan(0, ownerPart.LastIndexOf('/') + 1).SequenceEqual(directory) ? name : "/" + path;
+        relationship = AddLocalPartRelationship(package, ownerPart, target, type, preferredId, parts);
+        types.Add(new XElement(Types + "Override",
             new XAttribute("PartName", "/" + path), new XAttribute("ContentType", contentType)));
         return path;
     }
@@ -553,7 +562,8 @@ internal static partial class OpenXmlFormat
     }
 
     private static byte[] WritePatchedPackage(byte[] source, Dictionary<string, XElement> parts, ISet<string> deleted, CancellationToken token,
-        IReadOnlyDictionary<string, string>? binaryCopies = null, IReadOnlyDictionary<string, byte[]>? binaryEdits = null)
+        IReadOnlyDictionary<string, string>? binaryCopies = null, IReadOnlyDictionary<string, byte[]>? binaryEdits = null,
+        IReadOnlyDictionary<string, byte[]>? binaryAdditions = null)
     {
         using var stream = new MemoryStream(source.Length);
         stream.Write(source);
@@ -593,6 +603,16 @@ internal static partial class OpenXmlFormat
                         throw new InvalidDataException("无法更新 Office 二进制部件。");
                     using var output = entry.Open();
                     output.SetLength(0);
+                    output.Write(bytes);
+                }
+            if (binaryAdditions is not null)
+                foreach (var (name, bytes) in binaryAdditions)
+                {
+                    token.ThrowIfCancellationRequested();
+                    if (existing.ContainsKey(name) || deleted.Contains(name) || parts.ContainsKey(name) ||
+                        binaryCopies?.ContainsKey(name) == true || bytes.Length > PackageReader.MaximumPatchedPartBytes)
+                        throw new InvalidDataException("无法追加 Office 二进制部件。");
+                    using var output = archive.CreateEntry(name, CompressionLevel.Fastest).Open();
                     output.Write(bytes);
                 }
         }

@@ -163,7 +163,8 @@ internal static partial class OpenXmlFormat
             CanPatchWordEditingSettings(package, part, main.Name.Namespace, settingsPart, settings),
             CanPatchWordPunctuationCompression(settings, main.Name.Namespace))
         {
-            LinkedChartParts = figures.LinkedChartParts
+            LinkedChartParts = figures.LinkedChartParts,
+            CanAppendFigures = main.Name == W + "document" && body.Name == W + "body"
         };
 
         var document = new TextDocument(package.Identity("document"), paragraphs.ToImmutable(), firstLayout.Page)

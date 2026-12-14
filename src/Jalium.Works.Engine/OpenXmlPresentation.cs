@@ -117,7 +117,11 @@ internal static partial class OpenXmlFormat
                     package.RelationshipTypes(slidePart).Count(type => type == "notesSlide") == 1)
                     notesSource = InspectPresentationText(body, PresentationTextEdit.Paragraphs(notes));
             }
-            sourceSlides.TryAdd(slideId, new(slidePart, notesPart, notesSource, sourceShapes.ToImmutable()));
+            sourceSlides.TryAdd(slideId, new(slidePart, notesPart, notesSource, sourceShapes.ToImmutable())
+            {
+                ShapeAppendIndex = slide.Name == P + "sld" && tree?.Name == P + "spTree" &&
+                    tree.Element(P + "nvGrpSpPr") is not null && tree.Element(P + "grpSpPr") is not null ? sourceIndex : null
+            });
             var transition = ReadSlideTransition(slide, slidePart, notices);
             var mediaObjects = SlideObjectTree.All(shapes).Where(shape => shape.Media is not null).Select(shape => shape.Id).ToHashSet();
             var mediaIds = nativeShapeIds.Where(entry => mediaObjects.Contains(entry.Value))

@@ -223,18 +223,33 @@ internal static partial class OpenXmlFormat
         private void figuresLoss(string message) => notices.Add(Loss("DOC-FIGURE", part, message));
     }
 
-    private sealed class WordFigureWriter(PackageWriter package, List<(string Id, string Type, string Target)> relationships)
+    private sealed class WordFigureWriter(Action<string, Guid> identify, Func<int, Guid, SlideChart, string> addChart,
+        Func<int>? allocateNativeId = null)
     {
         private readonly Dictionary<Guid, int> _sizes = [];
         private int _docId = 500_000, _childId = 510_000;
 
+        internal WordFigureWriter(PackageWriter package, List<(string Id, string Type, string Target)> relationships)
+            : this(package.Identity, (drawingId, id, chart) =>
+            {
+                string filename = WriteEmbeddedOfficeChart(package, "word", $"chart{drawingId}", id, chart);
+                string link = $"rIdWordChart{drawingId}";
+                relationships.Add((link, "chart", "charts/" + filename));
+                return link;
+            }) { }
+
         internal XElement Write(TextFigure figure)
         {
-            var model = figure.Root;
             int index = _sizes.GetValueOrDefault(figure.AnchorParagraphId);
             _sizes[figure.AnchorParagraphId] = index + 1;
+            return WriteAt(figure, index);
+        }
+
+        internal XElement WriteAt(TextFigure figure, int index)
+        {
+            var model = figure.Root;
             string key = FigureKey(figure.AnchorParagraphId, index);
-            int drawingId = ++_docId;
+            int drawingId = allocateNativeId?.Invoke() ?? ++_docId;
             XNamespace native = model.Kind switch { TextFigureKind.Group => WordGroup, TextFigureKind.Chart => ChartXml, _ => WordShape };
             var extent = new XElement(WordDrawing + "extent", Dimensions(model.Frame));
             var data = new XElement(A + "graphicData", new XAttribute("uri", native.NamespaceName),
@@ -247,16 +262,13 @@ internal static partial class OpenXmlFormat
 
         private XElement WriteChart(string key, int drawingId, Guid id, SlideChart chart)
         {
-            package.Identity(key, id);
-            string filename = WriteEmbeddedOfficeChart(package, "word", $"chart{drawingId}", id, chart);
-            string link = $"rIdWordChart{drawingId}";
-            relationships.Add((link, "chart", "charts/" + filename));
-            return new XElement(ChartXml + "chart", new XAttribute(R + "id", link));
+            identify(key, id);
+            return new XElement(ChartXml + "chart", new XAttribute(R + "id", addChart(drawingId, id, chart)));
         }
 
         private XElement WriteNode(TextFigureNode node, string key, bool nested = false)
         {
-            package.Identity(key, node.Id);
+            identify(key, node.Id);
             var transform = new XElement(A + "xfrm",
                 node.Rotation % 360 != 0 ? new XAttribute("rot", (int)Math.Round(node.Rotation % 360 * 60_000)) : null,
                 node.FlipX ? new XAttribute("flipH", 1) : null, node.FlipY ? new XAttribute("flipV", 1) : null,
@@ -266,7 +278,7 @@ internal static partial class OpenXmlFormat
                 var space = node.ChildSpace!;
                 transform.Add(new XElement(A + "chOff", Coordinates(space)), new XElement(A + "chExt", Dimensions(space)));
                 return new XElement(WordGroup + (nested ? "grpSp" : "wgp"),
-                    nested ? DrawingProperties(WordGroup + "cNvPr", ++_childId, node.Name, node.AlternateText) : null,
+                    nested ? DrawingProperties(WordGroup + "cNvPr", NextChildId(), node.Name, node.AlternateText) : null,
                     new XElement(WordGroup + "cNvGrpSpPr"), new XElement(WordGroup + "grpSpPr", transform),
                     node.Children.Select((child, index) => WriteNode(child, key + ":" + index, nested: true)));
             }
@@ -274,7 +286,7 @@ internal static partial class OpenXmlFormat
             string preset = node.Kind switch { TextFigureKind.Ellipse => "ellipse", TextFigureKind.Connector => "line", _ => "rect" };
             bool textbox = node.Kind is TextFigureKind.TextBox or TextFigureKind.WordArt;
             return new XElement(WordShape + "wsp",
-                nested ? DrawingProperties(WordShape + "cNvPr", ++_childId, node.Name, node.AlternateText) : null,
+                nested ? DrawingProperties(WordShape + "cNvPr", NextChildId(), node.Name, node.AlternateText) : null,
                 node.Kind == TextFigureKind.Connector ? new XElement(WordShape + "cNvCnPr") :
                     new XElement(WordShape + "cNvSpPr", textbox ? new XAttribute("txBox", 1) : null),
                 new XElement(WordShape + "spPr", transform, new XElement(A + "prstGeom", new XAttribute("prst", preset), new XElement(A + "avLst")),
@@ -283,6 +295,8 @@ internal static partial class OpenXmlFormat
                 new XElement(WordShape + "bodyPr", node.Kind == TextFigureKind.WordArt ? new XAttribute("fromWordArt", 1) : null,
                     node.Kind == TextFigureKind.WordArt ? new XElement(A + "prstTxWarp", new XAttribute("prst", "textNoShape"), new XElement(A + "avLst")) : null));
         }
+
+        private int NextChildId() => allocateNativeId?.Invoke() ?? ++_childId;
 
         private static IEnumerable<XElement> WriteFigureText(TextFigureNode node)
         {

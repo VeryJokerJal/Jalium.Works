@@ -183,6 +183,11 @@ internal static partial class OpenXmlFormat
         string chartRel = $"rIdChart{shapeId}";
         string chartName = WriteEmbeddedOfficeChart(package, "ppt", stem, item.Id, chart);
         slideRelations.Add((chartRel, "chart", "../charts/" + chartName));
+        return WriteSlideChartFrame(item, shapeId, chartRel, action);
+    }
+
+    private static XElement WriteSlideChartFrame(SlideObject item, int shapeId, string chartRel, XElement? action = null)
+    {
         var bounds = item.Bounds;
         return new XElement(P + "graphicFrame",
             new XElement(P + "nvGraphicFramePr",
@@ -200,9 +205,38 @@ internal static partial class OpenXmlFormat
     {
         string chartName = stem + ".xml", workbookName = stem + ".xlsx";
         string chartPath = directory + "/charts/" + chartName;
+        var root = WriteOfficeChartPart(objectId, chart, "rIdWorkbook");
+        if (chart.WorkbookLink is { } link)
+            package.Relationships(chartPath, [], [("rIdWorkbook", "oleObject", link.Target)]);
+        else
+        {
+            package.AddEmbeddedPart(directory + "/embeddings/" + workbookName,
+                Write(BuildChartWorkbook(objectId, chart), DocumentFormat.Xlsx, package.Cancellation), EmbeddedWorkbookMime);
+            package.Relationships(chartPath, ("rIdWorkbook", "package", "../embeddings/" + workbookName));
+        }
+        package.Add(chartPath, root, ChartMime);
+        return chartName;
+    }
+
+    private static string AppendOfficeChart(PackageReader package, string owner, string directory, Guid objectId, SlideChart chart,
+        Dictionary<string, XElement> parts, Dictionary<string, byte[]> binaries)
+    {
+        if (chart.WorkbookLink is not null) throw new InvalidDataException("原包只能追加带内嵌数据的图表。");
+        string stem = $"works-chart-{objectId:N}";
+        string chartPath = AttachPackagePart(package, owner, directory + "/charts/", stem, ".xml",
+            OfficeRelationship + "chart", ChartMime, "rIdWorksChart", parts, binaries, out string relationship);
+        string workbookPath = AttachPackagePart(package, chartPath, directory + "/embeddings/", stem, ".xlsx",
+            OfficeRelationship + "package", EmbeddedWorkbookMime, "rIdWorkbook", parts, binaries, out string workbookRelationship);
+        binaries.Add(workbookPath, Write(BuildChartWorkbook(objectId, chart), DocumentFormat.Xlsx, package.Cancellation));
+        parts.Add(chartPath, WriteOfficeChartPart(objectId, chart, workbookRelationship));
+        return relationship;
+    }
+
+    private static XElement WriteOfficeChartPart(Guid objectId, SlideChart chart, string workbookRelationship)
+    {
         var root = WriteWorksheetChart(chart.Project(objectId, workbookReferences: true));
         root.Add(new XAttribute(XNamespace.Xmlns + "r", R));
-        root.Add(new XElement(ChartXml + "externalData", new XAttribute(R + "id", "rIdWorkbook"), ChartValue("autoUpdate", 0)));
+        root.Add(new XElement(ChartXml + "externalData", new XAttribute(R + "id", workbookRelationship), ChartValue("autoUpdate", 0)));
         var plot = root.Element(ChartXml + "chart")!.Element(ChartXml + "plotArea")!;
         var group = plot.Elements().First();
         foreach (var (series, index) in group.Elements(ChartXml + "ser").Select((series, index) => (series, index)))
@@ -219,20 +253,8 @@ internal static partial class OpenXmlFormat
             group.Elements(ChartXml + "ser").Last().AddAfterSelf(new XElement(ChartXml + "dLbls", ChartValue("showVal", 1)));
         AddAxisTitle("catAx", chart.CategoryAxisTitle);
         AddAxisTitle("valAx", chart.ValueAxisTitle);
-        if (chart.WorkbookLink is { } link)
-        {
-            WriteLinkedChartStamp(root, link);
-            package.Relationships(chartPath, [], [("rIdWorkbook", "oleObject", link.Target)]);
-        }
-        else
-        {
-            package.AddEmbeddedPart(directory + "/embeddings/" + workbookName,
-                Write(BuildChartWorkbook(objectId, chart), DocumentFormat.Xlsx, package.Cancellation), EmbeddedWorkbookMime);
-            package.Relationships(chartPath, ("rIdWorkbook", "package", "../embeddings/" + workbookName));
-        }
-        package.Add(chartPath, root, ChartMime);
-
-        return chartName;
+        if (chart.WorkbookLink is { } link) WriteLinkedChartStamp(root, link);
+        return root;
 
         void AddAxisTitle(string axis, string title)
         {

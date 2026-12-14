@@ -477,6 +477,8 @@ else
 
 同格式保存时，`DOC-PACKAGE-PRESERVED` 表示可以在原包写入正文和表格中已有纯文本段落的修改。用 `WordSdk.PreviewReplace` 和 `WordSdk.ApplyReplace` 替换文字可沿用已有字符格式。对包含单个段落的单元格，`WordSdk.SetTableCellText` 可填入或清空文字，合并格按其首格更新。原包保留表格网格、合并关系、嵌套位置、页眉页脚、VBA 及未涉及的部件。Strict DOCX 沿用原方言。 [WordprocessingML 表格单元格](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.wordprocessing.tablecell?view=openxml-3.0.1)
 
+在 Transitional Word 包中，粘贴到普通正文段落的图形与内嵌数据图表可随原包保存。正文段落可以在同次编辑中新增。保存为图表添加独立的工作簿与原生关系，保留已有绘图、VBA 和无关关系。之后可以修改同一锚点的普通正文文字，绘图标记会原位保留。特殊域容器、原生绘图结构变更与 Strict 包沿用保存预检。
+
 `ReplaceParagraphs` 可在保留现有顺序和锚点的前提下插入、删除、拆分和合并正文中的普通段落。保留现有段落的 `Id`，为新增段落分配新 `Id`。沿用现有 `TextListAssignment` 可继续原生编号。连续保存会更新正文位置映射，并保留表格和分节已有的标识。 [WordprocessingML 正文](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.wordprocessing.body?view=openxml-3.0.1)
 
 源包级数字签名、分节或表格结构变化以及需要重建的复杂段落走兼容性预览。使用含宏格式重建时可保留识别到的 VBA 项目与补充数据。`DOC-VBA-SIGNATURE` 提示重建文件会省略未验证的 VBA 签名。
@@ -1326,6 +1328,8 @@ if (!preview.RequiresConfirmation)
 打开已有的 PPTX、POTX、PPSX、PPTM、POTM 或 PPSM 后，修改可定位的文字、已有表格单元格、讲者备注、对象位置、旋转、翻转、替代文字或幻灯片隐藏状态，可用 `SaveAsync` 保持原格式保存。流式打开的会话可用同格式的 `SaveCopyAsync` 写出副本。更新写入原来的幻灯片或备注部件，沿用现有的文本格式、表格结构、关系和未涉及的部件。作品标识随包保存，以便再次打开后继续引用同一对象。 [PowerPoint 备注部件](https://learn.microsoft.com/en-us/office/open-xml/presentation/working-with-notes-slides)
 
 `PreviewSave` 用 `PPT-PACKAGE-PRESERVED` 标记可沿用原包的修改。删除对象或更改源包中无法安全定位的结构时，如果可能丢失源内容，预览会提示另存副本，并通过 `PPT-PACKAGE-DEPENDENCY` 指向相关部件。签名及异常 VBA 部件沿用原有兼容性检查。 [原包保存回归用例](../tests/Jalium.Works.Tests/PresentationPackagePreservationTests.cs)
+
+兼容的 Transitional 幻灯片可在原包末尾追加图形、组合、无外部资源的原生表格和带内嵌数据的图表。新增对象获得独立的原生标识，原部件的扩展、背景、对象以及关系继续使用原内容。追加并保存后，可以按原有保存规则继续修改对象文字、位置和表格内容。
 
 ### 旧版 PowerPoint 文稿
 
@@ -3253,7 +3257,7 @@ if (!preview.RequiresConfirmation)
 
 `PreviewPasteShape` 绑定修订与目标位置，`PasteShape` 在一次可撤销编辑中提交。普通矩形、椭圆、线条和文本框保留基本外观、文字及替代文字。可选择沿用源配色或匹配目标主题。Word 和 PowerPoint 可保留组合，Excel 在目标单元格附近插入可分别编辑的成员。斜切等超出工作表图形模型的变换会在预览阶段报告。调整尺寸、图形样式或连接关系时，预览提供相应说明，宿主可在用户确认后传入 `acceptChanges: true`。
 
-桌面可在 Word 和 Excel 的图形面板选择「复制图形」，PowerPoint 在画布选中图形后使用 Ctrl+C。三款编辑器通过 Ctrl+V 打开带图形预览的确认对话框，Word 支持连续正文与分页编辑。图形可保存为 DOCX、XLSX 或 PPTX 的原生对象。源 XLSX 的绘图部件可安全扩展时，追加图形可随原包保存。 [无窗口示例](../samples/Jalium.Works.Sdk.Headless/ShapeClipboardExample.cs)
+桌面可在 Word 和 Excel 的图形面板选择「复制图形」，PowerPoint 在画布选中图形后使用 Ctrl+C。三款编辑器通过 Ctrl+V 打开带图形预览的确认对话框，Word 支持连续正文与分页编辑。图形可保存为 DOCX、XLSX 或 PPTX 的原生对象。源包的锚点、绘图或幻灯片可安全扩展时，追加图形可随原包保存。 [无窗口示例](../samples/Jalium.Works.Sdk.Headless/ShapeClipboardExample.cs)
 
 ### Excel 单元格复制粘贴
 

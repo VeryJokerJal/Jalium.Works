@@ -133,17 +133,21 @@ internal static partial class OpenXmlFormat
     private static string DrawingLiteralText(IEnumerable<XElement> texts) =>
         string.Concat(texts.Select(text => text.Value)).ReplaceLineEndings("\n");
 
-    internal static byte[] PatchPresentation(byte[] bytes, PresentationPackageEdit edit, CancellationToken token)
+    internal static (byte[] Bytes, PresentationPackageLayout? Layout) PatchPresentation(byte[] bytes, PresentationPackageEdit edit,
+        PresentationPackageLayout layout, CancellationToken token)
     {
         using var package = new PackageReader(bytes, token);
         if (package.HasPackageSignatures) throw InvalidPresentationPatch();
         var parts = new Dictionary<string, XElement>(StringComparer.OrdinalIgnoreCase);
+        var binaries = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase);
+        ImmutableDictionary<Guid, PresentationSourceSlide>.Builder? updatedSlides = null;
         string identities = PreservePackageIdentityScope(package, parts, "ppt/works-source-identities");
         var showNumbers = edit.Shows is { } shows ? PatchCustomShows(package, parts, identities, shows) : null;
+        Dictionary<string, XElement>? identityEntries = null;
         foreach (var slide in edit.Slides)
         {
             token.ThrowIfCancellationRequested();
-            if (slide.Hidden.HasValue || !slide.Shapes.IsEmpty)
+            if (slide.Hidden.HasValue || !slide.Shapes.IsEmpty || !slide.ShapeAppends.IsEmpty)
             {
                 var root = PackageXml(package, parts, slide.Part);
                 if (slide.Hidden is { } hide) root.SetAttributeValue("show", hide ? "0" : "1");
@@ -174,6 +178,29 @@ internal static partial class OpenXmlFormat
                     if (shape.CustomShowAction is { } action)
                         PatchCustomShowAction(element, action.Action, showNumbers ?? throw InvalidPresentationPatch());
                 }
+                if (!slide.ShapeAppends.IsEmpty)
+                {
+                    var source = layout.Slides[slide.SlideId];
+                    if (root.Name != P + "sld" || tree?.Name != P + "spTree" || source.ShapeAppendIndex is not { } start)
+                        throw InvalidPresentationPatch();
+                    var map = PackageXml(package, parts, identities);
+                    var entries = identityEntries ??= map.Elements(Id + "object").Where(node => Attr(node, "key") is not null)
+                        .ToDictionary(node => Attr(node, "key")!, StringComparer.Ordinal);
+                    updatedSlides ??= layout.Slides.ToBuilder();
+                    updatedSlides[slide.SlideId] = AppendPresentationShapes(tree, slide, source, start, package, parts, binaries, AddIdentity);
+
+                    void AddIdentity(string key, Guid id)
+                    {
+                        if (entries.TryGetValue(key, out var existing))
+                        {
+                            existing.SetAttributeValue("id", id);
+                            return;
+                        }
+                        var identity = new XElement(Id + "object", new XAttribute("key", key), new XAttribute("id", id));
+                        map.Add(identity);
+                        entries.Add(key, identity);
+                    }
+                }
             }
 
             if (slide.Notes is { } notes)
@@ -184,7 +211,51 @@ internal static partial class OpenXmlFormat
             }
         }
         if (edit.Handout is { } handout) PatchHandoutMaster(package, parts, handout, token);
-        return WritePatchedPackage(bytes, parts, new HashSet<string>(StringComparer.OrdinalIgnoreCase), token);
+        return (WritePatchedPackage(bytes, parts, new HashSet<string>(StringComparer.OrdinalIgnoreCase), token, binaryAdditions: binaries),
+            updatedSlides is null ? null : layout with { Slides = updatedSlides.ToImmutable() });
+    }
+
+    private static PresentationSourceSlide AppendPresentationShapes(XElement tree, PresentationSlideEdit edit,
+        PresentationSourceSlide source, int shapeIndex, PackageReader package, Dictionary<string, XElement> parts,
+        Dictionary<string, byte[]> binaries, Action<string, Guid> identity)
+    {
+        var used = tree.Descendants(P + "cNvPr").Select(node => Integer(Attr(node, "id"), 0)).ToHashSet();
+        int next = 2;
+        var numbers = new Dictionary<Guid, int>();
+        foreach (var item in SlideObjectTree.All(edit.ShapeAppends))
+        {
+            while (!used.Add(next)) next++;
+            numbers.Add(item.Id, next++);
+        }
+        var extension = tree.Element(P + "extLst");
+        var sources = source.Shapes.ToBuilder();
+        foreach (var item in edit.ShapeAppends)
+        {
+            var element = Write(item);
+            if (extension is not null) extension.AddBeforeSelf(element);
+            else tree.Add(element);
+        }
+        return source with { Shapes = sources.ToImmutable(), ShapeAppendIndex = shapeIndex };
+
+        XElement Write(SlideObject item)
+        {
+            package.CheckCancellation();
+            int number = numbers[item.Id];
+            identity($"slide:{edit.SlideIndex}:shape:{shapeIndex++}", item.Id);
+            XElement element = item.Group is { } group ? WriteGroup(item, group, number, null, group.Children.Select(Write))
+                : item.Chart is { } chart ? WriteSlideChartFrame(item, number,
+                    AppendOfficeChart(package, edit.Part, "ppt", item.Id, chart, parts, binaries))
+                : item.Table is { } table ? WriteSlideTable(item, table, number, action: null, pictures: null)
+                : item.Connector is { } connector ? WritePresentationConnector(item, connector, number, null, numbers)
+                : WriteSlideObject(item, number);
+            WriteShapeAccessibility(element, item);
+            sources.Add(item.Id, InspectSourceShape(element, (uint)number, item) with
+            {
+                ConnectorEditable = item.Connector is not null,
+                NativeConnectionSites = HasNativeConnectionSites(element, item.Kind)
+            });
+            return element;
+        }
     }
 
     private static void PatchPresentationCells(XElement element, ImmutableArray<PresentationCellEdit> changes, CancellationToken token)

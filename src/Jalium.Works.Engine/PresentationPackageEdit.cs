@@ -5,7 +5,10 @@ namespace Jalium.Works.Engine;
 internal sealed record PresentationPackageLayout(string MainPart, ImmutableDictionary<Guid, PresentationSourceSlide> Slides);
 
 internal sealed record PresentationSourceSlide(string Part, string? NotesPart, PresentationTextSource? Notes,
-    ImmutableDictionary<Guid, PresentationSourceShape> Shapes);
+    ImmutableDictionary<Guid, PresentationSourceShape> Shapes)
+{
+    internal int? ShapeAppendIndex { get; init; }
+}
 
 internal sealed record PresentationSourceShape(uint NativeId, bool LocalTransform, PresentationTextSource? Text,
     ImmutableArray<PresentationTextSource?> Cells, bool CustomShowActionEditable)
@@ -63,8 +66,8 @@ internal sealed record PresentationShapeEdit(uint NativeId, PresentationTextEdit
 
 internal sealed record PresentationChartCacheEdit(string Part, SlideChart Chart);
 
-internal sealed record PresentationSlideEdit(string Part, string? NotesPart, PresentationTextEdit? Notes,
-    bool? Hidden, ImmutableArray<PresentationShapeEdit> Shapes);
+internal sealed record PresentationSlideEdit(Guid SlideId, int SlideIndex, string Part, string? NotesPart, PresentationTextEdit? Notes,
+    bool? Hidden, ImmutableArray<PresentationShapeEdit> Shapes, ImmutableArray<SlideObject> ShapeAppends);
 
 internal sealed record PresentationHandoutEdit(string MainPart, PresentationPrintMaster Before, PresentationPrintMaster After);
 
@@ -126,16 +129,41 @@ internal sealed record PresentationPackageEdit(ImmutableArray<PresentationSlideE
             }
 
             var shapes = ImmutableArray.CreateBuilder<PresentationShapeEdit>();
-            if (!PlanShapes(previous.Objects, current.Objects, source, shapes, out blocked)) return null;
+            var revised = current.Objects;
+            var appends = ImmutableArray<SlideObject>.Empty;
+            if (revised.Length > previous.Objects.Length)
+            {
+                appends = revised.Slice(previous.Objects.Length, revised.Length - previous.Objects.Length);
+                var added = SlideObjectTree.All(appends).ToArray();
+                if (source.ShapeAppendIndex is not { } start || start + added.Length > SlideObjectTree.MaximumObjects ||
+                    added.Any(shape => !CanAppendShape(shape)))
+                {
+                    blocked = Unsupported(source.Part, "新增对象、扩展或资源关系超出原幻灯片可追加的范围。");
+                    return null;
+                }
+                revised = revised.Slice(0, previous.Objects.Length);
+            }
+            if (!PlanShapes(previous.Objects, revised, source, shapes, out blocked)) return null;
             bool? hidden = previous.Hidden == current.Hidden ? null : current.Hidden;
-            if (notes is not null || hidden.HasValue || shapes.Count != 0)
-                edits.Add(new(source.Part, source.NotesPart, notes, hidden, shapes.ToImmutable()));
+            if (notes is not null || hidden.HasValue || shapes.Count != 0 || !appends.IsEmpty)
+                edits.Add(new(previous.Id, index, source.Part, source.NotesPart, notes, hidden, shapes.ToImmutable(), appends));
         }
         var shows = showsChanged || edits.Any(slide => slide.Shapes.Any(shape => shape.CustomShowAction is not null))
             ? new PresentationShowEdit(layout.MainPart, [.. before.Slides.Select(slide => slide.Id)], before.CustomShows, after.CustomShows,
                 after.DefaultCustomShowId, defaultChanged) : null;
         return edits.Count == 0 && handout is null && shows is null ? null : new(edits.ToImmutable(), handout, shows);
     }
+
+    private static bool CanAppendShape(SlideObject shape) =>
+        shape.Design is null && shape.ClickAction is null && !shape.IsZoomSummary && shape.RichText?.EquationCount is not > 0 &&
+        (shape.Connector is null or { Start: null, End: null }) && !SlidePictureAssets.Bullets(shape).Any() &&
+        (shape.Kind switch
+        {
+            SlideObjectKind.Rectangle or SlideObjectKind.Ellipse or SlideObjectKind.Text or SlideObjectKind.Line or
+                SlideObjectKind.Group or SlideObjectKind.Table => true,
+            SlideObjectKind.Chart => shape.Chart is { WorkbookLink: null },
+            _ => false
+        });
 
     private static bool PlanShapes(ImmutableArray<SlideObject> before, ImmutableArray<SlideObject> after, PresentationSourceSlide source,
         ImmutableArray<PresentationShapeEdit>.Builder edits, out CompatibilityNotice? blocked)

@@ -9,24 +9,31 @@ internal sealed record WordPackageLayout(ImmutableDictionary<Guid, WordSourcePar
     bool CanPatchFieldSpans = false, bool CanPatchEditingSettings = false, bool CanPatchPunctuationCompression = false)
 {
     internal ImmutableDictionary<Guid, string> LinkedChartParts { get; init; } = ImmutableDictionary<Guid, string>.Empty;
+    internal bool CanAppendFigures { get; init; }
 }
 
 internal readonly record struct WordSourceParagraph(int Position, bool Literal, bool CanRewriteRuns,
-    bool CanPatchDirectoryMarks, bool CanRewriteDirectoryCache, bool CanPatchCitations = false, bool CanPatchTypography = false);
+    bool CanPatchDirectoryMarks, bool CanRewriteDirectoryCache, bool CanPatchCitations = false, bool CanPatchTypography = false)
+{
+    internal bool CanAnchorFigure { get; init; }
+    internal bool CanPatchFigureText { get; init; }
+}
 internal readonly record struct WordSourceBodyBlock(int ParagraphCount, bool CanRemove, bool FinalSection, bool FieldContainer = false);
+internal readonly record struct WordFigureAppend(TextFigure Figure, int Index);
 
 internal sealed record WordBodySave(ImmutableArray<WordParagraphTextChange> Paragraphs,
     ImmutableArray<WordParagraphRunChange> RunChanges, ImmutableArray<WordDirectoryParagraphChange> DirectoryChanges,
     WordBodyStructureSave? Structure, WordFieldSpanSave? Spans, WordBibliographyStoreSave? Bibliography,
     ImmutableArray<WordCitationParagraphChange> Citations, WordEditingSettingsSave? Settings,
-    ImmutableArray<WordParagraphTypographyChange> Typography, ImmutableDictionary<string, SlideChart> ChartCaches)
+    ImmutableArray<WordParagraphTypographyChange> Typography, ImmutableDictionary<string, SlideChart> ChartCaches,
+    ImmutableArray<WordFigureAppend> FigureAppends)
 {
     private static bool TryPlanChartCaches(ImmutableArray<TextFigure> before, ImmutableArray<TextFigure> after,
         ImmutableDictionary<Guid, string> parts, out ImmutableDictionary<string, SlideChart> edits)
     {
         edits = ImmutableDictionary<string, SlideChart>.Empty;
         if (before == after) return true;
-        if (before.Length != after.Length) return false;
+        if (before.Length > after.Length) return false;
 
         var changes = ImmutableDictionary.CreateBuilder<string, SlideChart>(StringComparer.OrdinalIgnoreCase);
         for (int index = 0; index < before.Length; index++)
@@ -93,8 +100,28 @@ internal sealed record WordBodySave(ImmutableArray<WordParagraphTextChange> Para
         }
         if (!CollectTables(before.Tables, after.Tables))
             return null;
+        var appends = ImmutableArray<WordFigureAppend>.Empty;
+        if (after.Figures.Length > before.Figures.Length)
+        {
+            if (!layout.CanAppendFigures) return null;
+            var anchors = (structure?.Insertions ?? []).Where(insertion => insertion.WrappedOffset is null)
+                .Select(insertion => insertion.Paragraph.Id).ToHashSet();
+            var indices = before.Figures.GroupBy(figure => figure.AnchorParagraphId).ToDictionary(group => group.Key, group => group.Count());
+            var added = ImmutableArray.CreateBuilder<WordFigureAppend>(after.Figures.Length - before.Figures.Length);
+            foreach (var figure in after.Figures.AsSpan()[before.Figures.Length..])
+            {
+                Guid id = figure.AnchorParagraphId;
+                if (figure.Root.Chart is { WorkbookLink: not null } || figure.Root.ChartSourceUnavailable ||
+                    spans?.Covers(id) == true || !anchors.Contains(id) && !layout.TextParagraphs.GetValueOrDefault(id).CanAnchorFigure)
+                    return null;
+                int index = indices.GetValueOrDefault(id);
+                added.Add(new(figure, index));
+                indices[id] = index + 1;
+            }
+            appends = added.MoveToImmutable();
+        }
         return new(changes.ToImmutable(), runChanges.ToImmutable(), directoryChanges.ToImmutable(), structure, spans, bibliography,
-            citations.ToImmutable(), settings, typography.ToImmutable(), chartCaches);
+            citations.ToImmutable(), settings, typography.ToImmutable(), chartCaches, appends);
 
         bool CollectParagraphs(ImmutableArray<TextParagraph> originals, ImmutableArray<TextParagraph> updates, bool body = false)
         {
@@ -144,11 +171,12 @@ internal sealed record WordBodySave(ImmutableArray<WordParagraphTextChange> Para
                 } != previous)
                 return false;
             if (current.Runs.AsSpan().SequenceEqual(previous.Runs.AsSpan())) return true;
-            if (!layout.TextParagraphs.TryGetValue(previous.Id, out var source) || structureChanged && !source.CanRewriteRuns)
+            if (!layout.TextParagraphs.TryGetValue(previous.Id, out var source) ||
+                structureChanged && !source.CanRewriteRuns && !source.CanPatchFigureText)
                 return false;
             var baseline = GroupText(previous.Runs);
             var edited = GroupText(current.Runs);
-            if (source.Literal && !baseline.IsDefault && !edited.IsDefault && (baseline.IsEmpty || edited.IsEmpty ||
+            if ((source.Literal || source.CanPatchFigureText) && !baseline.IsDefault && !edited.IsDefault && (baseline.IsEmpty || edited.IsEmpty ||
                 baseline.Select(group => group.Format).SequenceEqual(edited.Select(group => group.Format))))
             {
                 if (!baseline.SequenceEqual(edited)) changes.Add(new(source.Position, baseline, edited));

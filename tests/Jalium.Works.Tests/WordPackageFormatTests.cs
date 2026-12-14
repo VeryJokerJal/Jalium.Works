@@ -5,6 +5,7 @@ using DocumentFormat.OpenXml;
 using DocumentFormat.OpenXml.Packaging;
 using DocumentFormat.OpenXml.Validation;
 using Jalium.Works.Engine;
+using Jalium.Works.Excel;
 using Jalium.Works.Sdk;
 using Jalium.Works.Word;
 using WorksFormat = Jalium.Works.Engine.DocumentFormat;
@@ -131,6 +132,80 @@ public sealed class WordPackageFormatTests
             Assert.Equal(current, await File.ReadAllBytesAsync(file));
         }
         finally { File.Delete(file); }
+    }
+
+    [Fact]
+    public async Task PastedFigureAndChartUseTheOriginalMacroPackageAndKeepLaterParagraphEdits()
+    {
+        string file = Path.Combine(Path.GetTempPath(), $"works-word-object-paste-{Guid.NewGuid():N}.docm");
+        var title = TextParagraph.Create("Delivery review");
+        var tail = TextParagraph.Create("End of the review");
+        var originalFigure = new TextFigureNode(Guid.NewGuid(), TextFigureKind.Rectangle, new(0, 0, 120, 54),
+            "Source drawing", Fill: "#E5E9F5", Text: "Existing note");
+        const string mainPart = "word/document.xml";
+        const string relations = "word/_rels/document.xml.rels";
+        const string foreignPart = "customXml/review-metadata.xml";
+        XNamespace wp = "http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing";
+        try
+        {
+            await using (var initial = WordSdk.FromDocument(new TextDocument(Guid.NewGuid(), [title, tail], new())
+            {
+                VbaProject = Project(),
+                Figures = [new(title.Id, new(), originalFigure)]
+            }))
+                await File.WriteAllBytesAsync(file, await Copy(initial, WorksFormat.Docm));
+            using (var zip = ZipFile.Open(file, ZipArchiveMode.Update))
+            using (var stream = zip.CreateEntry(foreignPart).Open())
+                stream.Write("<review xmlns=\"urn:example:retained\">preserve the original review</review>"u8);
+            var original = Parts(file);
+            var drawing = ReadXml(original[mainPart]).Descendants(wp + "anchor").Single();
+            await using var session = await WordSdk.OpenAsync(file);
+            var figure = WordSdk.PreviewPasteShape(session, title.Id, new(new(Guid.NewGuid(), TextFigureKind.Ellipse,
+                new(0, 0, 72, 58), "Milestone", Fill: "#7359C8", Text: "里程碑"), []));
+            Assert.True(WordSdk.PasteShape(session, figure, WorksPasteFormatting.KeepSource).Changed);
+            var addedParagraph = TextParagraph.Create("Results");
+            Apply(session, new ReplaceParagraphs(WordSdk.GetDocument(session).Paragraphs.Insert(1, addedParagraph)));
+            var chart = new SlideChart(WorksheetChartKind.Column, "Delivery totals", ["Pilot", "Launch"],
+                [new("Completed", [19, 34], "#7257BD")]);
+            var chartPreview = WordSdk.PreviewPasteChart(session, addedParagraph.Id, new(chart, 340, 202, "Delivery chart", []));
+            Assert.True(WordSdk.PasteChart(session, chartPreview, WorksPasteFormatting.KeepSource).Changed);
+            AssertNativeSave(session, file);
+            Assert.True((await session.SaveAsync(file)).SourceCommitted);
+            var first = Parts(file);
+            foreach (var (name, bytes) in original)
+                if (name is not (mainPart or relations or "[Content_Types].xml" or "jalium/identities.xml"))
+                    Assert.Equal(bytes, first[name]);
+            var savedRelationships = ReadXml(first[relations]).Elements().ToArray();
+            foreach (var prior in ReadXml(original[relations]).Elements())
+                Assert.Contains(savedRelationships, candidate => XNode.DeepEquals(candidate, prior));
+            Assert.True(XNode.DeepEquals(drawing, ReadXml(first[mainPart]).Descendants(wp + "anchor").First()));
+            string embedded = Assert.Single(first.Keys, key => key == $"word/embeddings/works-chart-{chartPreview.FigureId:N}.xlsx");
+            await using (var workbook = await ExcelSdk.OpenAsync(new MemoryStream(first[embedded]), new("chart-data.xlsx")))
+                Assert.Equal("34", ExcelSdk.GetDocument(workbook).Sheets[0].Cells[new(2, 1)].Input);
+            using (var package = WordprocessingDocument.Open(file, false))
+                Assert.Single(package.MainDocumentPart!.ChartParts);
+
+            Replace(session, 0, "Delivery", "Launch");
+            var body = WordSdk.GetDocument(session).Paragraphs;
+            Apply(session, new ReplaceParagraphs(body.Replace(addedParagraph, addedParagraph with { Runs = [new("Confirmed results")] })));
+            AssertNativeSave(session, file);
+            await session.SaveAsync(file);
+            var saved = Parts(file);
+            foreach (var (name, bytes) in first)
+                if (name != mainPart) Assert.Equal(bytes, saved[name]);
+            await using var reopened = await WordSdk.OpenAsync(file);
+            var loaded = WordSdk.GetDocument(reopened);
+            Assert.Equal(["Launch review", "Confirmed results", "End of the review"], loaded.Paragraphs.Select(paragraph => paragraph.Text));
+            Assert.Equal([originalFigure.Id, figure.Shape.Id, chartPreview.FigureId], loaded.Figures.Select(item => item.Root.Id));
+            Assert.Equal(title.Id, loaded.Figures[1].AnchorParagraphId);
+            Assert.Equal("里程碑", loaded.Figures[1].Root.Text);
+            Assert.Equal(addedParagraph.Id, loaded.Figures[2].AnchorParagraphId);
+            Assert.True(chart.HasSameData(loaded.Figures[2].Root.Chart));
+            Assert.Equal(original[foreignPart], saved[foreignPart]);
+        }
+        finally { File.Delete(file); }
+
+        static XElement ReadXml(byte[] bytes) => XElement.Load(new MemoryStream(bytes), LoadOptions.PreserveWhitespace);
     }
 
     [Fact]

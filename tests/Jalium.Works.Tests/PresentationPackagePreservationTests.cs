@@ -1,6 +1,8 @@
+using System.Collections.Immutable;
 using System.IO.Compression;
 using System.Xml.Linq;
 using Jalium.Works.Engine;
+using Jalium.Works.Excel;
 using Jalium.Works.PowerPoint;
 using Jalium.Works.Sdk;
 using WorksFormat = Jalium.Works.Engine.DocumentFormat;
@@ -13,6 +15,90 @@ public sealed class PresentationPackagePreservationTests : IDisposable
     private static readonly XNamespace A = "http://schemas.openxmlformats.org/drawingml/2006/main";
     private static readonly XNamespace Vendor = "urn:example:original-presentation-content";
     private readonly DirectoryInfo _folder = Directory.CreateTempSubdirectory("works-pptx-preservation-");
+
+    [Fact]
+    public async Task NativePasteAddsGroupTableAndEmbeddedChartAndAllowsAnotherOriginalSave()
+    {
+        string path = await Fixture();
+        const string slidePart = "ppt/slides/slide1.xml";
+        const string relationships = "ppt/slides/_rels/slide1.xml.rels";
+        using (var zip = ZipFile.Open(path, ZipArchiveMode.Update))
+        {
+            var root = ReadPart(zip, slidePart);
+            root.Descendants(P + "spTree").Single().Add(new XElement(P + "extLst",
+                new XElement(P + "ext", new XAttribute("uri", "urn:example:drawing-provenance"),
+                    new XElement(Vendor + "treeRecord", "Retain the drawing extension"))));
+            WritePart(zip, slidePart, root);
+            var rels = ReadPart(zip, relationships);
+            rels.Elements().Single(node => (string?)node.Attribute("Id") == "rIdOpaque").SetAttributeValue("Id", "rIdWorksChart");
+            WritePart(zip, relationships, rels);
+        }
+        var original = Parts(path);
+        var oldTree = Parse(original[slidePart]).Descendants(P + "spTree").Single();
+        await using var session = await PowerPointSdk.OpenAsync(path);
+        var slide = PowerPointSdk.GetDocument(session).Slides[0];
+        var label = new TextFigureNode(Guid.NewGuid(), TextFigureKind.Rectangle, new(0, 0, 130, 55), "Release", Text: "Ready",
+            Fill: "#BCE3DD", Stroke: "#31746A") { AlternateText = "Release status" };
+        var line = new TextFigureNode(Guid.NewGuid(), TextFigureKind.Connector, new(140, 24, 52, 0), "Next",
+            Stroke: "#31746A");
+        var group = new TextFigureNode(Guid.NewGuid(), TextFigureKind.Group, new(0, 0, 192, 55), "Delivery")
+            { ChildSpace = new(0, 0, 192, 55), Children = [label, line] };
+        var shape = PowerPointSdk.PreviewPasteShape(session, slide.Id, new(group, []));
+        Assert.True(PowerPointSdk.PasteShape(session, shape, WorksPasteFormatting.KeepSource).Changed);
+        var table = new WorksTableClipboard([120, 80], [new([new("Delivery", 2, null, [])], true),
+            new([new("Pilot", 1, null, []), new("18", 1, null, [])], false)], ImmutableDictionary<Guid, RasterAsset>.Empty, []);
+        var pastedTable = PowerPointSdk.PreviewPasteTable(session, slide.Id, table);
+        Assert.True(PowerPointSdk.PasteTable(session, pastedTable, WorksPasteFormatting.KeepSource, acceptChanges: true).Changed);
+        var chart = new SlideChart(WorksheetChartKind.Line, "Growth", ["Pilot", "Launch"], [new("Units", [18, 31], "#7657C6")]);
+        var pastedChart = PowerPointSdk.PreviewPasteChart(session, slide.Id, new(chart, 320, 170, "Growth by phase", []));
+        Assert.True(PowerPointSdk.PasteChart(session, pastedChart, WorksPasteFormatting.KeepSource).Changed);
+        var preview = session.PreviewSave(path);
+        Assert.False(preview.RequiresConfirmation);
+        Assert.Contains(preview.Notices, notice => notice.Code == "PPT-PACKAGE-PRESERVED");
+        Assert.True((await session.SaveAsync(path)).SourceCommitted);
+
+        var first = Parts(path);
+        AssertUnchanged(original, first, "[Content_Types].xml", "_rels/.rels", slidePart, relationships);
+        var afterRelationships = Parse(first[relationships]).Elements().ToArray();
+        foreach (var prior in Parse(original[relationships]).Elements())
+            Assert.Contains(afterRelationships, candidate => XNode.DeepEquals(candidate, prior));
+        Assert.Contains(afterRelationships, node => (string?)node.Attribute("Id") == "rIdWorksChart1" &&
+            ((string?)node.Attribute("Type"))?.EndsWith("/chart", StringComparison.Ordinal) == true);
+        var tree = Parse(first[slidePart]).Descendants(P + "spTree").Single();
+        foreach (var (before, after) in oldTree.Elements().Where(element => element.Name != P + "extLst").Zip(tree.Elements()))
+            Assert.True(XNode.DeepEquals(before, after));
+        Assert.True(XNode.DeepEquals(oldTree.Element(P + "extLst"), tree.Elements().Last()));
+        var ids = tree.Descendants(P + "cNvPr").Select(node => (uint)node.Attribute("id")!).ToArray();
+        Assert.Equal(ids.Length, ids.Distinct().Count());
+        string embedded = Assert.Single(first.Keys, key => key == $"ppt/embeddings/works-chart-{pastedChart.ObjectId:N}.xlsx");
+        await using (var workbook = await ExcelSdk.OpenAsync(new MemoryStream(first[embedded]), new("data.xlsx")))
+            Assert.Equal("31", ExcelSdk.GetDocument(workbook).Sheets[0].Cells[new(2, 1)].Input);
+        using (var package = DocumentFormat.OpenXml.Packaging.PresentationDocument.Open(path, false))
+            Assert.Single(package.PresentationPart!.SlideParts.SelectMany(part => part.ChartParts));
+
+        var edited = PowerPointSdk.GetDocument(session);
+        var current = edited.Slides[0];
+        var inserted = current.Objects.Single(item => item.Id == shape.Shape.Id);
+        var originalLabel = inserted.Group!.Children[0];
+        var renamed = inserted with { Group = inserted.Group with { Children = inserted.Group.Children.SetItem(0,
+            originalLabel with { Text = "Ready to ship" }) } };
+        var moved = renamed with { Bounds = renamed.Bounds with { X = renamed.Bounds.X + 28 } };
+        Apply(session, edited.Slides.SetItem(0, current with { Objects = current.Objects.Replace(inserted, moved) }));
+        Assert.Contains(session.PreviewSave(path).Notices, notice => notice.Code == "PPT-PACKAGE-PRESERVED");
+        Assert.True((await session.SaveAsync(path)).SourceCommitted);
+        AssertUnchanged(first, Parts(path), slidePart);
+
+        await using var reopened = await PowerPointSdk.OpenAsync(path);
+        var saved = PowerPointSdk.GetDocument(reopened).Slides[0];
+        Assert.Equal(slide.Objects.Select(item => item.Id), saved.Objects.Take(slide.Objects.Length).Select(item => item.Id));
+        var savedGroup = saved.Objects.Single(item => item.Id == shape.Shape.Id);
+        Assert.Equal(moved.Bounds.X, savedGroup.Bounds.X, 3);
+        Assert.Equal(originalLabel.Id, savedGroup.Group!.Children[0].Id);
+        Assert.Equal("Ready to ship", savedGroup.Group.Children[0].Text);
+        Assert.Equal("Release status", savedGroup.Group.Children[0].AlternateText);
+        Assert.Equal("18", saved.Objects.Single(item => item.Id == pastedTable.ObjectId).Table!.Rows[1].Cells[1].Text);
+        Assert.True(chart.HasSameData(saved.Objects.Single(item => item.Id == pastedChart.ObjectId).Chart));
+    }
 
     [Fact]
     public async Task SourceEditsKeepUnrelatedPackagePartsNativeFormattingAndIdentities()

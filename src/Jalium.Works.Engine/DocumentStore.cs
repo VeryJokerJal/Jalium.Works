@@ -268,7 +268,7 @@ public static partial class DocumentStore
             }
 
             var protection = await PrepareProtectionAsync(capture.Protection, format, password, cancellationToken).ConfigureAwait(false);
-            var (bytes, savedWordLayout, savedWorkbookLayout) = await EncodeAsync(document, capture.Path, capture.Source, format, capture.View, plan,
+            var (bytes, savedWordLayout, savedWorkbookLayout, savedPresentationLayout) = await EncodeAsync(document, capture.Path, capture.Source, format, capture.View, plan,
                     capture.Protection, protection, cancellationToken)
                 .ConfigureAwait(false);
             string digest = Digest(bytes);
@@ -325,7 +325,7 @@ public static partial class DocumentStore
                     ? plan.ExactCopy ? capture.Source!.NativeVersion : SchemaVersion : null,
                 StoredTabs: capture.View.Tabs, StoredSplits: capture.View.Splits, StoredWindows: capture.View.Windows, WorkbookLayout: layout,
                 WordLayout: plan.KeepsSource ? savedWordLayout ?? capture.Source?.WordLayout : null,
-                PresentationLayout: plan.KeepsSource ? capture.Source?.PresentationLayout : null,
+                PresentationLayout: plan.KeepsSource ? savedPresentationLayout ?? capture.Source?.PresentationLayout : null,
                 XlsbLayout: plan.KeepsSource ? capture.Source?.XlsbLayout : null,
                 HasPresentationSignature: plan.ExactCopy && capture.Source?.HasPresentationSignature == true), protection);
             return new WriteReceipt(capture.Snapshot.Revision, format, digest, bytes.Length, true, preview);
@@ -371,7 +371,7 @@ public static partial class DocumentStore
             approval, allowLoss);
         cancellationToken.ThrowIfCancellationRequested();
         var protection = await PrepareProtectionAsync(capture.Protection, preview.Format, password, cancellationToken).ConfigureAwait(false);
-        var (bytes, _, _) = await EncodeAsync(document, capture.Path, capture.Source, preview.Format, capture.View, plan,
+        var (bytes, _, _, _) = await EncodeAsync(document, capture.Path, capture.Source, preview.Format, capture.View, plan,
             capture.Protection, protection, cancellationToken).ConfigureAwait(false);
         await output.WriteAsync(bytes, cancellationToken).ConfigureAwait(false);
         return new WriteReceipt(capture.Snapshot.Revision, preview.Format, Digest(bytes), bytes.Length, false, preview);
@@ -555,25 +555,25 @@ public static partial class DocumentStore
         (current?.Additional ?? book.AdditionalWindows).Select(window => window.Id)
             .SequenceEqual((stored?.Additional ?? original.AdditionalWindows).Select(window => window.Id));
 
-    private static async Task<(byte[] Bytes, WordPackageLayout? WordLayout, WorkbookPackageLayout? WorkbookLayout)> EncodeAsync(
+    private static async Task<(byte[] Bytes, WordPackageLayout? WordLayout, WorkbookPackageLayout? WorkbookLayout, PresentationPackageLayout? PresentationLayout)> EncodeAsync(
         OfficeDocument document, string? path, SourceFile? source, DocumentFormat format,
         WorkbookSaveView view, SourceSavePlan plan, OfficePackageEncryption? sourceProtection, OfficePackageEncryption? targetProtection,
         CancellationToken token)
     {
         if (plan.ExactCopy && ReferenceEquals(sourceProtection, targetProtection))
-            return (await ReadOriginalAsync(path, source!, token).ConfigureAwait(false), null, null);
+            return (await ReadOriginalAsync(path, source!, token).ConfigureAwait(false), null, null, null);
 
         var result = await EncodeClearAsync(document, path, source, format, view, plan, sourceProtection, token).ConfigureAwait(false);
         if (targetProtection is null) return result;
         try
         {
             return (await Task.Run(() => targetProtection.WritePackage(result.Bytes, token), token).ConfigureAwait(false),
-                result.WordLayout, result.WorkbookLayout);
+                result.WordLayout, result.WorkbookLayout, result.PresentationLayout);
         }
         finally { CryptographicOperations.ZeroMemory(result.Bytes); }
     }
 
-    private static async Task<(byte[] Bytes, WordPackageLayout? WordLayout, WorkbookPackageLayout? WorkbookLayout)> EncodeClearAsync(OfficeDocument document, string? path,
+    private static async Task<(byte[] Bytes, WordPackageLayout? WordLayout, WorkbookPackageLayout? WorkbookLayout, PresentationPackageLayout? PresentationLayout)> EncodeClearAsync(OfficeDocument document, string? path,
         SourceFile? source, DocumentFormat format, WorkbookSaveView view, SourceSavePlan plan, OfficePackageEncryption? protection,
         CancellationToken token)
     {
@@ -583,7 +583,7 @@ public static partial class DocumentStore
                 ? await ReadOriginalAsync(path, source, token).ConfigureAwait(false) : null;
             if (document is WorkbookDocument workbook && format != DocumentFormat.Works)
                 document = OpenXmlFormat.ConvertXlsbFormulaCaches(workbook);
-            return (await Task.Run(() => Write(WithSavedViews(document, view), format, token, metadataSource), token).ConfigureAwait(false), null, null);
+            return (await Task.Run(() => Write(WithSavedViews(document, view), format, token, metadataSource), token).ConfigureAwait(false), null, null, null);
         }
         byte[] bytes = await ReadOriginalAsync(path, source!, token).ConfigureAwait(false);
         if (protection is not null)
@@ -591,24 +591,28 @@ public static partial class DocumentStore
             var encrypted = bytes;
             bytes = await Task.Run(() => protection.ReadOriginal(encrypted, token), token).ConfigureAwait(false);
         }
-        if (plan.ExactCopy) return (bytes, null, null);
+        if (plan.ExactCopy) return (bytes, null, null, null);
         try
         {
             if (plan.TextEdits is { } textEdits)
             {
                 var (word, layout) = await Task.Run(() => OpenXmlFormat.PatchWordBody(bytes, textEdits, source!.WordLayout!, format, token), token).ConfigureAwait(false);
-                return (word, layout, null);
+                return (word, layout, null, null);
             }
             if (plan.PresentationEdits is { } slideEdits)
-                return (await Task.Run(() => OpenXmlFormat.PatchPresentation(bytes, slideEdits, token), token).ConfigureAwait(false), null, null);
+            {
+                var (deck, layout) = await Task.Run(() => OpenXmlFormat.PatchPresentation(bytes, slideEdits, source!.PresentationLayout!, token),
+                    token).ConfigureAwait(false);
+                return (deck, null, null, layout);
+            }
             if (plan.XlsbValues is { } values)
-                return (await Task.Run(() => OpenXmlFormat.PatchXlsbValues(bytes, values, token), token).ConfigureAwait(false), null, null);
+                return (await Task.Run(() => OpenXmlFormat.PatchXlsbValues(bytes, values, token), token).ConfigureAwait(false), null, null, null);
             var (workbookBytes, workbookLayout) = await Task.Run(() => OpenXmlFormat.PatchWorkbook(bytes,
                 (WorkbookDocument)WithSavedViews(document, view),
                 (WorkbookDocument)WithSavedViews(source!.Original, new(source.StoredTabs,
                     source.StoredSplits ?? ImmutableDictionary<Guid, WorksheetSplitView>.Empty, source.StoredWindows)),
                 plan.PatchViews, plan.WorksheetEdits, plan.Structure, plan.Rename, plan.Removal, source.WorkbookLayout, token), token).ConfigureAwait(false);
-            return (workbookBytes, null, workbookLayout);
+            return (workbookBytes, null, workbookLayout, null);
         }
         finally { if (protection is not null) CryptographicOperations.ZeroMemory(bytes); }
     }
@@ -664,6 +668,7 @@ public static partial class DocumentStore
         {
             string message = textEdits switch
             {
+                { FigureAppends.IsEmpty: false } => "保存将在原 Word 包追加可编辑图形或内嵌数据图表，保留已有绘图与关联部件。",
                 { ChartCaches.IsEmpty: false } => "保存将在原 Word 包中更新图表缓存及本次可保留的改动。",
                 { Settings: not null } => "保存将在原 Word 包中更新编辑限制或修订设置，保留无关的设置与部件。",
                 { Bibliography: not null } or { Citations.IsEmpty: false } => "保存将在原 Word 包中应用文献和引用修改。",
@@ -691,9 +696,11 @@ public static partial class DocumentStore
         if (plan.WorksheetEdits?.Cells is { } edits)
             return new SavePreview(format, [new("XLS-PACKAGE-PRESERVED", "Excel 工作簿", CompatibilityImpact.Information,
                 "保存将更新原包内的相关内容、计算信息或页面设置。未涉及的关系、扩展、图表与资源继续使用原内容。"), .. edits.Notices]);
-        if (plan.PresentationEdits is not null)
+        if (plan.PresentationEdits is { } presentationEdits)
             return new SavePreview(format, [new("PPT-PACKAGE-PRESERVED", "演示文稿", CompatibilityImpact.Information,
-                "保存将在原包更新相关幻灯片、表格或讲者备注。未涉及的对象、关系、扩展与资源继续使用原内容。")]);
+                presentationEdits.Slides.Any(slide => !slide.ShapeAppends.IsEmpty)
+                    ? "保存将在原演示包追加可编辑对象。未涉及的对象、关系、扩展与资源继续使用原内容。"
+                    : "保存将在原包更新相关幻灯片、表格或讲者备注。未涉及的对象、关系、扩展与资源继续使用原内容。")]);
         if (plan.XlsbValues is { } binary)
             return new SavePreview(format, [new("XLSB-PACKAGE-PRESERVED", "工作簿", CompatibilityImpact.Information,
                 "保存会修补已编辑的二进制单元格，沿用相关公式、图表、样式及其他原生部件。受影响的工作表索引可由 Excel 重建。"),

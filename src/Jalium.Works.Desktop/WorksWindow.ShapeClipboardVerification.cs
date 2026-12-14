@@ -59,6 +59,11 @@ public partial class WorksWindow
         await WaitAsync(() => wordTab.Session.Snapshot.Document is TextDocument { Figures: [{ Root.Text: label, Root.Fill: ink }] },
             "commit an editable figure in Word");
         var inserted = ((TextDocument)wordTab.Session.Snapshot.Document).Figures[0];
+        if (!await _model.SaveAsync(wordTab, saveAs: false) || wordTab.Session.IsDirty)
+            throw new InvalidOperationException("The Word figure could not be saved to the current DOCX.");
+        await using (var saved = await WordSdk.OpenAsync(wordPath))
+            if (WordSdk.GetDocument(saved).Figures.Single().Root.Id != inserted.Root.Id)
+                throw new InvalidOperationException("The saved DOCX lost the editable figure.");
         if (!word.LocateCompatibilityTarget(new(inserted.AnchorParagraphId, ObjectId: inserted.Root.Id)))
             throw new InvalidOperationException("The pasted Word figure could not be selected.");
         await WaitAsync(() => LifetimePart<WorkButton>(word, "PART_CopyWordShape") is { IsVisible: true, IsEnabled: true },
@@ -86,6 +91,27 @@ public partial class WorksWindow
         excelTab.UndoCommand.Execute(null);
         await WaitAsync(() => excelTab.Session.Snapshot.Document is WorkbookDocument { Sheets: [{ Drawings.IsEmpty: true }] },
             "undo the worksheet shape paste");
+
+        presentation = await OpenAsync<PowerPointEditor>(sourcePath);
+        var slideTab = _model.ActiveTab!;
+        await WaitAsync(() => LifetimePart<SlideStage>(presentation, "PART_Stage") is { IsVisible: true }, "return to the presentation");
+        stage = LifetimePart<SlideStage>(presentation, "PART_Stage")!;
+        stage.Focus();
+        await WaitAsync(() => stage.IsKeyboardFocused, "focus the presentation paste destination");
+        await SendClipboardShortcutAsync("ctrl+v");
+        LifetimePart<Button>(await ReviewAsync(), "PART_PrimaryButton")!.PerformClick();
+        await WaitAsync(() => slideTab.Session.Snapshot.Document is PresentationDocument { Slides: [{ Objects.Length: 2 }] },
+            "insert a second editable shape in PowerPoint");
+        if (!await _model.SaveAsync(slideTab, saveAs: false) || slideTab.Session.IsDirty)
+            throw new InvalidOperationException("The slide shape could not be saved to the current PPTX.");
+        await using (var saved = await PowerPointSdk.OpenAsync(sourcePath))
+        {
+            var objects = PowerPointSdk.GetDocument(saved).Slides.Single().Objects;
+            if (objects.Length != 2 || objects[0].Id != original.Id || objects[1].Kind != SlideObjectKind.Ellipse ||
+                objects[1].Text != label || objects[1].AlternateText != description)
+                throw new InvalidOperationException("The saved PPTX lost the original or pasted shape.");
+        }
+        Console.WriteLine("WORKS_NATIVE_OBJECT_APPEND_DESKTOP_OK");
         Console.WriteLine("WORKS_SHAPE_CLIPBOARD_DESKTOP_OK");
 
         async Task<T> OpenAsync<T>(string path) where T : DocumentPane
