@@ -725,6 +725,9 @@ public static partial class DocumentStore
                 .. presentationEdits.Review?.Pages.Select(page =>
                     new CompatibilityNotice("PPT-PACKAGE-COMMENTS-UPDATED", page.Source.Part ?? page.SlidePart,
                         CompatibilityImpact.Information, "此页的经典批注将在原演示包更新。") { Targets = [new(page.SlideId)] }) ?? [],
+                .. presentationEdits.Review?.Modern?.Pages.Select(page =>
+                    new CompatibilityNotice("PPT-PACKAGE-COMMENTS-UPDATED", page.Source.Part ?? page.SlidePart,
+                        CompatibilityImpact.Information, "此页的现代批注将在原演示包更新。") { Targets = [new(page.SlideId)] }) ?? [],
                 .. presentationEdits.Removal?.Notices ?? []]);
         }
         if (plan.XlsbValues is { } binary)

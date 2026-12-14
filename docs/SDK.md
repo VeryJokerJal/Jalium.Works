@@ -1970,7 +1970,9 @@ PowerPointSdk.MoveSection(session, sectionId, destination: 0);
 
 `SetPresentationSections` 接受覆盖全部幻灯片的有序分节，也可以用空列表取消分节。通过 `PowerPointSdk.DuplicateSlide` 或命令 `DuplicatePresentationSlide` 复制幻灯片时，副本有独立的对象、动画、批注和回复标识。原页的隐藏状态及备注随页复制。 [PPTX 原生分节结构](https://learn.microsoft.com/en-us/openspecs/office_standards/ms-pptx/5bd8a237-8753-4d05-b757-c5e84e5d1ba6)
 
-`PowerPointSdk.AddComment`、`ReplyToComment`、`SetCommentResolved` 和 `DeleteComment` 可更新源 PPTX 的经典批注。原包保存沿用已有作者编号，按作者为新增消息分配批注索引，并以 PowerPoint 2013 线程扩展记录回复指向。对象锚点和解决状态由 Jalium 扩展保留。保存预检通过 `PPT-PACKAGE-COMMENTS-UPDATED` 指出更新页，遇到现代批注或影响删除的未知扩展时，通过 `PPT-PACKAGE-COMMENTS` 指出相关部件。 [经典批注与作者索引](https://learn.microsoft.com/en-us/office/open-xml/presentation/working-with-comments) [原生批注线程](https://learn.microsoft.com/en-us/openspecs/office_standards/ms-pptx/0bb9f3a2-637d-4068-913f-e5db40743a30)
+`PowerPointSdk.AddComment`、`ReplyToComment`、`SetCommentResolved` 和 `DeleteComment` 可更新源 PPTX 的经典和现代批注。经典批注沿用已有作者编号，按作者为新增消息分配批注索引，并以 PowerPoint 2013 线程扩展记录回复指向。经典批注的对象锚点和解决状态由 Jalium 扩展保留。 [经典批注与作者索引](https://learn.microsoft.com/en-us/office/open-xml/presentation/working-with-comments) [经典批注线程](https://learn.microsoft.com/en-us/openspecs/office_standards/ms-pptx/0bb9f3a2-637d-4068-913f-e5db40743a30)
+
+现代批注使用 PowerPoint 原生作者表、回复列表、对象锚点和解决状态。`ReplyToComment` 指向另一条回复时，Jalium 在文档标识部件内保留这层关系，PowerPoint 的原生列表仍可展示全部回复。已有作者的身份记录随源包保留，新写入的评论使用本地作者身份。预检通过 `PPT-PACKAGE-COMMENTS-UPDATED` 指出更新页。删除涉及批注反应或未知扩展的讨论，或编辑会影响原有批注文本范围的文字时，`PPT-PACKAGE-COMMENTS` 会指出相应部件。 [现代批注结构](https://learn.microsoft.com/en-us/openspecs/office_standards/ms-pptx/161bc2c9-98fc-46b7-852b-ba7ee77e2e54) [对象锚点](https://learn.microsoft.com/en-us/openspecs/office_standards/ms-odrawxml/145d263b-da8a-4cad-b076-1e51a9d149bf)
 
 ## 演示文稿页面尺寸
 

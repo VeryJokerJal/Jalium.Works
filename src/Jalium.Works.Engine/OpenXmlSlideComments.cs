@@ -12,7 +12,7 @@ internal static partial class OpenXmlFormat
     private const string ClassicThreadExtension = "{C676402C-5697-4E1C-873F-D02D1690AC5C}";
     private const string ModernReviewRelationship = "http://schemas.microsoft.com/office/2018/10/relationships/";
 
-    private sealed class PresentationCommentReader
+    private sealed partial class PresentationCommentReader
     {
         private readonly PackageReader _package;
         private readonly ImmutableArray<CompatibilityNotice>.Builder _notices;
@@ -29,14 +29,12 @@ internal static partial class OpenXmlFormat
         {
             _package = package;
             _notices = notices;
-            bool modern = package.RelationshipCount(presentationPart, ModernReviewRelationship + "authors") != 0;
-            if (modern)
-                Modern(presentationPart);
+            _modernAuthors = ReadModernAuthors(presentationPart);
             _authorsPart = package.Related(presentationPart, "commentAuthors");
             int authorRelationships = package.RelationshipCount(presentationPart, "commentAuthors");
             if (_authorsPart is not { } path)
             {
-                _canWriteAuthors = authorRelationships == 0 && !modern;
+                _canWriteAuthors = authorRelationships == 0;
                 return;
             }
             if (package.TryXml(path) is not { } root || !ClassicPart(root, "cmAuthorLst"))
@@ -62,12 +60,10 @@ internal static partial class OpenXmlFormat
         private sealed record Row(XElement Node, string FallbackKey, PresentationCommentKey? Key, XElement? Metadata,
             Guid Thread, Guid Message, Guid? Reply, PresentationCommentKey? NativeParent, int? TimeZoneBias, bool Opaque, bool CanResolve);
 
-        internal void Read(string slidePart, Guid slideId)
+        private void ReadClassic(string slidePart, Guid slideId)
         {
-            bool modern = _package.RelationshipCount(slidePart, ModernReviewRelationship + "comments") != 0;
-            if (modern) Modern(slidePart);
             string? path = _package.Related(slidePart, "comments");
-            bool editable = !modern && _package.RelationshipCount(slidePart, "comments") == (path is null ? 0 : 1);
+            bool editable = _package.RelationshipCount(slidePart, "comments") == (path is null ? 0 : 1);
             if (path is null)
             {
                 _pages.Add(slideId, new(null, editable, editable, editable ? null : slidePart,
@@ -263,7 +259,8 @@ internal static partial class OpenXmlFormat
         }
 
         internal PresentationReviewSource Source() => new(_authorsPart, _canWriteAuthors, _authors.ToImmutableDictionary(),
-            _usedIndices.ToImmutableDictionary(), _pages.ToImmutableDictionary());
+            _usedIndices.ToImmutableDictionary(), _pages.ToImmutableDictionary(),
+            _modernAuthors with { Pages = _modernPages.ToImmutableDictionary(), NativeIds = _modernCommentIds.ToImmutableHashSet() });
 
         internal ImmutableArray<SlideCommentThread> Result()
         {
@@ -306,9 +303,6 @@ internal static partial class OpenXmlFormat
 
         private void Limited(string part) => _notices.Add(Loss("PPT-COMMENT-DETAIL", part,
             "部分经典批注的作者、格式、扩展或超出预算的数据仅随原 PPTX 保留。"));
-
-        private void Modern(string part) => _notices.Add(Loss("PPT-MODERN-COMMENTS", part,
-            "现代 PowerPoint 批注、对象标记和协作元数据随未改动的原 PPTX 保留。编辑副本使用支持的经典批注。"));
 
         private static bool ClassicPart(XElement root, string name) => root.Name.LocalName == name &&
             (root.Name.Namespace == P || root.Name.NamespaceName == "http://purl.oclc.org/ooxml/presentationml/main");

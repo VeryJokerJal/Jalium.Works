@@ -71,6 +71,37 @@ internal static class SlideCommentsExample
                 throw new InvalidDataException("The original package lost the native parent links for the replies.");
         }
         Console.WriteLine("WORKS_NATIVE_PRESENTATION_REVIEW_SDK_OK");
+        await VerifyModernAsync(original, token);
+    }
+
+    private static async Task VerifyModernAsync(PresentationDocument original, CancellationToken token)
+    {
+        using var bytes = new MemoryStream();
+        await using (var source = PowerPointSdk.FromDocument(original))
+            await source.SaveCopyAsync(bytes, DocumentFormat.Pptx, cancellationToken: token);
+        using (var zip = new ZipArchive(bytes, ZipArchiveMode.Update, leaveOpen: true)) ModernSlideReviewFixture.Attach(zip);
+        bytes.Position = 0;
+        await using var imported = await PowerPointSdk.OpenAsync(bytes, new("modern-review.pptx"), token);
+        var thread = PowerPointSdk.GetCommentThreads(imported).Single();
+        if (!thread.Resolved || thread.Anchor.ObjectId != original.Slides[0].Objects[0].Id || thread.Messages[1].ReplyTo != thread.Messages[0].Id)
+            throw new InvalidDataException("The modern review lost its original state, shape or reply on import.");
+        var reply = PowerPointSdk.ReplyToComment(imported, thread.Id, "Mori", "已核对。", replyTo: thread.Messages[1].Id);
+        PowerPointSdk.SetCommentResolved(imported, thread.Id, false);
+        using var saved = new MemoryStream();
+        var update = await imported.SaveCopyAsync(saved, DocumentFormat.Pptx, cancellationToken: token);
+        if (!update.Preview.Notices.Any(notice => notice.Code == "PPT-PACKAGE-COMMENTS-UPDATED" && notice.Location == ModernSlideReviewFixture.CommentsPart))
+            throw new InvalidDataException("The modern thread did not save through the original package.");
+        saved.Position = 0;
+        await using var reopened = await PowerPointSdk.OpenAsync(saved, new("updated-modern-review.pptx"), token);
+        var changed = PowerPointSdk.GetCommentThreads(reopened).Single();
+        if (changed.Id != thread.Id || changed.Resolved || changed.Messages[2].Id != reply || changed.Messages[2].ReplyTo != thread.Messages[1].Id)
+            throw new InvalidDataException("The modern thread lost its added reply or its reopened state.");
+        using var zipRead = new ZipArchive(saved, ZipArchiveMode.Read, leaveOpen: true);
+        var ns = ModernSlideReviewFixture.Modern;
+        var native = ModernSlideReviewFixture.Read(zipRead, ModernSlideReviewFixture.CommentsPart).Element(ns + "cm")!;
+        if ((string?)native.Attribute("status") != "active" || native.Element(ns + "replyLst")?.Elements(ns + "reply").Count() != 2)
+            throw new InvalidDataException("The package did not retain its modern comment markup.");
+        Console.WriteLine("WORKS_NATIVE_MODERN_PRESENTATION_REVIEW_SDK_OK");
     }
 
     private static void CheckNativeComments(Stream copy)
