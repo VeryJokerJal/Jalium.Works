@@ -10,6 +10,8 @@ internal static class PresentationReviewIdentity
 
     internal static string Key(Guid slide, PresentationCommentKey comment, bool thread) =>
         FormattableString.Invariant($"ppt-review-native:{slide:N}:{comment.Author}:{comment.Index}:{(thread ? "thread" : "message")}");
+    internal static string ModernKey(Guid slide, Guid comment, bool thread) =>
+        $"ppt-review-modern:{slide:N}:{comment:N}:{(thread ? "thread" : "message")}";
 }
 
 internal sealed record PresentationCommentAuthor(uint Id, string Name, string Initials, uint LastIndex);
@@ -21,7 +23,7 @@ internal sealed record PresentationReviewPageSource(string? Part, bool CanEdit, 
 
 internal sealed record PresentationReviewSource(string? AuthorsPart, bool CanWriteAuthors,
     ImmutableDictionary<uint, PresentationCommentAuthor> Authors, ImmutableDictionary<uint, uint> UsedIndices,
-    ImmutableDictionary<Guid, PresentationReviewPageSource> Pages);
+    ImmutableDictionary<Guid, PresentationReviewPageSource> Pages, PresentationModernReviewSource Modern);
 
 internal sealed record PresentationReviewMessageEdit(PresentationCommentKey Key, SlideCommentThread Thread,
     SlideCommentMessage Message, PresentationCommentKey? Parent, SlideCommentPosition Position);
@@ -32,18 +34,21 @@ internal sealed record PresentationReviewPageEdit(Guid SlideId, string SlidePart
     ImmutableArray<PresentationExistingCommentEdit> Updated, ImmutableArray<PresentationReviewMessageEdit> Added);
 
 internal sealed record PresentationReviewEdit(ImmutableArray<PresentationReviewPageEdit> Pages,
-    ImmutableArray<PresentationCommentAuthor> Authors, ImmutableArray<Guid> ThreadOrder)
+    ImmutableArray<PresentationCommentAuthor> Authors, ImmutableArray<Guid> ThreadOrder, PresentationModernReviewEdit? Modern)
 {
     internal static PresentationReviewEdit? Create(PresentationDocument before, PresentationDocument after, PresentationPackageLayout layout,
         out CompatibilityNotice? blocked)
     {
         blocked = null;
-        if (before.CommentThreads.IsEmpty && after.CommentThreads.IsEmpty) return null;
         var source = layout.Review;
+        if (before.CommentThreads.IsEmpty && after.CommentThreads.IsEmpty && source.Modern.Pages.IsEmpty) return null;
+        var modernThreads = source.Modern.ThreadIds(before, after);
+        var modern = PresentationModernReviewEdit.Create(before, after, layout, modernThreads, out blocked);
+        if (blocked is not null) return null;
         var originalSlides = before.Slides.ToDictionary(slide => slide.Id);
         var surviving = after.Slides.Select(slide => slide.Id).ToHashSet();
-        var original = before.CommentThreads.ToLookup(thread => thread.Anchor.SlideId);
-        var revised = after.CommentThreads.ToLookup(thread => thread.Anchor.SlideId);
+        var original = before.CommentThreads.Where(thread => !modernThreads.Contains(thread.Id)).ToLookup(thread => thread.Anchor.SlideId);
+        var revised = after.CommentThreads.Where(thread => !modernThreads.Contains(thread.Id)).ToLookup(thread => thread.Anchor.SlideId);
         var authors = source.Authors.ToDictionary();
         var used = source.UsedIndices.ToDictionary();
         var pages = ImmutableArray.CreateBuilder<PresentationReviewPageEdit>();
@@ -119,9 +124,9 @@ internal sealed record PresentationReviewEdit(ImmutableArray<PresentationReviewP
         foreach (var thread in after.CommentThreads)
             if (!surviving.Contains(thread.Anchor.SlideId) && !original[thread.Anchor.SlideId].Contains(thread))
                 return Fail(layout.MainPart, thread.Anchor.SlideId, out blocked);
-        return pages.Count == 0 && before.CommentThreads.SequenceEqual(after.CommentThreads) ? null :
+        return pages.Count == 0 && modern is null && before.CommentThreads.SequenceEqual(after.CommentThreads) ? null :
             new(pages.ToImmutable(), [.. changedAuthors.Order().Select(id => authors[id])],
-            [.. after.CommentThreads.Where(thread => surviving.Contains(thread.Anchor.SlideId)).Select(thread => thread.Id)]);
+            [.. after.CommentThreads.Where(thread => surviving.Contains(thread.Anchor.SlideId)).Select(thread => thread.Id)], modern);
 
         PresentationCommentKey Reserve(SlideCommentMessage message)
         {
@@ -149,10 +154,12 @@ internal sealed record PresentationReviewEdit(ImmutableArray<PresentationReviewP
             shapes.TryGetValue(shapeId, out var shape) ? SlideComments.Position(deck, shape) : thread.Anchor.OriginalPosition);
     }
 
+    internal static CompatibilityNotice Dependency(string part, Guid slide) => new("PPT-PACKAGE-COMMENTS", part, CompatibilityImpact.PotentialLoss,
+        "源批注的作者、关系或扩展无法安全更新。请另存兼容副本。") { Targets = [new(slide)] };
+
     private static PresentationReviewEdit? Fail(string part, Guid slide, out CompatibilityNotice? blocked)
     {
-        blocked = new("PPT-PACKAGE-COMMENTS", part, CompatibilityImpact.PotentialLoss,
-            "源批注的作者、关系或扩展无法安全更新。请另存兼容副本。") { Targets = [new(slide)] };
+        blocked = Dependency(part, slide);
         return null;
     }
 }

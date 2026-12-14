@@ -72,11 +72,16 @@ internal static class SlideComments
         var shape = objectId is { } id ? SlideObjectTree.Project(slide.Objects, includeGroups: true).FirstOrDefault(item => item.Id == id)
             ?? throw new EditConflictException("批注目标对象已变更。") : null;
         if (shape is null) return new(slideId, null, new(Math.Min(24, deck.Width), Math.Min(24, deck.Height)));
+        return new(slideId, shape.Id, Position(deck, shape), Label(shape));
+    }
+
+    internal static string Label(SlideObject shape)
+    {
         string text = shape.Text.Length == 0 ? shape.AlternateText : shape.Text;
         int lineEnd = text.AsSpan().IndexOfAny('\r', '\n');
         string label = (lineEnd < 0 ? text : text[..lineEnd]).Trim();
         if (label.Length > MaximumLabel) label = label[..MaximumLabel].TrimEndHighSurrogate();
-        return new(slideId, shape.Id, Position(deck, shape), ValidText(label, MaximumLabel) ? label : "");
+        return ValidText(label, MaximumLabel) ? label : "";
     }
 
     internal static SlideCommentPosition Position(PresentationDocument deck, SlideObject item) =>
