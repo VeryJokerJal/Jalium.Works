@@ -102,7 +102,7 @@ internal static partial class OpenXmlFormat
             }
         }
 
-        internal void Write(IReadOnlyDictionary<Guid, uint> showNumbers, PresentationSlideOrderEdit order)
+        internal void Write(IReadOnlyDictionary<Guid, uint> showNumbers, PresentationSlideOrderEdit order, string? commentAuthors)
         {
             var plan = _edit.Document;
             bool needsNotes = _edit.Pages.Any(page => page.Copy is null && plan.Slides[page.Index].Notes.Length != 0);
@@ -144,7 +144,7 @@ internal static partial class OpenXmlFormat
                         "handoutMasterIdLst", "sldIdLst", "sldSz", "notesSz");
                 }
             }
-            var authors = MergeAuthors(donor);
+            var authors = MergeAuthors(donor, commentAuthors);
             foreach (var page in donor.Xml(donor.IdentityPart ?? throw InvalidPresentationPatch()).Elements(Id + "object"))
                 if (Attr(page, "key") is { } key && PresentationSlideOrderEdit.IsSlideIdentity(key))
                     _identities.Add(new XElement(page));
@@ -170,7 +170,7 @@ internal static partial class OpenXmlFormat
                 else if (authors.Count != 0 && type == DeckMime + "comments+xml")
                 {
                     var comments = donor.Xml(from);
-                    foreach (var item in comments.Elements(P + "cm"))
+                    foreach (var item in comments.Descendants().Where(item => item.Name == P + "cm" || item.Name == ClassicThreadNamespace + "parentCm"))
                         if (Attr(item, "authorId") is { } id && authors.TryGetValue(id, out uint assigned)) item.SetAttributeValue("authorId", assigned);
                     _parts.Add(target, comments);
                 }
@@ -187,11 +187,11 @@ internal static partial class OpenXmlFormat
             }
         }
 
-        private Dictionary<string, uint> MergeAuthors(PackageReader donor)
+        private Dictionary<string, uint> MergeAuthors(PackageReader donor, string? commentAuthors)
         {
             var ids = new Dictionary<string, uint>(StringComparer.Ordinal);
             if (!donor.ContainsPart(DonorAuthors)) return ids;
-            if (_layout.Insertion.CommentAuthors is not { } existing)
+            if (commentAuthors is not { } existing)
             {
                 AddLocalPartRelationship(_package, _layout.MainPart, PresentationPartTarget(Allocate(DonorAuthors)), OfficeRelationship + "commentAuthors",
                     "rIdWorksCommentAuthors", _parts);

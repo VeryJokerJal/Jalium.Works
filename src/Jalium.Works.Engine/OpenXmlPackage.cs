@@ -280,6 +280,9 @@ internal static partial class OpenXmlFormat
             if (_trackedIdentities is not null && _identityFilter!(key)) _trackedIdentities.TryAdd(key, id);
             return id;
         }
+        internal bool TryStoredIdentity(string key, out Guid id) => _ids.TryGetValue(key, out id);
+        internal IEnumerable<KeyValuePair<string, Guid>> StoredIdentities(string prefix) =>
+            _ids.Where(item => item.Key.StartsWith(prefix, StringComparison.Ordinal));
         internal bool UsesWorksIdentities => _ids.ContainsKey("document");
         internal string? IdentityPart { get; }
         internal bool IdentityIsReadable { get; }
@@ -339,6 +342,9 @@ internal static partial class OpenXmlFormat
 
         internal IReadOnlyList<string> RelationshipTypes(string from)
             => _relations.TryGetValue(from, out var values) ? values.Select(value => value.Type.Split('/')[^1]).ToArray() : [];
+
+        internal int RelationshipCount(string from, string type) =>
+            _relations.TryGetValue(from, out var values) ? values.Count(value => IsOfficeRelationship(value.Type, type)) : 0;
 
         internal bool CanDetachPart(string owner, string part, string type)
         {

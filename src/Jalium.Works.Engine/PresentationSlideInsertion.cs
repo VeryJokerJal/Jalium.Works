@@ -29,11 +29,6 @@ internal sealed record PresentationSlideInsertion(PresentationDocument Document,
             return null;
         }
         var ids = added.Select(item => item.slide.Id).ToHashSet();
-        if (!before.CommentThreads.SequenceEqual(after.CommentThreads.Where(thread => !ids.Contains(thread.Anchor.SlideId))))
-        {
-            blocked = Dependency(layout.MainPart, added[0].slide.Id, "同一修订还更改了源幻灯片的批注。");
-            return null;
-        }
         if (!source.CanWriteComments && after.CommentThreads.FirstOrDefault(thread => ids.Contains(thread.Anchor.SlideId)) is { } thread)
         {
             blocked = Dependency(source.CommentAuthors ?? layout.MainPart, thread.Anchor.SlideId, "源文稿的批注作者部件无法安全追加。");

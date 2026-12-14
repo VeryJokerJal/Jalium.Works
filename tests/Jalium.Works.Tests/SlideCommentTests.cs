@@ -13,6 +13,7 @@ public sealed class SlideCommentTests
 {
     private static readonly XNamespace P = "http://schemas.openxmlformats.org/presentationml/2006/main";
     private static readonly XNamespace Pr = "http://schemas.openxmlformats.org/package/2006/relationships";
+    private static readonly XNamespace P15 = "http://schemas.microsoft.com/office/powerpoint/2012/main";
     private static readonly DateTimeOffset When = new(2026, 11, 27, 10, 14, 12, TimeSpan.FromHours(8));
 
     [Fact]
@@ -94,6 +95,133 @@ public sealed class SlideCommentTests
         Assert.Equal(message.Body, imported.Body);
         Assert.Equal(message.Initials, imported.Initials);
         Assert.True(When.EqualsExact(imported.CreatedAt!.Value));
+    }
+
+    [Fact]
+    public async Task OriginalPptxReviewEditsPreserveLegacyThreadsOpaqueSiblingsAndAuthorIndices()
+    {
+        XNamespace vendor = "urn:example:pptx-review";
+        const string firstPart = "ppt/comments/comment1.xml";
+        const string secondPart = "ppt/comments/comment2.xml";
+        const string authorsPart = "ppt/commentAuthors.xml";
+        string path = Path.Combine(Path.GetTempPath(), $"works-review-{Guid.NewGuid():N}.pptx");
+        var first = Slide(Shape("Quarterly report"));
+        var second = Slide();
+        var third = Slide();
+        try
+        {
+            await using (var source = PowerPointSdk.FromDocument(new PresentationDocument(Guid.NewGuid(), [first, second, third])))
+            {
+                var thread = PowerPointSdk.AddComment(source, first.Id, null, "Lin", "Native discussion", When);
+                PowerPointSdk.ReplyToComment(source, thread, "Mori", "First answer", When.AddMinutes(1));
+                PowerPointSdk.AddComment(source, first.Id, null, "Lin", "Delete this thread", When);
+                PowerPointSdk.AddComment(source, first.Id, null, "Lin", "Keep the extension", When);
+                PowerPointSdk.AddComment(source, second.Id, null, "Lin", "Unrelated slide", When);
+                await source.SaveAsync(path);
+            }
+            using (var zip = ZipFile.Open(path, ZipArchiveMode.Update))
+            {
+                var comments = Read(zip, firstPart);
+                foreach (var ext in comments.Descendants(P + "ext").Where(ext => ext.Elements().Any(child =>
+                    child.Name.NamespaceName == "urn:jalium:works:presentation:review:1")).ToArray())
+                    ext.Remove();
+                var reply = comments.Elements(P + "cm").Single(item => item.Element(P + "text")?.Value == "First answer");
+                reply.Remove();
+                comments.AddFirst(reply);
+                var opaque = comments.Elements(P + "cm").Single(item => item.Element(P + "text")?.Value == "Keep the extension");
+                opaque.Element(P + "extLst")!.Add(new XElement(P + "ext", new XAttribute("uri", vendor.NamespaceName),
+                    new XElement(vendor + "review", new XAttribute("status", "preserve"))));
+                Write(zip, firstPart, comments);
+                var authors = Read(zip, authorsPart);
+                authors.Elements(P + "cmAuthor").Single(item => (string?)item.Attribute("name") == "Lin").SetAttributeValue("lastIdx", 1);
+                Write(zip, authorsPart, authors);
+            }
+            var original = Parts(path);
+            await using var opened = await PowerPointSdk.OpenAsync(path);
+            var threads = PowerPointSdk.GetCommentThreads(opened);
+            var native = threads.Single(thread => thread.Messages[0].Body == "Native discussion");
+            Assert.Equal(native.Messages[0].Id, native.Messages[1].ReplyTo);
+            Assert.Equal("First answer", native.Messages[1].Body);
+            var unwanted = threads.Single(thread => thread.Messages[0].Body == "Delete this thread");
+            var opaqueThread = threads.Single(thread => thread.Messages[0].Body == "Keep the extension");
+            PowerPointSdk.DeleteComment(opened, unwanted.Id);
+            PowerPointSdk.SetCommentResolved(opened, native.Id, true);
+            Guid replyId = PowerPointSdk.ReplyToComment(opened, native.Id, "Lin", "Checked against the source", When.AddMinutes(2),
+                native.Messages[1].Id);
+            Guid added = PowerPointSdk.AddComment(opened, third.Id, null, "Lin", "Review on the third page", When);
+            var preview = opened.PreflightSave(path);
+            Assert.Equal(SavePreflightState.PreservesSource, preview.State);
+            Assert.Contains(preview.Notices, notice => notice.Code == "PPT-PACKAGE-COMMENTS-UPDATED" && notice.Location == firstPart);
+            Assert.True((await opened.SaveAsync(path)).SourceCommitted);
+
+            var saved = Parts(path);
+            foreach (string part in new[] { "ppt/presentation.xml", "ppt/slides/slide1.xml", "ppt/slides/slide2.xml", "ppt/slides/slide3.xml", secondPart })
+                Assert.Equal(original[part], saved[part]);
+            var beforeOpaque = Parse(original[firstPart]).Descendants(vendor + "review").Single().Ancestors(P + "cm").Single();
+            var afterOpaque = Parse(saved[firstPart]).Descendants(vendor + "review").Single().Ancestors(P + "cm").Single();
+            Assert.True(XNode.DeepEquals(beforeOpaque, afterOpaque));
+            var newNativeReply = Parse(saved[firstPart]).Elements(P + "cm")
+                .Single(item => item.Element(P + "text")?.Value == "Checked against the source");
+            var parent = newNativeReply.Descendants(P15 + "parentCm").Single();
+            Assert.Equal("1", (string?)parent.Attribute("authorId"));
+            Assert.Equal("1", (string?)parent.Attribute("idx"));
+            Assert.Equal("5", (string?)newNativeReply.Attribute("idx"));
+            Assert.Equal("6", (string?)Parse(saved[authorsPart]).Elements(P + "cmAuthor")
+                .Single(item => (string?)item.Attribute("name") == "Lin").Attribute("lastIdx"));
+            string newPart = Assert.Single(saved.Keys.Except(original.Keys), item => item.StartsWith("ppt/comments/", StringComparison.Ordinal));
+            await using (var reopened = await PowerPointSdk.OpenAsync(path))
+            {
+                var roundTrip = PowerPointSdk.GetCommentThreads(reopened);
+                Assert.Equal(PowerPointSdk.GetCommentThreads(opened).Select(thread => thread.Id), roundTrip.Select(thread => thread.Id));
+                Assert.Contains(roundTrip, thread => thread.Id == opaqueThread.Id && thread.Messages[0].Id == opaqueThread.Messages[0].Id);
+                var actual = Assert.Single(roundTrip, thread => thread.Id == native.Id);
+                Assert.True(actual.Resolved);
+                Assert.Equal(replyId, actual.Messages[2].Id);
+                Assert.Equal(native.Messages[1].Id, actual.Messages[2].ReplyTo);
+            }
+
+            PowerPointSdk.DeleteComment(opened, added);
+            PowerPointSdk.SetCommentResolved(opened, native.Id, false);
+            Assert.Equal(SavePreflightState.PreservesSource, opened.PreflightSave(path).State);
+            Assert.True((await opened.SaveAsync(path)).SourceCommitted);
+            var reopenedParts = Parts(path);
+            Assert.DoesNotContain(newPart, reopenedParts.Keys);
+            Assert.Equal(saved[authorsPart], reopenedParts[authorsPart]);
+        await using (var checkedAgain = await PowerPointSdk.OpenAsync(path))
+            Assert.False(PowerPointSdk.GetCommentThreads(checkedAgain).Single(thread => thread.Id == native.Id).Resolved);
+            PowerPointSdk.DeleteComment(opened, opaqueThread.Id);
+            var blocked = opened.PreflightSave(path);
+            Assert.Equal(SavePreflightState.RequiresNewDestination, blocked.State);
+            Assert.Contains(blocked.Notices, item => item.Code == "PPT-PACKAGE-COMMENTS" && item.Location == firstPart);
+        }
+        finally { File.Delete(path); }
+    }
+
+    [Fact]
+    public async Task ReviewAndSlideInsertionShareTheSameNativeAuthorList()
+    {
+        var first = Slide();
+        await using var source = PowerPointSdk.FromDocument(new PresentationDocument(Guid.NewGuid(), [first]));
+        using var original = new MemoryStream();
+        await source.SaveCopyAsync(original, Engine.DocumentFormat.Pptx);
+        original.Position = 0;
+        await using var opened = await PowerPointSdk.OpenAsync(original, new("insert-and-review.pptx"));
+        var inserted = Slide();
+        PowerPointSdk.InsertSlide(opened, 1, inserted);
+        Guid primary = PowerPointSdk.AddComment(opened, first.Id, null, "Lin", "Original slide review", When);
+        Guid secondary = PowerPointSdk.AddComment(opened, inserted.Id, null, "Mei", "Inserted slide review", When);
+        Guid reply = PowerPointSdk.ReplyToComment(opened, secondary, "Mei", "Native reply", When.AddMinutes(1));
+
+        using var updated = new MemoryStream();
+        var saved = await opened.SaveCopyAsync(updated, Engine.DocumentFormat.Pptx);
+        Assert.Contains(saved.Preview.Notices, item => item.Code == "PPT-PACKAGE-COMMENTS-UPDATED");
+        updated.Position = 0;
+        await using var reopened = await PowerPointSdk.OpenAsync(updated, new("saved.pptx"));
+        var comments = PowerPointSdk.GetCommentThreads(reopened);
+        Assert.Equal(new[] { primary, secondary }, comments.Select(item => item.Id));
+        Assert.Equal(reply, comments[1].Messages[1].Id);
+        Assert.Equal(comments[1].Messages[0].Id, comments[1].Messages[1].ReplyTo);
+        Assert.Equal("Mei", comments[1].Messages[1].Author);
     }
 
     [Fact]
@@ -179,6 +307,10 @@ public sealed class SlideCommentTests
         using var untouched = new MemoryStream();
         await opened.SaveCopyAsync(untouched, Engine.DocumentFormat.Pptx);
         Assert.Equal(original, untouched.ToArray());
+        Guid slide = PowerPointSdk.GetDocument(opened).Slides[0].Id;
+        PowerPointSdk.AddComment(opened, slide, null, "Lin", "A new classic comment", When);
+        Assert.Contains(opened.PreflightSave(Engine.DocumentFormat.Pptx).Notices,
+            item => item.Code == "PPT-PACKAGE-COMMENTS" && item.Targets.Any(target => target.ContainerId == slide));
     }
 
     private static void CheckMarkup(Stream stream)
@@ -203,6 +335,19 @@ public sealed class SlideCommentTests
         session.ApplyCommands(new(session.DocumentId, session.GetSnapshot().Revision, Guid.NewGuid(), "test", [new SetSlides(slides)]));
     private static SlideObject Shape(string text) => new(Guid.NewGuid(), SlideObjectKind.Text, new(12, 18, 120, 40), text);
     private static Slide Slide(params SlideObject[] shapes) => new(Guid.NewGuid(), "#FFFFFF", [.. shapes]);
+    private static XElement Parse(byte[] contents) => XElement.Load(new MemoryStream(contents), LoadOptions.PreserveWhitespace);
+    private static Dictionary<string, byte[]> Parts(string path)
+    {
+        using var package = ZipFile.OpenRead(path);
+        return package.Entries.ToDictionary(entry => entry.FullName, entry =>
+        {
+            using var input = entry.Open();
+            using var output = new MemoryStream();
+            input.CopyTo(output);
+            return output.ToArray();
+        }, StringComparer.OrdinalIgnoreCase);
+    }
+
     private static XElement Read(ZipArchive package, string part)
     {
         using var stream = package.GetEntry(part)!.Open();

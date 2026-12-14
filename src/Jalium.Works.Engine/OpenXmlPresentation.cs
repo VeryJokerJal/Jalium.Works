@@ -458,7 +458,7 @@ internal static partial class OpenXmlFormat
         }
         sourceLayout = package.IdentityPart is null || package.IdentityIsReadable
             ? new(part, sourceSlides.ToImmutable(), orderInspector.Source(main, nativeSlideIds, pages.Length, sections, slideIds, opaqueShows),
-                InspectPresentationSlideInsertion(package, part, main, designs.SourceLayouts, defaultLayoutPart, notesMasterPart)) : null;
+                InspectPresentationSlideInsertion(package, part, main, designs.SourceLayouts, defaultLayoutPart, notesMasterPart), comments.Source()) : null;
         return new PresentationDocument(package.Identity("document"), pages, width, height)
             { Assets = images.Assets, MediaAssets = mediaReader.Assets, VisualAssets = visualReader.Assets,
                 CommentThreads = comments.Result(), ViewSettings = view, Design = designs.Design,

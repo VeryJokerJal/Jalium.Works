@@ -45,6 +45,32 @@ internal static class SlideCommentsExample
                 throw new InvalidDataException($"The review thread changed its object, author, time, reply or resolution in {name}.");
         }
         Console.WriteLine("Reopened object comments in native PPTX and JWORK and retained both versions of a conflicting slide edit.");
+
+        using var source = new MemoryStream();
+        await session.SaveCopyAsync(source, DocumentFormat.Pptx, cancellationToken: token);
+        source.Position = 0;
+        await using var opened = await PowerPointSdk.OpenAsync(source, new("source-review.pptx"), token);
+        Guid added = PowerPointSdk.ReplyToComment(opened, threadId, "Lin", "Recorded the correction.", at.AddMinutes(2), reply);
+        PowerPointSdk.SetCommentResolved(opened, threadId, false);
+        using var revised = new MemoryStream();
+        var write = await opened.SaveCopyAsync(revised, DocumentFormat.Pptx, cancellationToken: token);
+        if (!write.Preview.Notices.Any(notice => notice.Code == "PPT-PACKAGE-COMMENTS-UPDATED"))
+            throw new InvalidDataException("Saving the review did not use the original presentation package.");
+        revised.Position = 0;
+        await using var reopenedSource = await PowerPointSdk.OpenAsync(revised, new("revised-review.pptx"), token);
+        var actual = PowerPointSdk.GetCommentThreads(reopenedSource).Single();
+        if (actual.Id != threadId || actual.Resolved || actual.Messages.Length != 3 ||
+            actual.Messages[2].Id != added || actual.Messages[2].ReplyTo != reply || actual.Anchor.ObjectId != shape.Id)
+            throw new InvalidDataException("An original-package review update lost the reply hierarchy, anchor or state.");
+        revised.Position = 0;
+        using (var package = new ZipArchive(revised, ZipArchiveMode.Read, leaveOpen: true))
+        using (var comments = package.GetEntry("ppt/comments/comment1.xml")!.Open())
+        {
+            XNamespace legacy = "http://schemas.microsoft.com/office/powerpoint/2012/main";
+            if (XElement.Load(comments).Descendants(legacy + "parentCm").Count() != 2)
+                throw new InvalidDataException("The original package lost the native parent links for the replies.");
+        }
+        Console.WriteLine("WORKS_NATIVE_PRESENTATION_REVIEW_SDK_OK");
     }
 
     private static void CheckNativeComments(Stream copy)

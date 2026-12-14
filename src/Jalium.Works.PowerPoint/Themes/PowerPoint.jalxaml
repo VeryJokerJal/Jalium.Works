@@ -458,15 +458,15 @@
             <StackPanel>
               <TextBlock Style="{StaticResource Works.GroupLabel}" Text="{Binding Target}" Margin="0,0,0,5"
                          TextTrimming="CharacterEllipsis" ToolTip="{Binding Target}" />
-              <TextBox Style="{StaticResource Works.Field}" Height="28" MaxLength="255"
+              <TextBox x:Name="PART_CommentAuthor" Style="{StaticResource Works.Field}" Height="28" MaxLength="255"
                        Text="{Binding Author, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" PlaceholderText="作者"
                        automation:AutomationProperties.Name="批注作者" />
-              <TextBox Style="{StaticResource Works.Field}" Height="68" MaxLength="8192" Margin="0,5,0,6"
+              <TextBox x:Name="PART_CommentBody" Style="{StaticResource Works.Field}" Height="68" MaxLength="8192" Margin="0,5,0,6"
                        Text="{Binding Body, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" PlaceholderText="写下审阅意见"
                        AcceptsReturn="True" VerticalContentAlignment="Top" TextWrapping="Wrap" Padding="6"
                        automation:AutomationProperties.Name="批注内容" />
               <WrapPanel>
-                <sdk:WorkButton Style="{StaticResource Works.Primary}" Content="{Binding SendLabel}" Command="{Binding Send}" Height="30" />
+                <sdk:WorkButton x:Name="PART_SendComment" Style="{StaticResource Works.Primary}" Content="{Binding SendLabel}" Command="{Binding Send}" Height="30" />
                 <sdk:WorkButton Content="新建批注" Command="{Binding NewThread}" Visibility="{Binding NewThreadVisibility}" Height="30" />
               </WrapPanel>
             </StackPanel>
@@ -988,7 +988,7 @@
                                       automation:AutomationProperties.Name="检查演示文稿" />
                       <sdk:WorkButton Style="{StaticResource Works.Nav}" Accent="{DynamicResource Works.Accent}" Height="30" Icon="&#xE8D7;" Content="放映保护" Command="{Binding Protection.Toggle}"
                                       IsCurrent="{Binding Protection.IsOpen}" AccessibleName="查看放映保护" />
-                      <sdk:WorkButton Height="30" Content="批注" IsCurrent="{Binding Comments.IsOpen}" Command="{Binding ToggleCommentsCommand}"
+                      <sdk:WorkButton x:Name="PART_ShowSlideComments" Height="30" Content="批注" IsCurrent="{Binding Comments.IsOpen}" Command="{Binding ToggleCommentsCommand}"
                                       automation:AutomationProperties.Name="审阅幻灯片批注" />
                       <sdk:WorkButton Height="30" Content="阅读顺序" IsCurrent="{Binding ReadingOrder.IsOpen}" Command="{Binding ToggleReadingOrderCommand}"
                                       automation:AutomationProperties.Name="编辑阅读顺序" />

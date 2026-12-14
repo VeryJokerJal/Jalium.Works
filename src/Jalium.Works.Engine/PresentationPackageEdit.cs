@@ -3,7 +3,7 @@ using System.Collections.Immutable;
 namespace Jalium.Works.Engine;
 
 internal sealed record PresentationPackageLayout(string MainPart, ImmutableDictionary<Guid, PresentationSourceSlide> Slides,
-    PresentationSlideOrderSource SlideOrder, PresentationSlideInsertionSource Insertion);
+    PresentationSlideOrderSource SlideOrder, PresentationSlideInsertionSource Insertion, PresentationReviewSource Review);
 
 internal sealed record PresentationSourceSlide(string Part, string? NotesPart, PresentationTextSource? Notes,
     ImmutableDictionary<Guid, PresentationSourceShape> Shapes)
@@ -80,7 +80,8 @@ internal sealed record PresentationShowEdit(string MainPart, ImmutableArray<Guid
     ImmutableArray<PresentationCustomShow> After, Guid? DefaultShowId, bool DefaultChanged);
 
 internal sealed record PresentationPackageEdit(ImmutableArray<PresentationSlideEdit> Slides, PresentationHandoutEdit? Handout,
-    PresentationShowEdit? Shows, PresentationSlideOrderEdit? SlideOrder, PresentationSlideRemoval? Removal, PresentationSlideInsertion? Insertion)
+    PresentationShowEdit? Shows, PresentationSlideOrderEdit? SlideOrder, PresentationSlideRemoval? Removal, PresentationSlideInsertion? Insertion,
+    PresentationReviewEdit? Review)
 {
     internal static PresentationPackageEdit? ForChanges(PresentationDocument before, PresentationDocument after,
         PresentationPackageLayout layout, out CompatibilityNotice? blocked)
@@ -111,9 +112,11 @@ internal sealed record PresentationPackageEdit(ImmutableArray<PresentationSlideE
         if (blocked is not null) return null;
         var insertion = PresentationSlideInsertion.Create(before, after, layout, removed, removal, out blocked);
         if (blocked is not null) return null;
+        var review = PresentationReviewEdit.Create(before, after, layout, out blocked);
+        if (blocked is not null) return null;
         if (after with { HandoutMaster = before.HandoutMaster, Slides = before.Slides,
                 Sections = before.Sections, Assets = before.Assets, MediaAssets = before.MediaAssets, VisualAssets = before.VisualAssets,
-                CommentThreads = insertion is null ? after.CommentThreads : before.CommentThreads,
+                CommentThreads = before.CommentThreads,
                 CustomShows = before.CustomShows, DefaultCustomShowId = before.DefaultCustomShowId } != before ||
             !KeepsAssets(before.Assets, after.Assets) || !KeepsAssets(before.MediaAssets, after.MediaAssets) ||
             !KeepsAssets(before.VisualAssets, after.VisualAssets))
@@ -169,8 +172,8 @@ internal sealed record PresentationPackageEdit(ImmutableArray<PresentationSlideE
         var shows = insertion is not null || showsChanged || edits.Any(slide => slide.Shapes.Any(shape => shape.CustomShowAction is not null))
             ? new PresentationShowEdit(layout.MainPart, [.. before.Slides.Select(slide => slide.Id)], before.CustomShows, after.CustomShows,
                 after.DefaultCustomShowId, defaultChanged) : null;
-        return edits.Count == 0 && handout is null && shows is null && slideOrder is null
-            ? null : new(edits.ToImmutable(), handout, shows, slideOrder, removal, insertion);
+        return edits.Count == 0 && handout is null && shows is null && slideOrder is null && review is null
+            ? null : new(edits.ToImmutable(), handout, shows, slideOrder, removal, insertion, review);
 
         bool KeepsAssets<T>(ImmutableDictionary<Guid, T> original, ImmutableDictionary<Guid, T> revised) =>
             ReferenceEquals(original, revised) || (!removed.IsEmpty || insertion is not null) &&

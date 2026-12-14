@@ -210,11 +210,13 @@ internal static partial class OpenXmlFormat
                 PatchPresentationNoteText(PackageXml(package, parts, slide.NotesPart ?? throw InvalidPresentationPatch()), notes, token);
         }
         if (edit.Handout is { } handout) PatchHandoutMaster(package, parts, handout, token);
-        if (insertion is not null) insertion.Write(showNumbers ?? throw InvalidPresentationPatch(), edit.SlideOrder ?? throw InvalidPresentationPatch());
+        string? commentAuthors = edit.Review is { } review ? PatchPresentationReview(package, layout, review, identityMap, parts, deleted) :
+            layout.Insertion.CommentAuthors;
+        if (insertion is not null) insertion.Write(showNumbers ?? throw InvalidPresentationPatch(), edit.SlideOrder ?? throw InvalidPresentationPatch(), commentAuthors);
         var revised = updatedSlides is null && ReferenceEquals(orderSource, layout.SlideOrder) ? null :
             layout with { Slides = updatedSlides?.ToImmutable() ?? layout.Slides, SlideOrder = orderSource };
         byte[] result = WritePatchedPackage(bytes, parts, deleted, token, binaryEdits: binaryEdits, binaryAdditions: binaries);
-        if (insertion is not null)
+        if (insertion is not null || edit.Review is not null)
         {
             using var saved = new PackageReader(result, token);
             _ = ReadPresentation(saved, layout.MainPart, saved.Xml(layout.MainPart), ImmutableArray.CreateBuilder<CompatibilityNotice>(), out var insertedLayout);

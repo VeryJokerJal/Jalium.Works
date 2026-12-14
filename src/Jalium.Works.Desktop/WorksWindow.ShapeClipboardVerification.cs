@@ -199,6 +199,27 @@ public partial class WorksWindow
         }
         Console.WriteLine("WORKS_NATIVE_SLIDE_COPY_DESKTOP_OK");
 
+        await WaitAsync(() => LifetimePart<WorkButton>(presentation, "PART_ShowSlideComments") is { IsVisible: true, IsEnabled: true },
+            "find the presentation review command");
+        LifetimePart<WorkButton>(presentation, "PART_ShowSlideComments")!.PerformClick();
+        await WaitAsync(() => LifetimePart<SlideCommentsPane>(presentation, "PART_SlideComments") is { IsVisible: true } pane &&
+            LifetimePart<TextBox>(pane, "PART_CommentBody") is { IsVisible: true }, "open the presentation review editor");
+        var commentsPane = LifetimePart<SlideCommentsPane>(presentation, "PART_SlideComments")!;
+        const string reviewText = "请核对第三区的图表。";
+        LifetimePart<TextBox>(commentsPane, "PART_CommentAuthor")!.SetCurrentValue(TextBox.TextProperty, "Lin");
+        LifetimePart<TextBox>(commentsPane, "PART_CommentBody")!.SetCurrentValue(TextBox.TextProperty, reviewText);
+        await WaitAsync(() => LifetimePart<WorkButton>(commentsPane, "PART_SendComment") is { IsEnabled: true },
+            "enter a presentation review comment");
+        LifetimePart<WorkButton>(commentsPane, "PART_SendComment")!.PerformClick();
+        await WaitAsync(() => slideTab.Session.Snapshot.Document is PresentationDocument deck && deck.CommentThreads.Any(thread =>
+            thread.Messages[0].Body == reviewText), "commit a presentation review comment");
+        if (!await _model.SaveAsync(slideTab, saveAs: false) || slideTab.Session.IsDirty)
+            throw new InvalidOperationException("The review comment did not save into the original PPTX.");
+        await using (var saved = await PowerPointSdk.OpenAsync(sourcePath))
+            if (PowerPointSdk.GetCommentThreads(saved).Single().Messages[0].Body != reviewText)
+                throw new InvalidOperationException("The current PPTX lost the review comment.");
+        Console.WriteLine("WORKS_NATIVE_PRESENTATION_REVIEW_DESKTOP_OK");
+
         async Task<T> OpenAsync<T>(string path) where T : DocumentPane
         {
             await _model.OpenPathAsync(path, remember: false, autoShow: true);

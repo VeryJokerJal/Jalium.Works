@@ -501,7 +501,7 @@ public static partial class DocumentStore
         {
             var changes = PresentationPackageEdit.ForChanges(originalDeck, deck, deckLayout, out var dependency);
             return new(PresentationEdits: changes,
-                Blocked: (dependency?.Code is "PPT-PACKAGE-CHART" or "PPT-PACKAGE-SLIDE-ORDER") ||
+                Blocked: (dependency?.Code is "PPT-PACKAGE-CHART" or "PPT-PACKAGE-SLIDE-ORDER" or "PPT-PACKAGE-COMMENTS") ||
                     notices.Any(notice => notice.Impact == CompatibilityImpact.PotentialLoss)
                     ? dependency : null);
         }
@@ -715,12 +715,16 @@ public static partial class DocumentStore
                 { SlideOrder: not null } => "保存将在原演示包更新幻灯片顺序或分节。保留原有幻灯片、标识、版式及相关资源。",
                 _ when presentationEdits.Slides.Any(slide => !slide.ShapeAppends.IsEmpty) =>
                     "保存将在原演示包追加可编辑对象。未涉及的对象、关系、扩展与资源继续使用原内容。",
+                { Review: not null, Slides.IsEmpty: true } => "保存将在原演示包更新批注线程、回复和作者记录。",
                 _ => "保存将在原包更新相关幻灯片、图表数据、表格或讲者备注。未涉及的对象、关系、扩展与资源继续使用原内容。"
             };
             return new SavePreview(format, [new("PPT-PACKAGE-PRESERVED", "演示文稿", CompatibilityImpact.Information, message),
                 .. presentationEdits.Insertion?.Pages.Where(page => page.Copy is not null).Select(page =>
                     new CompatibilityNotice("PPT-PACKAGE-NATIVE-SLIDE-COPY", page.Copy!.Source, CompatibilityImpact.Information,
                         "副本沿用源页的原生内容，并为需要独立编辑的部件分配新路径。") { Targets = [new(page.Id)] }) ?? [],
+                .. presentationEdits.Review?.Pages.Select(page =>
+                    new CompatibilityNotice("PPT-PACKAGE-COMMENTS-UPDATED", page.Source.Part ?? page.SlidePart,
+                        CompatibilityImpact.Information, "此页的经典批注将在原演示包更新。") { Targets = [new(page.SlideId)] }) ?? [],
                 .. presentationEdits.Removal?.Notices ?? []]);
         }
         if (plan.XlsbValues is { } binary)
