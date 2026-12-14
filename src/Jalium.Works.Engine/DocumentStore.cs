@@ -707,6 +707,10 @@ public static partial class DocumentStore
         {
             string message = presentationEdits switch
             {
+                { Insertion: not null, Removal: not null } =>
+                    "保存将在原演示包新增和删除指定幻灯片，并更新分节、放映与链接。",
+                { Insertion: not null } =>
+                    "保存将在原演示包新增可编辑的幻灯片、内容及所需部件，继续使用原有版式、幻灯片和相关资源。",
                 { Removal: not null } => "保存将在原演示包删除所选幻灯片及其独占的备注、批注和资源，更新相关分节、放映与链接。",
                 { SlideOrder: not null } => "保存将在原演示包更新幻灯片顺序或分节。保留原有幻灯片、标识、版式及相关资源。",
                 _ when presentationEdits.Slides.Any(slide => !slide.ShapeAppends.IsEmpty) =>

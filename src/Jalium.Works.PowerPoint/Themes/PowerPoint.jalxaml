@@ -973,8 +973,9 @@
                   </WrapPanel>
                   <WrapPanel x:Name="PowerPointRibbon" ItemHeight="34" Visibility="{Binding Protection.EditableVisibility}">
                     <StackPanel Style="{StaticResource Works.ToolbarGroup}">
-                      <sdk:WorkButton Height="30" Style="{StaticResource Works.Nav}" Content="新建幻灯片" Icon="&#xE710;" AccessibleName="新建幻灯片" Accent="{DynamicResource Works.Accent}" Command="{Binding NewCommand}" />
-                      <sdk:WorkButton Height="30" Content="复制" Command="{Binding DuplicateCommand}" />
+                      <sdk:WorkButton x:Name="PART_InsertSlide" Height="30" Style="{StaticResource Works.Nav}" Content="新建幻灯片" Icon="&#xE710;" AccessibleName="新建幻灯片" Accent="{DynamicResource Works.Accent}" Command="{Binding NewCommand}" />
+                      <sdk:WorkButton x:Name="PART_DuplicateSlide" Height="30" Content="复制" Command="{Binding DuplicateCommand}"
+                                      AccessibleName="复制当前幻灯片" />
                       <sdk:WorkButton x:Name="PART_DeleteSlide" Height="30" Content="删除" Command="{Binding DeleteCommand}"
                                       AccessibleName="删除当前幻灯片" />
                       <sdk:WorkButton Height="30" Content="{Binding HiddenLabel}" Command="{Binding HiddenCommand}" />

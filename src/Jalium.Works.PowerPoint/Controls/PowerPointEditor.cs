@@ -316,7 +316,7 @@ public partial class PowerPointEditor : DocumentPane
         }
         var layout = doc.Design?.Layouts.FirstOrDefault(item => item.Id == slide.Design?.LayoutId);
         var next = layout is not null ? PowerPointSdk.CreateFromLayout(layout) : DocumentFactory.CreateSlide();
-        if (Execute(new SetSlides(doc.Slides.Insert(_index + 1, next))))
+        if (Execute(PowerPointSdk.PlanInsertSlide(doc, _index + 1, next)))
             Select(next.Id);
     }
 

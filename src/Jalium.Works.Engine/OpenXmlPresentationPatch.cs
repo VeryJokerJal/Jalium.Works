@@ -144,9 +144,11 @@ internal static partial class OpenXmlFormat
         var deleted = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         ImmutableDictionary<Guid, PresentationSourceSlide>.Builder? updatedSlides = null;
         string identities = PreservePackageIdentityScope(package, parts, "ppt/works-source-identities");
-        var showNumbers = edit.Shows is { } shows ? PatchCustomShows(package, parts, identities, shows) : null;
+        var identityMap = PackageXml(package, parts, identities);
+        var insertion = edit.Insertion is { } pageEdit ? new PresentationInsertionWriter(package, layout, pageEdit, identityMap, parts, binaries) : null;
+        var showNumbers = edit.Shows is { } shows ? PatchCustomShows(package, parts, identities, shows, insertion?.Pages) : null;
         var orderSource = edit.SlideOrder is { } order
-            ? PatchPresentationSlideOrder(package, parts, PackageXml(package, parts, identities), layout, order, edit.Removal) : layout.SlideOrder;
+            ? PatchPresentationSlideOrder(package, parts, identityMap, layout, order, edit.Removal, insertion?.Pages) : layout.SlideOrder;
         if (edit.Removal is { } removal)
         {
             PatchRemovedPresentationParts(package, parts, removal, layout.MainPart, deleted);
@@ -225,9 +227,16 @@ internal static partial class OpenXmlFormat
             }
         }
         if (edit.Handout is { } handout) PatchHandoutMaster(package, parts, handout, token);
+        if (insertion is not null) insertion.Write(showNumbers ?? throw InvalidPresentationPatch());
         var revised = updatedSlides is null && ReferenceEquals(orderSource, layout.SlideOrder) ? null :
             layout with { Slides = updatedSlides?.ToImmutable() ?? layout.Slides, SlideOrder = orderSource };
         byte[] result = WritePatchedPackage(bytes, parts, deleted, token, binaryEdits: binaryEdits, binaryAdditions: binaries);
+        if (insertion is not null)
+        {
+            using var saved = new PackageReader(result, token);
+            _ = ReadPresentation(saved, layout.MainPart, saved.Xml(layout.MainPart), ImmutableArray.CreateBuilder<CompatibilityNotice>(), out var insertedLayout);
+            return (result, insertedLayout ?? throw InvalidPresentationPatch());
+        }
         if (edit.Removal is not null || edit.Handout is not null || edit.Shows is not null ||
             edit.Slides.Any(slide => !slide.ShapeAppends.IsEmpty))
         {

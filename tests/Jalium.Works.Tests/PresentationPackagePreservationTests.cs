@@ -319,6 +319,128 @@ public sealed class PresentationPackagePreservationTests : IDisposable
     }
 
     [Fact]
+    public async Task InsertingAnAuthoredPagePreservesExistingSlidesAndUsesTheirLayoutAndShows()
+    {
+        string path = await Fixture(withStructure: true);
+        const string main = "ppt/presentation.xml";
+        var original = Parts(path);
+        await using var session = await PowerPointSdk.OpenAsync(path);
+        var baseline = PowerPointSdk.GetDocument(session);
+        var layout = baseline.Design!.Layouts.Single(item => item.Id == baseline.Slides[0].Design!.LayoutId);
+        var text = new SlideObject(Guid.NewGuid(), SlideObjectKind.Text, new(60, 75, 360, 48), "综合评审")
+            { ClickAction = new(SlideActionKind.Slide, baseline.Slides[2].Id) };
+        var inserted = PowerPointSdk.CreateFromLayout(layout) with { Objects = [text], Notes = "浏览关键指标。" };
+        PowerPointSdk.InsertSlide(session, 1, inserted);
+        var show = Assert.Single(baseline.CustomShows) with { SlideIds = [inserted.Id, baseline.Slides[2].Id] };
+        PowerPointSdk.SetCustomShows(session, [show], show.Id);
+        Assert.Equal(SavePreflightState.PreservesSource, session.PreflightSave(path).State);
+        Assert.True((await session.SaveAsync(path)).SourceCommitted);
+
+        var saved = Parts(path);
+        AssertUnchanged(original, saved, "[Content_Types].xml", "_rels/.rels", main, "ppt/_rels/presentation.xml.rels", "ppt/presProps.xml");
+        var native = Parse(saved[main]).Element(P + "sldIdLst")!.Elements().Select(node => (uint)node.Attribute("id")!).ToArray();
+        Assert.Equal(new uint[] { 256, 259, 257, 258 }, native);
+        Assert.Equal(4, saved.Keys.Count(part => part.StartsWith("ppt/slides/slide", StringComparison.Ordinal)));
+        await using var reopened = await PowerPointSdk.OpenAsync(path);
+        var deck = PowerPointSdk.GetDocument(reopened);
+        Assert.Equal(baseline.Slides.Select(slide => slide.Id).Take(1).Concat([inserted.Id]).Concat(baseline.Slides.Skip(1).Select(slide => slide.Id)),
+            deck.Slides.Select(slide => slide.Id));
+        var current = deck.Slides[1];
+        Assert.Equal(layout.Id, current.Design?.LayoutId);
+        Assert.Equal(inserted.Notes, current.Notes);
+        Assert.Equal(text.Id, Assert.Single(current.Objects).Id);
+        Assert.Equal(baseline.Slides[2].Id, current.Objects[0].ClickAction?.TargetSlideId);
+        Assert.Equal(show.SlideIds.AsEnumerable(), PowerPointSdk.GetSlideShowOrder(reopened));
+        Assert.Equal(new[] { baseline.Slides[0].Id, inserted.Id, baseline.Slides[1].Id }, deck.Sections[0].SlideIds);
+    }
+
+    [Fact]
+    public async Task SuccessiveInsertAndCopyKeepNativeNotesChartsAndIndependentEditIdentities()
+    {
+        string path = Path.Combine(_folder.FullName, "native-copy.pptx");
+        var cover = new Slide(Guid.NewGuid(), "#FFFFFF", []);
+        await using (var source = PowerPointSdk.FromDocument(new PresentationDocument(Guid.NewGuid(), [cover])))
+            await source.SaveAsync(path);
+        var original = Parts(path);
+
+        await using var session = await PowerPointSdk.OpenAsync(path);
+        var chart = new SlideChart(WorksheetChartKind.Line, "Growth", ["Pilot", "Launch"], [new("Units", [18, 31], "#7657C6")]);
+        var title = new SlideObject(Guid.NewGuid(), SlideObjectKind.Text, new(50, 30, 240, 44), "Release");
+        var column = new SlideObject(Guid.NewGuid(), SlideObjectKind.Chart, new(50, 96, 380, 210)) { Chart = chart };
+        var page = new Slide(Guid.NewGuid(), "#FFFFFF", [title, column], "Briefing notes.")
+        {
+            Animations = [new(Guid.NewGuid(), title.Id, SlideAnimationKind.Appear, SlideAnimationTrigger.OnClick, DurationMilliseconds: 1)]
+        };
+        PowerPointSdk.InsertSlide(session, 1, page);
+        var comment = new AddSlideComment(Guid.NewGuid(), page.Id, title.Id, new(Guid.NewGuid(), "Lou", "Check the chart.", Initials: "L"));
+        session.ApplyCommands(new(session.DocumentId, session.GetSnapshot().Revision, Guid.NewGuid(), "review", [comment]));
+        Assert.Equal(SavePreflightState.PreservesSource, session.PreflightSave(path).State);
+        Assert.True((await session.SaveAsync(path)).SourceCommitted);
+        var first = Parts(path);
+        AssertUnchanged(original, first, "[Content_Types].xml", "ppt/presentation.xml", "ppt/_rels/presentation.xml.rels", "jalium/identities.xml");
+        Assert.Contains(first.Keys, key => key.StartsWith("ppt/notesMasters/", StringComparison.Ordinal) && key.EndsWith(".xml", StringComparison.Ordinal));
+        Assert.Contains("ppt/commentAuthors.xml", first.Keys);
+
+        Guid duplicate = Guid.NewGuid();
+        PowerPointSdk.DuplicateSlide(session, page.Id, duplicate);
+        Assert.Equal(SavePreflightState.PreservesSource, session.PreflightSave(path).State);
+        Assert.True((await session.SaveAsync(path)).SourceCommitted);
+        var second = Parts(path);
+        AssertUnchanged(first, second, "[Content_Types].xml", "ppt/presentation.xml", "ppt/_rels/presentation.xml.rels",
+            "jalium/identities.xml", "ppt/commentAuthors.xml");
+        Assert.Equal(2, second.Keys.Count(key => key.StartsWith("ppt/embeddings/", StringComparison.Ordinal) && key.EndsWith(".xlsx", StringComparison.Ordinal)));
+        await using (var reopened = await PowerPointSdk.OpenAsync(path))
+        {
+            var deck = PowerPointSdk.GetDocument(reopened);
+            var copy = deck.Slides[2];
+            Assert.Equal(duplicate, copy.Id);
+            Assert.Equal(page.Notes, copy.Notes);
+            Assert.NotEqual(title.Id, copy.Objects[0].Id);
+            Assert.NotEqual(column.Id, copy.Objects[1].Id);
+            Assert.True(chart.HasSameData(copy.Objects[1].Chart));
+            Assert.NotEqual(page.Animations[0].Id, Assert.Single(copy.Animations).Id);
+            Assert.Equal(copy.Objects[0].Id, copy.Animations[0].ObjectId);
+            var annotation = Assert.Single(deck.CommentThreads, item => item.Anchor.SlideId == duplicate);
+            Assert.NotEqual(comment.ThreadId, annotation.Id);
+            Assert.NotEqual(comment.Message.Id, annotation.Messages[0].Id);
+            Assert.Equal(copy.Objects[0].Id, annotation.Anchor.ObjectId);
+        }
+
+        var edited = PowerPointSdk.GetDocument(session);
+        var current = edited.Slides[2];
+        Apply(session, edited.Slides.SetItem(2, current with { Objects = current.Objects.SetItem(0, current.Objects[0] with { Text = "Release notes" }) }));
+        Assert.Equal(SavePreflightState.PreservesSource, session.PreflightSave(path).State);
+        Assert.True((await session.SaveAsync(path)).SourceCommitted);
+        await using var final = await PowerPointSdk.OpenAsync(path);
+        Assert.Equal("Release", PowerPointSdk.GetDocument(final).Slides[1].Objects[0].Text);
+        Assert.Equal("Release notes", PowerPointSdk.GetDocument(final).Slides[2].Objects[0].Text);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task CopyingOpaquePageLocatesTheDependencyBeforeAnOriginalSave(bool removeIntermediateCopy)
+    {
+        string path = await Fixture(withStructure: true);
+        var original = Parts(path);
+        await using var session = await PowerPointSdk.OpenAsync(path);
+        Guid source = PowerPointSdk.GetDocument(session).Slides[0].Id;
+        Guid copy = Guid.NewGuid();
+        PowerPointSdk.DuplicateSlide(session, source, copy);
+        if (removeIntermediateCopy)
+        {
+            PowerPointSdk.DuplicateSlide(session, copy, Guid.NewGuid());
+            Apply(session, PowerPointSdk.GetDocument(session).Slides.RemoveAt(1));
+        }
+
+        var decision = session.PreflightSave(path);
+        Assert.Equal(SavePreflightState.RequiresNewDestination, decision.State);
+        Assert.Contains(decision.Notices, item => item.Code == "PPT-PACKAGE-SLIDE-ORDER" && item.Location == "ppt/slides/slide1.xml" &&
+            item.Targets.Any(target => target.ContainerId == source));
+        AssertUnchanged(original, Parts(path));
+    }
+
+    [Fact]
     public async Task ReorderingSectionsAndSlidesKeepsTheOriginalPartsAndStableIdsOnRepeatedSaves()
     {
         string path = await Fixture(withStructure: true);

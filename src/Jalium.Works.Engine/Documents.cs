@@ -821,6 +821,10 @@ public sealed record SlideObject(
 
 public sealed record Slide(Guid Id, string? Background, ImmutableArray<SlideObject> Objects, string Notes = "", bool Hidden = false)
 {
+    // Preserves copy provenance within the editing session for native save preflight.
+    [JsonIgnore]
+    internal Guid? DuplicateSourceId { get; init; }
+
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public SlideDesignBinding? Design { get; init; }
     /// <summary>Resolved master and layout graphics, painted beneath editable slide objects.</summary>

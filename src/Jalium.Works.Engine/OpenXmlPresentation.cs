@@ -40,6 +40,8 @@ internal static partial class OpenXmlFormat
         var nativeSlideIds = new Dictionary<uint, Guid>();
         var usedMasters = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         bool completeMasterMapping = true;
+        string? defaultLayoutPart = null;
+        bool hasBlankLayout = false;
         foreach (var item in Items(Child(main, "sldIdLst"), "sldId"))
         {
             package.CheckCancellation();
@@ -69,6 +71,7 @@ internal static partial class OpenXmlFormat
         foreach (var (slidePart, slideId) in slideParts)
         {
             package.CheckCancellation();
+            int noticesBeforeSlide = notices.Count;
             var actionReader = new SlideActionReader(package, slidePart, slideIds, slideOrder, customShowIds, notices);
             var slide = package.Xml(slidePart);
             orderInspector.Inspect(slidePart, slide, slideId);
@@ -84,7 +87,17 @@ internal static partial class OpenXmlFormat
             if (master is null || masterPath is null || master.Name.LocalName != "sldMaster" || layout?.Name.LocalName != "sldLayout" ||
                 package.RelationshipTypes(slidePart).Count(type => type == "slideLayout") != 1 ||
                 package.RelationshipTypes(layoutPath!).Count(type => type == "slideMaster") != 1) completeMasterMapping = false;
-            else usedMasters.Add(masterPath);
+            else
+            {
+                usedMasters.Add(masterPath);
+                bool isBlank = Attr(layout, "type") == "blank";
+                if (main.Name == P + "presentation" && layout?.Name == P + "sldLayout" &&
+                    (defaultLayoutPart is null || isBlank && !hasBlankLayout))
+                {
+                    defaultLayoutPart = layoutPath;
+                    hasBlankLayout = isBlank;
+                }
+            }
             var themePath = masterPath is null ? null : package.Related(masterPath, "theme");
             var theme = designs.Part(themePath);
             var designBinding = designs.Bind(layoutPath, slide);
@@ -128,11 +141,6 @@ internal static partial class OpenXmlFormat
                     package.RelationshipTypes(slidePart).Count(type => type == "notesSlide") == 1)
                     notesSource = InspectPresentationText(body, PresentationTextEdit.Paragraphs(notes));
             }
-            sourceSlides.TryAdd(slideId, new(slidePart, notesPart, notesSource, sourceShapes.ToImmutable())
-            {
-                ShapeAppendIndex = slide.Name == P + "sld" && tree?.Name == P + "spTree" &&
-                    tree.Element(P + "nvGrpSpPr") is not null && tree.Element(P + "grpSpPr") is not null ? sourceIndex : null
-            });
             var transition = ReadSlideTransition(slide, slidePart, notices);
             var mediaObjects = SlideObjectTree.All(shapes).Where(shape => shape.Media is not null).Select(shape => shape.Id).ToHashSet();
             var mediaIds = nativeShapeIds.Where(entry => mediaObjects.Contains(entry.Value))
@@ -147,6 +155,18 @@ internal static partial class OpenXmlFormat
                 ReadingOrder = ReadSlideReadingOrder(slide, nativeShapeIds, slidePart, notices)
             });
             comments.Read(slidePart, slideId);
+            string? copyDependency = notices.Skip(noticesBeforeSlide)
+                .FirstOrDefault(notice => notice.Impact == CompatibilityImpact.PotentialLoss)?.Location;
+            if (copyDependency is null && package.RelationshipTypes(slidePart).Any(type =>
+                type is not ("slideLayout" or "notesSlide" or "image" or "audio" or "video" or "media" or "hyperlink" or "slide" or "chart" or "comments")))
+                copyDependency = slidePart;
+            sourceSlides.TryAdd(slideId, new(slidePart, notesPart, notesSource, sourceShapes.ToImmutable())
+            {
+                LayoutPart = layout?.Name == P + "sldLayout" && master?.Name == P + "sldMaster" ? layoutPath : null,
+                CopyDependency = copyDependency,
+                ShapeAppendIndex = slide.Name == P + "sld" && tree?.Name == P + "spTree" &&
+                    tree.Element(P + "nvGrpSpPr") is not null && tree.Element(P + "grpSpPr") is not null ? sourceIndex : null
+            });
 
             ImmutableArray<SlideObject> ReadObjects(XElement? container, int depth)
             {
@@ -429,7 +449,8 @@ internal static partial class OpenXmlFormat
             pages = projection.Resolve(pages, width);
         }
         sourceLayout = package.IdentityPart is null || package.IdentityIsReadable
-            ? new(part, sourceSlides.ToImmutable(), orderInspector.Source(main, nativeSlideIds, pages.Length, sections, slideIds, opaqueShows)) : null;
+            ? new(part, sourceSlides.ToImmutable(), orderInspector.Source(main, nativeSlideIds, pages.Length, sections, slideIds, opaqueShows),
+                InspectPresentationSlideInsertion(package, part, main, designs.SourceLayouts, defaultLayoutPart, notesMasterPart)) : null;
         return new PresentationDocument(package.Identity("document"), pages, width, height)
             { Assets = images.Assets, MediaAssets = mediaReader.Assets, VisualAssets = visualReader.Assets,
                 CommentThreads = comments.Result(), ViewSettings = view, Design = designs.Design,
@@ -468,7 +489,6 @@ internal static partial class OpenXmlFormat
         if (design is null) relations.Add(("rIdMaster", "slideMaster", "slideMasters/slideMaster1.xml"));
         var slideNumbers = document.Slides.Select((slide, i) => (slide.Id, Number: i + 1)).ToDictionary(item => item.Id, item => item.Number);
         var slideList = new XElement(P + "sldIdLst");
-        var sectionTargets = PresentationZooms.SectionStarts(document);
         var showNumbers = new Dictionary<Guid, uint>();
         foreach (var show in document.CustomShows)
         {
@@ -476,89 +496,20 @@ internal static partial class OpenXmlFormat
             showNumbers.Add(show.Id, number);
             package.Identity(CustomShowIdentity(number), show.Id);
         }
-        var comments = new PresentationCommentWriter(document);
-        var mediaWriter = new PresentationMediaWriter(document);
+        var slideWriter = new PresentationSlideWriter(package, document, visualWriter, slideNumbers, showNumbers);
         for (int i = 0; i < document.Slides.Length; i++)
         {
             var slide = document.Slides[i];
-            package.Identity($"slide:{i}", slide.Id);
-            string id = $"rIdSlide{i + 1}", target = $"slides/slide{i + 1}.xml", slidePart = "ppt/" + target;
+            string id = $"rIdSlide{i + 1}";
             slideList.Add(new XElement(P + "sldId", new XAttribute("id", NativePresentationSlideId(i + 1)), new XAttribute(R + "id", id)));
-            relations.Add((id, "slide", target));
-            var slideRelations = new List<(string Id, string Type, string Target)>
-            {
-                ("rId1", "slideLayout", design?.LayoutTarget(slide) ?? "../slideLayouts/slideLayout1.xml")
-            };
-            var external = new List<(string Id, string Type, string Target)>();
-            var bulletWriter = new PresentationBulletWriter(package, document.Assets, slideRelations);
-            var nativeShapeNumbers = SlideObjectTree.All(slide.Objects).Select((item, index) => (item.Id, Number: index + 2))
-                .ToDictionary(item => item.Id, item => item.Number);
-            var objects = slide.Objects.Select(value => WriteObject(value));
-            XElement WriteObject(SlideObject value, bool summaryItem = false)
-            {
-                int index = nativeShapeNumbers[value.Id] - 2;
-                package.Identity($"slide:{i}:shape:{index}", value.Id);
-                var fallbackAction = PresentationZooms.LinkFallback(value.ClickAction, sectionTargets);
-                var action = WriteSlideAction(fallbackAction, index, slideNumbers, showNumbers, slideRelations, external);
-                if (value.Group is { } group)
-                {
-                    var pictureGroup = WriteShapeAccessibility(WriteGroup(value, group, index + 2, action,
-                        group.Children.Select(child => WriteObject(child, value.IsZoomSummary))), value);
-                    return value.IsZoomSummary ? WrapZoomSummary(value, group, pictureGroup) : pictureGroup;
-                }
-                if (value.Media is { } media)
-                    return WriteShapeAccessibility(mediaWriter.Write(package, value, media, index + 2, action, slideRelations, external), value);
-                if (value.Visual is { } visual)
-                {
-                    var artwork = visualWriter.Write(value, visual, index + 2, action, slideRelations);
-                    return !summaryItem && value.ClickAction?.Zoom is { } vectorZoom
-                        ? WrapZoomPicture(value, vectorZoom, artwork, slideNumbers) : artwork;
-                }
-                if (value.Kind == SlideObjectKind.Image && value.AssetId is not null)
-                {
-                    var picture = WriteRasterPicture(package, value, document.Assets, index + 2, action, slideRelations);
-                    return !summaryItem && value.ClickAction?.Zoom is { } zoom ? WrapZoomPicture(value, zoom, picture, slideNumbers) : picture;
-                }
-                var shape = value.Chart is { } chart ? WriteSlideChart(package, value, chart, i + 1, index + 2, action, slideRelations)
-                    : value.Table is { } table ? WriteSlideTable(value, table, index + 2, action, bulletWriter)
-                    : value.Connector is { } connector ? WritePresentationConnector(value, connector, index + 2, action, nativeShapeNumbers)
-                    : WriteSlideObject(value, index + 2, action: action, pictures: bulletWriter);
-                var native = WriteShapeAccessibility(shape, value);
-                return value.RichText?.EquationCount > 0 ? WrapSlideMath(native,
-                    WriteShapeAccessibility(WriteSlideObject(value, index + 2, action: action, nativeEquations: false, pictures: bulletWriter), value)) : native;
-            }
-            var orderExtension = WriteSlideReadingOrder(slide);
-            var rehearsalExtension = WriteSlideRehearsal(slide);
-            bool showInheritedArtwork = slide.Design?.ShowMasterArtwork ?? design is null;
-            var slideRoot = new XElement(P + "sld", DeckNamespaces(),
-                slide.Hidden ? new XAttribute("show", 0) : null,
-                showInheritedArtwork ? null : new XAttribute("showMasterSp", 0),
-                slide.Design is { } slideDesign ? DesignCommonSlide(objects, slideDesign.Background)
-                    : CommonSlide(objects, slide.Background ?? (design is null ? null : "#FFFFFF")),
-                slide.Design is { } mapping ? DesignColorMapOverride(mapping.ColorMap, mapping.UseMasterColorMap) : ColorMapOverride(),
-                WriteSlideTransition(slide.Transition), WriteSlideAnimations(slide, i, package),
-                orderExtension is null && rehearsalExtension is null ? null : new XElement(P + "extLst", orderExtension, rehearsalExtension));
-            package.Add(slidePart, slideRoot, DeckMime + "slide+xml");
-            if (slide.Notes.Length != 0)
-            {
-                string notesPart = $"ppt/notesSlides/notesSlide{i + 1}.xml";
-                slideRelations.Add(("rId2", "notesSlide", $"../notesSlides/notesSlide{i + 1}.xml"));
-                var notes = (document.NotesMaster?.NotesBody ?? new PresentationMasterText
-                {
-                    PointSize = 12,
-                    Bounds = new(notesPaper.Width * .08, notesPaper.Height * .54, notesPaper.Width * .84, notesPaper.Height * .38)
-                }) with { Text = slide.Notes };
-                package.Add(notesPart, new XElement(P + "notes", DeckNamespaces(), CommonSlide([WritePrintMasterField(notes, "body", 2)]), ColorMapOverride()), DeckMime + "notesSlide+xml");
-                package.Relationships(notesPart, ("rId1", "notesMaster", "../notesMasters/notesMaster1.xml"), ("rId2", "slide", $"../{target}"));
-            }
-            comments.WriteSlide(package, slide, i + 1, slideRelations);
-            package.Relationships(slidePart, slideRelations, external);
+            relations.Add((id, "slide", $"slides/slide{i + 1}.xml"));
+            slideWriter.Write(slide, i, design?.LayoutTarget(slide) ?? "../slideLayouts/slideLayout1.xml");
         }
         if (hasNotes)
             WritePrintMaster(package, document, document.NotesMaster, true, design?.NotesThemeFile ?? "theme2.xml", visualWriter, relations);
         if (document.HandoutMaster is { } handout)
             WritePrintMaster(package, document, handout, false, "themeHandout.xml", visualWriter, relations);
-        comments.WriteAuthors(package, relations);
+        slideWriter.WriteAuthors(relations);
         WritePresentationShowSettings(package, document, showNumbers, relations);
         WritePresentationView(package, document.ViewSettings, relations);
         WritePresentationVba(package, document, format, relations);
@@ -589,6 +540,91 @@ internal static partial class OpenXmlFormat
             CommonSlide([]), ColorMapOverride()), DeckMime + "slideLayout+xml");
         package.Relationships(layout, ("rId1", "slideMaster", "../slideMasters/slideMaster1.xml"));
         package.Add("ppt/theme/theme1.xml", DeckTheme(), ThemeMime);
+    }
+
+    private sealed class PresentationSlideWriter(PackageWriter package, PresentationDocument document,
+        SlideVisualWriter visualWriter, IReadOnlyDictionary<Guid, int> slideNumbers, IReadOnlyDictionary<Guid, uint> showNumbers)
+    {
+        private readonly PresentationCommentWriter _comments = new(document);
+        private readonly PresentationMediaWriter _media = new(document);
+        private readonly PresentationPageSize _notesPaper = document.NotesPaper ?? PresentationDocument.DefaultNotesPaper;
+        private readonly IReadOnlyDictionary<Guid, Guid> _sectionTargets = PresentationZooms.SectionStarts(document);
+
+        internal void Write(Slide slide, int i, string layoutTarget)
+        {
+            package.Identity($"slide:{i}", slide.Id);
+            string target = $"slides/slide{i + 1}.xml", slidePart = "ppt/" + target;
+            var slideRelations = new List<(string Id, string Type, string Target)>
+            {
+                ("rId1", "slideLayout", layoutTarget)
+            };
+            var external = new List<(string Id, string Type, string Target)>();
+            var bulletWriter = new PresentationBulletWriter(package, document.Assets, slideRelations);
+            var nativeShapeNumbers = SlideObjectTree.All(slide.Objects).Select((item, index) => (item.Id, Number: index + 2))
+                .ToDictionary(item => item.Id, item => item.Number);
+            var objects = slide.Objects.Select(value => WriteObject(value));
+            XElement WriteObject(SlideObject value, bool summaryItem = false)
+            {
+                int index = nativeShapeNumbers[value.Id] - 2;
+                package.Identity($"slide:{i}:shape:{index}", value.Id);
+                var fallbackAction = PresentationZooms.LinkFallback(value.ClickAction, _sectionTargets);
+                var action = WriteSlideAction(fallbackAction, index, slideNumbers, showNumbers, slideRelations, external);
+                if (value.Group is { } group)
+                {
+                    var pictureGroup = WriteShapeAccessibility(WriteGroup(value, group, index + 2, action,
+                        group.Children.Select(child => WriteObject(child, value.IsZoomSummary))), value);
+                    return value.IsZoomSummary ? WrapZoomSummary(value, group, pictureGroup) : pictureGroup;
+                }
+                if (value.Media is { } media)
+                    return WriteShapeAccessibility(_media.Write(package, value, media, index + 2, action, slideRelations, external), value);
+                if (value.Visual is { } visual)
+                {
+                    var artwork = visualWriter.Write(value, visual, index + 2, action, slideRelations);
+                    return !summaryItem && value.ClickAction?.Zoom is { } vectorZoom
+                        ? WrapZoomPicture(value, vectorZoom, artwork, slideNumbers) : artwork;
+                }
+                if (value.Kind == SlideObjectKind.Image && value.AssetId is not null)
+                {
+                    var picture = WriteRasterPicture(package, value, document.Assets, index + 2, action, slideRelations);
+                    return !summaryItem && value.ClickAction?.Zoom is { } zoom ? WrapZoomPicture(value, zoom, picture, slideNumbers) : picture;
+                }
+                var shape = value.Chart is { } chart ? WriteSlideChart(package, value, chart, i + 1, index + 2, action, slideRelations)
+                    : value.Table is { } table ? WriteSlideTable(value, table, index + 2, action, bulletWriter)
+                    : value.Connector is { } connector ? WritePresentationConnector(value, connector, index + 2, action, nativeShapeNumbers)
+                    : WriteSlideObject(value, index + 2, action: action, pictures: bulletWriter);
+                var native = WriteShapeAccessibility(shape, value);
+                return value.RichText?.EquationCount > 0 ? WrapSlideMath(native,
+                    WriteShapeAccessibility(WriteSlideObject(value, index + 2, action: action, nativeEquations: false, pictures: bulletWriter), value)) : native;
+            }
+            var orderExtension = WriteSlideReadingOrder(slide);
+            var rehearsalExtension = WriteSlideRehearsal(slide);
+            bool showInheritedArtwork = slide.Design?.ShowMasterArtwork ?? document.Design is null;
+            var slideRoot = new XElement(P + "sld", DeckNamespaces(),
+                slide.Hidden ? new XAttribute("show", 0) : null,
+                showInheritedArtwork ? null : new XAttribute("showMasterSp", 0),
+                slide.Design is { } slideDesign ? DesignCommonSlide(objects, slideDesign.Background)
+                    : CommonSlide(objects, slide.Background ?? (document.Design is null ? null : "#FFFFFF")),
+                slide.Design is { } mapping ? DesignColorMapOverride(mapping.ColorMap, mapping.UseMasterColorMap) : ColorMapOverride(),
+                WriteSlideTransition(slide.Transition), WriteSlideAnimations(slide, i, package),
+                orderExtension is null && rehearsalExtension is null ? null : new XElement(P + "extLst", orderExtension, rehearsalExtension));
+            package.Add(slidePart, slideRoot, DeckMime + "slide+xml");
+            if (slide.Notes.Length != 0)
+            {
+                string notesPart = $"ppt/notesSlides/notesSlide{i + 1}.xml";
+                slideRelations.Add(("rId2", "notesSlide", $"../notesSlides/notesSlide{i + 1}.xml"));
+                var notes = (document.NotesMaster?.NotesBody ?? new PresentationMasterText
+                {
+                    PointSize = 12,
+                    Bounds = new(_notesPaper.Width * .08, _notesPaper.Height * .54, _notesPaper.Width * .84, _notesPaper.Height * .38)
+                }) with { Text = slide.Notes };
+                package.Add(notesPart, new XElement(P + "notes", DeckNamespaces(), CommonSlide([WritePrintMasterField(notes, "body", 2)]), ColorMapOverride()), DeckMime + "notesSlide+xml");
+                package.Relationships(notesPart, ("rId1", "notesMaster", "../notesMasters/notesMaster1.xml"), ("rId2", "slide", $"../{target}"));
+            }
+            _comments.WriteSlide(package, slide, i + 1, slideRelations);
+            package.Relationships(slidePart, slideRelations, external);
+        }
+
+        internal void WriteAuthors(List<(string Id, string Type, string Target)> relations) => _comments.WriteAuthors(package, relations);
     }
 
     private static XAttribute[] DeckNamespaces() => [new(XNamespace.Xmlns + "p", P), new(XNamespace.Xmlns + "a", A), new(XNamespace.Xmlns + "r", R)];

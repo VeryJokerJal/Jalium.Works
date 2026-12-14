@@ -57,7 +57,10 @@ internal static partial class OpenXmlFormat
                 [.. _numberedLinks], ranges.ToImmutable(), [.. _sectionZooms],
                 [.. _slideZooms.Where(zoom => nativeIds.ContainsKey(zoom.NativeId))
                     .Select(zoom => new PresentationSlideZoomReference(zoom.Part, nativeIds[zoom.NativeId]))],
-                InspectPresentationSlideRemoval(package, mainPart, main, slideParts, opaqueShows));
+                InspectPresentationSlideRemoval(package, mainPart, main, slideParts, opaqueShows))
+            {
+                UnresolvedSlideZooms = _slideZooms.Select(zoom => zoom.NativeId).Where(id => !nativeIds.ContainsKey(id)).ToImmutableHashSet()
+            };
         }
     }
 
@@ -112,7 +115,8 @@ internal static partial class OpenXmlFormat
     }
 
     private static PresentationSlideOrderSource PatchPresentationSlideOrder(PackageReader package, Dictionary<string, XElement> parts,
-        XElement identities, PresentationPackageLayout layout, PresentationSlideOrderEdit edit, PresentationSlideRemoval? removal)
+        XElement identities, PresentationPackageLayout layout, PresentationSlideOrderEdit edit, PresentationSlideRemoval? removal,
+        IReadOnlyDictionary<Guid, AttachedPresentationSlide>? added)
     {
         var source = layout.SlideOrder;
         var main = PackageXml(package, parts, layout.MainPart);
@@ -131,11 +135,21 @@ internal static partial class OpenXmlFormat
             native.Add(id, number);
             byId.Add(id, item);
         }
-        if (edit.SectionsChanged) PatchPresentationSections(package, main, layout.MainPart, native, edit);
+        if (edit.SectionsChanged) PatchPresentationSections(package, main, layout.MainPart, native, edit, added);
         if (!edit.OrderChanged) return source;
 
+        if (added is not null)
+            foreach (var (id, page) in added)
+                byId.Add(id, new XElement(P + "sldId", new XAttribute("id", page.NativeId), new XAttribute(R + "id", page.Relationship)));
         ReplaceOrderedElements(slideList, elements, edit.After.Select(id => new XElement(byId[id])).ToArray());
         var keys = identities.Elements(Id + "object").Select(entry => Attr(entry, "key")).ToHashSet(StringComparer.Ordinal);
+        for (int index = 0; index < edit.Before.Length; index++)
+            if (edit.Destinations[index] < 0)
+            {
+                Guid id = edit.Before[index];
+                string key = ReservedSlideIdPrefix + native[id].ToString(CultureInfo.InvariantCulture);
+                if (keys.Add(key)) identities.Add(new XElement(Id + "object", new XAttribute("key", key), new XAttribute("id", id)));
+            }
         foreach (var (key, id) in source.Identities)
             if (keys.Add(key)) identities.Add(new XElement(Id + "object", new XAttribute("key", key), new XAttribute("id", id)));
         foreach (var entry in identities.Elements(Id + "object").ToArray())
@@ -189,7 +203,7 @@ internal static partial class OpenXmlFormat
     }
 
     private static void PatchPresentationSections(PackageReader package, XElement main, string part,
-        Dictionary<Guid, uint> nativeIds, PresentationSlideOrderEdit edit)
+        Dictionary<Guid, uint> nativeIds, PresentationSlideOrderEdit edit, IReadOnlyDictionary<Guid, AttachedPresentationSlide>? added)
     {
         var notices = ImmutableArray.CreateBuilder<CompatibilityNotice>();
         var original = ReadPresentationSections(package, part, main, nativeIds.ToDictionary(pair => pair.Value, pair => pair.Key),
@@ -213,7 +227,7 @@ internal static partial class OpenXmlFormat
         var originals = original.Zip(elements).ToDictionary(item => item.First.Id);
         var revised = edit.RevisedSections.Select(section =>
         {
-            if (!originals.TryGetValue(section.Id, out var prior)) return WritePresentationSection(section, id => nativeIds[id]);
+            if (!originals.TryGetValue(section.Id, out var prior)) return WritePresentationSection(section, NativeId);
             var node = new XElement(prior.Second);
             if (prior.First.Name != section.Name) node.SetAttributeValue("name", section.Name);
             if (node.Attribute("id") is null) node.SetAttributeValue("id", ZoomGuid(section.Id));
@@ -221,11 +235,13 @@ internal static partial class OpenXmlFormat
             {
                 var members = node.Element(SectionNamespace + "sldIdLst") ?? throw InvalidPresentationPatch();
                 ReplaceOrderedElements(members, members.Elements(SectionNamespace + "sldId").ToArray(),
-                    section.SlideIds.Select(id => new XElement(SectionNamespace + "sldId", new XAttribute("id", nativeIds[id]))).ToArray());
+                    section.SlideIds.Select(id => new XElement(SectionNamespace + "sldId", new XAttribute("id", NativeId(id)))).ToArray());
             }
             return node;
         }).ToArray();
         ReplaceOrderedElements(list, elements, revised);
+
+        uint NativeId(Guid id) => nativeIds.TryGetValue(id, out uint number) ? number : added?[id].NativeId ?? throw InvalidPresentationPatch();
     }
 
     private static void ReplaceOrderedElements(XElement parent, XElement[] original, XElement[] revised)

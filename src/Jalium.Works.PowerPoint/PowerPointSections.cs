@@ -30,6 +30,10 @@ public static partial class PowerPointSdk
     public static EditResult MoveSlideToSection(WorksSession session, Guid slideId, Guid sectionId, long? expectedRevision = null)
         => ApplySectionEdit(session, expectedRevision, deck => PlanMoveSlideToSection(deck, slideId, sectionId));
 
+    /// <summary>Inserts an editable slide at a zero-based position, including the position after the last slide.</summary>
+    public static EditResult InsertSlide(WorksSession session, int position, Slide slide, long? expectedRevision = null)
+        => ApplySectionEdit(session, expectedRevision, deck => PlanInsertSlide(deck, position, slide));
+
     /// <summary>Duplicates a slide, including its content and animations, into a new independent identity.</summary>
     public static EditResult DuplicateSlide(WorksSession session, Guid slideId, Guid copyId, long? expectedRevision = null)
         => ApplySectionEdit(session, expectedRevision, _ => new DuplicatePresentationSlide(slideId, copyId));
@@ -113,6 +117,13 @@ public static partial class PowerPointSdk
         int source = SectionContaining(sections, slideId), target = FindSection(sections, sectionId);
         var changed = RemoveFromSection(sections, source, slideId);
         return new(changed.SetItem(target, changed[target] with { SlideIds = changed[target].SlideIds.Add(slideId) }));
+    }
+
+    internal static SetSlides PlanInsertSlide(PresentationDocument deck, int position, Slide slide)
+    {
+        ArgumentNullException.ThrowIfNull(slide);
+        if (position < 0 || position > deck.Slides.Length) throw new ArgumentOutOfRangeException(nameof(position));
+        return new(deck.Slides.Insert(position, slide));
     }
 
     private static ImmutableArray<PresentationSection> RemoveFromSection(ImmutableArray<PresentationSection> sections, int index, Guid slideId)

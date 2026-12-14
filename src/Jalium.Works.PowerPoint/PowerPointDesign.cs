@@ -64,8 +64,10 @@ public static partial class PowerPointSdk
         ]);
     }
 
-    internal static Slide CreateFromLayout(SlideLayoutDesign layout)
+    /// <summary>Creates a slide with the layout's editable placeholders and a new identity.</summary>
+    public static Slide CreateFromLayout(SlideLayoutDesign layout)
     {
+        ArgumentNullException.ThrowIfNull(layout);
         var id = Guid.NewGuid();
         return new(id, null, SlideDesignProjection.CreatePlaceholders(id, layout).ToImmutableArray()) { Design = new(layout.Id) };
     }

@@ -66,6 +66,8 @@ internal static partial class OpenXmlFormat
 
         internal PresentationDesign? Design { get; }
         internal bool Limited { get; private set; }
+        internal ImmutableDictionary<Guid, string> SourceLayouts =>
+            _layoutIds.ToImmutableDictionary(item => item.Value, item => item.Key);
 
         internal XElement? Part(string? part)
         {

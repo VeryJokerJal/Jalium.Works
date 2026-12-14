@@ -89,7 +89,7 @@ internal static partial class OpenXmlFormat
                 new XAttribute(relationships + "id", slideRelationship(slide))))))));
 
     private static Dictionary<Guid, uint> PatchCustomShows(PackageReader package, Dictionary<string, XElement> parts,
-        string identityPart, PresentationShowEdit edit)
+        string identityPart, PresentationShowEdit edit, IReadOnlyDictionary<Guid, AttachedPresentationSlide>? added)
     {
         var main = PackageXml(package, parts, edit.MainPart);
         XNamespace ns = main.Name.Namespace;
@@ -104,6 +104,8 @@ internal static partial class OpenXmlFormat
                 !slides.TryAdd(target, edit.Slides[index])) throw InvalidPresentationPatch();
             slideRelations.Add(edit.Slides[index], relation);
         }
+        if (added is not null)
+            foreach (var (id, page) in added) slideRelations.Add(id, page.Relationship);
 
         var notices = ImmutableArray.CreateBuilder<CompatibilityNotice>();
         var original = ReadCustomShows(package, edit.MainPart, main, slides, notices, out var native);

@@ -6,7 +6,10 @@ namespace Jalium.Works.Engine;
 internal sealed record PresentationSlideOrderSource(bool CanPatch, PresentationSectionListSource? Sections,
     ImmutableDictionary<string, Guid> Identities, ImmutableArray<PresentationNumberedLinkSource> NumberedLinks,
     ImmutableArray<PresentationSlideRangeSource> Ranges, ImmutableArray<PresentationSectionZoomSource> SectionZooms,
-    ImmutableArray<PresentationSlideZoomReference> SlideZooms, PresentationSlideRemovalSource Removal);
+    ImmutableArray<PresentationSlideZoomReference> SlideZooms, PresentationSlideRemovalSource Removal)
+{
+    internal ImmutableHashSet<uint> UnresolvedSlideZooms { get; init; } = ImmutableHashSet<uint>.Empty;
+}
 
 internal sealed record PresentationSectionListSource(bool HasAdditionalData, ImmutableHashSet<Guid> SectionsWithAdditionalData);
 
@@ -74,6 +77,12 @@ internal sealed record PresentationSlideOrderEdit(ImmutableArray<Guid> Before, I
 
         var indices = newOrder.Select((id, index) => (id, index)).ToDictionary(item => item.id, item => item.index);
         ImmutableArray<int> destinations = [.. oldOrder.Select(id => indices.GetValueOrDefault(id, -1))];
+        foreach (var link in source.NumberedLinks)
+            if (link.Index >= oldOrder.Length && link.Index < newOrder.Length && removal?.Parts.Contains(link.Part) != true)
+            {
+                blocked = Dependency(link.Part, "新增页面会使源文件中原已失效的页码跳转生效。请另存兼容副本。");
+                return null;
+            }
         if (removal is not null)
         {
             foreach (var reference in source.SlideZooms)
@@ -129,7 +138,9 @@ internal sealed record PresentationSlideOrderEdit(ImmutableArray<Guid> Before, I
 
     internal string? ReindexIdentity(string key)
     {
-        if (!TryOrdinal(key, out int end, out int index) || index >= Destinations.Length || Destinations[index] == index) return key;
+        if (!TryOrdinal(key, out int end, out int index)) return key;
+        if (index >= Destinations.Length) return index < After.Length ? null : key;
+        if (Destinations[index] == index) return key;
         int destination = Destinations[index];
         return destination < 0 ? null : string.Concat("slide:", destination.ToString(CultureInfo.InvariantCulture), key.AsSpan(end));
     }

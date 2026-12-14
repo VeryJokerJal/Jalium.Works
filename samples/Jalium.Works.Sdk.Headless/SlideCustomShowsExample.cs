@@ -84,6 +84,31 @@ internal static class SlideCustomShowsExample
             throw new InvalidDataException("Removing a slide broke the remaining page or the custom show.");
         Console.WriteLine("WORKS_NATIVE_SLIDE_REMOVAL_SDK_OK");
 
+        var title = new SlideObject(Guid.NewGuid(), SlideObjectKind.Text, new(64, 70, 360, 48), "交付复盘");
+        var added = new Slide(Guid.NewGuid(), "#FFFFFF", [title], "讲者备注");
+        PowerPointSdk.InsertSlide(remaining, 1, added);
+        using var inserted = new MemoryStream();
+        var addition = await remaining.SaveCopyAsync(inserted, DocumentFormat.Pptx, cancellationToken: token);
+        if (!addition.Preview.Notices.Any(notice => notice.Code == "PPT-PACKAGE-PRESERVED"))
+            throw new InvalidDataException("The new slide did not save into the original presentation package.");
+        inserted.Position = 0;
+        await using var editable = await PowerPointSdk.OpenAsync(inserted, new("原位新增.pptx"), token);
+        Guid copyId = Guid.NewGuid();
+        PowerPointSdk.DuplicateSlide(editable, added.Id, copyId);
+        using var duplicated = new MemoryStream();
+        var copySave = await editable.SaveCopyAsync(duplicated, DocumentFormat.Pptx, cancellationToken: token);
+        if (!copySave.Preview.Notices.Any(notice => notice.Code == "PPT-PACKAGE-PRESERVED") ||
+            !unchanged.SequenceEqual(SlideBytes(duplicated.ToArray(), slidePart)))
+            throw new InvalidDataException("Copying the new slide changed an untouched slide part.");
+        duplicated.Position = 0;
+        await using var copied = await PowerPointSdk.OpenAsync(duplicated, new("原位复制.pptx"), token);
+        var pages = PowerPointSdk.GetDocument(copied).Slides;
+        if (!pages.Select(slide => slide.Id).SequenceEqual([first.Id, added.Id, copyId]) ||
+            pages[2].Objects.Single() is not { Text: "交付复盘", Id: var copyShape } || copyShape == title.Id ||
+            pages[2].Notes != added.Notes)
+            throw new InvalidDataException("The copied slide lost editable content, notes, or its own identity.");
+        Console.WriteLine("WORKS_NATIVE_SLIDE_INSERTION_SDK_OK");
+
         static byte[] SlideBytes(byte[] originalBytes, string part)
         {
             using var bytes = new MemoryStream(originalBytes);

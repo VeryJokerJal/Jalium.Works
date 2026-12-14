@@ -45,6 +45,7 @@ public sealed record DuplicatePresentationSlide(Guid SourceSlideId, Guid CopyId)
         var copy = slide with
         {
             Id = CopyId,
+            DuplicateSourceId = slide.DuplicateSourceId ?? SourceSlideId,
             Objects = SlideObjectTree.Map(slide.Objects, item => SlideConnectorGeometry.RemapAnchors(item, ids) with { Id = ids[item.Id] }),
             Animations = [.. slide.Animations.Select(effect => effect with
             {

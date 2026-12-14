@@ -151,6 +151,27 @@ public partial class WorksWindow
         }
         Console.WriteLine("WORKS_NATIVE_SLIDE_REMOVAL_DESKTOP_OK");
 
+        await WaitAsync(() => LifetimePart<WorkButton>(presentation, "PART_DuplicateSlide") is { IsVisible: true, IsEnabled: true },
+            "find the duplicate slide command");
+        LifetimePart<WorkButton>(presentation, "PART_DuplicateSlide")!.PerformClick();
+        await WaitAsync(() => slideTab.Session.Snapshot.Document is PresentationDocument { Slides: [_, { } copy] } &&
+            copy.Id != overview.Id && copy.Notes == overview.Notes, "duplicate the slide with notes");
+        Guid duplicate = ((PresentationDocument)slideTab.Session.Snapshot.Document).Slides[1].Id;
+        await WaitAsync(() => LifetimePart<WorkButton>(presentation, "PART_InsertSlide") is { IsVisible: true, IsEnabled: true },
+            "find the insert slide command");
+        LifetimePart<WorkButton>(presentation, "PART_InsertSlide")!.PerformClick();
+        await WaitAsync(() => slideTab.Session.Snapshot.Document is PresentationDocument { Slides: [_, _, { } added] } &&
+            added.Id != overview.Id && added.Id != duplicate, "insert a slide after the copy");
+        if (!await _model.SaveAsync(slideTab, saveAs: false) || slideTab.Session.IsDirty)
+            throw new InvalidOperationException("The added slides could not be saved to the current PPTX.");
+        await using (var saved = await PowerPointSdk.OpenAsync(sourcePath))
+        {
+            var pages = PowerPointSdk.GetDocument(saved).Slides;
+            if (pages.Length != 3 || pages[0].Id != overview.Id || pages[1].Id != duplicate || pages[1].Notes != overview.Notes)
+                throw new InvalidOperationException("The current PPTX lost the inserted slide, copied notes, or original identity.");
+        }
+        Console.WriteLine("WORKS_NATIVE_SLIDE_INSERTION_DESKTOP_OK");
+
         async Task<T> OpenAsync<T>(string path) where T : DocumentPane
         {
             await _model.OpenPathAsync(path, remember: false, autoShow: true);

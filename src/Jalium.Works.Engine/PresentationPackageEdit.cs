@@ -3,12 +3,14 @@ using System.Collections.Immutable;
 namespace Jalium.Works.Engine;
 
 internal sealed record PresentationPackageLayout(string MainPart, ImmutableDictionary<Guid, PresentationSourceSlide> Slides,
-    PresentationSlideOrderSource SlideOrder);
+    PresentationSlideOrderSource SlideOrder, PresentationSlideInsertionSource Insertion);
 
 internal sealed record PresentationSourceSlide(string Part, string? NotesPart, PresentationTextSource? Notes,
     ImmutableDictionary<Guid, PresentationSourceShape> Shapes)
 {
     internal int? ShapeAppendIndex { get; init; }
+    internal string? LayoutPart { get; init; }
+    internal string? CopyDependency { get; init; }
 }
 
 internal sealed record PresentationSourceShape(uint NativeId, bool LocalTransform, PresentationTextSource? Text,
@@ -76,7 +78,7 @@ internal sealed record PresentationShowEdit(string MainPart, ImmutableArray<Guid
     ImmutableArray<PresentationCustomShow> After, Guid? DefaultShowId, bool DefaultChanged);
 
 internal sealed record PresentationPackageEdit(ImmutableArray<PresentationSlideEdit> Slides, PresentationHandoutEdit? Handout,
-    PresentationShowEdit? Shows, PresentationSlideOrderEdit? SlideOrder, PresentationSlideRemoval? Removal)
+    PresentationShowEdit? Shows, PresentationSlideOrderEdit? SlideOrder, PresentationSlideRemoval? Removal, PresentationSlideInsertion? Insertion)
 {
     internal static PresentationPackageEdit? ForChanges(PresentationDocument before, PresentationDocument after,
         PresentationPackageLayout layout, out CompatibilityNotice? blocked)
@@ -103,8 +105,11 @@ internal sealed record PresentationPackageEdit(ImmutableArray<PresentationSlideE
         var previousSlides = before.Slides.ToDictionary(slide => slide.Id);
         var remaining = after.Slides.Select(slide => slide.Id).ToHashSet();
         var removed = before.Slides.Where(slide => !remaining.Contains(slide.Id)).Select(slide => slide.Id).ToImmutableHashSet();
+        var insertion = PresentationSlideInsertion.Create(before, after, layout, out blocked);
+        if (blocked is not null) return null;
         if (after with { HandoutMaster = before.HandoutMaster, Slides = before.Slides,
                 Sections = before.Sections, Assets = before.Assets, MediaAssets = before.MediaAssets, VisualAssets = before.VisualAssets,
+                CommentThreads = insertion is null ? after.CommentThreads : before.CommentThreads,
                 CustomShows = before.CustomShows, DefaultCustomShowId = before.DefaultCustomShowId } != before ||
             !KeepsAssets(before.Assets, after.Assets) || !KeepsAssets(before.MediaAssets, after.MediaAssets) ||
             !KeepsAssets(before.VisualAssets, after.VisualAssets))
@@ -113,11 +118,6 @@ internal sealed record PresentationPackageEdit(ImmutableArray<PresentationSlideE
             return null;
         }
 
-        if (after.Slides.Any(slide => !previousSlides.ContainsKey(slide.Id)))
-        {
-            blocked = Unsupported(layout.MainPart, "演示文稿的幻灯片集合发生了变化。");
-            return null;
-        }
         var removal = PresentationSlideRemoval.Create(removed, layout, showsChanged, out blocked);
         if (blocked is not null) return null;
         var slideOrder = PresentationSlideOrderEdit.Create(before, after, layout, defaultChanged, removal, out blocked);
@@ -127,7 +127,7 @@ internal sealed record PresentationPackageEdit(ImmutableArray<PresentationSlideE
         for (int index = 0; index < after.Slides.Length; index++)
         {
             var current = after.Slides[index];
-            var previous = previousSlides[current.Id];
+            if (!previousSlides.TryGetValue(current.Id, out var previous)) continue;
             if (ReferenceEquals(previous, current)) continue;
             if (!layout.Slides.TryGetValue(previous.Id, out var source)) return null;
             if (current with { Objects = previous.Objects, Notes = previous.Notes, Hidden = previous.Hidden } != previous)
@@ -164,15 +164,16 @@ internal sealed record PresentationPackageEdit(ImmutableArray<PresentationSlideE
             if (notes is not null || hidden.HasValue || shapes.Count != 0 || !appends.IsEmpty)
                 edits.Add(new(previous.Id, index, source.Part, source.NotesPart, notes, hidden, shapes.ToImmutable(), appends));
         }
-        var shows = showsChanged || edits.Any(slide => slide.Shapes.Any(shape => shape.CustomShowAction is not null))
+        var shows = insertion is not null || showsChanged || edits.Any(slide => slide.Shapes.Any(shape => shape.CustomShowAction is not null))
             ? new PresentationShowEdit(layout.MainPart, [.. before.Slides.Select(slide => slide.Id)], before.CustomShows, after.CustomShows,
                 after.DefaultCustomShowId, defaultChanged) : null;
         return edits.Count == 0 && handout is null && shows is null && slideOrder is null
-            ? null : new(edits.ToImmutable(), handout, shows, slideOrder, removal);
+            ? null : new(edits.ToImmutable(), handout, shows, slideOrder, removal, insertion);
 
         bool KeepsAssets<T>(ImmutableDictionary<Guid, T> original, ImmutableDictionary<Guid, T> revised) =>
-            ReferenceEquals(original, revised) || !removed.IsEmpty && revised.All(item =>
-                original.TryGetValue(item.Key, out var prior) && EqualityComparer<T>.Default.Equals(item.Value, prior));
+            ReferenceEquals(original, revised) || (!removed.IsEmpty || insertion is not null) &&
+            (!removed.IsEmpty || original.Keys.All(revised.ContainsKey)) && revised.All(item =>
+                original.TryGetValue(item.Key, out var prior) ? EqualityComparer<T>.Default.Equals(item.Value, prior) : insertion is not null);
     }
 
     private static bool CanAppendShape(SlideObject shape) =>
