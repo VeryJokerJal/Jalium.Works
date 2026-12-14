@@ -4,14 +4,19 @@ using System.Globalization;
 namespace Jalium.Works.Engine;
 
 internal sealed record PresentationSlideOrderSource(bool CanPatch, PresentationSectionListSource? Sections,
-    ImmutableDictionary<string, Guid> Identities, ImmutableArray<string> NumberedLinkParts,
-    ImmutableArray<PresentationSlideRangeSource> Ranges, ImmutableArray<PresentationSectionZoomSource> SectionZooms);
+    ImmutableDictionary<string, Guid> Identities, ImmutableArray<PresentationNumberedLinkSource> NumberedLinks,
+    ImmutableArray<PresentationSlideRangeSource> Ranges, ImmutableArray<PresentationSectionZoomSource> SectionZooms,
+    ImmutableArray<PresentationSlideZoomReference> SlideZooms, PresentationSlideRemovalSource Removal);
 
 internal sealed record PresentationSectionListSource(bool HasAdditionalData, ImmutableHashSet<Guid> SectionsWithAdditionalData);
 
 internal readonly record struct PresentationSlideRangeSource(string Part, string Container, int First, int Last);
 
 internal readonly record struct PresentationSectionZoomSource(string Part, Guid? SlideId, Guid SectionId);
+
+internal readonly record struct PresentationNumberedLinkSource(string Part, int Index, bool CanRemove);
+
+internal readonly record struct PresentationSlideZoomReference(string Part, Guid Target);
 
 internal readonly record struct PresentationSlideRangeEdit(PresentationSlideRangeSource Before, PresentationSlideRangeSource After);
 
@@ -20,7 +25,7 @@ internal sealed record PresentationSlideOrderEdit(ImmutableArray<Guid> Before, I
     ImmutableArray<PresentationSection> RevisedSections, bool SectionsChanged, ImmutableArray<PresentationSlideRangeEdit> Ranges)
 {
     internal static PresentationSlideOrderEdit? Create(PresentationDocument before, PresentationDocument after,
-        PresentationPackageLayout layout, bool defaultShowChanged, out CompatibilityNotice? blocked)
+        PresentationPackageLayout layout, bool defaultShowChanged, PresentationSlideRemoval? removal, out CompatibilityNotice? blocked)
     {
         blocked = null;
         ImmutableArray<Guid> oldOrder = [.. before.Slides.Select(slide => slide.Id)];
@@ -56,7 +61,8 @@ internal sealed record PresentationSlideOrderEdit(ImmutableArray<Guid> Before, I
             var revisedStarts = PresentationZooms.SectionStarts(after);
             foreach (var reference in source.SectionZooms)
             {
-                if (!originalSections.Contains(reference.SectionId) || revisedSections.Contains(reference.SectionId) &&
+                if (removal?.Parts.Contains(reference.Part) == true || !originalSections.Contains(reference.SectionId) ||
+                    revisedSections.Contains(reference.SectionId) &&
                     originalStarts.GetValueOrDefault(reference.SectionId) == revisedStarts.GetValueOrDefault(reference.SectionId)) continue;
                 blocked = Dependency(reference.Part, "这次分节或排序编辑会改变节缩放的原始目标。请另存兼容副本。") with
                 {
@@ -67,7 +73,24 @@ internal sealed record PresentationSlideOrderEdit(ImmutableArray<Guid> Before, I
         }
 
         var indices = newOrder.Select((id, index) => (id, index)).ToDictionary(item => item.id, item => item.index);
-        ImmutableArray<int> destinations = [.. oldOrder.Select(id => indices[id])];
+        ImmutableArray<int> destinations = [.. oldOrder.Select(id => indices.GetValueOrDefault(id, -1))];
+        if (removal is not null)
+        {
+            foreach (var reference in source.SlideZooms)
+                if (!indices.ContainsKey(reference.Target) && !removal.Parts.Contains(reference.Part))
+                {
+                    blocked = PresentationSlideRemoval.Dependency(reference.Part, reference.Target);
+                    return null;
+                }
+            foreach (var link in source.NumberedLinks)
+                if (link.Index < destinations.Length && destinations[link.Index] < 0 && !link.CanRemove &&
+                    !removal.Parts.Contains(link.Part))
+                {
+                    blocked = PresentationSlideRemoval.Dependency(link.Part, oldOrder[link.Index]);
+                    return null;
+                }
+        }
+
         var ranges = ImmutableArray.CreateBuilder<PresentationSlideRangeEdit>();
         if (orderChanged)
         {
@@ -89,21 +112,27 @@ internal sealed record PresentationSlideOrderEdit(ImmutableArray<Guid> Before, I
     private static bool TryRemapRange(PresentationSlideRangeSource range, ImmutableArray<int> order,
         out PresentationSlideRangeSource revised)
     {
-        int first = order[range.First], last = first;
-        for (int index = range.First + 1; index <= range.Last; index++)
+        int first = int.MaxValue, last = -1, count = 0;
+        for (int index = range.First; index <= range.Last; index++)
         {
-            first = Math.Min(first, order[index]);
-            last = Math.Max(last, order[index]);
+            int target = order[index];
+            if (target < 0) continue;
+            first = Math.Min(first, target);
+            last = Math.Max(last, target);
+            count++;
         }
         revised = range with { First = first, Last = last };
-        return last - first == range.Last - range.First;
+        return count > 0 && last - first == count - 1;
     }
 
     internal static bool IsSlideIdentity(string key) => TryOrdinal(key, out _, out _);
 
-    internal string ReindexIdentity(string key) => TryOrdinal(key, out int end, out int index) &&
-        index < Destinations.Length && Destinations[index] != index
-        ? string.Concat("slide:", Destinations[index].ToString(CultureInfo.InvariantCulture), key.AsSpan(end)) : key;
+    internal string? ReindexIdentity(string key)
+    {
+        if (!TryOrdinal(key, out int end, out int index) || index >= Destinations.Length || Destinations[index] == index) return key;
+        int destination = Destinations[index];
+        return destination < 0 ? null : string.Concat("slide:", destination.ToString(CultureInfo.InvariantCulture), key.AsSpan(end));
+    }
 
     private static bool TryOrdinal(string key, out int end, out int index)
     {

@@ -5,8 +5,6 @@ namespace Jalium.Works.Engine;
 
 internal static partial class OpenXmlFormat
 {
-    private sealed record PackageLocalRelationship(string Owner, string Id, string Type, string Target);
-
     private static ImmutableArray<WorksheetRemovalDependency> ReadWorksheetRemovalDependencies(PackageReader package,
         string workbookPart, XElement workbook, ImmutableDictionary<Guid, WorksheetCopySource> sources)
     {

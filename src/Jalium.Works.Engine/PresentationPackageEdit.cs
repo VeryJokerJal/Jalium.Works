@@ -76,7 +76,7 @@ internal sealed record PresentationShowEdit(string MainPart, ImmutableArray<Guid
     ImmutableArray<PresentationCustomShow> After, Guid? DefaultShowId, bool DefaultChanged);
 
 internal sealed record PresentationPackageEdit(ImmutableArray<PresentationSlideEdit> Slides, PresentationHandoutEdit? Handout,
-    PresentationShowEdit? Shows, PresentationSlideOrderEdit? SlideOrder)
+    PresentationShowEdit? Shows, PresentationSlideOrderEdit? SlideOrder, PresentationSlideRemoval? Removal)
 {
     internal static PresentationPackageEdit? ForChanges(PresentationDocument before, PresentationDocument after,
         PresentationPackageLayout layout, out CompatibilityNotice? blocked)
@@ -100,22 +100,27 @@ internal sealed record PresentationPackageEdit(ImmutableArray<PresentationSlideE
 
         bool defaultChanged = before.DefaultCustomShowId != after.DefaultCustomShowId;
         bool showsChanged = defaultChanged || !PresentationCustomShows.Equal(before.CustomShows, after.CustomShows);
+        var previousSlides = before.Slides.ToDictionary(slide => slide.Id);
+        var remaining = after.Slides.Select(slide => slide.Id).ToHashSet();
+        var removed = before.Slides.Where(slide => !remaining.Contains(slide.Id)).Select(slide => slide.Id).ToImmutableHashSet();
         if (after with { HandoutMaster = before.HandoutMaster, Slides = before.Slides,
-                Sections = before.Sections,
+                Sections = before.Sections, Assets = before.Assets, MediaAssets = before.MediaAssets, VisualAssets = before.VisualAssets,
                 CustomShows = before.CustomShows, DefaultCustomShowId = before.DefaultCustomShowId } != before ||
-            before.Slides.Length != after.Slides.Length)
+            !KeepsAssets(before.Assets, after.Assets) || !KeepsAssets(before.MediaAssets, after.MediaAssets) ||
+            !KeepsAssets(before.VisualAssets, after.VisualAssets))
         {
             blocked = Unsupported(layout.MainPart, "演示文稿结构或资源发生了变化。");
             return null;
         }
 
-        var previousSlides = before.Slides.ToDictionary(slide => slide.Id);
         if (after.Slides.Any(slide => !previousSlides.ContainsKey(slide.Id)))
         {
             blocked = Unsupported(layout.MainPart, "演示文稿的幻灯片集合发生了变化。");
             return null;
         }
-        var slideOrder = PresentationSlideOrderEdit.Create(before, after, layout, defaultChanged, out blocked);
+        var removal = PresentationSlideRemoval.Create(removed, layout, showsChanged, out blocked);
+        if (blocked is not null) return null;
+        var slideOrder = PresentationSlideOrderEdit.Create(before, after, layout, defaultChanged, removal, out blocked);
         if (blocked is not null) return null;
 
         var edits = ImmutableArray.CreateBuilder<PresentationSlideEdit>();
@@ -154,7 +159,7 @@ internal sealed record PresentationPackageEdit(ImmutableArray<PresentationSlideE
                 }
                 revised = revised.Slice(0, previous.Objects.Length);
             }
-            if (!PlanShapes(previous.Id, previous.Objects, revised, source, shapes, out blocked)) return null;
+            if (!PlanShapes(previous.Id, previous.Objects, revised, source, removed, shapes, out blocked)) return null;
             bool? hidden = previous.Hidden == current.Hidden ? null : current.Hidden;
             if (notes is not null || hidden.HasValue || shapes.Count != 0 || !appends.IsEmpty)
                 edits.Add(new(previous.Id, index, source.Part, source.NotesPart, notes, hidden, shapes.ToImmutable(), appends));
@@ -163,7 +168,11 @@ internal sealed record PresentationPackageEdit(ImmutableArray<PresentationSlideE
             ? new PresentationShowEdit(layout.MainPart, [.. before.Slides.Select(slide => slide.Id)], before.CustomShows, after.CustomShows,
                 after.DefaultCustomShowId, defaultChanged) : null;
         return edits.Count == 0 && handout is null && shows is null && slideOrder is null
-            ? null : new(edits.ToImmutable(), handout, shows, slideOrder);
+            ? null : new(edits.ToImmutable(), handout, shows, slideOrder, removal);
+
+        bool KeepsAssets<T>(ImmutableDictionary<Guid, T> original, ImmutableDictionary<Guid, T> revised) =>
+            ReferenceEquals(original, revised) || !removed.IsEmpty && revised.All(item =>
+                original.TryGetValue(item.Key, out var prior) && EqualityComparer<T>.Default.Equals(item.Value, prior));
     }
 
     private static bool CanAppendShape(SlideObject shape) =>
@@ -178,7 +187,7 @@ internal sealed record PresentationPackageEdit(ImmutableArray<PresentationSlideE
         });
 
     private static bool PlanShapes(Guid slideId, ImmutableArray<SlideObject> before, ImmutableArray<SlideObject> after, PresentationSourceSlide source,
-        ImmutableArray<PresentationShapeEdit>.Builder edits, out CompatibilityNotice? blocked)
+        ImmutableHashSet<Guid> removed, ImmutableArray<PresentationShapeEdit>.Builder edits, out CompatibilityNotice? blocked)
     {
         blocked = null;
         if (before.Length != after.Length)
@@ -192,7 +201,7 @@ internal sealed record PresentationPackageEdit(ImmutableArray<PresentationSlideE
             var current = after[index];
             if (ReferenceEquals(previous, current)) continue;
             if (!source.Shapes.TryGetValue(previous.Id, out var shape) ||
-                !PlanShape(previous, current, shape, source.Shapes, out var edit))
+                !PlanShape(previous, current, shape, source.Shapes, removed, out var edit))
             {
                 var location = shape is null ? source.Part : $"{source.Part}#shape-{shape.NativeId}";
                 blocked = previous.Chart is { WorkbookLink: null } && current.Chart is { WorkbookLink: null } && previous.Chart != current.Chart
@@ -204,14 +213,14 @@ internal sealed record PresentationPackageEdit(ImmutableArray<PresentationSlideE
             }
             if (edit is not null) edits.Add(edit);
             if (previous.Group is { } oldGroup && current.Group is { } newGroup &&
-                !PlanShapes(slideId, oldGroup.Children, newGroup.Children, source, edits, out blocked))
+                !PlanShapes(slideId, oldGroup.Children, newGroup.Children, source, removed, edits, out blocked))
                 return false;
         }
         return true;
     }
 
     private static bool PlanShape(SlideObject before, SlideObject after, PresentationSourceShape source,
-        ImmutableDictionary<Guid, PresentationSourceShape> nativeShapes, out PresentationShapeEdit? edit)
+        ImmutableDictionary<Guid, PresentationSourceShape> nativeShapes, ImmutableHashSet<Guid> removed, out PresentationShapeEdit? edit)
     {
         edit = null;
         var group = after.Group is { } updatedGroup && before.Group is { } originalGroup
@@ -246,7 +255,9 @@ internal sealed record PresentationPackageEdit(ImmutableArray<PresentationSlideE
             return false;
         string? description = before.AlternateText == after.AlternateText ? null : after.AlternateText;
         PresentationCustomShowActionEdit? action = null;
-        if (before.ClickAction != after.ClickAction)
+        // A removed slide's native links are cleaned up alongside its relationships.
+        if (before.ClickAction != after.ClickAction && !(after.ClickAction is null &&
+            before.ClickAction is { Kind: SlideActionKind.Slide, TargetSlideId: { } target } && removed.Contains(target)))
         {
             if (!source.CustomShowActionEditable || before.ClickAction is { Kind: not SlideActionKind.CustomShow } ||
                 after.ClickAction is { Kind: not SlideActionKind.CustomShow }) return false;

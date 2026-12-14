@@ -9,27 +9,31 @@ internal static partial class OpenXmlFormat
     private sealed class PresentationSlideOrderInspector(PackageReader package, string mainPart)
     {
         private readonly HashSet<string> _inspected = new(StringComparer.OrdinalIgnoreCase);
-        private readonly ImmutableArray<string>.Builder _numberedLinks = ImmutableArray.CreateBuilder<string>();
+        private readonly HashSet<PresentationNumberedLinkSource> _numberedLinks = [];
         private readonly HashSet<PresentationSectionZoomSource> _sectionZooms = [];
+        private readonly HashSet<(string Part, uint NativeId)> _slideZooms = [];
 
         internal void Inspect(string? part, XElement? root, Guid? slideId = null)
         {
             if (part is null || root is null || !_inspected.Add(part)) return;
-            bool numbered = false;
             foreach (var element in root.Descendants())
             {
-                if (!numbered && TryNumberedSlideAction(element, out _, out _)) numbered = true;
+                if (TryNumberedSlideAction(element, out _, out int index))
+                    _numberedLinks.Add(new(part, index, IsRemovablePresentationLink(element)));
                 if ((element.Name == SectionZoomNamespace + "sectionZmObj" || element.Name == SummaryZoomNamespace + "summaryZmObj") &&
                     Guid.TryParse(element.Attribute("sectionId")?.Value, out Guid section)) _sectionZooms.Add(new(part, slideId, section));
+                if (element.Name == SlideZoomNamespace + "sldZmObj" &&
+                    uint.TryParse(element.Attribute("sldId")?.Value, NumberStyles.None, CultureInfo.InvariantCulture, out uint nativeId))
+                    _slideZooms.Add((part, nativeId));
             }
-            if (numbered) _numberedLinks.Add(part);
         }
 
-        internal PresentationSlideOrderSource Source(XElement main, int nativeIds, int slideCount, ImmutableArray<PresentationSection> sections)
+        internal PresentationSlideOrderSource Source(XElement main, IReadOnlyDictionary<uint, Guid> nativeIds, int slideCount,
+            ImmutableArray<PresentationSection> sections, IReadOnlyDictionary<string, Guid> slideParts, bool opaqueShows)
         {
             var ns = main.Name.Namespace;
             var lists = main.Elements(ns + "sldIdLst").Take(2).ToArray();
-            bool editable = nativeIds == slideCount && lists is [var list] && list.Elements().Count() == slideCount &&
+            bool editable = nativeIds.Count == slideCount && lists is [var list] && list.Elements().Count() == slideCount &&
                 list.Elements().All(item => item.Name == ns + "sldId" && RelationshipId(item) is not null &&
                     TryPresentationSlideId(item, out uint id) && id is >= 256 and <= int.MaxValue);
             var ranges = ImmutableArray.CreateBuilder<PresentationSlideRangeSource>();
@@ -50,7 +54,10 @@ internal static partial class OpenXmlFormat
                 }
             }
             return new(editable, InspectPresentationSectionList(main, sections), package.TrackedIdentities,
-                _numberedLinks.ToImmutable(), ranges.ToImmutable(), [.. _sectionZooms]);
+                [.. _numberedLinks], ranges.ToImmutable(), [.. _sectionZooms],
+                [.. _slideZooms.Where(zoom => nativeIds.ContainsKey(zoom.NativeId))
+                    .Select(zoom => new PresentationSlideZoomReference(zoom.Part, nativeIds[zoom.NativeId]))],
+                InspectPresentationSlideRemoval(package, mainPart, main, slideParts, opaqueShows));
         }
     }
 
@@ -105,7 +112,7 @@ internal static partial class OpenXmlFormat
     }
 
     private static PresentationSlideOrderSource PatchPresentationSlideOrder(PackageReader package, Dictionary<string, XElement> parts,
-        XElement identities, PresentationPackageLayout layout, PresentationSlideOrderEdit edit)
+        XElement identities, PresentationPackageLayout layout, PresentationSlideOrderEdit edit, PresentationSlideRemoval? removal)
     {
         var source = layout.SlideOrder;
         var main = PackageXml(package, parts, layout.MainPart);
@@ -127,26 +134,33 @@ internal static partial class OpenXmlFormat
         if (edit.SectionsChanged) PatchPresentationSections(package, main, layout.MainPart, native, edit);
         if (!edit.OrderChanged) return source;
 
-        for (int index = 0; index < elements.Length; index++)
-        {
-            package.CheckCancellation();
-            if (edit.Before[index] != edit.After[index]) elements[index].ReplaceWith(new XElement(byId[edit.After[index]]));
-        }
+        ReplaceOrderedElements(slideList, elements, edit.After.Select(id => new XElement(byId[id])).ToArray());
         var keys = identities.Elements(Id + "object").Select(entry => Attr(entry, "key")).ToHashSet(StringComparer.Ordinal);
         foreach (var (key, id) in source.Identities)
             if (keys.Add(key)) identities.Add(new XElement(Id + "object", new XAttribute("key", key), new XAttribute("id", id)));
-        foreach (var entry in identities.Elements(Id + "object"))
-            if (Attr(entry, "key") is { } key && edit.ReindexIdentity(key) is { } revised && revised != key)
-                entry.SetAttributeValue("key", revised);
+        foreach (var entry in identities.Elements(Id + "object").ToArray())
+            if (Attr(entry, "key") is { } key)
+            {
+                var revised = edit.ReindexIdentity(key);
+                if (revised is null) entry.Remove();
+                else if (revised != key) entry.SetAttributeValue("key", revised);
+            }
 
-        foreach (var path in source.NumberedLinkParts)
+        foreach (var path in source.NumberedLinks.Select(reference => reference.Part).Distinct(StringComparer.OrdinalIgnoreCase))
         {
+            if (removal?.Parts.Contains(path) == true) continue;
             var root = parts.GetValueOrDefault(path) ?? package.Xml(path);
-            foreach (var element in root.Descendants())
+            foreach (var element in root.Descendants().ToArray())
                 if (TryNumberedSlideAction(element, out var action, out int index) && index < edit.Destinations.Length &&
                     edit.Destinations[index] != index)
                 {
-                    action!.Value = action.Value[..ShowJumpAction.Length] + (edit.Destinations[index] + 1).ToString(CultureInfo.InvariantCulture);
+                    if (edit.Destinations[index] < 0)
+                    {
+                        if (!IsRemovablePresentationLink(element)) throw InvalidPresentationPatch();
+                        element.Remove();
+                    }
+                    else
+                        action!.Value = action.Value[..ShowJumpAction.Length] + (edit.Destinations[index] + 1).ToString(CultureInfo.InvariantCulture);
                     parts[path] = root;
                 }
         }
@@ -159,10 +173,18 @@ internal static partial class OpenXmlFormat
             node.SetAttributeValue("end", range.After.Last + 1);
         }
         var remappedRanges = edit.Ranges.ToDictionary(change => change.Before, change => change.After);
+        var remappedIdentities = ImmutableDictionary.CreateBuilder<string, Guid>(StringComparer.Ordinal);
+        foreach (var (key, id) in source.Identities)
+            if (edit.ReindexIdentity(key) is { } revised) remappedIdentities.Add(revised, id);
         return source with
         {
-            Identities = source.Identities.ToImmutableDictionary(item => edit.ReindexIdentity(item.Key), item => item.Value, StringComparer.Ordinal),
-            Ranges = [.. source.Ranges.Select(range => remappedRanges.GetValueOrDefault(range, range))]
+            Identities = remappedIdentities.ToImmutable(),
+            Ranges = [.. source.Ranges.Select(range => remappedRanges.GetValueOrDefault(range, range))],
+            NumberedLinks = [.. source.NumberedLinks.Where(link => removal?.Parts.Contains(link.Part) != true &&
+                (link.Index >= edit.Destinations.Length || edit.Destinations[link.Index] >= 0))
+                .Select(link => link.Index >= edit.Destinations.Length ? link : link with { Index = edit.Destinations[link.Index] })],
+            SectionZooms = [.. source.SectionZooms.Where(zoom => removal?.Parts.Contains(zoom.Part) != true)],
+            SlideZooms = [.. source.SlideZooms.Where(zoom => removal?.Parts.Contains(zoom.Part) != true)]
         };
     }
 

@@ -705,12 +705,16 @@ public static partial class DocumentStore
                 "保存将更新原包内的相关内容、计算信息或页面设置。未涉及的关系、扩展、图表与资源继续使用原内容。"), .. edits.Notices]);
         if (plan.PresentationEdits is { } presentationEdits)
         {
-            string message = presentationEdits.SlideOrder is not null
-                ? "保存将在原演示包更新幻灯片顺序或分节。保留原有幻灯片、标识、版式及相关资源。"
-                : presentationEdits.Slides.Any(slide => !slide.ShapeAppends.IsEmpty)
-                    ? "保存将在原演示包追加可编辑对象。未涉及的对象、关系、扩展与资源继续使用原内容。"
-                    : "保存将在原包更新相关幻灯片、图表数据、表格或讲者备注。未涉及的对象、关系、扩展与资源继续使用原内容。";
-            return new SavePreview(format, [new("PPT-PACKAGE-PRESERVED", "演示文稿", CompatibilityImpact.Information, message)]);
+            string message = presentationEdits switch
+            {
+                { Removal: not null } => "保存将在原演示包删除所选幻灯片及其独占的备注、批注和资源，更新相关分节、放映与链接。",
+                { SlideOrder: not null } => "保存将在原演示包更新幻灯片顺序或分节。保留原有幻灯片、标识、版式及相关资源。",
+                _ when presentationEdits.Slides.Any(slide => !slide.ShapeAppends.IsEmpty) =>
+                    "保存将在原演示包追加可编辑对象。未涉及的对象、关系、扩展与资源继续使用原内容。",
+                _ => "保存将在原包更新相关幻灯片、图表数据、表格或讲者备注。未涉及的对象、关系、扩展与资源继续使用原内容。"
+            };
+            return new SavePreview(format, [new("PPT-PACKAGE-PRESERVED", "演示文稿", CompatibilityImpact.Information, message),
+                .. presentationEdits.Removal?.Notices ?? []]);
         }
         if (plan.XlsbValues is { } binary)
             return new SavePreview(format, [new("XLSB-PACKAGE-PRESERVED", "工作簿", CompatibilityImpact.Information,

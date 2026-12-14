@@ -141,11 +141,19 @@ internal static partial class OpenXmlFormat
         var parts = new Dictionary<string, XElement>(StringComparer.OrdinalIgnoreCase);
         var binaries = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase);
         var binaryEdits = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase);
+        var deleted = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         ImmutableDictionary<Guid, PresentationSourceSlide>.Builder? updatedSlides = null;
         string identities = PreservePackageIdentityScope(package, parts, "ppt/works-source-identities");
         var showNumbers = edit.Shows is { } shows ? PatchCustomShows(package, parts, identities, shows) : null;
         var orderSource = edit.SlideOrder is { } order
-            ? PatchPresentationSlideOrder(package, parts, PackageXml(package, parts, identities), layout, order) : layout.SlideOrder;
+            ? PatchPresentationSlideOrder(package, parts, PackageXml(package, parts, identities), layout, order, edit.Removal) : layout.SlideOrder;
+        if (edit.Removal is { } removal)
+        {
+            PatchRemovedPresentationParts(package, parts, removal, layout.MainPart, deleted);
+            updatedSlides = layout.Slides.ToBuilder();
+            foreach (var (id, slide) in layout.Slides)
+                if (removal.Parts.Contains(slide.Part)) updatedSlides.Remove(id);
+        }
         if (edit.Shows is { DefaultChanged: true })
             orderSource = orderSource with { Ranges = [.. orderSource.Ranges.Where(range => range.Container != "showPr")] };
         Dictionary<string, XElement>? identityEntries = null;
@@ -219,8 +227,21 @@ internal static partial class OpenXmlFormat
         if (edit.Handout is { } handout) PatchHandoutMaster(package, parts, handout, token);
         var revised = updatedSlides is null && ReferenceEquals(orderSource, layout.SlideOrder) ? null :
             layout with { Slides = updatedSlides?.ToImmutable() ?? layout.Slides, SlideOrder = orderSource };
-        return (WritePatchedPackage(bytes, parts, new HashSet<string>(StringComparer.OrdinalIgnoreCase), token,
-            binaryEdits: binaryEdits, binaryAdditions: binaries), revised);
+        byte[] result = WritePatchedPackage(bytes, parts, deleted, token, binaryEdits: binaryEdits, binaryAdditions: binaries);
+        if (edit.Removal is not null || edit.Handout is not null || edit.Shows is not null ||
+            edit.Slides.Any(slide => !slide.ShapeAppends.IsEmpty))
+        {
+            using var saved = new PackageReader(result, token);
+            var current = revised ?? layout;
+            var slideParts = current.Slides.ToDictionary(item => item.Value.Part, item => item.Key, StringComparer.OrdinalIgnoreCase);
+            orderSource = orderSource with
+            {
+                Removal = InspectPresentationSlideRemoval(saved, current.MainPart, saved.Xml(current.MainPart), slideParts,
+                    orderSource.Removal.OpaqueShows)
+            };
+            revised = current with { SlideOrder = orderSource };
+        }
+        return (result, revised);
     }
 
     private static PresentationSourceSlide AppendPresentationShapes(XElement tree, PresentationSlideEdit edit,

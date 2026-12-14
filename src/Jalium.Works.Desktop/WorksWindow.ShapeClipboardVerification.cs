@@ -136,6 +136,21 @@ public partial class WorksWindow
         }
         Console.WriteLine("WORKS_NATIVE_SLIDE_ORDER_DESKTOP_OK");
 
+        await WaitAsync(() => LifetimePart<WorkButton>(presentation, "PART_DeleteSlide") is { IsVisible: true, IsEnabled: true },
+            "find the delete slide command");
+        LifetimePart<WorkButton>(presentation, "PART_DeleteSlide")!.PerformClick();
+        await WaitAsync(() => slideTab.Session.Snapshot.Document is PresentationDocument { Slides: [{ } page] } &&
+            page.Id == overview.Id, "remove the slide from the presentation");
+        if (!await _model.SaveAsync(slideTab, saveAs: false) || slideTab.Session.IsDirty)
+            throw new InvalidOperationException("Removing the slide could not be saved to the current PPTX.");
+        await using (var saved = await PowerPointSdk.OpenAsync(sourcePath))
+        {
+            var remaining = PowerPointSdk.GetDocument(saved).Slides.Single();
+            if (remaining.Id != overview.Id || remaining.Notes != overview.Notes)
+                throw new InvalidOperationException("Removing a slide changed the surviving slide or its notes.");
+        }
+        Console.WriteLine("WORKS_NATIVE_SLIDE_REMOVAL_DESKTOP_OK");
+
         async Task<T> OpenAsync<T>(string path) where T : DocumentPane
         {
             await _model.OpenPathAsync(path, remember: false, autoShow: true);

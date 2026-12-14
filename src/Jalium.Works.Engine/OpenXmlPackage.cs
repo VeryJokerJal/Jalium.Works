@@ -5,6 +5,8 @@ using System.Xml.Linq;
 
 namespace Jalium.Works.Engine;
 
+internal sealed record PackageLocalRelationship(string Owner, string Id, string Type, string Target);
+
 internal static partial class OpenXmlFormat
 {
     private const string OfficeRelationship = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/";

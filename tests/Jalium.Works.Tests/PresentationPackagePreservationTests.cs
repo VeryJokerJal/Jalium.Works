@@ -385,6 +385,133 @@ public sealed class PresentationPackagePreservationTests : IDisposable
     }
 
     [Fact]
+    public async Task RemovingSlidesUpdatesLinksAndShowsAndRetainsUnrelatedNativeParts()
+    {
+        string path = await Fixture(withStructure: true);
+        const string main = "ppt/presentation.xml";
+        const string mainRelations = "ppt/_rels/presentation.xml.rels";
+        const string first = "ppt/slides/slide1.xml";
+        const string firstRelations = "ppt/slides/_rels/slide1.xml.rels";
+        const string second = "ppt/slides/slide2.xml";
+        const string secondRelations = "ppt/slides/_rels/slide2.xml.rels";
+        const string secondNotes = "ppt/notesSlides/notesSlide2.xml";
+        const string secondNotesRelations = "ppt/notesSlides/_rels/notesSlide2.xml.rels";
+        const string third = "ppt/slides/slide3.xml";
+        const string detached = "ppt/embeddings/detached.bin";
+        using (var zip = ZipFile.Open(path, ZipArchiveMode.Update))
+        {
+            var slide = ReadPart(zip, first);
+            var shapes = slide.Descendants(P + "cNvPr").Skip(1).ToArray();
+            shapes[0].AddFirst(new XElement(A + "hlinkClick", new XAttribute(R + "id", "rIdRemoved"),
+                new XAttribute("action", "ppaction://hlinksldjump")));
+            shapes[1].AddFirst(new XElement(A + "hlinkClick", new XAttribute(R + "id", ""),
+                new XAttribute("action", "ppaction://hlinkshowjump?jump=3")));
+            WritePart(zip, first, slide);
+            var relationships = ReadPart(zip, firstRelations);
+            relationships.Add(new XElement(relationships.Name.Namespace + "Relationship",
+                new XAttribute("Id", "rIdRemoved"), new XAttribute("Type", R.NamespaceName + "/slide"), new XAttribute("Target", "slide2.xml")));
+            WritePart(zip, firstRelations, relationships);
+
+            var owned = ReadPart(zip, secondRelations);
+            owned.Add(new XElement(owned.Name.Namespace + "Relationship", new XAttribute("Id", "rIdDetached"),
+                new XAttribute("Type", "urn:example:extension-payload"), new XAttribute("Target", "../embeddings/detached.bin")));
+            WritePart(zip, secondRelations, owned);
+            var types = ReadPart(zip, "[Content_Types].xml");
+            types.Add(new XElement(types.Name.Namespace + "Override", new XAttribute("PartName", "/" + detached),
+                new XAttribute("ContentType", "application/octet-stream")));
+            WritePart(zip, "[Content_Types].xml", types);
+            using var bytes = zip.CreateEntry(detached).Open();
+            bytes.Write([41, 91, 13]);
+        }
+
+        var original = Parts(path);
+        await using var session = await PowerPointSdk.OpenAsync(path);
+        var baseline = PowerPointSdk.GetDocument(session);
+        var (cover, removed, appendix) = (baseline.Slides[0], baseline.Slides[1], baseline.Slides[2]);
+        Assert.Equal(removed.Id, cover.Objects[0].ClickAction?.TargetSlideId);
+        Apply(session, baseline.Slides.RemoveAt(1));
+        var preflight = session.PreflightSave(path);
+        Assert.Equal(SavePreflightState.PreservesSource, preflight.State);
+        Assert.Contains(preflight.Notices, item => item.Code == "PPT-PACKAGE-RETAINED-PART" && item.Location == detached);
+        Assert.True((await session.SaveAsync(path)).SourceCommitted);
+
+        var written = Parts(path);
+        AssertUnchanged(original, written, "[Content_Types].xml", "_rels/.rels", main, mainRelations, first, firstRelations,
+            second, secondRelations, secondNotes, secondNotesRelations);
+        Assert.DoesNotContain(second, written.Keys);
+        Assert.DoesNotContain(secondRelations, written.Keys);
+        Assert.DoesNotContain(secondNotes, written.Keys);
+        Assert.DoesNotContain(secondNotesRelations, written.Keys);
+        Assert.DoesNotContain(Parse(written["[Content_Types].xml"]).Elements(), node =>
+            (string?)node.Attribute("PartName") == "/" + second || (string?)node.Attribute("PartName") == "/" + secondNotes);
+        Assert.DoesNotContain(Parse(written[firstRelations]).Elements(), item => (string?)item.Attribute("Id") == "rIdRemoved");
+        Assert.Equal("ppaction://hlinkshowjump?jump=2",
+            (string?)Parse(written[first]).Descendants(A + "hlinkClick").Single().Attribute("action"));
+        await using (var reopened = await PowerPointSdk.OpenAsync(path))
+        {
+            var result = PowerPointSdk.GetDocument(reopened);
+            Assert.Equal(new[] { cover.Id, appendix.Id }, result.Slides.Select(slide => slide.Id));
+            Assert.Equal(cover.Animations[0].Id, result.Slides[0].Animations[0].Id);
+            Assert.Equal(appendix.Objects[0].Id, result.Slides[1].Objects[0].Id);
+            Assert.Equal(new[] { cover.Id }, result.Sections[0].SlideIds);
+            Assert.Equal(new[] { appendix.Id }, Assert.Single(result.CustomShows).SlideIds);
+            Assert.Null(result.Slides[0].Objects[0].ClickAction);
+            Assert.Equal(appendix.Id, result.Slides[0].Objects[1].ClickAction?.TargetSlideId);
+        }
+
+        Apply(session, PowerPointSdk.GetDocument(session).Slides.RemoveAt(1));
+        Assert.Equal(SavePreflightState.PreservesSource, session.PreflightSave(path).State);
+        Assert.True((await session.SaveAsync(path)).SourceCommitted);
+        var repeated = Parts(path);
+        Assert.DoesNotContain(third, repeated.Keys);
+        Assert.Empty(Parse(repeated[first]).Descendants(A + "hlinkClick"));
+        await using var final = await PowerPointSdk.OpenAsync(path);
+        Assert.Equal(cover.Id, Assert.Single(PowerPointSdk.GetDocument(final).Slides).Id);
+        Assert.Empty(PowerPointSdk.GetDocument(final).CustomShows);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task OpaqueReferencesInSurvivingSlideBlockOriginalDeletionBeforeWriting(bool numberedLink)
+    {
+        string path = await Fixture(withStructure: true);
+        const string owner = "ppt/slides/slide3.xml";
+        const string relations = "ppt/slides/_rels/slide3.xml.rels";
+        using (var zip = ZipFile.Open(path, ZipArchiveMode.Update))
+        {
+            var slide = ReadPart(zip, owner);
+            var record = new XElement(Vendor + "record");
+            if (numberedLink)
+                record.Add(new XElement(A + "hlinkClick", new XAttribute(R + "id", ""),
+                    new XAttribute("action", "ppaction://hlinkshowjump?jump=2")));
+            else
+                record.SetAttributeValue(R + "id", "rIdVendorTarget");
+            slide.Add(new XElement(P + "extLst", new XElement(P + "ext", new XAttribute("uri", Vendor.NamespaceName),
+                record)));
+            WritePart(zip, owner, slide);
+            if (!numberedLink)
+            {
+                var relationships = ReadPart(zip, relations);
+                relationships.Add(new XElement(relationships.Name.Namespace + "Relationship", new XAttribute("Id", "rIdVendorTarget"),
+                    new XAttribute("Type", "urn:example:protected-slide-link"), new XAttribute("Target", "slide2.xml")));
+                WritePart(zip, relations, relationships);
+            }
+        }
+
+        var original = Parts(path);
+        await using var session = await PowerPointSdk.OpenAsync(path);
+        var deck = PowerPointSdk.GetDocument(session);
+        Apply(session, deck.Slides.RemoveAt(1));
+        var preview = session.PreflightSave(path);
+        Assert.Equal(SavePreflightState.RequiresNewDestination, preview.State);
+        Assert.Contains(preview.Notices, item => item.Code == "PPT-PACKAGE-SLIDE-ORDER" && item.Location == owner &&
+            item.Targets.Any(target => target.ContainerId == deck.Slides[1].Id));
+        await Assert.ThrowsAsync<WorksSdkException>(() => session.SaveAsync(path, new(AllowLoss: true)));
+        AssertUnchanged(original, Parts(path));
+    }
+
+    [Fact]
     public async Task RemapsAContiguousShowRangeAndProtectsTheSourceWhenItWouldSplit()
     {
         string path = await Fixture(withStructure: true);

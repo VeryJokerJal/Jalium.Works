@@ -52,7 +52,9 @@ internal static partial class OpenXmlFormat
             if (TryPresentationSlideId(item, out uint nativeId)) nativeSlideIds.TryAdd(nativeId, id);
             slideParts.Add((slidePart, id));
         }
+        int noticesBeforeShows = notices.Count;
         var shows = ReadCustomShows(package, part, main, slideIds, notices, out var customShowIds);
+        bool opaqueShows = notices.Count != noticesBeforeShows;
         var defaultShow = ReadPresentationShowSettings(package, part, customShowIds, notices);
         var notesBySlide = slideParts.ToDictionary(entry => entry.Part, entry => package.Related(entry.Part, "notesSlide"),
             StringComparer.OrdinalIgnoreCase);
@@ -427,7 +429,7 @@ internal static partial class OpenXmlFormat
             pages = projection.Resolve(pages, width);
         }
         sourceLayout = package.IdentityPart is null || package.IdentityIsReadable
-            ? new(part, sourceSlides.ToImmutable(), orderInspector.Source(main, nativeSlideIds.Count, pages.Length, sections)) : null;
+            ? new(part, sourceSlides.ToImmutable(), orderInspector.Source(main, nativeSlideIds, pages.Length, sections, slideIds, opaqueShows)) : null;
         return new PresentationDocument(package.Identity("document"), pages, width, height)
             { Assets = images.Assets, MediaAssets = mediaReader.Assets, VisualAssets = visualReader.Assets,
                 CommentThreads = comments.Result(), ViewSettings = view, Design = designs.Design,

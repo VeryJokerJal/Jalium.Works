@@ -9,7 +9,7 @@ internal static class SlideCustomShowsExample
     internal static async Task VerifyAsync(CancellationToken token)
     {
         var first = new Slide(Guid.NewGuid(), "#FFFFFF", []);
-        var last = new Slide(Guid.NewGuid(), "#FFFFFF", []);
+        var last = new Slide(Guid.NewGuid(), "#FFFFFF", [], "Briefing notes");
         var show = new PresentationCustomShow(Guid.NewGuid(), "Project briefing", [last.Id, first.Id, last.Id]);
         await using var session = PowerPointSdk.FromDocument(new PresentationDocument(Guid.NewGuid(), [first, last]));
         PowerPointSdk.SetCustomShows(session, [show], show.Id);
@@ -64,6 +64,25 @@ internal static class SlideCustomShowsExample
             !PowerPointSdk.GetSlideShowOrder(readback).SequenceEqual(show.SlideIds))
             throw new InvalidDataException("The native slide sequence, section names, or custom show changed after reopening.");
         Console.WriteLine("WORKS_NATIVE_SLIDE_ORDER_SDK_OK");
+
+        readback.ApplyCommands(new(readback.DocumentId, readback.GetSnapshot().Revision, Guid.NewGuid(),
+            "Remove the briefing slide", [new SetSlides(result.Slides.RemoveAt(0))]));
+        using var removed = new MemoryStream();
+        var removal = await readback.SaveCopyAsync(removed, DocumentFormat.Pptx, cancellationToken: token);
+        if (!removal.Preview.Notices.Any(notice => notice.Code == "PPT-PACKAGE-PRESERVED") ||
+            !unchanged.SequenceEqual(SlideBytes(removed.ToArray(), slidePart)))
+            throw new InvalidDataException("Removing a presentation slide changed an untouched slide part.");
+        removed.Position = 0;
+        using (var archive = new ZipArchive(removed, ZipArchiveMode.Read, leaveOpen: true))
+            if (archive.GetEntry("ppt/slides/slide2.xml") is not null ||
+                archive.GetEntry("ppt/notesSlides/notesSlide2.xml") is not null)
+                throw new InvalidDataException("The removed slide or its notes remained in the updated package.");
+        removed.Position = 0;
+        await using var remaining = await PowerPointSdk.OpenAsync(removed, new("原位删除.pptx"), token);
+        if (PowerPointSdk.GetDocument(remaining).Slides.Single().Id != first.Id ||
+            !PowerPointSdk.GetSlideShowOrder(remaining).SequenceEqual([first.Id]))
+            throw new InvalidDataException("Removing a slide broke the remaining page or the custom show.");
+        Console.WriteLine("WORKS_NATIVE_SLIDE_REMOVAL_SDK_OK");
 
         static byte[] SlideBytes(byte[] originalBytes, string part)
         {

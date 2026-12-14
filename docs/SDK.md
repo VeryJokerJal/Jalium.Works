@@ -1957,6 +1957,8 @@ WordSdk.SetPageBandLink(session, anchor, header: true, TextPageVariant.First, li
 
 重开已有 PPTX 后，受支持的重排与分节编辑可通过 `PPT-PACKAGE-PRESERVED` 原位保存。幻灯片、对象、动画及自定义放映继续使用原有标识，按页码跳转的链接会跟随目标页。原放映或发布范围在新顺序中仍连续时会更新起止页。无法保留的范围、受影响的节缩放和分节扩展通过 `PPT-PACKAGE-SLIDE-ORDER` 指向相关部件，提示另存兼容副本。 [PowerPoint 的原生放映范围](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.presentation.sliderange?view=openxml-3.0.1)
 
+删除源 PPTX 中的幻灯片时，原包保存会清除其页面和独占的备注、批注及已识别资源，更新分节、自定义放映和可识别的跳转链接。其余页面继续使用原来的部件与标识。若仍有无法安全移除的扩展引用，预览会指出引用所在的部件。删除后失去引用而保留在包中的资源会列在 `PPT-PACKAGE-RETAINED-PART` 提示中。
+
 ```csharp
 var deck = PowerPointSdk.GetDocument(session);
 var sectionId = Guid.NewGuid();
