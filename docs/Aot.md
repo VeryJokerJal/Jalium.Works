@@ -12,6 +12,8 @@ Jalium Works 使用 .NET 10 Native AOT 构建 Windows x64 和 Linux x64 的桌�
 
 内嵌图表续编示例重开 DOCX 后修改图表类型、数据和标签，重开带扩展的 PPTX 后修改源单元格数据，并比较图表缓存、内嵌 XLSX 与保留的扩展。Linux X11 通过两款编辑器的图表数据窗格应用更改，保存当前文件并读回数值。成功标记为 `WORKS_EMBEDDED_CHART_EDIT_SDK_OK` 和 `WORKS_EMBEDDED_CHART_EDIT_DESKTOP_OK`。
 
+PowerPoint 页序示例重开包含原生扩展和自定义放映的 PPTX，移动整节并改名，比较未修改的幻灯片部件，重开核对页序及放映列表。Linux X11 从幻灯片工具栏后移页面，保存当前文件并核对对象标识和分节归属。成功标记为 `WORKS_NATIVE_SLIDE_ORDER_SDK_OK` 和 `WORKS_NATIVE_SLIDE_ORDER_DESKTOP_OK`。
+
 链接图表的无窗口示例验证来源拒绝、公式结果、PPTX 和 JWORK 的离线缓存、原包数据点更新、换源、嵌入与撤销。Linux X11 桌面验证图表窗格中的来源与时间、刷新后更新画面、嵌入后编辑和撤销。成功标记为 `WORKS_LINKED_CHART_WORKBOOK_SDK_OK` 和 `WORKS_LINKED_CHART_WORKBOOK_DESKTOP_OK`。 [链接图表示例](../samples/Jalium.Works.Sdk.Headless/LinkedChartWorkbookExample.cs)
 
 Word 链接图表示例验证 DOCX 和 JWORK 离线缓存、断链后保留数据、同源刷新与正文修改同时保存，以及原 DOCX 行内标记和图表扩展的保留。Linux X11 桌面从兼容性定位进入图形窗格，检查来源、时间和刷新后的预览，并操作嵌入和撤销。成功标记为 `WORKS_WORD_LINKED_CHART_SDK_OK` 和 `WORKS_WORD_LINKED_CHART_DESKTOP_OK`。 [Word 链接图表示例](../samples/Jalium.Works.Sdk.Headless/WordLinkedChartExample.cs)

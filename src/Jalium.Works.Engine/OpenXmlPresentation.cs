@@ -12,7 +12,10 @@ internal static partial class OpenXmlFormat
     private static PresentationDocument ReadPresentation(PackageReader package, string part, XElement main,
         ImmutableArray<CompatibilityNotice>.Builder notices, out PresentationPackageLayout? sourceLayout)
     {
+        package.TrackIdentities(PresentationSlideOrderEdit.IsSlideIdentity);
         var sourceSlides = ImmutableDictionary.CreateBuilder<Guid, PresentationSourceSlide>();
+        var orderInspector = new PresentationSlideOrderInspector(package, part);
+        orderInspector.Inspect(part, main);
         var view = ReadPresentationView(package, part, notices);
         var slideSize = Child(main, "sldSz");
         var width = Number(Attr(slideSize, "cx"), 960 * EmuPerPoint) / EmuPerPoint;
@@ -24,6 +27,8 @@ internal static partial class OpenXmlFormat
         string? handoutMasterPart = package.Related(part, "handoutMaster");
         var notesMaster = designs.PrintMaster(notesMasterPart, notes: true);
         var handoutMaster = designs.PrintMaster(handoutMasterPart, notes: false);
+        orderInspector.Inspect(notesMasterPart, designs.Part(notesMasterPart));
+        orderInspector.Inspect(handoutMasterPart, designs.Part(handoutMasterPart));
         var slides = ImmutableArray.CreateBuilder<Slide>();
         var tableStyles = package.Related(part, "tableStyles") is { } stylePart ? package.TryXml(stylePart) : null;
         var tableDefaults = Child(Child(Child(main, "defaultTextStyle"), "lvl1pPr"), "defRPr");
@@ -64,6 +69,7 @@ internal static partial class OpenXmlFormat
             package.CheckCancellation();
             var actionReader = new SlideActionReader(package, slidePart, slideIds, slideOrder, customShowIds, notices);
             var slide = package.Xml(slidePart);
+            orderInspector.Inspect(slidePart, slide, slideId);
             var mediaTiming = ReadSlideMediaTiming(slide);
             var content = Child(slide, "cSld");
             var tree = Child(content, "spTree");
@@ -71,6 +77,8 @@ internal static partial class OpenXmlFormat
             var layout = designs.Part(layoutPath);
             var masterPath = layoutPath is null ? null : package.Related(layoutPath, "slideMaster");
             var master = designs.Part(masterPath);
+            orderInspector.Inspect(layoutPath, layout);
+            orderInspector.Inspect(masterPath, master);
             if (master is null || masterPath is null || master.Name.LocalName != "sldMaster" || layout?.Name.LocalName != "sldLayout" ||
                 package.RelationshipTypes(slidePart).Count(type => type == "slideLayout") != 1 ||
                 package.RelationshipTypes(layoutPath!).Count(type => type == "slideMaster") != 1) completeMasterMapping = false;
@@ -110,6 +118,7 @@ internal static partial class OpenXmlFormat
             PresentationTextSource? notesSource = null;
             if (notesPart is not null && package.TryXml(notesPart) is { } notesContent)
             {
+                orderInspector.Inspect(notesPart, notesContent, slideId);
                 var bodies = PresentationNotesBodies(notesContent).ToArray();
                 notes = string.Join('\n', bodies.SelectMany(body => Items(body, "p"))
                     .Select(PrintParagraph));
@@ -417,7 +426,8 @@ internal static partial class OpenXmlFormat
             projection.ValidateSlides(pages);
             pages = projection.Resolve(pages, width);
         }
-        sourceLayout = package.IdentityPart is null || package.IdentityIsReadable ? new(part, sourceSlides.ToImmutable()) : null;
+        sourceLayout = package.IdentityPart is null || package.IdentityIsReadable
+            ? new(part, sourceSlides.ToImmutable(), orderInspector.Source(main, nativeSlideIds.Count, pages.Length, sections)) : null;
         return new PresentationDocument(package.Identity("document"), pages, width, height)
             { Assets = images.Assets, MediaAssets = mediaReader.Assets, VisualAssets = visualReader.Assets,
                 CommentThreads = comments.Result(), ViewSettings = view, Design = designs.Design,

@@ -144,6 +144,10 @@ internal static partial class OpenXmlFormat
         ImmutableDictionary<Guid, PresentationSourceSlide>.Builder? updatedSlides = null;
         string identities = PreservePackageIdentityScope(package, parts, "ppt/works-source-identities");
         var showNumbers = edit.Shows is { } shows ? PatchCustomShows(package, parts, identities, shows) : null;
+        var orderSource = edit.SlideOrder is { } order
+            ? PatchPresentationSlideOrder(package, parts, PackageXml(package, parts, identities), layout, order) : layout.SlideOrder;
+        if (edit.Shows is { DefaultChanged: true })
+            orderSource = orderSource with { Ranges = [.. orderSource.Ranges.Where(range => range.Container != "showPr")] };
         Dictionary<string, XElement>? identityEntries = null;
         foreach (var slide in edit.Slides)
         {
@@ -213,9 +217,10 @@ internal static partial class OpenXmlFormat
             }
         }
         if (edit.Handout is { } handout) PatchHandoutMaster(package, parts, handout, token);
+        var revised = updatedSlides is null && ReferenceEquals(orderSource, layout.SlideOrder) ? null :
+            layout with { Slides = updatedSlides?.ToImmutable() ?? layout.Slides, SlideOrder = orderSource };
         return (WritePatchedPackage(bytes, parts, new HashSet<string>(StringComparer.OrdinalIgnoreCase), token,
-            binaryEdits: binaryEdits, binaryAdditions: binaries),
-            updatedSlides is null ? null : layout with { Slides = updatedSlides.ToImmutable() });
+            binaryEdits: binaryEdits, binaryAdditions: binaries), revised);
     }
 
     private static PresentationSourceSlide AppendPresentationShapes(XElement tree, PresentationSlideEdit edit,

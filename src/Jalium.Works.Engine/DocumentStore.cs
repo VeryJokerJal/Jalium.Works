@@ -501,7 +501,8 @@ public static partial class DocumentStore
         {
             var changes = PresentationPackageEdit.ForChanges(originalDeck, deck, deckLayout, out var dependency);
             return new(PresentationEdits: changes,
-                Blocked: dependency?.Code == "PPT-PACKAGE-CHART" || notices.Any(notice => notice.Impact == CompatibilityImpact.PotentialLoss)
+                Blocked: (dependency?.Code is "PPT-PACKAGE-CHART" or "PPT-PACKAGE-SLIDE-ORDER") ||
+                    notices.Any(notice => notice.Impact == CompatibilityImpact.PotentialLoss)
                     ? dependency : null);
         }
         if (!format.IsWorkbookPackage() || source is not { Format: var sourceFormat, FromExternal: true, Original: WorkbookDocument original } ||
@@ -703,10 +704,14 @@ public static partial class DocumentStore
             return new SavePreview(format, [new("XLS-PACKAGE-PRESERVED", "Excel 工作簿", CompatibilityImpact.Information,
                 "保存将更新原包内的相关内容、计算信息或页面设置。未涉及的关系、扩展、图表与资源继续使用原内容。"), .. edits.Notices]);
         if (plan.PresentationEdits is { } presentationEdits)
-            return new SavePreview(format, [new("PPT-PACKAGE-PRESERVED", "演示文稿", CompatibilityImpact.Information,
-                presentationEdits.Slides.Any(slide => !slide.ShapeAppends.IsEmpty)
+        {
+            string message = presentationEdits.SlideOrder is not null
+                ? "保存将在原演示包更新幻灯片顺序或分节。保留原有幻灯片、标识、版式及相关资源。"
+                : presentationEdits.Slides.Any(slide => !slide.ShapeAppends.IsEmpty)
                     ? "保存将在原演示包追加可编辑对象。未涉及的对象、关系、扩展与资源继续使用原内容。"
-                    : "保存将在原包更新相关幻灯片、图表数据、表格或讲者备注。未涉及的对象、关系、扩展与资源继续使用原内容。")]);
+                    : "保存将在原包更新相关幻灯片、图表数据、表格或讲者备注。未涉及的对象、关系、扩展与资源继续使用原内容。";
+            return new SavePreview(format, [new("PPT-PACKAGE-PRESERVED", "演示文稿", CompatibilityImpact.Information, message)]);
+        }
         if (plan.XlsbValues is { } binary)
             return new SavePreview(format, [new("XLSB-PACKAGE-PRESERVED", "工作簿", CompatibilityImpact.Information,
                 "保存会修补已编辑的二进制单元格，沿用相关公式、图表、样式及其他原生部件。受影响的工作表索引可由 Excel 重建。"),

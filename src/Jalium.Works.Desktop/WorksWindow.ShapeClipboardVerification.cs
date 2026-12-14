@@ -21,8 +21,12 @@ public partial class WorksWindow
         var original = new SlideObject(Guid.NewGuid(), SlideObjectKind.Ellipse, new(125, 105, 170, 92),
             label, 19, "#172A26", ink, Stroke: "#543890", Rotation: 18, AlternateText: description);
         var slide = new Slide(Guid.NewGuid(), null, [original]);
+        var overview = new Slide(Guid.NewGuid(), null, [], "评审结论");
         var paragraph = TextParagraph.Create("本页记录项目的评审结果。");
-        await using (var deck = PowerPointSdk.FromDocument(new PresentationDocument(Guid.NewGuid(), [slide])))
+        await using (var deck = PowerPointSdk.FromDocument(new PresentationDocument(Guid.NewGuid(), [slide, overview])
+        {
+            Sections = [new(Guid.NewGuid(), "里程碑", [slide.Id]), new(Guid.NewGuid(), "结论", [overview.Id])]
+        }))
             await deck.SaveAsync(sourcePath);
         await using (var doc = WordSdk.FromDocument(new TextDocument(Guid.NewGuid(), [paragraph], new())))
             await doc.SaveAsync(wordPath);
@@ -100,19 +104,37 @@ public partial class WorksWindow
         await WaitAsync(() => stage.IsKeyboardFocused, "focus the presentation paste destination");
         await SendClipboardShortcutAsync("ctrl+v");
         LifetimePart<Button>(await ReviewAsync(), "PART_PrimaryButton")!.PerformClick();
-        await WaitAsync(() => slideTab.Session.Snapshot.Document is PresentationDocument { Slides: [{ Objects.Length: 2 }] },
+        await WaitAsync(() => slideTab.Session.Snapshot.Document is PresentationDocument { Slides: [{ Objects.Length: 2 }, _] },
             "insert a second editable shape in PowerPoint");
         if (!await _model.SaveAsync(slideTab, saveAs: false) || slideTab.Session.IsDirty)
             throw new InvalidOperationException("The slide shape could not be saved to the current PPTX.");
         await using (var saved = await PowerPointSdk.OpenAsync(sourcePath))
         {
-            var objects = PowerPointSdk.GetDocument(saved).Slides.Single().Objects;
+            var objects = PowerPointSdk.GetDocument(saved).Slides.Single(page => page.Id == slide.Id).Objects;
             if (objects.Length != 2 || objects[0].Id != original.Id || objects[1].Kind != SlideObjectKind.Ellipse ||
                 objects[1].Text != label || objects[1].AlternateText != description)
                 throw new InvalidOperationException("The saved PPTX lost the original or pasted shape.");
         }
         Console.WriteLine("WORKS_NATIVE_OBJECT_APPEND_DESKTOP_OK");
         Console.WriteLine("WORKS_SHAPE_CLIPBOARD_DESKTOP_OK");
+
+        await WaitAsync(() => LifetimePart<WorkButton>(presentation, "PART_MoveSlideLater") is { IsVisible: true, IsEnabled: true },
+            "find the move slide command");
+        LifetimePart<WorkButton>(presentation, "PART_MoveSlideLater")!.PerformClick();
+        await WaitAsync(() => slideTab.Session.Snapshot.Document is PresentationDocument deck &&
+            deck.Slides[0].Id == overview.Id && deck.Sections[1].SlideIds.AsSpan().SequenceEqual([overview.Id, slide.Id]),
+            "move the slide to the next section");
+        if (!await _model.SaveAsync(slideTab, saveAs: false) || slideTab.Session.IsDirty)
+            throw new InvalidOperationException("The reordered slides could not be saved to the current PPTX.");
+        await using (var saved = await PowerPointSdk.OpenAsync(sourcePath))
+        {
+            var deck = PowerPointSdk.GetDocument(saved);
+            if (deck.Slides[0].Id != overview.Id || deck.Slides[0].Notes != overview.Notes || deck.Slides[1].Id != slide.Id ||
+                deck.Slides[1].Objects[0].Id != original.Id || !deck.Sections[0].SlideIds.IsEmpty ||
+                !deck.Sections[1].SlideIds.AsSpan().SequenceEqual([overview.Id, slide.Id]))
+                throw new InvalidOperationException("The reordered PPTX lost a slide, object identity, or section assignment.");
+        }
+        Console.WriteLine("WORKS_NATIVE_SLIDE_ORDER_DESKTOP_OK");
 
         async Task<T> OpenAsync<T>(string path) where T : DocumentPane
         {

@@ -2,7 +2,8 @@ using System.Collections.Immutable;
 
 namespace Jalium.Works.Engine;
 
-internal sealed record PresentationPackageLayout(string MainPart, ImmutableDictionary<Guid, PresentationSourceSlide> Slides);
+internal sealed record PresentationPackageLayout(string MainPart, ImmutableDictionary<Guid, PresentationSourceSlide> Slides,
+    PresentationSlideOrderSource SlideOrder);
 
 internal sealed record PresentationSourceSlide(string Part, string? NotesPart, PresentationTextSource? Notes,
     ImmutableDictionary<Guid, PresentationSourceShape> Shapes)
@@ -75,7 +76,7 @@ internal sealed record PresentationShowEdit(string MainPart, ImmutableArray<Guid
     ImmutableArray<PresentationCustomShow> After, Guid? DefaultShowId, bool DefaultChanged);
 
 internal sealed record PresentationPackageEdit(ImmutableArray<PresentationSlideEdit> Slides, PresentationHandoutEdit? Handout,
-    PresentationShowEdit? Shows)
+    PresentationShowEdit? Shows, PresentationSlideOrderEdit? SlideOrder)
 {
     internal static PresentationPackageEdit? ForChanges(PresentationDocument before, PresentationDocument after,
         PresentationPackageLayout layout, out CompatibilityNotice? blocked)
@@ -100,6 +101,7 @@ internal sealed record PresentationPackageEdit(ImmutableArray<PresentationSlideE
         bool defaultChanged = before.DefaultCustomShowId != after.DefaultCustomShowId;
         bool showsChanged = defaultChanged || !PresentationCustomShows.Equal(before.CustomShows, after.CustomShows);
         if (after with { HandoutMaster = before.HandoutMaster, Slides = before.Slides,
+                Sections = before.Sections,
                 CustomShows = before.CustomShows, DefaultCustomShowId = before.DefaultCustomShowId } != before ||
             before.Slides.Length != after.Slides.Length)
         {
@@ -107,11 +109,20 @@ internal sealed record PresentationPackageEdit(ImmutableArray<PresentationSlideE
             return null;
         }
 
-        var edits = ImmutableArray.CreateBuilder<PresentationSlideEdit>();
-        for (int index = 0; index < before.Slides.Length; index++)
+        var previousSlides = before.Slides.ToDictionary(slide => slide.Id);
+        if (after.Slides.Any(slide => !previousSlides.ContainsKey(slide.Id)))
         {
-            var previous = before.Slides[index];
+            blocked = Unsupported(layout.MainPart, "演示文稿的幻灯片集合发生了变化。");
+            return null;
+        }
+        var slideOrder = PresentationSlideOrderEdit.Create(before, after, layout, defaultChanged, out blocked);
+        if (blocked is not null) return null;
+
+        var edits = ImmutableArray.CreateBuilder<PresentationSlideEdit>();
+        for (int index = 0; index < after.Slides.Length; index++)
+        {
             var current = after.Slides[index];
+            var previous = previousSlides[current.Id];
             if (ReferenceEquals(previous, current)) continue;
             if (!layout.Slides.TryGetValue(previous.Id, out var source)) return null;
             if (current with { Objects = previous.Objects, Notes = previous.Notes, Hidden = previous.Hidden } != previous)
@@ -151,7 +162,8 @@ internal sealed record PresentationPackageEdit(ImmutableArray<PresentationSlideE
         var shows = showsChanged || edits.Any(slide => slide.Shapes.Any(shape => shape.CustomShowAction is not null))
             ? new PresentationShowEdit(layout.MainPart, [.. before.Slides.Select(slide => slide.Id)], before.CustomShows, after.CustomShows,
                 after.DefaultCustomShowId, defaultChanged) : null;
-        return edits.Count == 0 && handout is null && shows is null ? null : new(edits.ToImmutable(), handout, shows);
+        return edits.Count == 0 && handout is null && shows is null && slideOrder is null
+            ? null : new(edits.ToImmutable(), handout, shows, slideOrder);
     }
 
     private static bool CanAppendShape(SlideObject shape) =>

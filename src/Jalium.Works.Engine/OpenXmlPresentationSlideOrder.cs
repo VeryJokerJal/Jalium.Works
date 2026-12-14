@@ -1,0 +1,218 @@
+using System.Collections.Immutable;
+using System.Globalization;
+using System.Xml.Linq;
+
+namespace Jalium.Works.Engine;
+
+internal static partial class OpenXmlFormat
+{
+    private sealed class PresentationSlideOrderInspector(PackageReader package, string mainPart)
+    {
+        private readonly HashSet<string> _inspected = new(StringComparer.OrdinalIgnoreCase);
+        private readonly ImmutableArray<string>.Builder _numberedLinks = ImmutableArray.CreateBuilder<string>();
+        private readonly HashSet<PresentationSectionZoomSource> _sectionZooms = [];
+
+        internal void Inspect(string? part, XElement? root, Guid? slideId = null)
+        {
+            if (part is null || root is null || !_inspected.Add(part)) return;
+            bool numbered = false;
+            foreach (var element in root.Descendants())
+            {
+                if (!numbered && TryNumberedSlideAction(element, out _, out _)) numbered = true;
+                if ((element.Name == SectionZoomNamespace + "sectionZmObj" || element.Name == SummaryZoomNamespace + "summaryZmObj") &&
+                    Guid.TryParse(element.Attribute("sectionId")?.Value, out Guid section)) _sectionZooms.Add(new(part, slideId, section));
+            }
+            if (numbered) _numberedLinks.Add(part);
+        }
+
+        internal PresentationSlideOrderSource Source(XElement main, int nativeIds, int slideCount, ImmutableArray<PresentationSection> sections)
+        {
+            var ns = main.Name.Namespace;
+            var lists = main.Elements(ns + "sldIdLst").Take(2).ToArray();
+            bool editable = nativeIds == slideCount && lists is [var list] && list.Elements().Count() == slideCount &&
+                list.Elements().All(item => item.Name == ns + "sldId" && RelationshipId(item) is not null &&
+                    TryPresentationSlideId(item, out uint id) && id is >= 256 and <= int.MaxValue);
+            var ranges = ImmutableArray.CreateBuilder<PresentationSlideRangeSource>();
+            if (package.Related(mainPart, "presProps") is { } path && package.TryXml(path) is { } properties)
+            {
+                Inspect(path, properties);
+                foreach (string container in new[] { "showPr", "htmlPubPr" })
+                {
+                    var parents = properties.Elements(properties.Name.Namespace + container).ToArray();
+                    var candidates = parents.SelectMany(parent => parent.Elements(properties.Name.Namespace + "sldRg")).Take(2).ToArray();
+                    if (candidates.Length == 0) continue;
+                    if (parents.Length == 1 && candidates is [var range] &&
+                        int.TryParse(range.Attribute("st")?.Value, NumberStyles.None, CultureInfo.InvariantCulture, out int first) &&
+                        int.TryParse(range.Attribute("end")?.Value, NumberStyles.None, CultureInfo.InvariantCulture, out int last) &&
+                        first > 0 && last >= first && last <= slideCount)
+                        ranges.Add(new(path, container, first - 1, last - 1));
+                    else ranges.Add(new(path, container, -1, -1));
+                }
+            }
+            return new(editable, InspectPresentationSectionList(main, sections), package.TrackedIdentities,
+                _numberedLinks.ToImmutable(), ranges.ToImmutable(), [.. _sectionZooms]);
+        }
+    }
+
+    private static PresentationSectionListSource? InspectPresentationSectionList(XElement main, ImmutableArray<PresentationSection> sections)
+    {
+        var containers = main.Elements(main.Name.Namespace + "extLst").Take(2).ToArray();
+        if (containers.Length > 1) return null;
+        var extensions = SectionExtensions(containers.FirstOrDefault()).Take(2).ToArray();
+        if (extensions.Length == 0) return new(false, ImmutableHashSet<Guid>.Empty);
+        if (extensions is not [var extension] || extension.Elements(SectionNamespace + "sectionLst").Take(2).ToArray() is not [var list])
+            return null;
+        var raw = list.Elements(SectionNamespace + "section").ToArray();
+        if (raw.Length == 0 || raw.Length != sections.Length) return null;
+        var protectedSections = ImmutableHashSet.CreateBuilder<Guid>();
+        for (int index = 0; index < raw.Length; index++)
+        {
+            var section = raw[index];
+            if (section.Elements(SectionNamespace + "sldIdLst").Take(2).ToArray() is not [var members]) return null;
+            if (!HasOnlyAttributes(section, "id", "name") || HasAdditionalSectionNodes(section, item => item == members) ||
+                !HasOnlyAttributes(members) || HasAdditionalSectionNodes(members, member => member.Name == SectionNamespace + "sldId" &&
+                    HasOnlyAttributes(member, "id") && !HasAdditionalSectionNodes(member, _ => false)))
+                protectedSections.Add(sections[index].Id);
+        }
+        return new(!HasOnlyAttributes(extension, "uri") || HasAdditionalSectionNodes(extension, item => item == list) ||
+            !HasOnlyAttributes(list) || HasAdditionalSectionNodes(list, item => item.Name == SectionNamespace + "section"),
+            protectedSections.ToImmutable());
+    }
+
+    private static bool HasAdditionalSectionNodes(XElement parent, Func<XElement, bool> expected) =>
+        parent.Nodes().Any(node => node switch
+        {
+            XElement element => !expected(element),
+            XText text => !string.IsNullOrWhiteSpace(text.Value),
+            _ => true
+        });
+
+    private static IEnumerable<XElement> SectionExtensions(XElement? container) =>
+        container?.Elements(container.Name.Namespace + "ext").Where(item =>
+            string.Equals(item.Attribute("uri")?.Value, SectionListExtensionUri, StringComparison.OrdinalIgnoreCase)) ?? [];
+
+    private static bool TryNumberedSlideAction(XElement element, out XAttribute? action, out int index)
+    {
+        index = -1;
+        action = element.Attribute("action");
+        if (element.Name.LocalName is not ("hlinkClick" or "hlinkHover") ||
+            (element.Name.Namespace != A && element.Name.NamespaceName != "http://purl.oclc.org/ooxml/drawingml/main") ||
+            !string.IsNullOrEmpty(RelationshipId(element)) || action?.Value.StartsWith(ShowJumpAction, StringComparison.OrdinalIgnoreCase) != true ||
+            !int.TryParse(action.Value.AsSpan(ShowJumpAction.Length), NumberStyles.None, CultureInfo.InvariantCulture, out int number) || number <= 0)
+            return false;
+        index = number - 1;
+        return true;
+    }
+
+    private static PresentationSlideOrderSource PatchPresentationSlideOrder(PackageReader package, Dictionary<string, XElement> parts,
+        XElement identities, PresentationPackageLayout layout, PresentationSlideOrderEdit edit)
+    {
+        var source = layout.SlideOrder;
+        var main = PackageXml(package, parts, layout.MainPart);
+        var slideList = main.Element(main.Name.Namespace + "sldIdLst") ?? throw InvalidPresentationPatch();
+        var elements = slideList.Elements(slideList.Name.Namespace + "sldId").ToArray();
+        if (elements.Length != edit.Before.Length) throw InvalidPresentationPatch();
+        var native = new Dictionary<Guid, uint>();
+        var byId = new Dictionary<Guid, XElement>();
+        for (int index = 0; index < elements.Length; index++)
+        {
+            var item = elements[index];
+            Guid id = edit.Before[index];
+            if (RelationshipId(item) is not { } relationship || !TryPresentationSlideId(item, out uint number) ||
+                !string.Equals(package.Related(layout.MainPart, "slide", relationship), layout.Slides[id].Part, StringComparison.OrdinalIgnoreCase))
+                throw InvalidPresentationPatch();
+            native.Add(id, number);
+            byId.Add(id, item);
+        }
+        if (edit.SectionsChanged) PatchPresentationSections(package, main, layout.MainPart, native, edit);
+        if (!edit.OrderChanged) return source;
+
+        for (int index = 0; index < elements.Length; index++)
+        {
+            package.CheckCancellation();
+            if (edit.Before[index] != edit.After[index]) elements[index].ReplaceWith(new XElement(byId[edit.After[index]]));
+        }
+        var keys = identities.Elements(Id + "object").Select(entry => Attr(entry, "key")).ToHashSet(StringComparer.Ordinal);
+        foreach (var (key, id) in source.Identities)
+            if (keys.Add(key)) identities.Add(new XElement(Id + "object", new XAttribute("key", key), new XAttribute("id", id)));
+        foreach (var entry in identities.Elements(Id + "object"))
+            if (Attr(entry, "key") is { } key && edit.ReindexIdentity(key) is { } revised && revised != key)
+                entry.SetAttributeValue("key", revised);
+
+        foreach (var path in source.NumberedLinkParts)
+        {
+            var root = parts.GetValueOrDefault(path) ?? package.Xml(path);
+            foreach (var element in root.Descendants())
+                if (TryNumberedSlideAction(element, out var action, out int index) && index < edit.Destinations.Length &&
+                    edit.Destinations[index] != index)
+                {
+                    action!.Value = action.Value[..ShowJumpAction.Length] + (edit.Destinations[index] + 1).ToString(CultureInfo.InvariantCulture);
+                    parts[path] = root;
+                }
+        }
+        foreach (var range in edit.Ranges)
+        {
+            var root = PackageXml(package, parts, range.Before.Part);
+            var node = root.Element(root.Name.Namespace + range.Before.Container)?.Element(root.Name.Namespace + "sldRg")
+                ?? throw InvalidPresentationPatch();
+            node.SetAttributeValue("st", range.After.First + 1);
+            node.SetAttributeValue("end", range.After.Last + 1);
+        }
+        var remappedRanges = edit.Ranges.ToDictionary(change => change.Before, change => change.After);
+        return source with
+        {
+            Identities = source.Identities.ToImmutableDictionary(item => edit.ReindexIdentity(item.Key), item => item.Value, StringComparer.Ordinal),
+            Ranges = [.. source.Ranges.Select(range => remappedRanges.GetValueOrDefault(range, range))]
+        };
+    }
+
+    private static void PatchPresentationSections(PackageReader package, XElement main, string part,
+        Dictionary<Guid, uint> nativeIds, PresentationSlideOrderEdit edit)
+    {
+        var notices = ImmutableArray.CreateBuilder<CompatibilityNotice>();
+        var original = ReadPresentationSections(package, part, main, nativeIds.ToDictionary(pair => pair.Value, pair => pair.Key),
+            edit.Before.ToArray(), notices);
+        if (!PresentationSections.Equal(original, edit.OriginalSections)) throw InvalidPresentationPatch();
+        var ns = main.Name.Namespace;
+        var container = main.Element(ns + "extLst");
+        var extension = SectionExtensions(container).SingleOrDefault();
+        if (edit.RevisedSections.IsEmpty)
+        {
+            extension?.Remove();
+            if (container is not null && !container.HasElements && HasOnlyAttributes(container) &&
+                container.Nodes().All(node => node is XText text && string.IsNullOrWhiteSpace(text.Value))) container.Remove();
+            return;
+        }
+        if (container is null) main.Add(container = new XElement(ns + "extLst"));
+        if (extension is null) container.Add(extension = new XElement(ns + "ext", new XAttribute("uri", SectionListExtensionUri)));
+        var list = extension.Element(SectionNamespace + "sectionLst");
+        if (list is null) extension.Add(list = new XElement(SectionNamespace + "sectionLst", new XAttribute(XNamespace.Xmlns + "p14", SectionNamespace)));
+        var elements = list.Elements(SectionNamespace + "section").ToArray();
+        var originals = original.Zip(elements).ToDictionary(item => item.First.Id);
+        var revised = edit.RevisedSections.Select(section =>
+        {
+            if (!originals.TryGetValue(section.Id, out var prior)) return WritePresentationSection(section, id => nativeIds[id]);
+            var node = new XElement(prior.Second);
+            if (prior.First.Name != section.Name) node.SetAttributeValue("name", section.Name);
+            if (node.Attribute("id") is null) node.SetAttributeValue("id", ZoomGuid(section.Id));
+            if (!prior.First.SlideIds.AsSpan().SequenceEqual(section.SlideIds.AsSpan()))
+            {
+                var members = node.Element(SectionNamespace + "sldIdLst") ?? throw InvalidPresentationPatch();
+                ReplaceOrderedElements(members, members.Elements(SectionNamespace + "sldId").ToArray(),
+                    section.SlideIds.Select(id => new XElement(SectionNamespace + "sldId", new XAttribute("id", nativeIds[id]))).ToArray());
+            }
+            return node;
+        }).ToArray();
+        ReplaceOrderedElements(list, elements, revised);
+    }
+
+    private static void ReplaceOrderedElements(XElement parent, XElement[] original, XElement[] revised)
+    {
+        int shared = Math.Min(original.Length, revised.Length);
+        for (int index = 0; index < shared; index++) original[index].ReplaceWith(revised[index]);
+        for (int index = shared; index < original.Length; index++) original[index].Remove();
+        if (revised.Length == shared) return;
+        if (shared == 0) parent.AddFirst(revised);
+        else revised[shared - 1].AddAfterSelf(revised.AsSpan(shared).ToArray());
+    }
+}

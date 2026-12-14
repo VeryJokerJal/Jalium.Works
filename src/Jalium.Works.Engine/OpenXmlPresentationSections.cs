@@ -68,15 +68,13 @@ internal static partial class OpenXmlFormat
     private static XElement? WritePresentationSections(ImmutableArray<PresentationSection> sections, IReadOnlyDictionary<Guid, int> slideNumbers)
     {
         if (sections.IsEmpty) return null;
-        var list = new XElement(SectionNamespace + "sectionLst", new XAttribute(XNamespace.Xmlns + "p14", SectionNamespace));
-        foreach (var section in sections)
-        {
-            var members = section.SlideIds.Select(id => new XElement(SectionNamespace + "sldId",
-                new XAttribute("id", NativePresentationSlideId(slideNumbers[id]))));
-            list.Add(new XElement(SectionNamespace + "section",
-                new XAttribute("name", section.Name), new XAttribute("id", section.Id.ToString("B").ToUpperInvariant()),
-                new XElement(SectionNamespace + "sldIdLst", members)));
-        }
+        var list = new XElement(SectionNamespace + "sectionLst", new XAttribute(XNamespace.Xmlns + "p14", SectionNamespace),
+            sections.Select(section => WritePresentationSection(section, id => (uint)NativePresentationSlideId(slideNumbers[id]))));
         return new XElement(P + "extLst", new XElement(P + "ext", new XAttribute("uri", SectionListExtensionUri), list));
     }
+
+    private static XElement WritePresentationSection(PresentationSection section, Func<Guid, uint> number) =>
+        new(SectionNamespace + "section", new XAttribute("name", section.Name), new XAttribute("id", ZoomGuid(section.Id)),
+            new XElement(SectionNamespace + "sldIdLst", section.SlideIds.Select(id =>
+                new XElement(SectionNamespace + "sldId", new XAttribute("id", number(id))))));
 }

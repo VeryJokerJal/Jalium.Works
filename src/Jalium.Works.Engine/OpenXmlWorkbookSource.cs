@@ -84,7 +84,7 @@ internal static partial class OpenXmlFormat
                 _structureReferenceBlock ?? WorkbookStructureReferenceBlock(workbook, workbookPart),
                 workbookPart, package.PartNames.Where(path => WorkbookWorksheetAppend.PartName(path).StartsWith(
                     WorkbookWorksheetAppend.PartPrefix, StringComparison.OrdinalIgnoreCase)).ToImmutableHashSet(StringComparer.OrdinalIgnoreCase), canAppend,
-                canReorder, package.WorksheetIdentities)
+                canReorder, package.TrackedIdentities)
             {
                 IsTransitional = workbook.Name.Namespace == S,
                 CopySources = _copySources.ToImmutable(),

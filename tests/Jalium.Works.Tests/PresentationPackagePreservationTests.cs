@@ -13,6 +13,8 @@ public sealed class PresentationPackagePreservationTests : IDisposable
 {
     private static readonly XNamespace P = "http://schemas.openxmlformats.org/presentationml/2006/main";
     private static readonly XNamespace A = "http://schemas.openxmlformats.org/drawingml/2006/main";
+    private static readonly XNamespace R = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+    private static readonly XNamespace P14 = "http://schemas.microsoft.com/office/powerpoint/2010/main";
     private static readonly XNamespace Vendor = "urn:example:original-presentation-content";
     private readonly DirectoryInfo _folder = Directory.CreateTempSubdirectory("works-pptx-preservation-");
 
@@ -316,7 +318,138 @@ public sealed class PresentationPackagePreservationTests : IDisposable
             item.Location.StartsWith("ppt/slides/slide1.xml#shape-", StringComparison.Ordinal));
     }
 
-    private async Task<string> Fixture(bool withField = false, bool grouped = false)
+    [Fact]
+    public async Task ReorderingSectionsAndSlidesKeepsTheOriginalPartsAndStableIdsOnRepeatedSaves()
+    {
+        string path = await Fixture(withStructure: true);
+        const string mainPart = "ppt/presentation.xml";
+        const string linkedPart = "ppt/slides/slide1.xml";
+        using (var zip = ZipFile.Open(path, ZipArchiveMode.Update))
+        {
+            var slide = ReadPart(zip, linkedPart);
+            slide.Descendants(P + "cNvPr").Skip(1).First().AddFirst(new XElement(A + "hlinkClick",
+                new XAttribute(R + "id", ""), new XAttribute("action", "ppaction://hlinkshowjump?jump=2"),
+                new XAttribute("tooltip", "Appendix link")));
+            WritePart(zip, linkedPart, slide);
+            var main = ReadPart(zip, mainPart);
+            main.Element(P + "extLst")!.Add(new XElement(P + "ext", new XAttribute("uri", Vendor.NamespaceName),
+                new XElement(Vendor + "deckRecord", "Retain presentation metadata")));
+            WritePart(zip, mainPart, main);
+        }
+
+        var original = Parts(path);
+        await using var opened = await PowerPointSdk.OpenAsync(path);
+        var baseline = PowerPointSdk.GetDocument(opened);
+        var (primary, secondary, third) = (baseline.Slides[0], baseline.Slides[1], baseline.Slides[2]);
+        Guid opening = baseline.Sections[0].Id, closing = baseline.Sections[1].Id;
+        Guid animation = Assert.Single(primary.Animations).Id;
+        Assert.Equal(secondary.Id, primary.Objects[0].ClickAction?.TargetSlideId);
+
+        PowerPointSdk.MoveSection(opened, closing, 0);
+        PowerPointSdk.RenameSection(opened, opening, "详细结果");
+        var moved = PowerPointSdk.GetDocument(opened);
+        var revised = moved.Slides.Single(slide => slide.Id == primary.Id);
+        var addition = new SlideObject(Guid.NewGuid(), SlideObjectKind.Text, new(45, 230, 150, 40), "摘要");
+        Apply(opened, moved.Slides.Replace(revised, revised with { Objects = revised.Objects.Add(addition) }));
+        Assert.Equal(SavePreflightState.PreservesSource, opened.PreflightSave(path).State);
+        Assert.True((await opened.SaveAsync(path)).SourceCommitted);
+
+        var first = Parts(path);
+        AssertUnchanged(original, first, "[Content_Types].xml", "_rels/.rels", mainPart, linkedPart);
+        Assert.Equal(new uint[] { 258, 256, 257 }, Parse(first[mainPart]).Element(P + "sldIdLst")!.Elements()
+            .Select(node => (uint)node.Attribute("id")!));
+        Assert.Equal("Retain presentation metadata", Parse(first[mainPart]).Descendants(Vendor + "deckRecord").Single().Value);
+        Assert.Equal("ppaction://hlinkshowjump?jump=3", (string?)Parse(first[linkedPart]).Descendants(A + "hlinkClick").Single().Attribute("action"));
+
+        PowerPointSdk.MoveSlideToSection(opened, secondary.Id, closing);
+        Guid empty = Guid.NewGuid();
+        PowerPointSdk.AddSection(opened, empty, "备用");
+        Assert.True(opened.Undo());
+        Assert.True(opened.Redo());
+        Assert.True((await opened.SaveAsync(path)).SourceCommitted);
+        var second = Parts(path);
+        AssertUnchanged(first, second, mainPart, linkedPart, "ppt/works-source-identities.xml");
+        Assert.Equal("ppaction://hlinkshowjump?jump=2", (string?)Parse(second[linkedPart]).Descendants(A + "hlinkClick").Single().Attribute("action"));
+
+        await using var readback = await PowerPointSdk.OpenAsync(path);
+        var result = PowerPointSdk.GetDocument(readback);
+        Assert.Equal(baseline.Id, result.Id);
+        Assert.Equal(new[] { third.Id, secondary.Id, primary.Id }, result.Slides.Select(slide => slide.Id));
+        Assert.Equal(new[] { "Closing", "详细结果", "备用" }, result.Sections.Select(section => section.Name));
+        Assert.Equal(new[] { third.Id, secondary.Id }, result.Sections[0].SlideIds);
+        Assert.Equal(new[] { secondary.Id, third.Id }, Assert.Single(result.CustomShows).SlideIds);
+        Assert.Equal(primary.Objects.Select(item => item.Id).Append(addition.Id), result.Slides[2].Objects.Select(item => item.Id));
+        Assert.Equal(animation, Assert.Single(result.Slides[2].Animations).Id);
+        Assert.Equal(secondary.Id, result.Slides[2].Objects[0].ClickAction?.TargetSlideId);
+        Assert.Equal("Appendix link", result.Slides[2].Objects[0].ClickAction?.ScreenTip);
+    }
+
+    [Fact]
+    public async Task RemapsAContiguousShowRangeAndProtectsTheSourceWhenItWouldSplit()
+    {
+        string path = await Fixture(withStructure: true);
+        const string propertiesPart = "ppt/presProps.xml";
+        using (var zip = ZipFile.Open(path, ZipArchiveMode.Update))
+        {
+            var rels = ReadPart(zip, "ppt/_rels/presentation.xml.rels");
+            if (zip.GetEntry(propertiesPart) is null)
+            {
+                rels.Add(new XElement(rels.Name.Namespace + "Relationship", new XAttribute("Id", "rIdRangeProperties"),
+                    new XAttribute("Type", R.NamespaceName + "/presProps"), new XAttribute("Target", "presProps.xml")));
+                WritePart(zip, "ppt/_rels/presentation.xml.rels", rels);
+                var types = ReadPart(zip, "[Content_Types].xml");
+                types.Add(new XElement(types.Name.Namespace + "Override", new XAttribute("PartName", "/" + propertiesPart),
+                    new XAttribute("ContentType", "application/vnd.openxmlformats-officedocument.presentationml.presProps+xml")));
+                WritePart(zip, "[Content_Types].xml", types);
+            }
+            WritePart(zip, propertiesPart, new XElement(P + "presentationPr", new XElement(P + "showPr",
+                new XElement(P + "sldRg", new XAttribute("st", 1), new XAttribute("end", 2)))));
+        }
+        await using var opened = await PowerPointSdk.OpenAsync(path);
+        var deck = PowerPointSdk.GetDocument(opened);
+        PowerPointSdk.MoveSection(opened, deck.Sections[1].Id, 0);
+        Assert.Equal(SavePreflightState.PreservesSource, opened.PreflightSave(path).State);
+        await opened.SaveAsync(path);
+        var saved = Parts(path);
+        var range = Parse(saved[propertiesPart]).Descendants(P + "sldRg").Single();
+        Assert.Equal(2, (int)range.Attribute("st")!);
+        Assert.Equal(3, (int)range.Attribute("end")!);
+
+        PowerPointSdk.MoveSlide(opened, deck.Slides[1].Id, 0);
+        var decision = opened.PreflightSave(path);
+        Assert.Equal(SavePreflightState.RequiresNewDestination, decision.State);
+        Assert.Contains(decision.Notices, notice => notice.Code == "PPT-PACKAGE-SLIDE-ORDER" && notice.Location == propertiesPart);
+        await Assert.ThrowsAsync<WorksSdkException>(() => opened.SaveAsync(path, new(AllowLoss: true)));
+        AssertUnchanged(saved, Parts(path));
+    }
+
+    [Fact]
+    public async Task RenamingASectionKeepsItsOpaqueMetadataAndRejectsRemoval()
+    {
+        string path = await Fixture(withStructure: true);
+        const string mainPart = "ppt/presentation.xml";
+        using (var zip = ZipFile.Open(path, ZipArchiveMode.Update))
+        {
+            var root = ReadPart(zip, mainPart);
+            root.Descendants(P14 + "section").First().Add(new XElement(Vendor + "sectionRecord", "Keep section details"));
+            WritePart(zip, mainPart, root);
+        }
+        await using var opened = await PowerPointSdk.OpenAsync(path);
+        Guid section = PowerPointSdk.GetDocument(opened).Sections[0].Id;
+        PowerPointSdk.RenameSection(opened, section, "原始节");
+        Assert.Equal(SavePreflightState.PreservesSource, opened.PreflightSave(path).State);
+        await opened.SaveAsync(path);
+        var saved = Parts(path);
+        var node = Parse(saved[mainPart]).Descendants(P14 + "section").First();
+        Assert.Equal("原始节", (string?)node.Attribute("name"));
+        Assert.Equal("Keep section details", node.Element(Vendor + "sectionRecord")?.Value);
+        PowerPointSdk.RemoveSection(opened, section);
+        Assert.Contains(opened.PreflightSave(path).Notices, notice => notice.Code == "PPT-PACKAGE-SLIDE-ORDER" && notice.Location == mainPart);
+        await Assert.ThrowsAsync<WorksSdkException>(() => opened.SaveAsync(path, new(AllowLoss: true)));
+        AssertUnchanged(saved, Parts(path));
+    }
+
+    private async Task<string> Fixture(bool withField = false, bool grouped = false, bool withStructure = false)
     {
         var table = new SlideTable([115, 115], [new(30, [new("East region"), new()]), new(30, [new("Actual"), new("Plan")])])
             { Merges = [new(0, 0, 0, 1)] };
@@ -332,6 +465,20 @@ public sealed class PresentationPackagePreservationTests : IDisposable
         var secondary = new Slide(Guid.NewGuid(), "#F7F7F7",
             [new(Guid.NewGuid(), SlideObjectKind.Text, new(40, 50, 410, 40), "Appendix")], "Appendix notes.");
         var deck = new PresentationDocument(Guid.NewGuid(), [primary, secondary]);
+        if (withStructure)
+        {
+            var third = new Slide(Guid.NewGuid(), "#FAFAF4", [new(Guid.NewGuid(), SlideObjectKind.Text, new(40, 52, 410, 40), "Review")]);
+            primary = primary with
+            {
+                Animations = [new(Guid.NewGuid(), title.Id, SlideAnimationKind.Appear, SlideAnimationTrigger.OnClick, DurationMilliseconds: 1)]
+            };
+            deck = deck with
+            {
+                Slides = [primary, secondary, third],
+                Sections = [new(Guid.NewGuid(), "Opening", [primary.Id, secondary.Id]), new(Guid.NewGuid(), "Closing", [third.Id])],
+                CustomShows = [new(Guid.NewGuid(), "Review", [secondary.Id, third.Id])]
+            };
+        }
         string path = Path.Combine(_folder.FullName, "source.pptx");
         await using (var source = PowerPointSdk.FromDocument(deck))
             await source.SaveAsync(path);

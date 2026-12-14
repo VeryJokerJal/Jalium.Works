@@ -12,7 +12,7 @@ internal static partial class OpenXmlFormat
         ImmutableArray<CompatibilityNotice>.Builder notices, DocumentFormat packageFormat = DocumentFormat.Xlsx,
         WorkbookPackageInspector? inspector = null)
     {
-        if (inspector is not null) package.TrackWorksheetIdentities();
+        if (inspector is not null) package.TrackIdentities(WorkbookWorksheetTabsEdit.IsWorksheetIdentity);
         var macroBytes = ReadWorkbookVba(package, part, packageFormat, notices);
         bool bindsVba = !macroBytes.IsEmpty;
         var vbaBindings = ImmutableDictionary.CreateBuilder<Guid, WorkbookVbaSheet>();

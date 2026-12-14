@@ -168,7 +168,7 @@ internal static partial class OpenXmlFormat
         return layout with
         {
             Worksheets = sheets.ToImmutable(), CopySources = copySources, ReservedWorksheetParts = reserved.ToImmutable(),
-            WorksheetIdentities = package.WorksheetIdentities,
+            WorksheetIdentities = package.TrackedIdentities,
             WorksheetRemovalDependencies = ReadWorksheetRemovalDependencies(package, layout.WorkbookPart,
                 package.Xml(layout.WorkbookPart, mainDocument: true), copySources)
         };

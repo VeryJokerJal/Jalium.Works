@@ -1955,6 +1955,8 @@ WordSdk.SetPageBandLink(session, anchor, header: true, TextPageVariant.First, li
 
 `PowerPointSdk.GetDocument(session, revision).Sections` 返回顺序、名称、节标识和所属幻灯片标识。`AddSection` 指定新节的标识和起始页，省略起始页会在末尾建立空节。`MoveSection` 和 `MoveSlide` 使用从零开始的目标位置。`MoveSlideToSection` 把整页移到目标节末尾。`RemoveSection` 保留其中的幻灯片，将其归入相邻节。所有编辑支持撤销和预期修订。
 
+重开已有 PPTX 后，受支持的重排与分节编辑可通过 `PPT-PACKAGE-PRESERVED` 原位保存。幻灯片、对象、动画及自定义放映继续使用原有标识，按页码跳转的链接会跟随目标页。原放映或发布范围在新顺序中仍连续时会更新起止页。无法保留的范围、受影响的节缩放和分节扩展通过 `PPT-PACKAGE-SLIDE-ORDER` 指向相关部件，提示另存兼容副本。 [PowerPoint 的原生放映范围](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.presentation.sliderange?view=openxml-3.0.1)
+
 ```csharp
 var deck = PowerPointSdk.GetDocument(session);
 var sectionId = Guid.NewGuid();

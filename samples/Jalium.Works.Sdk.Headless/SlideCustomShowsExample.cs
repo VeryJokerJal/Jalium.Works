@@ -1,3 +1,5 @@
+using System.IO.Compression;
+using System.Xml.Linq;
 using Jalium.Works.Engine;
 using Jalium.Works.PowerPoint;
 using Jalium.Works.Sdk;
@@ -23,5 +25,54 @@ internal static class SlideCustomShowsExample
                 throw new InvalidDataException("The named PowerPoint show lost its order or default selection.");
         }
         Console.WriteLine("Verified native PPTX, ODP and JWORK custom shows with repeated slides.");
+
+        Guid opening = Guid.NewGuid(), closing = Guid.NewGuid();
+        PowerPointSdk.AddSection(session, opening, "项目背景", first.Id);
+        PowerPointSdk.AddSection(session, closing, "交付计划", last.Id);
+        using var original = new MemoryStream();
+        await session.SaveCopyAsync(original, DocumentFormat.Pptx, cancellationToken: token);
+        const string slidePart = "ppt/slides/slide1.xml";
+        XNamespace presentation = "http://schemas.openxmlformats.org/presentationml/2006/main";
+        XNamespace vendor = "urn:example:source-slide-order";
+        using (var archive = new ZipArchive(original, ZipArchiveMode.Update, leaveOpen: true))
+        {
+            var entry = archive.GetEntry(slidePart)!;
+            XElement slide;
+            using (var input = entry.Open()) slide = XElement.Load(input);
+            slide.Add(new XElement(presentation + "extLst", new XElement(presentation + "ext",
+                new XAttribute("uri", vendor.NamespaceName), new XElement(vendor + "record", "保留项目评审记录"))));
+            entry.Delete();
+            using var output = archive.CreateEntry(slidePart).Open();
+            slide.Save(output);
+        }
+
+        byte[] unchanged = SlideBytes(original.ToArray(), slidePart);
+        original.Position = 0;
+        await using var source = await PowerPointSdk.OpenAsync(original, new("原位重排.pptx"), token);
+        PowerPointSdk.MoveSection(source, closing, 0);
+        PowerPointSdk.RenameSection(source, opening, "背景与目标");
+        using var reordered = new MemoryStream();
+        var saved = await source.SaveCopyAsync(reordered, DocumentFormat.Pptx, cancellationToken: token);
+        if (!saved.Preview.Notices.Any(notice => notice.Code == "PPT-PACKAGE-PRESERVED") ||
+            !unchanged.SequenceEqual(SlideBytes(reordered.ToArray(), slidePart)))
+            throw new InvalidDataException("Reordering a presentation changed an untouched slide part.");
+        reordered.Position = 0;
+        await using var readback = await PowerPointSdk.OpenAsync(reordered, new("原位重排.pptx"), token);
+        var result = PowerPointSdk.GetDocument(readback);
+        if (!result.Slides.Select(slide => slide.Id).SequenceEqual([last.Id, first.Id]) ||
+            !result.Sections.Select(section => section.Name).SequenceEqual(["交付计划", "背景与目标"]) ||
+            !PowerPointSdk.GetSlideShowOrder(readback).SequenceEqual(show.SlideIds))
+            throw new InvalidDataException("The native slide sequence, section names, or custom show changed after reopening.");
+        Console.WriteLine("WORKS_NATIVE_SLIDE_ORDER_SDK_OK");
+
+        static byte[] SlideBytes(byte[] originalBytes, string part)
+        {
+            using var bytes = new MemoryStream(originalBytes);
+            using var archive = new ZipArchive(bytes);
+            using var stream = archive.GetEntry(part)!.Open();
+            using var copy = new MemoryStream();
+            stream.CopyTo(copy);
+            return copy.ToArray();
+        }
     }
 }

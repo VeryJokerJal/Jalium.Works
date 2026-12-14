@@ -978,7 +978,7 @@
                       <sdk:WorkButton Height="30" Content="删除" Command="{Binding DeleteCommand}" />
                       <sdk:WorkButton Height="30" Content="{Binding HiddenLabel}" Command="{Binding HiddenCommand}" />
                       <sdk:WorkButton Style="{StaticResource Works.IconButton}" Icon="&#xE74A;" Command="{Binding EarlierCommand}" automation:AutomationProperties.Name="前移幻灯片" ToolTip="前移幻灯片" />
-                      <sdk:WorkButton Style="{StaticResource Works.IconButton}" Icon="&#xE74B;" Command="{Binding LaterCommand}" automation:AutomationProperties.Name="后移幻灯片" ToolTip="后移幻灯片" />
+                      <sdk:WorkButton x:Name="PART_MoveSlideLater" Style="{StaticResource Works.IconButton}" Icon="&#xE74B;" Command="{Binding LaterCommand}" automation:AutomationProperties.Name="后移幻灯片" ToolTip="后移幻灯片" />
                     </StackPanel>
                     <StackPanel Style="{StaticResource Works.ToolbarGroup}">
                       <sdk:WorkButton Height="30" Content="查找" Icon="&#xE721;" Command="{Binding Search.Find}" AccessibleName="查找演示文稿（Ctrl+F）" />
