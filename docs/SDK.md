@@ -1196,7 +1196,7 @@ WordSdk.ApplyCharacterFormat(word, range, change);
 
 分页编辑的「字符格式 → 着重号」可设置下点 `UnderDot`、上点 `Dot`、上圈 `Circle` 和逗号形 `Comma`。模板可绑定 `Character.SetEmphasis`，将枚举名称作为命令参数。固定页面按字素绘制标记，跳过空白。选中、复制和搜索仍使用原文，连续编辑视图保留设置但不绘制标记。
 
-DOCX 使用 [w:em 字符属性](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.wordprocessing.emphasis?view=openxml-3.0.1) 和[原生取值](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.wordprocessing.emphasismarkvalues?view=openxml-3.0.1)。JWORK 保留模型。HTML 使用 `text-emphasis-style` 和 [`text-emphasis-position`](https://developer.mozilla.org/en-US/docs/Web/CSS/Reference/Properties/text-emphasis-position) 的支持子集。导出到 ODT、RTF 会提示着重号丢失。 [完整无窗口示例](../samples/Jalium.Works.Sdk.Headless/WordEmphasisExample.cs)
+DOCX 使用 [w:em 字符属性](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.wordprocessing.emphasis?view=openxml-3.0.1) 和[原生取值](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.wordprocessing.emphasismarkvalues?view=openxml-3.0.1)。JWORK 保留模型。HTML 使用 `text-emphasis-style` 和 [`text-emphasis-position`](https://developer.mozilla.org/en-US/docs/Web/CSS/Reference/Properties/text-emphasis-position) 的支持子集。ODT 将圆点、空心圈和逗号形标记分别写为 [ODF 的 `style:text-emphasize`](https://docs.oasis-open.org/office/OpenDocument/v1.3/os/part3-schema/OpenDocument-v1.3-os-part3-schema.pdf#page=745) 中的 `disc`、`circle` 和 `accent`。导入其他形状或不支持的位置时会提示 `ODT-EMPHASIS`。RTF 导出会提示着重号丢失。 [完整无窗口示例](../samples/Jalium.Works.Sdk.Headless/WordEmphasisExample.cs)
 
 ### Word 打印版式
 

@@ -42,7 +42,10 @@ internal static partial class OpenDocumentText
             void Walk(XElement parent, Properties properties, string? characterStyle, bool linked, int depth)
             {
                 if (depth > 48) throw new InvalidDataException("ODT 行内内容超出嵌套预算。");
-                var format = Format(properties, characterStyle, linked);
+                bool directEmphasis = (parent.Name == Text + "span" || parent.Name == Text + "a") &&
+                    Attr(parent, Text + "style-name") is { } nativeName && !_characterNames.ContainsKey(nativeName) &&
+                    _styles.Definition("text", nativeName)?.Element(Style + "text-properties")?.Attribute(Style + "text-emphasize") is not null;
+                var format = Format(properties, characterStyle, linked, directEmphasis);
                 foreach (var node in parent.Nodes())
                 {
                     token.ThrowIfCancellationRequested();
@@ -159,7 +162,7 @@ internal static partial class OpenDocumentText
                 bookmarks.Add(new(StableIds.From(paragraph.Id.ToString("N"), $"bookmark:{name}"), name, start, count));
             }
 
-            TextFormat Format(Properties properties, string? characterStyle, bool linked)
+            TextFormat Format(Properties properties, string? characterStyle, bool linked, bool directEmphasis)
             {
                 if (properties[Fo + "background-color"] is not (null or "transparent") ||
                     properties[Style + "text-line-through-style"] is not (null or "none") ||
@@ -177,6 +180,7 @@ internal static partial class OpenDocumentText
                     desired.Underline == true && !inherited.Underline)
                 {
                     CharacterStyleId = characterStyle, Fonts = desired.Fonts == inherited.Fonts ? null : desired.Fonts,
+                    Emphasis = !directEmphasis && desired.Emphasis == inherited.Emphasis ? null : desired.Emphasis,
                     ExplicitOverrides = (desired.Bold == false && inherited.Bold ? TextFormatOverride.Bold : TextFormatOverride.None) |
                         (desired.Italic == false && inherited.Italic ? TextFormatOverride.Italic : TextFormatOverride.None) |
                         (desired.Underline == false && inherited.Underline ? TextFormatOverride.Underline : TextFormatOverride.None)

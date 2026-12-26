@@ -85,12 +85,36 @@ internal static partial class OpenDocumentText
                 Bold(style[Fo + "font-weight"]), FontFlag(style[Fo + "font-style"], "italic", "oblique"),
                 FontFlag(style[Style + "text-underline-style"], "solid", "dotted", "dash", "long-dash", "wave"))
             {
+                Emphasis = ReadEmphasis(style[Style + "text-emphasize"]),
                 Fonts = east is null && complex is null ? null : new(EastAsian: east is null ? null : new(east),
                     ComplexScript: complex is null ? null : new(complex))
             };
 
             static bool? Bold(string? value) => value is null ? null : value == "bold" || Integer(value) >= 600;
             static bool? FontFlag(string? value, params string[] active) => value is null ? null : active.Contains(value);
+        }
+
+        private TextEmphasisMark? ReadEmphasis(string? value)
+        {
+            if (string.IsNullOrWhiteSpace(value)) return null;
+            var parts = value.Split((char[]?)null, 3, StringSplitOptions.RemoveEmptyEntries);
+            switch (parts)
+            {
+                case ["none"] or ["none", "above" or "below"]: return TextEmphasisMark.None;
+                case ["disc", "below"]: return TextEmphasisMark.UnderDot;
+                case ["disc", "above"]: return TextEmphasisMark.Dot;
+                case ["circle", "above"]: return TextEmphasisMark.Circle;
+                case ["accent", "above"]: return TextEmphasisMark.Comma;
+            }
+            Loss("ODT-EMPHASIS", "着重号", "此着重号的形状或位置无法精确对应，已尽量保留标记。");
+            return parts switch
+            {
+                ["dot" or "disc", "below"] => TextEmphasisMark.UnderDot,
+                ["dot" or "disc"] or ["dot", "above"] => TextEmphasisMark.Dot,
+                ["circle"] or ["circle", "below"] => TextEmphasisMark.Circle,
+                ["accent"] or ["accent", "below"] => TextEmphasisMark.Comma,
+                _ => null
+            };
         }
 
         private TextParagraphLayout? ReadLayout(Properties properties, string? nativeStyle, string? inheritedName, string? effectiveMode)

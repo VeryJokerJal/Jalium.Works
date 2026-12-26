@@ -85,6 +85,7 @@ internal static partial class OpenDocumentText
                 Flag(format.Bold, TextFormatOverride.Bold), Flag(format.Italic, TextFormatOverride.Italic),
                 Flag(format.Underline, TextFormatOverride.Underline))
             {
+                Emphasis = format.Emphasis,
                 Fonts = format.Fonts is null ? null : effective.Fonts
             };
             return (registry ?? _bodyStyles).Register("text", format.CharacterStyleId, CharacterProperties(properties));

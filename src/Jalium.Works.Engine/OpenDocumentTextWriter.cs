@@ -221,6 +221,15 @@ internal static partial class OpenDocumentText
             LengthAttribute(Fo + "font-size", properties.PointSize), Attribute(Fo + "color", Color(properties.Color)),
             Attribute(Fo + "font-weight", properties.Bold is { } bold ? bold ? "bold" : "normal" : null),
             Attribute(Fo + "font-style", properties.Italic is { } italic ? italic ? "italic" : "normal" : null),
+            Attribute(Style + "text-emphasize", properties.Emphasis switch
+            {
+                TextEmphasisMark.None => "none",
+                TextEmphasisMark.Dot => "disc above",
+                TextEmphasisMark.Circle => "circle above",
+                TextEmphasisMark.Comma => "accent above",
+                TextEmphasisMark.UnderDot => "disc below",
+                _ => null
+            }),
             Attribute(Style + "text-underline-style", properties.Underline is { } underline ? underline ? "solid" : "none" : null));
         return node.HasAttributes ? node : null;
     }

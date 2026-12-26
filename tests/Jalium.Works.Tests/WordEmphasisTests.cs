@@ -86,6 +86,7 @@ public sealed class WordEmphasisTests
     [Theory]
     [InlineData(DocFormat.Docx)]
     [InlineData(DocFormat.Works)]
+    [InlineData(DocFormat.Odt)]
     public async Task NativeMarksRespectStyleInheritanceAndExplicitClear(DocFormat format)
     {
         var style = new TextCharacterStyle("Review", "核对", Properties: new() { Emphasis = TextEmphasisMark.Circle });
@@ -110,6 +111,15 @@ public sealed class WordEmphasisTests
             XNamespace w = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
             var marks = XDocument.Load(body).Descendants(w + "em").Select(element => (string?)element.Attribute(w + "val"));
             Assert.Equal(["none", "dot", "comma", "circle", "underDot"], marks);
+        }
+        else if (format == DocFormat.Odt)
+        {
+            using var zip = new ZipArchive(new MemoryStream(data.ToArray()), ZipArchiveMode.Read);
+            using var body = zip.GetEntry("content.xml")!.Open();
+            XNamespace styleNs = "urn:oasis:names:tc:opendocument:xmlns:style:1.0";
+            var values = XDocument.Load(body).Descendants(styleNs + "text-properties")
+                .Attributes(styleNs + "text-emphasize").Select(item => item.Value).Order(StringComparer.Ordinal);
+            Assert.Equal(["accent above", "circle above", "disc above", "disc below", "none"], values);
         }
         data.Position = 0;
         await using var copy = await WordSdk.OpenAsync(data, new WorksOpenOptions("marks" + DocumentStore.Extension(format)));
@@ -160,7 +170,37 @@ public sealed class WordEmphasisTests
         var row = Assert.Single(WordSdk.GetDocument(copy).Paragraphs);
         Assert.Equal(body, row.Text);
         Assert.All(row.Runs, r => Assert.Equal(mark, r.Format.Emphasis));
-        Assert.True(word.PreviewSave(DocFormat.Odt).RequiresConfirmation);
+        Assert.DoesNotContain(word.PreviewSave(DocFormat.Odt).Notices, issue => issue.Code == "EXPORT-ODT-EMPHASIS");
         Assert.True(word.PreviewSave(DocFormat.Rtf).RequiresConfirmation);
+    }
+
+    [Theory]
+    [InlineData("circle below", TextEmphasisMark.Circle)]
+    [InlineData("dot below", TextEmphasisMark.UnderDot)]
+    [InlineData("accent below", TextEmphasisMark.Comma)]
+    public async Task OdtReportsApproximatedMarksAndKeepsTheBaseText(string native, TextEmphasisMark expected)
+    {
+        var paragraph = new TextParagraph(Guid.NewGuid(), [new("确认", new() { Emphasis = TextEmphasisMark.Dot })]);
+        await using var word = WordSdk.FromDocument(new(Guid.NewGuid(), [paragraph], new()));
+        using var data = new MemoryStream();
+        await word.SaveCopyAsync(data, DocFormat.Odt);
+        data.Position = 0;
+        using (var package = new ZipArchive(data, ZipArchiveMode.Update, leaveOpen: true))
+        {
+            var entry = package.GetEntry("content.xml")!;
+            using var stream = entry.Open();
+            var xml = XDocument.Load(stream);
+            XNamespace style = "urn:oasis:names:tc:opendocument:xmlns:style:1.0";
+            Assert.Single(xml.Descendants(style + "text-properties").Attributes(style + "text-emphasize")).Value = native;
+            stream.Position = 0;
+            stream.SetLength(0);
+            xml.Save(stream, SaveOptions.DisableFormatting);
+        }
+        data.Position = 0;
+        await using var copy = await WordSdk.OpenAsync(data, new WorksOpenOptions("approximation.odt"));
+        Assert.Contains(copy.Compatibility, issue => issue.Code == "ODT-EMPHASIS");
+        var row = Assert.Single(WordSdk.GetDocument(copy).Paragraphs);
+        Assert.Equal("确认", row.Text);
+        Assert.Equal(expected, Assert.Single(row.Runs).Format.Emphasis);
     }
 }
