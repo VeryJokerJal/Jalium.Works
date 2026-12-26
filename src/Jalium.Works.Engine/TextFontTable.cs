@@ -26,8 +26,9 @@ public sealed record TextFontTable(ImmutableArray<TextDocumentFont> Families)
 
     internal void Validate()
     {
-        if (Families.IsDefaultOrEmpty || Families.Length > MaximumFamilies)
-            throw new InvalidDataException("文档字体清单超出容量。");
+        if (Families.IsDefaultOrEmpty) throw new InvalidDataException("文档字体清单不能为空。");
+        if (Families.Length > MaximumFamilies)
+            throw new InvalidDataException($"字体清单超出 {MaximumFamilies} 个字体系列的文档预算。");
         var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         int faces = 0;
         long bytes = 0;

@@ -177,19 +177,25 @@ public static partial class DocumentStore
             throw new ArgumentException("输入流需要可读。", nameof(input));
         if (maximumBytes is < 1 or > MaximumFileBytes)
             throw new ArgumentOutOfRangeException(nameof(maximumBytes));
+        cancellationToken.ThrowIfCancellationRequested();
         using var temporary = new MemoryStream();
-        byte[] block = new byte[65536];
+        byte[] block = new byte[Math.Min(65536, maximumBytes + 1)];
         while (true)
         {
+            // A stream may not support Length or seeking. One extra byte distinguishes exact fit from overflow.
+            int remaining = maximumBytes - (int)temporary.Length;
+            var request = block.AsMemory(0, Math.Min(block.Length, remaining + 1));
             cancellationToken.ThrowIfCancellationRequested();
-            int count = await input.ReadAsync(block, cancellationToken).ConfigureAwait(false);
+            int count = await input.ReadAsync(request, cancellationToken).ConfigureAwait(false);
             cancellationToken.ThrowIfCancellationRequested();
             if (count == 0) break;
-            if (temporary.Length + count > maximumBytes)
+            if (count > remaining)
                 throw new InvalidDataException("输入文档超过读取预算。");
+            if (temporary.Length + count > temporary.Capacity && temporary.Capacity > maximumBytes / 2)
+                temporary.Capacity = maximumBytes;
             temporary.Write(block, 0, count);
         }
-        byte[] bytes = temporary.ToArray();
+        byte[] bytes = temporary.Length == temporary.Capacity ? temporary.GetBuffer() : temporary.ToArray();
         var session = await Task.Run(() =>
         {
             var (document, format, notices, foreign) = Read(bytes, fileNameHint, password, maximumBytes, cancellationToken,

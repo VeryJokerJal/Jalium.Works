@@ -416,6 +416,7 @@ JALIUM_WORKS_VERIFY_COMMANDS=restart "$1"
     $sampleExitCode = $LASTEXITCODE
     $sampleEvidence | Out-Host
     if ($sampleExitCode -ne 0 -or !(Test-Path -LiteralPath $pdf -PathType Leaf) -or
+        $sampleEvidence -notcontains 'WORKS_RESOURCE_LIMITS_SDK_OK' -or
         $sampleEvidence -notcontains 'WORKS_EXCEL_PRINT_SCOPE_OK' -or
         $sampleEvidence -notcontains 'WORKS_EXCEL_BUBBLE_RADAR_OK' -or
         $sampleEvidence -notcontains 'WORKS_EXCEL_COMBO_AXES_OK' -or
