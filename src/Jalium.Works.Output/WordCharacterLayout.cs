@@ -8,9 +8,12 @@ public static partial class DocumentOutput
 
         private static GlyphPiece ApplyCharacterSpacing(GlyphPiece span, int count)
         {
-            if (span.CharacterSpacing == 0 || span.Width <= 0) return span;
-            float gap = Math.Max(-span.Advance(0), span.CharacterSpacing * count);
-            return span with { GapAfter = span.GapAfter + gap };
+            if (span.CharacterSpacing != 0 && span.Width > 0)
+            {
+                float gap = Math.Max(-span.Advance(0), span.CharacterSpacing * count);
+                span = span with { GapAfter = span.GapAfter + gap };
+            }
+            return span.Phonetic is not null ? ReserveReading(span, count) : span;
         }
 
         private static IEnumerable<(FixedPageRect Bounds, uint Color)> WordHighlights(TextLine line, float left, float baseline, float expansion)

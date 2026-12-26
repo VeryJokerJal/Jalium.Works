@@ -20,6 +20,7 @@ public static partial class DocumentOutput
                 else above += font.Size * .28f;
             }
             ascent = Math.Max(ascent, above - span.BaselineShift);
+            if (span.Phonetic is { } reading) ascent = Math.Max(ascent, ReadingRise(span, reading) + reading.Ascent);
             descent = Math.Max(descent, below + Math.Max(0, metrics.Leading) + span.BaselineShift);
         }
 

@@ -19,7 +19,7 @@ public static partial class DocumentOutput
             WordTabLayout? tabs = null, bool? rightToLeft = null)
         {
             var pieces = input as IReadOnlyList<TextPiece> ?? input.ToArray();
-            bool chineseLayout = pieces.Any(piece => piece.Text.EnumerateRunes().Any(IsChineseLayoutCharacter));
+            bool chineseLayout = pieces.Any(piece => piece.Phonetic is not null || piece.Text.EnumerateRunes().Any(IsChineseLayoutCharacter));
             if (rightToLeft == true || rightToLeft == false && UsesComplexLayout(pieces) ||
                 tabs is not null && pieces.Any(piece => piece.Text.Contains('\t')))
             {
@@ -171,6 +171,7 @@ public static partial class DocumentOutput
                         SourceEnd: sourceEnd, NoteId: piece.NoteId, SnapToGrid: piece.SnapToGrid, SourceStart: sourceStart, Link: piece.Link,
                         RevisionMark: piece.RevisionMark, PrintAnnotation: piece.AnnotationAt >= 0,
                         Highlight: piece.Highlight, CharacterSpacing: piece.CharacterSpacing, BaselineShift: piece.BaselineShift, Emphasis: piece.Emphasis,
+                        Phonetic: piece.Phonetic,
                         SourceDiscontinuity: piece.SourceDiscontinuity && sourceStart == piece.SourceStart), characterGrid);
                     yield return new(ApplyCharacterSpacing(glyph, 1),
                         ClassifyWordCharacter(rune, isChinese, pairContinuation), isChinese, compressible, ink);
@@ -199,6 +200,7 @@ public static partial class DocumentOutput
         }
 
         private static bool CanBreakWordBoundary(WordGlyph left, WordGlyph right, bool kinsoku) =>
+            (left.Span.Phonetic is null || !ReferenceEquals(left.Span.Phonetic, right.Span.Phonetic)) &&
             left.Kind != WordCharacter.NoBreak && right.Kind is not (WordCharacter.PairContinuation or WordCharacter.NoBreak) &&
             !IsNumericBoundary(left, right) && (!kinsoku || !IsProhibitedBoundary(left, right));
 
@@ -214,13 +216,16 @@ public static partial class DocumentOutput
             left.Kind == WordCharacter.Digit && right.Kind is (WordCharacter.Currency or WordCharacter.NumericSuffix) ||
             right.Kind == WordCharacter.Digit && (left.Kind == WordCharacter.Currency || left.Span.Text is "+" or "-" or "−" or "±");
 
-        private static bool CanJustify(WordGlyph left, WordGlyph right) => left.Kind == WordCharacter.Space || IsMixedWordBoundary(left, right) ||
+        private static bool CanJustify(WordGlyph left, WordGlyph right) =>
+            (left.Span.Phonetic is null || !ReferenceEquals(left.Span.Phonetic, right.Span.Phonetic)) &&
+            (left.Kind == WordCharacter.Space || IsMixedWordBoundary(left, right) ||
             (left.IsChinese || right.IsChinese) && (!left.Compressible || !right.Compressible) &&
-            left.Kind is (WordCharacter.Ideograph or WordCharacter.Closing) && right.Kind is (WordCharacter.Ideograph or WordCharacter.Opening);
+            left.Kind is (WordCharacter.Ideograph or WordCharacter.Closing) && right.Kind is (WordCharacter.Ideograph or WordCharacter.Opening));
 
         private static float WordSpacing(WordGlyph left, WordGlyph right, TextTypography? typography,
             TextPunctuationCompression? compression, TextDocumentGrid? characterGrid)
         {
+            if (left.Span.Phonetic is not null && ReferenceEquals(left.Span.Phonetic, right.Span.Phonetic)) return 0;
             if (characterGrid?.Mode == TextDocumentGridMode.SnapCharacters &&
                 (left.IsChinese && left.Span.SnapToGrid != false || right.IsChinese && right.Span.SnapToGrid != false)) return 0;
             if (IsMixedWordBoundary(left, right))

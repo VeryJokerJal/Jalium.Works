@@ -47,7 +47,7 @@ public static partial class DocumentOutput
                 for (int index = 0; index < clusters.Count; index++)
                 {
                     var span = clusters[index].Span;
-                    if (span.CharacterSpacing != 0 && span.Text != "\t")
+                    if ((span.CharacterSpacing != 0 || span.Phonetic is not null) && span.Text != "\t")
                         clusters[index] = clusters[index] with { Span = ApplyCharacterSpacing(span, new StringInfo(span.Text).LengthInTextElements) };
                 }
                 var spacing = chineseLayout ? ClusterSpacing(clusters, typography, compression, characterGrid) : null;
@@ -148,6 +148,7 @@ public static partial class DocumentOutput
                         SourceEnd: sourceEnd, NoteId: piece.NoteId, SnapToGrid: piece.SnapToGrid, SourceStart: sourceStart, Link: piece.Link,
                         RevisionMark: piece.RevisionMark, PrintAnnotation: piece.AnnotationAt >= 0, WorksheetFormat: piece.WorksheetFormat,
                         Highlight: piece.Highlight, CharacterSpacing: piece.CharacterSpacing, BaselineShift: piece.BaselineShift, Emphasis: piece.Emphasis,
+                        Phonetic: piece.Phonetic,
                         SourceDiscontinuity: piece.SourceDiscontinuity && sourceStart == piece.SourceStart), ScriptGroup(element)));
                     text.Append(element);
                 }
@@ -179,6 +180,7 @@ public static partial class DocumentOutput
                         previous.SourceEnd >= 0 && next.Span.SourceStart >= 0 && previous.SourceEnd != next.Span.SourceStart ||
                         next.Span.Text == "\t" || next.Span.NoteId.HasValue || next.Span.Font != font || next.Span.Color != source.Span.Color ||
                         next.Span.Underline != source.Span.Underline || next.Span.WorksheetFormat != source.Span.WorksheetFormat ||
+                        !ReferenceEquals(next.Span.Phonetic, source.Span.Phonetic) ||
                         next.Span.Emphasis != source.Span.Emphasis || next.Span.Highlight != source.Span.Highlight || next.Span.CharacterSpacing != source.Span.CharacterSpacing ||
                         next.Span.BaselineShift != source.Span.BaselineShift || next.Span.SnapToGrid != source.Span.SnapToGrid || !ReferenceEquals(next.Span.Link, source.Span.Link) ||
                         !ReferenceEquals(next.Span.RevisionMark, source.Span.RevisionMark) || next.Span.PrintAnnotation != source.Span.PrintAnnotation ||
@@ -550,13 +552,13 @@ public static partial class DocumentOutput
                 float textBaseline = baseline + span.BaselineShift;
                 if (cluster.Glyphs is { Length: > 0 } shaped && span.Font?.Managed is { } font)
                 {
-                    var glyphs = NativeTextPdfSink.PlaceShaped(shaped, span.Text, x, textBaseline);
+                    var glyphs = NativeTextPdfSink.PlaceShaped(shaped, span.Text, x + span.ReadingInset, textBaseline);
                     canvas.DrawGlyphs(font, glyphs, span.Color, glyphs.Length > 1 || glyphs[0].Y != textBaseline ? span.Text : null, textBaseline);
                 }
                 else if (cluster.Glyphs is null)
                 {
                     if (span.NoteId is { } note) DrawNoteReference(canvas, note, span, x, baseline);
-                    else canvas.DrawText(span.Text, span.Font!, x, textBaseline, span.Color);
+                    else canvas.DrawText(span.Text, span.Font!, x + span.ReadingInset, textBaseline, span.Color);
                 }
                 if (span.Underline)
                     canvas.DrawLine(x, textBaseline + 1.5f, x + span.Width, textBaseline + 1.5f, new(span.Color));

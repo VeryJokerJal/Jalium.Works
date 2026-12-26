@@ -185,6 +185,12 @@ public static partial class DocumentOutput
                         Failed = true;
                         return;
                     }
+                foreach (var (glyph, at, readingBaseline) in WordReadings(line, left, baseline, expansion))
+                    if (!RecordSpan(glyph, at, readingBaseline, clip, marks, null))
+                    {
+                        Failed = true;
+                        return;
+                    }
                 for (int index = 0; index < line.Spans.Count; index++)
                 {
                     var span = line.Spans[index];
@@ -196,7 +202,7 @@ public static partial class DocumentOutput
                     else
                         recorded = span.Picture is { } picture
                             ? RecordPicture(picture, spanLeft, baseline - (float)picture.Frame.Height, clip, marks)
-                            : span.Text.Length == 0 || RecordSpan(span, spanLeft, baseline + span.BaselineShift, clip, marks, shaped);
+                            : span.Text.Length == 0 || RecordSpan(span, spanLeft + span.ReadingInset, baseline + span.BaselineShift, clip, marks, shaped);
                     if (!recorded)
                     {
                         Failed = true;

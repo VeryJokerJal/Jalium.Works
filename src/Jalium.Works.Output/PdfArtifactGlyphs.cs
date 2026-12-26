@@ -1,6 +1,6 @@
 namespace Jalium.Works.Output;
 
-/// <summary>Paints the decorative copies of table header glyphs as vector paths.</summary>
+/// <summary>Paints repeated table headers and phonetic guides without duplicating extracted text.</summary>
 internal sealed class PdfArtifactGlyphs
 {
     private const int MaximumSegments = 1_000_000;
@@ -32,12 +32,12 @@ internal sealed class PdfArtifactGlyphs
             if (!_outlines.TryGetValue((font.Face, id), out var outline))
             {
                 if (!WordGlyphPath.TryCreate(font.Face, id, 16_384, out var segments))
-                    throw new InvalidDataException("无法读取重复表头的字形轮廓。");
+                    throw new InvalidDataException("无法读取辅助文字的字形轮廓。");
                 _outlines.Add((font.Face, id), outline = (NativePdfPath.FromSegments(segments), segments.Length));
             }
             if (outline.Count == 0) return;
             if ((_segments += outline.Count) > MaximumSegments)
-                throw new InvalidDataException("重复表头的绘图超出固定版式预算。");
+                throw new InvalidDataException("辅助文字的绘图超出固定版式预算。");
             page.Fill(outline.Path, FixedPageColor.Pdf(ink));
         }
     }

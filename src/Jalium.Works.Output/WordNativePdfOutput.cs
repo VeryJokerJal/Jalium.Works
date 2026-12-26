@@ -294,7 +294,7 @@ public static partial class DocumentOutput
                         spans.Add(new(span, null, 0, spanLeft, [], false, false, null));
                     else if (span.Text.Length != 0)
                     {
-                        if (PlaceSpan(span, spanLeft, baseline + span.BaselineShift, clip, complex?.Clusters[index].Glyphs) is not { } positioned)
+                        if (PlaceSpan(span, spanLeft + span.ReadingInset, baseline + span.BaselineShift, clip, complex?.Clusters[index].Glyphs) is not { } positioned)
                         {
                             Failed = true;
                             return;
@@ -313,6 +313,16 @@ public static partial class DocumentOutput
                         page.FillRectangle(new(mark.Bounds.Left, mark.Bounds.Top, mark.Bounds.Width, mark.Bounds.Height), FixedPageColor.Pdf(mark.Color));
                     foreach (var mark in WordEmphasis(line, origin, baseline, expansion))
                         page.Fill(NativePdfPath.FromSegments(mark.Path), FixedPageColor.Pdf(mark.Color));
+                    foreach (var (letter, at, readingBaseline) in WordReadings(line, origin, baseline, expansion))
+                    {
+                        if (letter.Font?.Managed is not { } readingFont ||
+                            PlaceManaged(readingFont, letter.Text, at, readingBaseline) is not { } glyphs)
+                        {
+                            Failed = true;
+                            return;
+                        }
+                        (_artifactGlyphs ??= new()).Draw(page, readingFont, glyphs, letter.Color);
+                    }
                     bool includeSpaces = hasVisibleInk || baseline >= clip.Top && baseline <= clip.Bottom;
                     foreach (var span in spans)
                     {

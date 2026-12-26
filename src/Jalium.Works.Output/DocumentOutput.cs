@@ -2174,10 +2174,18 @@ public static partial class DocumentOutput
             float defaultSize, bool bold, TextStyleProperties style, TextStyleResolver styles,
             bool measureFloating = false, IEnumerable<TextNoteEntry>? notes = null, WordParagraphMarks? marks = null)
         {
+            var pieces = ParagraphContents(paragraph, assets, defaultSize, bold, style, styles, measureFloating, notes, marks);
+            return paragraph.PhoneticGuides.IsEmpty ? pieces : AttachReadings(paragraph, pieces);
+        }
+
+        private IEnumerable<TextPiece> ParagraphContents(TextParagraph paragraph, ImmutableDictionary<Guid, RasterAsset> assets,
+            float defaultSize, bool bold, TextStyleProperties style, TextStyleResolver styles,
+            bool measureFloating, IEnumerable<TextNoteEntry>? notes, WordParagraphMarks? marks)
+        {
             var baseline = style.Bold is null && bold ? style with { Bold = true } : style;
             var noteOffsets = notes?.ToLookup(item => item.Note.Offset);
             WordRevisionMark? active = null;
-            if (!paragraph.Links.IsEmpty || noteOffsets?.Count > 0 || marks is not null)
+            if (!paragraph.Links.IsEmpty || !paragraph.PhoneticGuides.IsEmpty || noteOffsets?.Count > 0 || marks is not null)
             {
                 int last = -1, end = 0;
                 var cuts = noteOffsets?.Select(group => group.Key) ?? [];
@@ -2278,6 +2286,16 @@ public static partial class DocumentOutput
             (x, float baseline, float expansion) = LineOrigin(line, x, y, width, alignment);
             foreach (var mark in WordHighlights(line, x, baseline, expansion)) Fill(canvas, mark.Bounds, mark.Color);
             foreach (var mark in WordEmphasis(line, x, baseline, expansion)) canvas.DrawPath(mark.Path, mark.Color, null);
+            if (line.Spans.Any(span => span.Phonetic is not null))
+            {
+                canvas.BeginArtifact();
+                try
+                {
+                    foreach (var (glyph, left, top) in WordReadings(line, x, baseline, expansion))
+                        canvas.DrawText(glyph.Text, glyph.Font!, left, top, glyph.Color);
+                }
+                finally { canvas.EndArtifact(); }
+            }
             if (line.Complex is { } complex)
             {
                 DrawComplexLine(canvas, complex, x, baseline, expansion, beginSpan);
@@ -2295,7 +2313,7 @@ public static partial class DocumentOutput
                 {
                     SetPaint(span.Color);
                     if (span.NoteId is { } note) DrawNoteReference(canvas, note, span, x, baseline);
-                    else canvas.DrawText(span.Text, span.Font!, x, baseline + span.BaselineShift, span.Color);
+                    else canvas.DrawText(span.Text, span.Font!, x + span.ReadingInset, baseline + span.BaselineShift, span.Color);
                     if (span.Underline)
                         canvas.DrawLine(x, baseline + span.BaselineShift + 1.5f, x + span.Width, baseline + span.BaselineShift + 1.5f, _paint);
                 }
@@ -2383,6 +2401,7 @@ public static partial class DocumentOutput
                         SourceEnd: sourceEnd, NoteId: piece.NoteId, SnapToGrid: piece.SnapToGrid, SourceStart: sourceStart, Link: piece.Link,
                         RevisionMark: piece.RevisionMark, PrintAnnotation: piece.AnnotationAt >= 0, WorksheetFormat: piece.WorksheetFormat,
                         Highlight: piece.Highlight, CharacterSpacing: piece.CharacterSpacing, BaselineShift: piece.BaselineShift, Emphasis: piece.Emphasis,
+                        Phonetic: piece.Phonetic,
                         SourceDiscontinuity: piece.SourceDiscontinuity && sourceStart == piece.SourceStart), characterGrid);
                     next = ApplyCharacterSpacing(next, 1);
                     while (width + next.Advance(0) > limit && line.Count > 0)
@@ -2451,6 +2470,7 @@ public static partial class DocumentOutput
                     old.PrintAnnotation != glyph.PrintAnnotation || old.WorksheetFormat != glyph.WorksheetFormat ||
                     old.Highlight != glyph.Highlight || old.BaselineShift != glyph.BaselineShift ||
                     old.Emphasis != TextEmphasisMark.None || glyph.Emphasis != TextEmphasisMark.None ||
+                    old.Phonetic is not null || glyph.Phonetic is not null ||
                     glyph.SourceDiscontinuity || old.SourceEnd >= 0 && glyph.SourceStart >= 0 && old.SourceEnd != glyph.SourceStart ||
                     old.GapAfter != 0 || old.JustifyAfter || !wordTypography && glyph.Text == " "))
                     Flush();
@@ -2467,7 +2487,7 @@ public static partial class DocumentOutput
                     return;
                 string text = buffer.ToString();
                 var font = span.Font!;
-                float measured = font.MeasureText(text);
+                float measured = span.Phonetic is not null ? span.Width : font.MeasureText(text);
                 spans.Add(span with { Text = text, Width = measured, SourceStart = spanStart });
                 width += measured + span.GapAfter;
                 IncludeTextMetrics(span, font, ref ascent, ref descent);
@@ -2484,13 +2504,13 @@ public static partial class DocumentOutput
             InlinePicture? Picture = null, int SourceStart = -1, Guid? NoteId = null, bool? SnapToGrid = null, TextEquation? Equation = null,
             TextContentControl? ContentControl = null, ParagraphLink? Link = null, WordRevisionMark? RevisionMark = null, int AnnotationAt = -1,
             CellStyle? WorksheetFormat = null, uint Highlight = 0, float CharacterSpacing = 0, float BaselineShift = 0,
-            bool SourceDiscontinuity = false, TextEmphasisMark Emphasis = TextEmphasisMark.None);
+            bool SourceDiscontinuity = false, TextEmphasisMark Emphasis = TextEmphasisMark.None, PhoneticLayout? Phonetic = null);
         private record GlyphPiece(string Text, float Width, PageTextFont? Font, uint Color, bool Underline, InlinePicture? Picture = null,
             float GapAfter = 0, bool JustifyAfter = false, int SourceEnd = -1, Guid? NoteId = null, bool? SnapToGrid = null,
             InlineEquation? Equation = null, TextTabLeader TabLeader = TextTabLeader.None, int SourceStart = -1, ParagraphLink? Link = null,
             WordRevisionMark? RevisionMark = null, bool PrintAnnotation = false, CellStyle? WorksheetFormat = null,
             uint Highlight = 0, float CharacterSpacing = 0, float BaselineShift = 0, bool SourceDiscontinuity = false,
-            TextEmphasisMark Emphasis = TextEmphasisMark.None)
+            TextEmphasisMark Emphasis = TextEmphasisMark.None, PhoneticLayout? Phonetic = null, float ReadingInset = 0)
         {
             public float Advance(float expansion) => Width + GapAfter + (JustifyAfter ? expansion : 0);
         }
