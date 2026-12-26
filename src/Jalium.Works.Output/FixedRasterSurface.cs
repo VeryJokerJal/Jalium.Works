@@ -31,6 +31,24 @@ internal sealed class FixedRasterSurface
 
     internal ReadOnlySpan<byte> Pixels => _pixels;
 
+    // Borrowed only until the next draw; never publish the frame buffer as an immutable asset.
+    internal DecodedRaster BorrowImage() => new(_width, _height, _pixels, true);
+
+    internal void CompositeLayer(FixedRasterSurface layer, double opacity, CancellationToken token)
+    {
+        if (_width != layer._width || _height != layer._height) throw new ArgumentException(nameof(layer));
+        int amount = Math.Clamp((int)Math.Round(opacity * 255), 0, 255);
+        if (amount == 0) return;
+        var source = layer._pixels;
+        for (int i = 0; i < source.Length; i += 4)
+        {
+            if ((i & 0xffff) == 0) token.ThrowIfCancellationRequested();
+            int alpha = (source[i + 3] * amount + 127) / 255;
+            if (alpha > 0)
+                Blend(i, (uint)(source[i] << 16 | source[i + 1] << 8 | source[i + 2]), alpha);
+        }
+    }
+
     internal void MoveTo(int originX, int originY)
     {
         if ((long)originX + _width > int.MaxValue || (long)originY + _height > int.MaxValue)

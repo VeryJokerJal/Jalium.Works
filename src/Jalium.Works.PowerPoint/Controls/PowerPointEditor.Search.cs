@@ -24,6 +24,7 @@ public partial class PowerPointEditor
     private void OpenSearch(bool replace)
     {
         if (Session is null || !TryCommitPendingInput()) return;
+        _tools.SetSide("Pages");
         _tools.Search.Open(replace);
         _searchBox?.Focus();
         _searchBox?.SelectAll();
@@ -253,7 +254,11 @@ public partial class PowerPointEditor
             SetPage(0);
             Notify(nameof(Visibility));
             Notify(nameof(NavigatorVisibility));
-            if (activate) _owner.Activate();
+            if (activate)
+            {
+                if (_owner._tools.PagesActive) _owner._tools.SetSide("");
+                _owner.Activate();
+            }
         }
 
         internal void Observe(DocumentSnapshot snapshot)

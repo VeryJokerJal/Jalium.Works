@@ -38,15 +38,22 @@ public static partial class DocumentOutput
         private const uint SlideOverflowInk = 0xffa6551d;
 
         private void DrawSlideText(FixedPageCanvas canvas, SlideObject item, bool defaultItalic = false, bool showOverflow = true,
-            bool includeImages = true)
+            bool includeImages = true, VideoBuild? build = null)
         {
             var layout = LayoutSlideText(item, defaultItalic);
             if (layout.Bounds is { Width: > 0, Height: > 0 } bounds)
             {
+                var clip = FixedPageRect.Create((float)bounds.X, (float)bounds.Y, (float)bounds.Width, (float)bounds.Height);
                 canvas.Save();
-                canvas.ClipRect(FixedPageRect.Create((float)bounds.X, (float)bounds.Y, (float)bounds.Width, (float)bounds.Height));
+                if (build is null) canvas.ClipRect(clip);
                 foreach (var line in layout.Lines)
                 {
+                    using var part = build?.Begin(new(SlideAnimationPartKind.Paragraph, line.ParagraphIndex));
+                    if (build is not null)
+                    {
+                        canvas.Save();
+                        canvas.ClipRect(clip);
+                    }
                     var transform = layout.TransformFor(line);
                     if (!transform.IsIdentity)
                     {
@@ -63,6 +70,7 @@ public static partial class DocumentOutput
                         DrawLine(canvas, line.Measure.Content with { EndsParagraph = line.EndsParagraph }, (float)line.Left,
                             (float)line.Top, (float)line.AvailableWidth, line.Alignment);
                     if (!transform.IsIdentity) canvas.Restore();
+                    if (build is not null) canvas.Restore();
                 }
                 canvas.Restore();
             }
@@ -182,10 +190,13 @@ public static partial class DocumentOutput
             var clip = new LogicalBounds(left, top, width, height);
             top += (float)box.Offset(height, blockHeight);
             var placed = new List<SlideTextPlacement<TextLine>>(measured.Length);
+            int paragraphIndex = 0;
             foreach (var line in measured)
             {
                 var content = line with { Ascent = (float)ascent };
-                placed.Add(new(new(content, line.Width, content.Ascent, line.Height), left, top, width, item.Alignment, line.EndsParagraph));
+                placed.Add(new(new(content, line.Width, content.Ascent, line.Height), left, top, width, item.Alignment, line.EndsParagraph)
+                    { ParagraphIndex = paragraphIndex });
+                if (line.EndsParagraph) paragraphIndex++;
                 top += advance;
             }
             return new(clip, placed, false);

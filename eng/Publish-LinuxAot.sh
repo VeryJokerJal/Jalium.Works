@@ -56,6 +56,7 @@ env -u DISPLAY -u WAYLAND_DISPLAY "$sample" "$proof/workbook.pdf" > "$proof/sdk-
 grep -Fq 'Reopened a DOCX link and its bookmark.' "$proof/sdk-local.txt"
 grep -Fxq WORKS_WORD_SPEECH_OK "$proof/sdk-local.txt"
 grep -Fxq WORKS_PPT_CAPTIONS_OK "$proof/sdk-local.txt"
+grep -Fxq WORKS_PPT_VIDEO_OK "$proof/sdk-local.txt"
 grep -Fq 'Reopened native XLSX finance and statistics with guessed roots, regression, and small normal tails.' "$proof/sdk-local.txt"
 env -u DISPLAY -u WAYLAND_DISPLAY "$sample" --office-authoring-sample "$proof/office-authoring" > "$proof/office-authoring.txt"
 grep -Fxq OFFICE_AUTHORING_OK "$proof/office-authoring.txt"

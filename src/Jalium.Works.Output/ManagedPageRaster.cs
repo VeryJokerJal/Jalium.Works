@@ -273,6 +273,17 @@ public static partial class DocumentOutput
             internal void DrawTile(FixedRasterSurface surface, Matrix3x2 _, CancellationToken token)
             {
                 surface.Clear(_background);
+                DrawOnto(surface, token);
+            }
+
+            internal void DrainTo(FixedRasterSurface surface, CancellationToken token)
+            {
+                DrawOnto(surface, token);
+                _operations.Clear();
+            }
+
+            private void DrawOnto(FixedRasterSurface surface, CancellationToken token)
+            {
                 foreach (var item in _operations)
                 {
                     token.ThrowIfCancellationRequested();

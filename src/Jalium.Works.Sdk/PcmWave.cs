@@ -29,12 +29,12 @@ public sealed class PcmWave
         return ReadFile(ImmutableCollectionsMarshal.AsImmutableArray(bytes.ToArray()));
     }
 
-    internal static PcmWave ReadFile(ImmutableArray<byte> file)
+    internal static PcmWave ReadFile(ImmutableArray<byte> file, int maximumBytes = MaximumBytes)
     {
         var source = file.AsSpan();
-        if (source.Length is < 44 or > MaximumBytes || !source.StartsWith("RIFF"u8) ||
+        if (source.Length < 44 || source.Length > maximumBytes || !source.StartsWith("RIFF"u8) ||
             ReadUInt32LittleEndian(source[4..]) != source.Length - 8 || !source[8..12].SequenceEqual("WAVE"u8))
-            throw new InvalidDataException("录音需要完整的 WAV 文件，最大 8 MiB。");
+            throw new InvalidDataException($"录音需要完整的 WAV 文件，最大 {maximumBytes / (1024 * 1024)} MiB。");
         int rate = 0, channels = 0, data = 0, length = 0;
         for (int cursor = 12; cursor < source.Length;)
         {

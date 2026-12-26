@@ -253,6 +253,7 @@ await WordEmphasisExample.RunAsync(token);
 await WordPhoneticGuideExample.RunAsync(token);
 await WordSpeechExample.RunAsync(token);
 await PowerPointCaptionExample.RunAsync(token);
+await PowerPointVideoExample.RunAsync(token);
 await WordWatermarkExample.VerifyAsync(token);
 await WordPageBandExample.VerifyAsync(token);
 await WordNotesExample.VerifyAsync(token);

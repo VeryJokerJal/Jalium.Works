@@ -1994,7 +1994,8 @@ public static partial class DocumentOutput
             finally { FontUsage = previous; }
         }
 
-        private void RenderSlide(FixedPageCanvas canvas, PresentationDocument deck, Slide slide, bool includeImages = true)
+        private void RenderSlide(FixedPageCanvas canvas, PresentationDocument deck, Slide slide, bool includeImages = true,
+            VideoBuild? build = null)
         {
             foreach (var source in slide.DrawingObjects)
             {
@@ -2017,6 +2018,8 @@ public static partial class DocumentOutput
                     }
                     DrawSlideVisual(canvas, deck, item, bounds, includeImages);
                 }
+                else if (item.Kind == SlideObjectKind.Media && build?.Media is { } video)
+                    canvas.DrawImage(video, bounds, 255);
                 else if (item.Kind == SlideObjectKind.Media && item.AssetId is { } assetId)
                 {
                     if (includeImages) DrawRaster(canvas, bounds, deck.Assets[assetId], item.Crop);
@@ -2036,10 +2039,13 @@ public static partial class DocumentOutput
                     double width = Math.Max(180, item.Bounds.Width), height = Math.Max(180, item.Bounds.Height);
                     canvas.Translate(bounds.Left, bounds.Top);
                     canvas.Scale((float)(item.Bounds.Width / width), (float)(item.Bounds.Height / height));
-                    SetPaint(FixedPageColor.White);
-                    canvas.DrawRect(FixedPageRect.Create((float)width, (float)height), _paint);
-                    chart.Draw(new FixedChartDrawing(new FixedWorksheetPageDrawing(this, canvas), new ChartRect(0, 0, width, height), monochrome: false),
-                        width, height, CultureInfo.InvariantCulture);
+                    using (build?.BeginChart(new(SlideAnimationPartKind.ChartBackground)))
+                    {
+                        SetPaint(FixedPageColor.White);
+                        canvas.DrawRect(FixedPageRect.Create((float)width, (float)height), _paint);
+                    }
+                    chart.DrawBuild(new FixedChartDrawing(new FixedWorksheetPageDrawing(this, canvas), new ChartRect(0, 0, width, height), monochrome: false),
+                        width, height, build is null ? null : build.BeginChart, CultureInfo.InvariantCulture);
                 }
                 else if (item.Kind == SlideObjectKind.Line)
                 {
@@ -2048,6 +2054,7 @@ public static partial class DocumentOutput
                 }
                 else
                 {
+                    using var background = build?.Begin(new(SlideAnimationPartKind.ShapeBackground));
                     if (item.Fill is { } fill)
                         Shape(fill, null);
                     if (item.Stroke is { } stroke)
@@ -2055,13 +2062,15 @@ public static partial class DocumentOutput
                 }
                 if (item.Kind is not (SlideObjectKind.Image or SlideObjectKind.Table or SlideObjectKind.Chart or SlideObjectKind.Media) &&
                     (item.Text.Length != 0 || item.RichText is not null))
-                    DrawSlideText(canvas, item, includeImages: includeImages);
+                    DrawSlideText(canvas, item, includeImages: includeImages, build: build);
                 canvas.Restore();
 
                 void Shape(string color, float? width)
                 {
                     SetPaint(Color(color, FixedPageColor.Black), width);
-                    if (item.Kind == SlideObjectKind.Ellipse)
+                    if (build?.Corner is { } radius)
+                        canvas.DrawRoundRect(bounds, (float)(bounds.Width * radius / 2), (float)(bounds.Height * radius / 2), _paint);
+                    else if (item.Kind == SlideObjectKind.Ellipse)
                         canvas.DrawOval(bounds, _paint);
                     else
                         canvas.DrawRect(bounds, _paint);

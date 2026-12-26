@@ -14,6 +14,8 @@ public partial class PowerPointEditor
     {
         base.OnPreviewKeyDown(e);
         if (e.Handled) return;
+        if (HandleWorkspaceKey(e)) e.Handled = true;
+        if (e.Handled || _tools.Video.IsOpen) return;
         if (e.KeyboardModifiers == ModifierKeys.Control && e.Key is Key.F or Key.H && Session is not null)
         {
             OpenSearch(replace: e.Key == Key.H);

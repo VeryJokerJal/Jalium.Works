@@ -20,6 +20,7 @@ public partial class PowerPointEditor : DocumentPane
     private SlideReviewPane? _reviewPane;
     private SlideCommentsPane? _commentsPane;
     private SlideAnimationPane? _animationPane;
+    private SlideVideoPane? _videoPane;
     private SlideChartPane? _chartPane;
     private PresentationDocument? _document;
     private SlideShowSession? _show;
@@ -31,6 +32,7 @@ public partial class PowerPointEditor : DocumentPane
     static PowerPointEditor() => DefaultStyleKeyProperty.OverrideMetadata(typeof(PowerPointEditor), new FrameworkPropertyMetadata(typeof(PowerPointEditor)));
 
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(PresentationTools))]
+    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(VideoTools))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(ProtectionTools))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(SearchTools))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(SlideSearchRow))]
@@ -63,11 +65,13 @@ public partial class PowerPointEditor : DocumentPane
     public PowerPointEditor() : base(DocumentKind.Presentation)
     {
         _tools = new PresentationTools(this);
+        SizeChanged += (_, e) => { if (e.WidthChanged) ResizeWorkspace(); };
         TemplateState = _tools;
     }
 
     public override void OnApplyTemplate()
     {
+        _videoPane?.SetTemplateState(null);
         _reviewPane?.SetTemplateState(null);
         _commentsPane?.SetTemplateState(null);
         _animationPane?.SetTemplateState(null);
@@ -104,6 +108,9 @@ public partial class PowerPointEditor : DocumentPane
         _commentsPane?.SetTemplateState(_tools.Comments);
         _animationPane = GetTemplateChild("PART_SlideAnimations") as SlideAnimationPane;
         _animationPane?.SetTemplateState(_tools.Animations);
+        _videoPane = GetTemplateChild("PART_VideoWorkspace") as SlideVideoPane;
+        _videoPane?.SetTemplateState(_tools.Video);
+        if (_videoPane is null) _tools.Video.Reset();
         _chartPane = GetTemplateChild("PART_SlideCharts") as SlideChartPane;
         _chartPane?.SetTemplateState(_tools.Charts);
         _mediaPane = GetTemplateChild("PART_SlideMedia") as SlideMediaPane;
@@ -162,11 +169,13 @@ public partial class PowerPointEditor : DocumentPane
         _tools.Review.Observe(snapshot);
         UpdateStage(refreshThumbnails: true);
         _tools.Search.Observe(snapshot);
+        _tools.Video.Observe(snapshot);
     }
 
     protected override void SessionChanged()
     {
         _tools.Search.Close(activate: false);
+        _tools.Video.Reset();
         _tools.Picture.Compression.Close();
         _tools.Picture.CancelTransparency();
         _stage?.CancelPictureCrop();
@@ -189,6 +198,7 @@ public partial class PowerPointEditor : DocumentPane
         _selection = ImmutableHashSet<Guid>.Empty;
         _tableCellObject = null;
         if (Session is null) ClearDocumentView();
+        _tools.ResetRibbon();
         _tools.NotifyInspectorMode();
         _tools.Requery();
     }
@@ -211,7 +221,11 @@ public partial class PowerPointEditor : DocumentPane
     }
 
     protected override void OnZoomChanged() { if (_stage is not null) _stage.Zoom = Zoom; }
-    public override void Activate() => _stage?.Focus();
+    public override void Activate()
+    {
+        if (_tools.Video.IsOpen) _videoPane?.FocusWorkspace();
+        else _stage?.Focus();
+    }
 
     public override void Find() => OpenSearch(replace: false);
 
@@ -286,6 +300,7 @@ public partial class PowerPointEditor : DocumentPane
         if (_index == index)
         {
             _tools.Sections.RevealSlide(CurrentSlide?.Id);
+            if (_tools.PagesActive) _tools.SetSide("");
             return;
         }
         if (!TryCommitInput())
@@ -295,6 +310,7 @@ public partial class PowerPointEditor : DocumentPane
         _tools.Layout.ClearLayerFocus();
         _tableSelection = _tableFocus = _tableAnchor = null;
         _tools.Sections.RevealSlide(CurrentSlide?.Id);
+        if (_tools.PagesActive && _tools.Search.Visibility != Visibility.Visible) _tools.SetSide("");
         UpdateStage(refreshThumbnails: false);
     }
 
@@ -735,6 +751,8 @@ public partial class PowerPointEditor : DocumentPane
     {
         if (_searchPane is not null) _searchPane.PreviewKeyDown -= SearchKeyDown;
         _tools.Search.Dispose();
+        _videoPane?.SetTemplateState(null);
+        _tools.Video.Dispose();
         _tools.ZoomNavigation.Close();
         _show?.Dispose();
         _tools.Review.Close();
@@ -752,7 +770,7 @@ public partial class PowerPointEditor : DocumentPane
         base.Dispose();
     }
 
-    private sealed class PresentationTools : Bindable
+    private sealed partial class PresentationTools : Bindable
     {
         private readonly PowerPointEditor _owner;
         private string _slideLabel = "", _hidden = "隐藏", _inspector = "幻灯片";
@@ -774,6 +792,9 @@ public partial class PowerPointEditor : DocumentPane
             CustomShows = new(owner);
             ZoomNavigation = new(owner);
             Search = new(owner);
+            Video = new(owner);
+            SelectGroup = new(ChooseGroup);
+            SelectSide = new(ChooseSide);
             NewCommand = new(() => owner.AddSlide(false), () => owner.CanEdit);
             DuplicateCommand = new(() => owner.AddSlide(true), () => owner.CanEdit);
             DeleteCommand = new(owner.RemoveSlide, () => owner.CanEdit && owner._document?.Slides.Length > 1);
@@ -950,8 +971,9 @@ public partial class PowerPointEditor : DocumentPane
         public bool InspectorDirty { get; set; }
         private bool OtherInspectorOpen => Review.IsOpen || Comments.IsOpen || Animations.IsOpen || Charts.IsOpen || ReadingOrder.IsOpen || Media.IsOpen || RichText.IsOpen || Layout.IsOpen;
         public Visibility EditorInspectorVisibility => UiState.Visible(!CustomShows.IsOpen && !ZoomNavigation.IsOpen && !OtherInspectorOpen && !Equations.IsOpen);
-        public double InspectorWidth => CustomShows.IsOpen || ZoomNavigation.IsOpen ? 326 : RichText.IsOpen || Layout.IsOpen || Equations.IsOpen ? 336 :
-            ReadingOrder.IsOpen || Media.IsOpen || Animations.IsOpen || Comments.IsOpen ? 320 : Charts.IsOpen ? 298 : 236;
+        public double InspectorWidth => Math.Min(Math.Max(1, _surfaceWidth - 2),
+            CustomShows.IsOpen || ZoomNavigation.IsOpen ? 326 : RichText.IsOpen || Layout.IsOpen || Equations.IsOpen ? 336 :
+            ReadingOrder.IsOpen || Media.IsOpen || Animations.IsOpen || Comments.IsOpen ? 320 : Charts.IsOpen ? 298 : 236);
         public Visibility SelectedChartVisibility => UiState.Visible(_owner.SelectedObject?.Chart is not null);
         public Visibility SelectedMediaVisibility => UiState.Visible(_owner.SelectedObject?.Media is not null);
         public Visibility SelectedRichTextVisibility => UiState.Visible(_owner.SelectedRichTextTarget);
@@ -1023,6 +1045,7 @@ public partial class PowerPointEditor : DocumentPane
                 Equations.Close();
                 return;
             }
+            UpdateInspectorSide();
             Notify(nameof(EditorInspectorVisibility));
             Notify(nameof(InspectorWidth));
         }
@@ -1037,6 +1060,7 @@ public partial class PowerPointEditor : DocumentPane
             ToggleCommentsCommand.Requery();
             ToggleAnimationsCommand.Requery();
             RehearseCommand.Requery();
+            Video.Open.Requery();
             ToggleChartsCommand.Requery();
             CopyChartCommand.Requery();
             PasteChartCommand.Requery();

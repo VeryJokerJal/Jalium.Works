@@ -1586,6 +1586,33 @@ var frame = captions.GetFrame(TimeSpan.FromSeconds(8));
 - 使用单调时钟判断服务状态。识别端上报延迟满 2 秒或 5 秒没有心跳会提示延迟。8 秒无新发言撤下旧字幕，15 秒无消息断开。查看 `PowerPointCaptionFrame.State` 和 `TranslationState` 区分翻译与输入服务的状态。
 - 打开双语后，`IPowerPointCaptionTranslator` 只接收最终文字和原文、译文语言代码，不包含单独的讲者字段。翻译等待满 2 秒显示延迟，失败时继续显示原文。切换片段会取消上一个请求，迟到的译文不会替换新字幕。
 
+### 视频导出和离屏预览
+
+`PowerPointSdk.PrepareVideo` 固定一次会话修订、放映路线和动画计划。后续编辑不改变已经准备好的计划。桌面在右上角「导出视频」中设置规格，用空格或回车操作获得焦点的按钮，用左右方向键调整预览滑块。按 Esc 返回编辑器，正在导出时按 Esc 取消。
+
+```csharp
+var options = new PowerPointVideoOptions(Width: 1280, Height: 720, FramesPerSecond: 24,
+    DefaultSlideMilliseconds: 4000, ClickDelayMilliseconds: 600, IncludeAudio: true);
+var plan = PowerPointSdk.PrepareVideo(session, options, cancellationToken: token);
+var clock = new PowerPointVideoClock(plan);
+clock.Seek(TimeSpan.FromTicks(plan.EncodedDuration.Ticks / 2));
+var current = clock.Sample();
+var sample = await plan.RenderFrameAsync(current.Frame.Index, cancellationToken: token);
+var receipt = await plan.ExportAsync("演示.avi", overwrite: false, cancellationToken: token);
+```
+
+- `CustomShowId` 指定路线。默认使用文稿的默认路线，设置 `UseDefaultShow = false` 且不指定路线时遍历全部可见页。隐藏页会跳过，同一页在路线中重复出现时会重复播放。没有可见页时准备失败。
+- 优先使用排练时长、动画点击和对象触发记录。没有排练记录时，主序列按单击间隔自动推进，动画结束后按自动换页时间或默认停留时间换页。没有记录的对象点击不会凭空触发。关闭 `UseTimings` 后忽略排练和自动换页时间。
+- 支持淡化、过黑、推入、擦除和形变，复用放映的对象动画、缓动和分段构建。画面按比例居中，空余区域填黑。现场指针、临时墨迹和实时字幕不会进入视频。
+- `GetFrame` 采用从 0 开始的帧号。`Play`、`Pause`、`Seek` 与 `Sample` 使用同一个单调时钟。可见帧按时间选取，错过刷新时不会拉长播放。`RenderFrameAsync` 返回 JPEG 和该帧的双声道小端 PCM16。桌面预览只取画面，拖动时移除过期结果。
+- 总帧数向上取整，`EncodedDuration` 与 `ShowDuration` 相差小于一帧。第 n 帧的起始采样位置取 `floor(n × 48000 / fps)`。以相邻帧起点之差作为采样数，边界量化误差小于一个 48 kHz 采样周期，尾部填静音。此值描述时间轴精度，压缩媒体实际定位还取决于设备解码器。
+- 嵌入媒体从该页入场转场结束时开始，按源文件首尾裁剪量、循环和音量播放。音频在换页时停止，视频播放到末尾后停在最后一帧。内置支持 8–48 kHz 单声道或双声道 PCM16 WAV，重采样后叠加并限幅。
+- 桌面通过 Jalium 的本机媒体后端读取 MP4、MP3、M4A 等格式，具体支持取决于设备。解码期间使用独立的临时媒体文件，关闭后清理。无界面宿主可以传入 `PowerPointMediaDecoder`，返回实现 `IPowerPointMediaSource` 的对象。导出器负责释放它。文稿中的媒体链接不会自动打开，默认遇到不可用媒体时报错。选择 `UsePostersForMissingMedia` 后查看 `Warnings`，确认哪些媒体使用封面并静音。
+- 输出为 [RIFF AVI](https://learn.microsoft.com/en-us/windows/win32/directshow/avi-riff-file-reference)，逐帧 MJPEG，可关闭音轨。支持每秒 1–60 帧，单边 64–3840 像素，总像素不超过 3840 × 2160。单次最多 24 小时、100 万帧和 2,000,000,000 字节。可用 `MaximumBytes` 进一步限制大小，长演示建议按路线分段。
+- 文件路径须以 `.avi` 结尾。写完索引后才发布，默认拒绝覆盖。流重载要求空的、可定位的可写流，调用方负责关闭。进度回调包含已写帧数、当前页和阶段性字节数，最终长度以 `receipt.Length` 为准。
+
+[无界面示例](../samples/Jalium.Works.Sdk.Headless/PowerPointVideoExample.cs) 使用内存流，不生成文件。[回归测试](../tests/Jalium.Works.Tests/PowerPointVideoTests.cs) 覆盖时间轴、媒体、转场像素、索引、取消与上限保护。
+
 ### PowerPoint 文件格式与模板
 
 `PowerPointSdk.OpenAsync` 从主部件的内容类型识别 PPTX、POTX、PPSX、PPTM、POTM 和 PPSM。`WorksSession.SourceFormat` 返回识别结果。通过 `SaveAsync(path)` 或 `SaveCopyAsync(stream, format)` 写入对应的原生包。Linux 桌面在选择保存位置前选择文件类型。将单个 PPSX 或 PPSM 交给桌面程序启动会进入只读放映，退出放映后仍以只读方式浏览。手动打开普通放映文件可继续编辑。
