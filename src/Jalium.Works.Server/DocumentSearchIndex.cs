@@ -2,6 +2,7 @@ using System.Collections.Immutable;
 using Jalium.Works.Engine;
 using Jalium.Works.Pdf;
 using Jalium.Works.Sdk;
+using Entry = Jalium.Works.Server.OfficeSearchField;
 
 namespace Jalium.Works.Server;
 
@@ -51,7 +52,8 @@ internal sealed class DocumentSearchIndex
         var pdf = model is PdfDocument document ? PdfSdk.CreateTextIndex(document, archive.Current.Revision, token) : null;
         bool incomplete = model is null || pdf is { Incomplete: true };
         int size = 0;
-        foreach (var row in Project(archive, model, pdf))
+        var fields = new OfficeSearchFields(token);
+        foreach (var row in Project(archive, model, pdf, fields))
         {
             token.ThrowIfCancellationRequested();
             if (string.IsNullOrWhiteSpace(row.Text)) continue;
@@ -66,7 +68,7 @@ internal sealed class DocumentSearchIndex
             if (count == 0) continue;
             entries.Add(count == row.Text.Length ? row : row with { Text = row.Text[..count] });
         }
-        return new(entries.ToImmutable(), incomplete, token);
+        return new(entries.ToImmutable(), incomplete || fields.Incomplete, token);
     }
 
     internal static DocumentSearchIndex BuildAnnotations(DocumentArchive.ArchiveDocument archive, PdfDocument document,
@@ -140,58 +142,21 @@ internal sealed class DocumentSearchIndex
         return Upper(characters[0]) << 14 | Upper(characters[1]) << 7 | Upper(characters[2]);
     }
 
-    private static IEnumerable<Entry> Project(DocumentArchive.ArchiveDocument archive, OfficeDocument? document, PdfTextIndex? pdf)
+    private static IEnumerable<Entry> Project(DocumentArchive.ArchiveDocument archive, OfficeDocument? document,
+        PdfTextIndex? pdf, OfficeSearchFields fields)
     {
         yield return new(RemoteSearchField.Metadata, new(RemoteSearchLocationKind.DocumentName, archive.Current.ModelId), archive.Name);
-        switch (document)
+        if (document is PdfDocument && pdf is not null)
         {
-            case PdfDocument when pdf is not null:
-                foreach (var page in pdf.Pages)
-                    yield return new(RemoteSearchField.Content, new(RemoteSearchLocationKind.PdfPageText, pdf.DocumentId)
-                        { PageNumber = page.PageNumber }, page.Text);
-                break;
-            case TextDocument text:
-                foreach (var thread in text.CommentThreads)
-                foreach (var message in thread.Messages)
-                    yield return new(RemoteSearchField.Comment, new(RemoteSearchLocationKind.TextComment, message.Id, thread.Id), message.Body);
-                foreach (var paragraph in text.Paragraphs)
-                    yield return new(RemoteSearchField.Content, new(RemoteSearchLocationKind.Paragraph, paragraph.Id), paragraph.Text);
-                foreach (var table in text.Tables)
-                foreach (var row in table.Rows)
-                foreach (var cell in row.Cells)
-                foreach (var paragraph in cell.Paragraphs)
-                    yield return new(RemoteSearchField.Content, new(RemoteSearchLocationKind.TableParagraph, paragraph.Id, table.Id), paragraph.Text);
-                foreach (var note in text.Notes)
-                    yield return new(RemoteSearchField.Content, new(RemoteSearchLocationKind.TextNote, note.Id, note.ParagraphId), note.Body);
-                break;
-            case WorkbookDocument workbook:
-                foreach (var sheet in workbook.Sheets)
-                    yield return new(RemoteSearchField.Metadata, new(RemoteSearchLocationKind.WorksheetName, sheet.Id), sheet.Name);
-                foreach (var sheet in workbook.Sheets)
-                foreach (var (address, note) in sheet.Notes.OrderBy(value => value.Key.Row).ThenBy(value => value.Key.Column))
-                    yield return new(RemoteSearchField.Comment, new(RemoteSearchLocationKind.WorksheetNote, note.Id, sheet.Id, address.Row, address.Column), note.Text);
-                foreach (var sheet in workbook.Sheets)
-                foreach (var (address, thread) in sheet.CommentThreads.OrderBy(value => value.Key.Row).ThenBy(value => value.Key.Column))
-                foreach (var message in thread.Replies.Prepend(thread.Root))
-                    yield return new(RemoteSearchField.Comment, new(RemoteSearchLocationKind.WorksheetComment, message.Id, sheet.Id, address.Row, address.Column), message.Text);
-                foreach (var sheet in workbook.Sheets)
-                foreach (var (address, cell) in sheet.Cells.OrderBy(value => value.Key.Row).ThenBy(value => value.Key.Column))
-                    yield return new(RemoteSearchField.Content, new(RemoteSearchLocationKind.WorksheetCell, sheet.Id, Row: address.Row, Column: address.Column), cell.Input);
-                break;
-            case PresentationDocument deck:
-                foreach (var thread in deck.CommentThreads)
-                foreach (var message in thread.Messages)
-                    yield return new(RemoteSearchField.Comment, new(RemoteSearchLocationKind.SlideComment, message.Id, thread.Id), message.Body);
-                foreach (var slide in deck.Slides)
-                {
-                    foreach (var item in slide.Objects)
-                        yield return new(RemoteSearchField.Content, new(RemoteSearchLocationKind.SlideObject, item.Id, slide.Id), item.Text);
-                    yield return new(RemoteSearchField.Content, new(RemoteSearchLocationKind.SlideNotes, slide.Id), slide.Notes);
-                }
-                break;
+            foreach (var page in pdf.Pages)
+                yield return new(RemoteSearchField.Content, new(RemoteSearchLocationKind.PdfPageText, pdf.DocumentId)
+                    { PageNumber = page.PageNumber }, page.Text);
+        }
+        else
+        {
+            foreach (var entry in fields.Project(document)) yield return entry;
         }
     }
 
-    internal sealed record Entry(RemoteSearchField Field, RemoteSearchLocation Location, string Text);
     internal sealed record Match(Entry Entry, int Start, int Length);
 }

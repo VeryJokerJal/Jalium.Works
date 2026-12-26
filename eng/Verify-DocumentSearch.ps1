@@ -45,12 +45,13 @@ function Expect($arguments, [int] $status, [string] $code) {
         throw "Expected $status/$code, found $($response.StatusCode)/$actualCode."
     }
 }
-function Import-Document([string] $name, [string] $text) {
+function Import-Document([string] $name, $text) {
+    if ($text -is [string]) { $text = [Text.Encoding]::UTF8.GetBytes($text) }
     $headers = $ownerKey.Headers.Clone()
     $headers['X-Works-Filename'] = [uri]::EscapeDataString($name)
     $headers['Idempotency-Key'] = [guid]::NewGuid().ToString('D')
     Invoke-RestMethod -Uri "$origin/v1/documents" -Method Post -Headers $headers -ContentType 'application/octet-stream' `
-        -Body ([Text.Encoding]::UTF8.GetBytes($text)) -TimeoutSec 25
+        -Body $text -TimeoutSec 25
 }
 function Search($headers, [string] $query, $filter = @{}) {
     $body = @{ text = $query }
@@ -68,6 +69,74 @@ function Test-ExcerptDenial($headers, $body, [int] $status, [string] $code) {
         $response.Content -match 'PrivacyBoundary|PermissionComment|QuotedInstruction|PageReview|Synthetic Reviewer|"items"') {
         throw "Excerpt rejection did not return the expected empty $status/$code diagnostic."
     }
+}
+
+function New-SearchWorkbook {
+    $rel = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships'
+    $pkg = 'http://schemas.openxmlformats.org/package/2006/relationships'
+    $ss = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main'
+    $type = 'application/vnd.openxmlformats-officedocument.spreadsheetml'
+    $parts = [ordered]@{
+        '[Content_Types].xml' = @"
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+  <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+  <Default Extension="xml" ContentType="application/xml"/>
+  <Override PartName="/xl/workbook.xml" ContentType="$type.sheet.main+xml"/>
+  <Override PartName="/xl/worksheets/sheet1.xml" ContentType="$type.worksheet+xml"/>
+  <Override PartName="/xl/styles.xml" ContentType="$type.styles+xml"/>
+</Types>
+"@
+        '_rels/.rels' = "<Relationships xmlns='$pkg'><Relationship Id='r1' Type='$rel/officeDocument' Target='xl/workbook.xml'/></Relationships>"
+        'xl/workbook.xml' = "<workbook xmlns='$ss' xmlns:r='$rel'><sheets><sheet name='Profile' sheetId='1' r:id='r1'/></sheets></workbook>"
+        'xl/_rels/workbook.xml.rels' = @"
+<Relationships xmlns="$pkg">
+  <Relationship Id="r1" Type="$rel/worksheet" Target="worksheets/sheet1.xml"/>
+  <Relationship Id="r2" Type="$rel/styles" Target="styles.xml"/>
+</Relationships>
+"@
+        'xl/styles.xml' = @"
+<styleSheet xmlns="$ss">
+  <fonts count="1"><font><sz val="11"/><name val="Calibri"/></font></fonts>
+  <fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills>
+  <borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders>
+  <cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>
+  <cellXfs count="2">
+    <xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>
+    <xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0" applyProtection="1"><protection hidden="1" locked="1"/></xf>
+  </cellXfs>
+  <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
+</styleSheet>
+"@
+        'xl/worksheets/sheet1.xml' = @"
+<worksheet xmlns="$ss">
+  <cols><col min="4" max="4" width="10" customWidth="1" hidden="1"/></cols>
+  <sheetData>
+    <row r="1">
+      <c r="A1" t="inlineStr"><is><t>VisibleHeading</t></is></c>
+      <c r="B1" s="1"><f>731942+37</f><v>731979</v></c>
+      <c r="C1"><f>825764+25</f><v>825789</v></c>
+      <c r="D1" t="inlineStr"><is><t>HiddenColumnValue</t></is></c>
+    </row>
+    <row r="2" hidden="1"><c r="A2" t="inlineStr"><is><t>HiddenRowValue</t></is></c></row>
+  </sheetData>
+  <sheetProtection sheet="1"/>
+</worksheet>
+"@
+    }
+    $buffer = [IO.MemoryStream]::new()
+    try {
+        $archive = [IO.Compression.ZipArchive]::new($buffer, [IO.Compression.ZipArchiveMode]::Create, $true)
+        try {
+            foreach ($entry in $parts.GetEnumerator()) {
+                $stream = $archive.CreateEntry($entry.Key).Open()
+                try {
+                    $data = [Text.Encoding]::UTF8.GetBytes($entry.Value)
+                    $stream.Write($data, 0, $data.Length)
+                } finally { $stream.Dispose() }
+            }
+        } finally { $archive.Dispose() }
+        return ,$buffer.ToArray()
+    } finally { $buffer.Dispose() }
 }
 
 function New-SearchPdf {
@@ -167,6 +236,28 @@ try {
         if ($hidden.hits.Count -ne 0 -or $hidden.hasMore -or $hidden.incomplete) { throw 'An unshared worksheet reply was disclosed.' }
     }
     Write-Output 'WORKS_SEARCH_WORKSHEET_SERVICE_OK'
+
+    $protectedBook = Import-Document 'Visibility.xlsx' (New-SearchWorkbook)
+    $visibleFilter = @{ documentId = $protectedBook.id; field = 'Content' }
+    $visibleCell = Search $ownerKey.Headers 'VisibleHeading' $visibleFilter
+    $publicFormula = Search $ownerKey.Headers '825764' $visibleFilter
+    if ($visibleCell.hits.Count -ne 1 -or $visibleCell.incomplete -or $publicFormula.hits.Count -ne 1 -or
+        $publicFormula.hits[0].location.column -ne 2 -or $publicFormula.hits[0].location.start -ne 1) {
+        throw 'The visibility fixture lost a visible value or visible formula.'
+    }
+    foreach ($excluded in '731942', 'HiddenRowValue', 'HiddenColumnValue') {
+        $omitted = Search $ownerKey.Headers $excluded $visibleFilter
+        if ($omitted.hits.Count -ne 0 -or $omitted.incomplete -or $omitted.hasMore) {
+            throw 'A protected formula or hidden worksheet axis entered the search index.'
+        }
+    }
+    $privateCell = Get-ExcerptSource $publicFormula.hits[0]
+    $privateCell.location.column = 1
+    $locationCheck = @{ revision = $privateCell.revision; location = $privateCell.location }
+    Expect @{ Uri = "$origin/v1/documents/$($protectedBook.id)/search/resolve"; Method = 'Post'; Headers = $ownerKey.Headers
+        ContentType = 'application/json'; Body = ($locationCheck | ConvertTo-Json -Depth 6) } 404 'SEARCH_LOCATION_NOT_FOUND'
+    Test-ExcerptDenial $ownerKey.Headers @{ text = '731942'; sources = @($privateCell) } 404 'SEARCH_LOCATION_NOT_FOUND'
+    Write-Output 'WORKS_SEARCH_VISIBILITY_SERVICE_OK'
 
     $report = Import-Document 'Annual report.pdf' (New-SearchPdf)
     $pdfFilter = @{ documentId = $report.id; field = 'Content' }

@@ -181,6 +181,14 @@ internal sealed class TextStyleResolver(TextStyleSheet? sheet)
         (paragraph.Role != ParagraphRole.Body && _styles?.ContainsKey(IdFor(paragraph.Role)) == true
             ? IdFor(paragraph.Role) : sheet?.DefaultStyleId);
 
+    // Omitting a mixed paragraph preserves the original UTF-16 offsets for selection and edits.
+    internal bool ContainsHiddenText(TextParagraph paragraph)
+    {
+        var inherited = ForParagraph(paragraph);
+        return TextNavigation.Segments(paragraph).Any(segment =>
+            EffectiveRun(segment.Run.Format, inherited, segment.Link is not null).Hidden == true);
+    }
+
     internal TextStyleProperties ForParagraph(TextParagraph paragraph, TextStyleProperties? tableStyle = null)
     {
         string? id = StyleFor(paragraph);

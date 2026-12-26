@@ -151,14 +151,6 @@ public sealed class WorksObjectSnapshot
         if (Source.Document is TextDocument text)
         {
             var styles = new TextStyleResolver(text.Styles);
-            // A partially masked paragraph would have misleading offsets for ReplaceRange.
-            // Keep mixed paragraphs out of an unprivileged view altogether.
-            bool Hidden(TextParagraph paragraph)
-            {
-                var inherited = styles.ForParagraph(paragraph);
-                return TextNavigation.Segments(paragraph).Any(segment =>
-                    styles.EffectiveRun(segment.Run.Format, inherited, segment.Link is not null).Hidden == true);
-            }
             if (Want(WorksObjectKind.Paragraph) && In(DocumentId))
             {
                 int index = 0;
@@ -166,7 +158,7 @@ public sealed class WorksObjectSnapshot
                 {
                     Check(token);
                     index++;
-                    bool hidden = Hidden(p);
+                    bool hidden = styles.ContainsHiddenText(p);
                     if (hidden && !IncludeHidden) continue;
                     yield return new(_stamp, new(WorksObjectKind.Paragraph, p.Id), DocumentId, $"段落 {index}", p.Text, p.Role.ToString(), hidden);
                 }
@@ -189,7 +181,7 @@ public sealed class WorksObjectSnapshot
                         {
                             Check(token);
                             line++;
-                            bool hidden = Hidden(p);
+                            bool hidden = styles.ContainsHiddenText(p);
                             if (hidden && !IncludeHidden) continue;
                             yield return new(_stamp, new(WorksObjectKind.TableParagraph, p.Id, address), table.Id,
                                 $"{title} · {address} · {line}", p.Text, p.Role.ToString(), hidden);
