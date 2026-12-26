@@ -12,6 +12,8 @@ internal sealed class WorkspaceDocument(DocumentSession session, string title, s
 
     internal DocumentSession Session { get; } = session;
     internal WorkspaceFileOrigin? Origin { get; init; }
+    // Store a short location label only. The result snippet and search query stay with the search surface.
+    internal string? SearchLocationLabel { get; init; }
     internal SharedDocumentStorage? SharedStorage { get; init; }
     internal OfflineDocumentStorage? OfflineStorage { get; init; }
     internal SharedDocumentPreview? SharedPreview { get; init; }

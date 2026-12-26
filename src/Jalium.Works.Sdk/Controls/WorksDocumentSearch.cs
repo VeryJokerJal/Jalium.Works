@@ -19,6 +19,27 @@ public sealed class WorksSearchOpenEventArgs(RemoteDocumentSearchHit hit, Remote
 [TemplatePart(Name = "PART_ExcerptsBack", Type = typeof(WorkButton))]
 public sealed partial class WorksDocumentSearch : Control
 {
+    internal static string LocationLabel(RemoteSearchLocation location)
+    {
+        string label = location.Kind switch
+        {
+            RemoteSearchLocationKind.WorksheetNote => "备注",
+            RemoteSearchLocationKind.SlideNotes => "演讲备注",
+            RemoteSearchLocationKind.PdfPageText => $"第 {location.PageNumber} 页",
+            RemoteSearchLocationKind.PdfAnnotation => $"第 {location.PageNumber} 页 · 批注",
+            RemoteSearchLocationKind.TextNote => "脚注或尾注",
+            RemoteSearchLocationKind.TextComment or RemoteSearchLocationKind.SlideComment or
+                RemoteSearchLocationKind.WorksheetComment => "批注",
+            RemoteSearchLocationKind.DocumentName => "名称",
+            _ => "正文"
+        };
+        if (location.Kind is RemoteSearchLocationKind.WorksheetCell or RemoteSearchLocationKind.WorksheetNote or
+            RemoteSearchLocationKind.WorksheetComment && location is { Row: int row, Column: int column } &&
+            (uint)row < CellAddress.RowCount && (uint)column < CellAddress.ColumnCount)
+            label += $" · {new CellAddress(row, column)}";
+        return label;
+    }
+
     private readonly SearchState _state;
     private FrameworkElement? _surface;
     private TextBox? _input;
@@ -284,20 +305,7 @@ public sealed partial class WorksDocumentSearch : Control
                 DocumentKind.Pdf => ("PDF", "\uEA90"),
                 _ => ("文字", "\uE8A5")
             };
-            string field = hit.Location.Kind switch
-            {
-                RemoteSearchLocationKind.WorksheetNote => "备注",
-                RemoteSearchLocationKind.SlideNotes => "演讲备注",
-                RemoteSearchLocationKind.PdfPageText => $"第 {hit.Location.PageNumber} 页",
-                RemoteSearchLocationKind.PdfAnnotation => $"第 {hit.Location.PageNumber} 页 · 批注",
-                RemoteSearchLocationKind.TextNote => "脚注或尾注",
-                _ when hit.Field == RemoteSearchField.Comment => "批注",
-                _ when hit.Field == RemoteSearchField.Content => "正文",
-                _ => "名称"
-            };
-            if (hit.Kind == DocumentKind.Workbook && hit.Location is { Row: int row, Column: int column } &&
-                (uint)row < CellAddress.RowCount && (uint)column < CellAddress.ColumnCount)
-                field += $" · {new CellAddress(row, column)}";
+            string field = LocationLabel(hit.Location);
             string detail = $"{type}  ·  {field}  ·  修订 {hit.Revision}";
             return new(this, hit, glyph, detail, number, summary,
                 new(() => { if (generation == _generation) _ = RequestAsync(hit); }));

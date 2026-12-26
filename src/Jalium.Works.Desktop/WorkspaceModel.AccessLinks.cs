@@ -55,7 +55,10 @@ internal sealed partial class WorkspaceModel
         if (!ReferenceEquals(CurrentContent, source) || _group.IsChangingWindows || _window.IsClosingWorkspace) return;
         var title = $"{Path.GetFileNameWithoutExtension(document.Name)} · 修订 {version.Revision}";
         AddSession(new WorkspaceDocument(session, title, Storage.RecoveryPath(Guid.NewGuid()))
-        { Origin = new(FileOriginKind.Organization, document.Name, service?.Authority, version.Revision) }, activate: true);
+        {
+            Origin = new(FileOriginKind.Organization, document.Name, service?.Authority, version.Revision),
+            SearchLocationLabel = WorksDocumentSearch.LocationLabel(navigation.Location)
+        }, activate: true);
         if (navigation.Location.Kind == RemoteSearchLocationKind.DocumentName) return;
         _ = _window.Dispatcher.BeginInvoke(() =>
         {

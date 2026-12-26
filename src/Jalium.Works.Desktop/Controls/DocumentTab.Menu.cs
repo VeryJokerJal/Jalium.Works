@@ -15,6 +15,7 @@ internal sealed partial class DocumentTab
             if (origin is not null)
             {
                 var host = string.IsNullOrWhiteSpace(origin.Host) ? "" : " · " + origin.Host;
+                if (Document.SearchLocationLabel is { } location) return location + " · " + origin.Label + host;
                 return origin.Label + host + (origin.Revision is { } revision ? $" · 修订 {revision}" : "");
             }
             if (Session.SourceInfo.LocalPath is not { Length: > 0 } path ||

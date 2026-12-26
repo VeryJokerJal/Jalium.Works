@@ -515,6 +515,8 @@ public partial class WorksWindow
                 filter.Text = "pdf";
                 await Until(() => _model.MenuTabs.Count >= 2 && _model.MenuTabs.All(item => item.Kind == DocumentKind.Pdf) &&
                     Find(items, _model.MenuTabs[0].TabDescription) is not null, "filter the tab list without switching documents");
+                if (_model.MenuTabs.Select(item => item.TabDetail).Distinct().Count() < 2)
+                    throw new InvalidOperationException("The matching PDF page and annotation have indistinguishable rows.");
                 var target = _model.MenuTabs[0];
                 if (OperatingSystem.IsLinux())
                 {
