@@ -362,7 +362,7 @@ public partial class ExcelEditor
             try
             {
                 if (delay) await Task.Delay(140, request.Token).ConfigureAwait(false);
-                ExcelReplacePreview? plan = preview ? await Task.Run(() => ExcelSdk.PreviewReplace(snapshot, options, replacement, progress,
+                ExcelReplacePreview? plan = preview ? await Task.Run(() => ExcelSdk.PreviewReplace(session.SaveSessionId, snapshot, options, replacement, progress,
                     request.Token), request.Token).ConfigureAwait(false) : null;
                 var found = plan is null ? (await Task.Run(() => ExcelSdk.FindMatches(snapshot, options, progress, request.Token),
                     request.Token).ConfigureAwait(false)).Matches : [];
@@ -398,6 +398,7 @@ public partial class ExcelEditor
             try
             {
                 var snapshot = session.Snapshot;
+                plan.RequireOwner(session);
                 if (snapshot.Document.Id != plan.DocumentId || snapshot.Revision != plan.Revision)
                     throw new EditConflictException("工作簿已更新，请重新预览替换。");
                 _applying = true;

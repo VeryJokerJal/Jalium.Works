@@ -44,11 +44,14 @@ public sealed record ExcelReplacement(ExcelSearchMatch Match, string After, stri
 
 public sealed class ExcelReplacePreview
 {
-    internal ExcelReplacePreview(Guid documentId, long revision, ImmutableArray<ExcelReplacement> rows,
+    private readonly Guid _sessionId;
+
+    internal ExcelReplacePreview(Guid sessionId, DocumentSnapshot snapshot, ImmutableArray<ExcelReplacement> rows,
         DocumentEdit? command, int relatedCellChanges = 0, string? batchError = null)
     {
-        DocumentId = documentId;
-        Revision = revision;
+        _sessionId = sessionId;
+        DocumentId = snapshot.Document.Id;
+        Revision = snapshot.Revision;
         Replacements = rows;
         ChangeCount = command is null ? 0 : rows.Count(row => row.WillChange);
         OccurrenceCount = rows.Sum(row => (long)row.Match.Occurrences);
@@ -68,6 +71,12 @@ public sealed class ExcelReplacePreview
     public int RelatedCellChanges { get; }
     public string? BatchError { get; }
     internal DocumentEdit? Command { get; }
+
+    internal void RequireOwner(DocumentSession session)
+    {
+        if (_sessionId != session.SaveSessionId)
+            throw new EditConflictException("替换预览来自另一个工作簿会话，请在当前工作簿重新预览。");
+    }
 }
 
 public static partial class ExcelSdk
@@ -87,7 +96,8 @@ public static partial class ExcelSdk
     {
         ArgumentNullException.ThrowIfNull(session);
         var snapshot = session.GetSnapshot(revision);
-        return Task.Run(() => PreviewReplace(snapshot, options, replacement, progress, cancellationToken), cancellationToken);
+        var sessionId = session.GetEditorSession().SaveSessionId;
+        return Task.Run(() => PreviewReplace(sessionId, snapshot, options, replacement, progress, cancellationToken), cancellationToken);
     }
 
     /// <summary>Commits the exact preview as one undo entry. Reuse the same command key to retry an acknowledged operation.</summary>
@@ -95,7 +105,9 @@ public static partial class ExcelSdk
     {
         ArgumentNullException.ThrowIfNull(session);
         ArgumentNullException.ThrowIfNull(preview);
+        preview.RequireOwner(session.GetEditorSession());
         if (preview.BatchError is { } issue) throw new InvalidOperationException(issue);
+        // ApplyCommands checks the revision after recognizing retries of an acknowledged command.
         if (preview.Command is { } edit)
             return session.ApplyCommands(new(preview.DocumentId, preview.Revision, idempotencyKey ?? Guid.NewGuid(), "excel.search", [edit]));
         var current = session.GetSnapshot();
@@ -112,7 +124,7 @@ public static partial class ExcelSdk
         return new(book.Id, snapshot.Revision, [.. sources.Scan().Select(hit => hit.Match)]);
     }
 
-    internal static ExcelReplacePreview PreviewReplace(DocumentSnapshot snapshot, ExcelSearchOptions options, string replacement,
+    internal static ExcelReplacePreview PreviewReplace(Guid sessionId, DocumentSnapshot snapshot, ExcelSearchOptions options, string replacement,
         IProgress<WorksheetSearchProgress>? progress, CancellationToken token)
     {
         var book = SearchWorkbook(snapshot, options);
@@ -184,7 +196,7 @@ public static partial class ExcelSdk
         DocumentEdit? command = cells.Count != 0 ? new SetWorkbookCells(cells.ToImmutable()) :
             notes.Count != 0 ? new EditBatch(notes.ToImmutable()) :
             comments.Count != 0 ? new SetWorkbookCommentTexts(comments.ToImmutable()) : null;
-        if (command is null) return new(book.Id, snapshot.Revision, rows.MoveToImmutable(), null);
+        if (command is null) return new(sessionId, snapshot, rows.MoveToImmutable(), null);
 
         WorkbookDocument candidate;
         try { candidate = (WorkbookDocument)command.ApplyChecked(book); }
@@ -198,7 +210,7 @@ public static partial class ExcelSdk
                     search.Sheet(row.Match.SheetId).Validations.Any(rule => rule.Id == validation.RuleId) ? validation.Message : null;
                 rows[index] = row with { WillChange = false, BlockedReason = blocked, RemovedMentionCount = 0 };
             }
-            return new(book.Id, snapshot.Revision, rows.MoveToImmutable(), null, batchError: error.Message);
+            return new(sessionId, snapshot, rows.MoveToImmutable(), null, batchError: error.Message);
         }
         token.ThrowIfCancellationRequested();
         int related = 0;
@@ -219,7 +231,7 @@ public static partial class ExcelSdk
             if (candidate.Sheets.Any(sheet => sheet.Tables != search.Sheet(sheet.Id).Tables))
                 related = CountRelatedEdits(book, proposed, direct, token);
         }
-        return new(book.Id, snapshot.Revision, rows.MoveToImmutable(), command, related);
+        return new(sessionId, snapshot, rows.MoveToImmutable(), command, related);
     }
 
     private static WorkbookDocument SearchWorkbook(DocumentSnapshot snapshot, ExcelSearchOptions options)

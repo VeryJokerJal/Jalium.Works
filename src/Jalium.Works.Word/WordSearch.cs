@@ -56,10 +56,12 @@ public sealed record WordReplacement(WordSearchMatch Match, string Replacement, 
 
 public sealed class WordReplacePreview
 {
+    private readonly Guid _sessionId;
     private readonly DocumentSnapshot _snapshot;
 
-    internal WordReplacePreview(DocumentSnapshot snapshot, ImmutableArray<WordReplacement> replacements, DocumentEdit? edit)
+    internal WordReplacePreview(Guid sessionId, DocumentSnapshot snapshot, ImmutableArray<WordReplacement> replacements, DocumentEdit? edit)
     {
+        _sessionId = sessionId;
         _snapshot = snapshot;
         DocumentId = snapshot.Document.Id;
         Revision = snapshot.Revision;
@@ -74,9 +76,9 @@ public sealed class WordReplacePreview
     public int ChangeCount { get; }
     internal DocumentEdit? Edit { get; }
 
-    internal void RequireCurrent(DocumentSnapshot snapshot)
+    internal void RequireCurrent(DocumentSession session, DocumentSnapshot snapshot)
     {
-        if (!ReferenceEquals(snapshot.Document, _snapshot.Document) || snapshot.Revision != Revision)
+        if (_sessionId != session.SaveSessionId || !ReferenceEquals(snapshot.Document, _snapshot.Document) || snapshot.Revision != Revision)
             throw new EditConflictException("文档已更新，请重新预览替换。");
     }
 }
@@ -98,7 +100,8 @@ public static partial class WordSdk
     {
         ArgumentNullException.ThrowIfNull(session);
         ArgumentNullException.ThrowIfNull(options);
-        return PreviewReplace(session.GetSnapshot(revision ?? options.PageSelection?.Revision), options, replacement, "SDK", cancellationToken);
+        return PreviewReplace(session.GetEditorSession().SaveSessionId, session.GetSnapshot(revision ?? options.PageSelection?.Revision),
+            options, replacement, "SDK", cancellationToken);
     }
 
     /// <summary>Applies a preview to its original revision as a single undoable operation.</summary>
@@ -106,7 +109,7 @@ public static partial class WordSdk
     {
         ArgumentNullException.ThrowIfNull(session);
         ArgumentNullException.ThrowIfNull(preview);
-        preview.RequireCurrent(session.GetSnapshot());
+        preview.RequireCurrent(session.GetEditorSession(), session.GetSnapshot());
         return preview.Edit is { } edit
             ? session.ApplyCommands(new ApplyRequest(preview.DocumentId, preview.Revision, Guid.NewGuid(), "word.search", [edit]))
             : new EditResult(preview.Revision, false, []);
@@ -115,7 +118,7 @@ public static partial class WordSdk
     internal static WordSearchResults Find(DocumentSnapshot snapshot, WordSearchOptions options, CancellationToken token) =>
         new(snapshot.Document.Id, snapshot.Revision, [.. FindWordText(snapshot, options, token).Select(hit => hit.Match)]);
 
-    internal static WordReplacePreview PreviewReplace(DocumentSnapshot snapshot, WordSearchOptions options, string replacement,
+    internal static WordReplacePreview PreviewReplace(Guid sessionId, DocumentSnapshot snapshot, WordSearchOptions options, string replacement,
         string author, CancellationToken token, WordSearchMatch? only = null)
     {
         ArgumentNullException.ThrowIfNull(options);
@@ -220,7 +223,7 @@ public static partial class WordSdk
 
         token.ThrowIfCancellationRequested();
         if (edits.Count != 0) DocumentValidation.Validate(document);
-        return new(snapshot, [.. hits.Select(hit => replacements[hit.Match])],
+        return new(sessionId, snapshot, [.. hits.Select(hit => replacements[hit.Match])],
             edits.Count == 0 ? null : new EditBatch(edits.ToImmutable()));
 
         bool SpansParagraphs(SearchHit hit) => hit.Match.EndParagraph is not null || insertsParagraph && hit.Source.Paragraph is not null;

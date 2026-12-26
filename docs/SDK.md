@@ -3656,7 +3656,20 @@ var editor = new ExcelEditor { WorkbookWindowId = view.Id, SdkSession = session 
 
 `ExcelSdk.FindMatchesAsync` 按工作表、单元格和线程内的消息顺序返回指定修订上的匹配地址、原文及出现次数。`ExcelSearchOptions` 接受工作表、选区、大小写、整格匹配、可见范围和直接格式。省略工作表可搜索整个工作簿。查找目标包括单元格内容、格式化显示值、按指定语言呈现的源公式、传统备注及线程批注。通配符 `*` 匹配任意数量字符，`?` 匹配单个字符，`~` 可转义通配符。 [Excel 通配符](https://support.microsoft.com/en-us/excel/get-started/find-or-replace-text-and-numbers-on-a-worksheet)
 
-`PreviewReplaceAsync` 返回匹配行、替换结果和跳过原因。`MatchCount` 统计结果条数，`OccurrenceCount` 统计文字命中次数，`ChangeCount` 统计会更新的结果，`RelatedCellChanges` 统计受表结构影响的其它单元格。提交前检查公式语法，并用整批修改后的候选工作簿执行数据验证。公式派生值、受保护的内容和非法公式会在预览中给出原因。用 `ApplyReplace` 提交同一预览时校验会话和修订，可传入稳定的 `idempotencyKey` 重试。同一批替换可以一次撤销。
+在 `ExcelSearchOptions` 中设置 `UseRegularExpression = true` 可以使用非回溯正则表达式。它与 `Wildcards` 互斥。表达式最长 1024 个 UTF-16 代码单元，支持字符类、重复和分支，环视与反向引用会返回参数错误。空命中和切断组合字符的命中会跳过。单次匹配超时设置为 150 毫秒。一次扫描累计正则处理超过 4 秒时中止。替换字符串按字面写入，包括 `$1`。
+
+`MatchWholeWord` 允许单元格内独立的词，`MatchWholeCell` 要求整段内容匹配。全字边界与 Word、PowerPoint 一致，汉字、字母、数字、组合标记和下划线会被视为词的一部分。以下示例保留查找时的修订，用于查看批量替换的影响。
+
+```csharp
+var query = new ExcelSearchOptions(@"FY\d{2}") { UseRegularExpression = true, MatchWholeWord = true };
+var found = await ExcelSdk.FindMatchesAsync(session, query, cancellationToken: cancellationToken);
+var plan = await ExcelSdk.PreviewReplaceAsync(session, query, "本年度",
+    revision: found.Revision, cancellationToken: cancellationToken);
+foreach (var row in plan.Replacements)
+    Console.WriteLine($"{row.Match.SheetName} · {row.Match.Address}  {row.BlockedReason ?? row.After}");
+```
+
+`PreviewReplaceAsync` 返回匹配行、替换结果和跳过原因。`MatchCount` 统计结果条数，`OccurrenceCount` 统计文字命中次数，`ChangeCount` 统计会更新的结果，`RelatedCellChanges` 统计受表结构影响的其它单元格。提交前检查公式语法，并用整批修改后的候选工作簿执行数据验证。公式派生值、受保护的内容和非法公式会在预览中给出原因。用 `ApplyReplace` 提交预览时校验会话和修订。即使两个会话打开完全相同的工作簿，也不能跨会话提交预览。可在原会话中用相同 `idempotencyKey` 重试已确认的提交。同一批替换可以一次撤销。
 
 ```csharp
 var options = new ExcelSearchOptions("=B6*2", ExcelSearchTarget.Formulas, MatchWholeCell: true);

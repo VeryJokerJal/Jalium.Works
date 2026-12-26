@@ -25,6 +25,21 @@ public sealed class WordSearchTests
     }
 
     [Fact]
+    public async Task PreviewFromAnIdenticalDocumentInstanceBelongsToItsOriginalSession()
+    {
+        var doc = new TextDocument(Guid.NewGuid(), [TextParagraph.Create("FY26")], new());
+        await using var first = WordSdk.FromDocument(doc);
+        await using var other = WordSdk.FromDocument(doc);
+        var before = other.GetSnapshot();
+        var plan = WordSdk.PreviewReplace(first, new("FY26"), "FY27");
+        Assert.Throws<EditConflictException>(() => WordSdk.ApplyReplace(other, plan));
+        Assert.Same(before, other.GetSnapshot());
+        Assert.False(other.Undo());
+        Assert.True(WordSdk.ApplyReplace(first, plan).Changed);
+        Assert.Equal("FY27", WordSdk.GetDocument(first).Paragraphs[0].Text);
+    }
+
+    [Fact]
     public async Task WholeWordsRespectSupplementaryLettersAndSelectionEdges()
     {
         var paragraph = TextParagraph.Create("𐐀FY26 FY26𐐀 𐐀FY26𐐀 FY26 🌐FY26");

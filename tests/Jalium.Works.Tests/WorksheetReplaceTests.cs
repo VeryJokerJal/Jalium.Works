@@ -48,6 +48,29 @@ public sealed class WorksheetReplaceTests
     }
 
     [Fact]
+    public async Task IdenticalSnapshotsInSeparateSessionsCannotSharePreviewsEvenWithTheSameRetryKey()
+    {
+        var sheet = Worksheet.Create("Plan") with { Cells = Cells(("A1", new("FY26"))) };
+        var book = new WorkbookDocument(Guid.NewGuid(), [sheet]);
+        await using var first = ExcelSdk.FromDocument(book);
+        await using var other = ExcelSdk.FromDocument(book);
+        var unchanged = other.GetSnapshot();
+        var plan = await ExcelSdk.PreviewReplaceAsync(first, new("FY26"), "FY27");
+        var empty = await ExcelSdk.PreviewReplaceAsync(first, new("Other"), "FY27");
+        var retry = Guid.NewGuid();
+        Assert.Throws<EditConflictException>(() => ExcelSdk.ApplyReplace(other, empty));
+        Assert.Throws<EditConflictException>(() => ExcelSdk.ApplyReplace(other, plan, retry));
+        var applied = ExcelSdk.ApplyReplace(first, plan, retry);
+        Assert.True(applied.Changed);
+        Assert.Equal(applied, ExcelSdk.ApplyReplace(first, plan, retry));
+        Assert.Throws<EditConflictException>(() => ExcelSdk.ApplyReplace(other, plan, retry));
+        Assert.Same(unchanged, other.GetSnapshot());
+        Assert.False(other.Undo());
+        Assert.True(first.Undo());
+        Assert.False(first.Undo());
+    }
+
+    [Fact]
     public async Task InvalidOrZeroLengthRegexNeverChangesWorkbookContentOrHistory()
     {
         await using var session = Open(Worksheet.Create("Input") with { Cells = Cells(("A1", new("Sum 1"))) });

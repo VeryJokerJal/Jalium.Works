@@ -392,7 +392,8 @@ public partial class WordEditor
                 WordReplacePreview? plan = null;
                 if (preview)
                 {
-                    plan = await Task.Run(() => WordSdk.PreviewReplace(snapshot, options, replacement, "Desktop", request.Token, only), request.Token).ConfigureAwait(false);
+                    plan = await Task.Run(() => WordSdk.PreviewReplace(session.SaveSessionId, snapshot, options, replacement, "Desktop",
+                        request.Token, only), request.Token).ConfigureAwait(false);
                     total = plan.Replacements.Length;
                     rows = plan.Replacements.Select(item => new SearchRow(item.Match, item, options.AcrossParagraphs)).ToArray();
                 }
@@ -440,7 +441,7 @@ public partial class WordEditor
             try
             {
                 var snapshot = session.Snapshot;
-                preview.RequireCurrent(snapshot);
+                preview.RequireCurrent(session, snapshot);
                 _applying = true;
                 _owner._typingGroup = Guid.Empty;
                 session.Execute(EditCommand.Create(snapshot, edit, "Desktop"));
