@@ -122,6 +122,13 @@ internal static class TextHtmlMarkup
                 attributes?.Keys.Any(key => key.StartsWith("on", StringComparison.Ordinal)) == true))
                 unsupported = true;
 
+            if (name is "rp" or "rt" or "rb")
+            {
+                // Consecutive ruby annotations may omit their closing tags.
+                Close("rp", "ruby");
+                Close("rt", "ruby");
+                Close("rb", "ruby");
+            }
             if (name is "td" or "th")
             {
                 Close("td", "tr");

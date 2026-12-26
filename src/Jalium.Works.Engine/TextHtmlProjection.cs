@@ -17,6 +17,7 @@ internal sealed partial class TextHtmlProjection(bool localStyles, bool unsuppor
     private const int MaximumTableCells = 20_000;
     private readonly ImmutableDictionary<Guid, RasterAsset>.Builder _assets = ImmutableDictionary.CreateBuilder<Guid, RasterAsset>();
     private bool _styleLoss = localStyles, _ignoredObjects = unsupported, _externalImages, _unsafeLinks, _listLabels, _nestedTables, _hidden, _animated;
+    private bool _guideLoss;
     private int _pictureCount, _runCount, _characters, _tableCells;
     private long _bytes;
 
@@ -34,6 +35,7 @@ internal sealed partial class TextHtmlProjection(bool localStyles, bool unsuppor
         if (_unsafeLinks) notices.Add(new("HTML-LINK", "HTML", CompatibilityImpact.PotentialLoss, "无法作为正文超链接的地址会保留文字。"));
         if (_ignoredObjects) notices.Add(new("HTML-OBJECT", "HTML", CompatibilityImpact.PotentialLoss, "交互表单、脚本或嵌入媒体会被省略。"));
         if (_hidden) notices.Add(new("HTML-HIDDEN", "HTML", CompatibilityImpact.PotentialLoss, "隐藏内容会被省略。"));
+        if (_guideLoss) notices.Add(new("HTML-RUBY", "拼音指南", CompatibilityImpact.PotentialLoss, "部分注音范围或格式无法保留，已保留对应的正文。"));
         if (_listLabels) notices.Add(new("HTML-LIST", "HTML", CompatibilityImpact.PotentialLoss, "列表编号和项目符号会保留为普通文字。"));
         if (_nestedTables) notices.Add(new("HTML-NESTED-TABLE", "HTML", CompatibilityImpact.PotentialLoss, "单元格内嵌套的表格会按文字和图片顺序展开。"));
         if (_animated) notices.Add(new("HTML-ANIMATED-IMAGE", "HTML", CompatibilityImpact.PotentialLoss, "动画 GIF 保留首帧作为静态图片。"));
@@ -58,6 +60,10 @@ internal sealed partial class TextHtmlProjection(bool localStyles, bool unsuppor
         }
         switch (node.Name)
         {
+            case "ruby":
+                if (anchor is not null) target.Bookmark(anchor, style);
+                ReadGuides(node, style, target, href);
+                return;
             case "img":
                 if (anchor is not null) target.Bookmark(anchor, style);
                 AddImage(node, style, target, href);
@@ -430,6 +436,22 @@ internal sealed partial class TextHtmlProjection(bool localStyles, bool unsuppor
         private bool _preserveEmpty;
         private bool _started, _space;
         private int _length;
+        private List<TextPhoneticGuide>? _guides;
+        private int _paragraphIndex;
+        internal (int Paragraph, int Offset) GuideStart => (_paragraphIndex,
+            _length + (_space && _runs.Count != 0 && !_runs[^1].Text.EndsWith('\n') ? 1 : 0));
+
+        internal void Guide((int Paragraph, int Offset) start, string reading, string language, double size, TextPhoneticAlignment alignment)
+        {
+            if (start.Paragraph != _paragraphIndex || start.Offset >= _length ||
+                _guides?.Count == TextPhoneticGuides.MaximumPerParagraph)
+            {
+                owner._guideLoss = true;
+                return;
+            }
+            (_guides ??= []).Add(new(start.Offset, _length - start.Offset, reading, language, size, alignment));
+        }
+
         internal Action<HtmlTextTable>? Table { get; } = table;
         internal TextListAssignment? NextNumbering { get; set; }
 
@@ -521,7 +543,7 @@ internal sealed partial class TextHtmlProjection(bool localStyles, bool unsuppor
         {
             if (_runs.Count > 0 || _bookmarks.Count != 0 || _preserveEmpty)
             {
-                emit(new(owner.NewId("paragraph"), _runs.Count == 0 ? [new TextRun("")] : _runs.ToImmutableArray(), _role, _style.Alignment)
+                var paragraph = new TextParagraph(owner.NewId("paragraph"), _runs.Count == 0 ? [new TextRun("")] : _runs.ToImmutableArray(), _role, _style.Alignment)
                 {
                     ExplicitAlignment = _style.ExplicitAlignment,
                     Links = _links.ToImmutableArray(),
@@ -530,12 +552,15 @@ internal sealed partial class TextHtmlProjection(bool localStyles, bool unsuppor
                     Numbering = NextNumbering,
                     Layout = _style.Layout,
                     Pagination = _style.BreakBefore is { } before ? new(PageBreakBefore: before) : null
-                });
+                };
+                emit(_guides is null ? paragraph : TextPhoneticGuides.Import(paragraph, _guides, () => owner._guideLoss = true));
                 NextNumbering = null;
             }
             _runs.Clear();
             _links.Clear();
             _bookmarks.Clear();
+            _guides = null;
+            _paragraphIndex++;
             _length = 0;
             _space = _started = _preserveEmpty = false;
         }

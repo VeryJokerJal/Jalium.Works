@@ -9,6 +9,8 @@ internal readonly record struct TextHtmlStyle(TextFormat Text, ParagraphAlignmen
 {
     internal static readonly TextHtmlStyle Default = new(new());
     private bool EmphasisBelow { get; init; }
+    internal TextPhoneticAlignment GuideAlignment { get; private init; }
+    internal string? Language { get; private init; }
 
     internal TextHtmlStyle Apply(HtmlNode node, ref bool incomplete, TextHtmlCss? documentCss = null)
     {
@@ -16,6 +18,7 @@ internal readonly record struct TextHtmlStyle(TextFormat Text, ParagraphAlignmen
         var style = this with
         {
             Width = Dimension(node.Attribute("width"), points, ref incomplete),
+            Language = node.Attribute("lang") ?? Language,
             Height = Dimension(node.Attribute("height"), points, ref incomplete),
             Layout = Layout?.LineSpacing is not null || Layout?.RightToLeft is not null
                 ? new(LineSpacing: Layout.LineSpacing) { RightToLeft = Layout.RightToLeft } : null,
@@ -149,6 +152,21 @@ internal readonly record struct TextHtmlStyle(TextFormat Text, ParagraphAlignmen
                 case "page-break-before" or "break-before" when documentCss is not null:
                     style = style with { BreakBefore = lower is "page" or "always" };
                     incomplete |= lower is not ("page" or "always" or "auto");
+                    break;
+                case "ruby-align":
+                    TextPhoneticAlignment? guideAlignment = lower switch
+                    {
+                        "center" => TextPhoneticAlignment.Center,
+                        "start" => TextPhoneticAlignment.Left,
+                        "space-between" => TextPhoneticAlignment.DistributeLetter,
+                        "space-around" => TextPhoneticAlignment.DistributeSpace,
+                        _ => null
+                    };
+                    if (guideAlignment is null) incomplete = true;
+                    else style = style with { GuideAlignment = guideAlignment.Value };
+                    break;
+                case "ruby-position":
+                    incomplete |= lower != "over";
                     break;
                 case "text-emphasis-style" when documentCss is not null:
                     TextEmphasisMark? mark = lower switch

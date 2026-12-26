@@ -14,6 +14,10 @@ internal static partial class TextHtmlFormat
             document.FirstPageNumber is not null || document.DefaultTabWidth is not null || document.PunctuationCompression is not null)
             Loss("PAGE", "页面", "HTML 采用连续网页排版。分节、纸张、页眉页脚、水印及物理页图片不会写入。");
 
+        if (paragraphs.Any(paragraph => paragraph.PhoneticGuides.Any(guide =>
+            guide.Raise is not null || guide.BasePointSize is not null || guide.Alignment == TextPhoneticAlignment.Right)))
+            Loss("RUBY", "拼音指南", "网页按浏览器的排版规则确定注音高度和右对齐效果，Works 会保留右对齐设置。");
+
         if (document.Styles is not null || !document.NumberingStyles.IsEmpty || document.TableStyles is not null)
             Loss("STYLE", "样式", "支持的格式会转换成网页属性，样式模板、继承关系和主题定义不会写入。");
 

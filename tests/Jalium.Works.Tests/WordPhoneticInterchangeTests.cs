@@ -52,6 +52,64 @@ public sealed class WordPhoneticInterchangeTests
         Assert.Equal(2, Assert.Single(row.Links).Length);
     }
 
+    [Theory]
+    [InlineData(TextPhoneticAlignment.Left)]
+    [InlineData(TextPhoneticAlignment.Right)]
+    [InlineData(TextPhoneticAlignment.Center)]
+    [InlineData(TextPhoneticAlignment.DistributeLetter)]
+    [InlineData(TextPhoneticAlignment.DistributeSpace)]
+    public async Task HtmlSeparatesReadingsFromVisibleTextAndPreservesBaseFormatting(TextPhoneticAlignment alignment)
+    {
+        var guide = new TextPhoneticGuide(1, 2, "chóng & qìng <1>", "zh-CN", 7.5, alignment);
+        var paragraph = new TextParagraph(Guid.NewGuid(), [new("到"), new("重", new(Bold: true)), new("庆去")])
+            { PhoneticGuides = [guide] };
+        await using var word = WordSdk.FromDocument(new(Guid.NewGuid(), [paragraph], new()));
+        using var data = new MemoryStream();
+        await word.SaveCopyAsync(data, Format.Html);
+        var html = System.Text.Encoding.UTF8.GetString(data.ToArray());
+        Assert.Contains("<ruby ", html);
+        Assert.Contains("<rt lang=\"zh-CN\"", html);
+        Assert.Contains("&amp;", html);
+        Assert.Contains("&lt;1&gt;", html);
+        data.Position = 0;
+        await using var copy = await WordSdk.OpenAsync(data, new WorksOpenOptions("railway.html"));
+        var row = Assert.Single(WordSdk.GetDocument(copy).Paragraphs);
+        Assert.Equal(paragraph.Text, row.Text);
+        Assert.Contains(row.Runs, run => run.Text == "重" && run.Format.Bold);
+        Assert.Equal(guide, Assert.Single(row.PhoneticGuides));
+    }
+
+    [Fact]
+    public async Task HtmlDoesNotExposeAReadingWhenPartOfItsBasisIsHidden()
+    {
+        var paragraph = new TextParagraph(Guid.NewGuid(), [new("重"), new("庆", new() { Hidden = true }), new("駅")])
+            { PhoneticGuides = [new(0, 2, "secret"), new(2, 1, "eki", "ja-JP")] };
+        await using var word = WordSdk.FromDocument(new(Guid.NewGuid(), [paragraph], new()));
+        using var data = new MemoryStream();
+        await word.SaveCopyAsync(data, Format.Html);
+        var html = System.Text.Encoding.UTF8.GetString(data.ToArray());
+        Assert.DoesNotContain("secret", html);
+        Assert.Contains("eki", html);
+        data.Position = 0;
+        await using var copy = await WordSdk.OpenAsync(data, new WorksOpenOptions("visible.html"));
+        var row = Assert.Single(WordSdk.GetDocument(copy).Paragraphs);
+        Assert.Equal("重駅", row.Text);
+        Assert.Equal(new TextPhoneticGuide(1, 1, "eki", "ja-JP"), Assert.Single(row.PhoneticGuides));
+    }
+
+    [Fact]
+    public async Task ExternalHtmlWithMultipleReadingsExcludesParenthesesAndHiddenAnnotations()
+    {
+        const string html = """
+            <html><body><p>To <ruby lang="ja-JP"><rb>東</rb><rp>(</rp><rt>とう</rt><rp>)</rp>京<rt>きょう</rt></ruby>駅<ruby>前<rt hidden>secret</rt></ruby></p></body></html>
+            """;
+        using var stream = new MemoryStream(System.Text.Encoding.UTF8.GetBytes(html));
+        await using var word = await WordSdk.OpenAsync(stream, new WorksOpenOptions("incoming.html"));
+        var row = Assert.Single(WordSdk.GetDocument(word).Paragraphs);
+        Assert.Equal("To 東京駅前", row.Text);
+        Assert.Equal<TextPhoneticGuide>([new(3, 1, "とう", "ja-JP"), new(4, 1, "きょう", "ja-JP")], row.PhoneticGuides);
+    }
+
     [Fact]
     public async Task InvalidOdtReadingPreservesItsBasisWithoutAddingAnnotationTextToTheStory()
     {

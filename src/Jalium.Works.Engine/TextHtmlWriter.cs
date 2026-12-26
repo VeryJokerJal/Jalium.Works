@@ -18,7 +18,7 @@ internal static partial class TextHtmlFormat
         return buffer.ToArray();
     }
 
-    private sealed class HtmlWriter(TextDocument document, TextWriter output, CancellationToken token)
+    private sealed partial class HtmlWriter(TextDocument document, TextWriter output, CancellationToken token)
     {
         private readonly TextStyleResolver _styles = new(document.Styles);
         private readonly TextListDefinitions _definitions = new(document);
@@ -181,9 +181,17 @@ internal static partial class TextHtmlFormat
             if (marker is not null) Escape(marker);
             var anchors = paragraph.Bookmarks.ToLookup(bookmark => bookmark.Start);
             var emitted = new HashSet<int>();
+            var guides = VisibleGuides(paragraph, style);
+            int guideIndex = 0;
+            TextPhoneticGuide? currentGuide = null;
             foreach (var (offset, run, link) in TextNavigation.Segments(paragraph, anchors.Select(item => item.Key)))
             {
                 PublishAnchors(offset);
+                if (run.Picture is null && currentGuide is null && guideIndex < guides.Length && guides[guideIndex].Start == offset)
+                {
+                    currentGuide = guides[guideIndex++];
+                    BeginGuide(currentGuide);
+                }
                 var href = link is null ? null : Link(link);
                 if (href is not null)
                 {
@@ -200,6 +208,11 @@ internal static partial class TextHtmlFormat
                     if (font.Hidden != true) Run(text, font);
                 }
                 if (href is not null) output.Write("</a>");
+                if (currentGuide is not null && offset + run.Text.Length == currentGuide.Start + currentGuide.Length)
+                {
+                    EndGuide(currentGuide);
+                    currentGuide = null;
+                }
             }
             foreach (var group in anchors) PublishAnchors(group.Key);
             output.Write("</" + tag + ">\n");
