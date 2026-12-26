@@ -11,6 +11,9 @@ namespace Jalium.Works.Tests;
 
 public sealed class WordPhoneticGuideTests
 {
+    [Fact]
+    public Task PublicSdkExampleKeepsTheGuideSeparateAcrossFormats() => WordPhoneticGuideExample.RunAsync(default);
+
     [Theory]
     [InlineData(TextPhoneticAlignment.Center, "center")]
     [InlineData(TextPhoneticAlignment.Left, "left")]

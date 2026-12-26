@@ -28,6 +28,7 @@
     <Compile Include="../../src/Jalium.Works.Desktop/WorkspaceCommandSearch.cs" Link="Desktop/WorkspaceCommandSearch.cs" />
     <Compile Include="../../samples/Jalium.Works.Sdk.Headless/ResourceLimitsExample.cs" Link="Fixtures/ResourceLimitsExample.cs" />
     <Compile Include="../../samples/Jalium.Works.Sdk.Headless/WordEmphasisExample.cs" Link="Fixtures/WordEmphasisExample.cs" />
+    <Compile Include="../../samples/Jalium.Works.Sdk.Headless/WordPhoneticGuideExample.cs" Link="Fixtures/WordPhoneticGuideExample.cs" />
     <Compile Include="../../samples/Jalium.Works.Sdk.Headless/SourcePdfPngExample.cs" Link="Fixtures/SourcePdfPngExample.cs" />
     <Compile Include="../../samples/Jalium.Works.Sdk.Headless/VerticalPdfSearchExample.cs" Link="Fixtures/VerticalPdfSearchExample.cs" />
     <Compile Include="../../samples/Jalium.Works.Sdk.Headless/ModernSlideReviewFixture.cs" Link="Fixtures/ModernSlideReviewFixture.cs" />

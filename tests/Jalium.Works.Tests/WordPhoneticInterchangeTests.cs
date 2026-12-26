@@ -38,8 +38,8 @@ public sealed class WordPhoneticInterchangeTests
             var ruby = Assert.Single(xml.Descendants(Text + "a").Descendants(Text + "ruby"));
             Assert.Equal("重庆", ruby.Element(Text + "ruby-base")!.Value);
             Assert.Equal(city.Reading, ruby.Element(Text + "ruby-text")!.Value);
-            var definition = Assert.Single(xml.Descendants(Style + "style").Where(style =>
-                (string?)style.Attribute(Style + "name") == (string?)ruby.Attribute(Text + "style-name")));
+            var definition = Assert.Single(xml.Descendants(Style + "style"), style =>
+                (string?)style.Attribute(Style + "name") == (string?)ruby.Attribute(Text + "style-name"));
             Assert.Equal(native, (string?)definition.Element(Style + "ruby-properties")!.Attribute(Style + "ruby-align"));
         }
         data.Position = 0;
@@ -65,7 +65,9 @@ public sealed class WordPhoneticInterchangeTests
             { PhoneticGuides = [guide] };
         await using var word = WordSdk.FromDocument(new(Guid.NewGuid(), [paragraph], new()));
         using var data = new MemoryStream();
-        await word.SaveCopyAsync(data, Format.Html);
+        bool right = alignment == TextPhoneticAlignment.Right;
+        if (right) Assert.Contains(word.PreviewSave(Format.Html).Notices, issue => issue.Code == "EXPORT-HTML-RUBY");
+        await word.SaveCopyAsync(data, Format.Html, allowLoss: right);
         var html = System.Text.Encoding.UTF8.GetString(data.ToArray());
         Assert.Contains("<ruby ", html);
         Assert.Contains("<rt lang=\"zh-CN\"", html);
@@ -86,7 +88,8 @@ public sealed class WordPhoneticInterchangeTests
             { PhoneticGuides = [new(0, 2, "secret"), new(2, 1, "eki", "ja-JP")] };
         await using var word = WordSdk.FromDocument(new(Guid.NewGuid(), [paragraph], new()));
         using var data = new MemoryStream();
-        await word.SaveCopyAsync(data, Format.Html);
+        Assert.Contains(word.PreviewSave(Format.Html).Notices, issue => issue.Code == "EXPORT-HTML-TEXT");
+        await word.SaveCopyAsync(data, Format.Html, allowLoss: true);
         var html = System.Text.Encoding.UTF8.GetString(data.ToArray());
         Assert.DoesNotContain("secret", html);
         Assert.Contains("eki", html);
@@ -119,7 +122,9 @@ public sealed class WordPhoneticInterchangeTests
         Assert.Contains(word.PreviewSave(Format.Odt).Notices, item => item.Code == "EXPORT-ODT-RUBY");
         Assert.Contains(word.PreviewSave(Format.Rtf).Notices, item => item.Code == "EXPORT-RTF-RUBY");
         using var data = new MemoryStream();
-        await word.SaveCopyAsync(data, Format.Odt);
+        await Assert.ThrowsAsync<WorksSdkException>(() => word.SaveCopyAsync(data, Format.Odt));
+        Assert.Equal(0, data.Length);
+        await word.SaveCopyAsync(data, Format.Odt, allowLoss: true);
         data.Position = 0;
         using (var archive = new ZipArchive(data, ZipArchiveMode.Update, leaveOpen: true))
         {
