@@ -252,11 +252,6 @@ public sealed partial class WordPageView : Control, IDisposable
                 _tools.PageWidth = frame.Width;
                 _tools.PageHeight = frame.Height;
                 _textLayout = frame.TextLayout;
-                if (!_restoreFormattingSelection.IsEmpty && _textLayout is { } layout)
-                {
-                    _multipleSelection = layout.SelectText(_restoreFormattingSelection);
-                    _restoreFormattingSelection = [];
-                }
                 ReplaceImage(BitmapImage.FromDecodedImage(image));
                 if (!scaleOnly || !sameLayout) RestoreEditCaret();
                 RefreshCharacterFormatting();
@@ -501,7 +496,6 @@ public sealed partial class WordPageView : Control, IDisposable
         StopPageEditing();
         ResetTextPage();
         _showHiddenText = false;
-        _restoreFormattingSelection = [];
         ClearSearchRange();
         _tools.Character.NotifyHiddenVisibility();
         _tools.Cache.Close(restoreFocus: false);

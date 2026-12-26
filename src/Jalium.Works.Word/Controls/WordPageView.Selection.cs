@@ -32,7 +32,7 @@ public sealed partial class WordPageView
     }
 
     internal WordPageTextSelection? CurrentTextSelection(DocumentSnapshot snapshot) =>
-        ReferenceEquals(snapshot, _snapshot) && _textLayout is { } layout ? ActiveSelection(layout) : null;
+        ReferenceEquals(snapshot, _snapshot) ? ActiveSelection(_textLayout) : null;
 
     private bool BeginTextSelection(MouseButtonEventArgs args)
     {
@@ -187,9 +187,9 @@ public sealed partial class WordPageView
     private bool CanCopySelection => _textLayout is not null && (_multipleSelection is { IsEmpty: false } ||
         _selectionAnchor is { } anchor && _selectionFocus is { } focus && anchor != focus.Position);
 
-    private WordPageTextSelection? ActiveSelection(WordPageTextLayout layout) =>
+    private WordPageTextSelection? ActiveSelection(WordPageTextLayout? layout) =>
         _multipleSelection is { IsEmpty: false } selection ? selection :
-        _selectionAnchor is { } anchor && _selectionFocus is { } focus && anchor != focus.Position
+        layout is not null && _selectionAnchor is { } anchor && _selectionFocus is { } focus && anchor != focus.Position
             ? layout.SelectText([new(anchor, focus.Position)]) : null;
 
     private void CopySelection() => CopySelectionToClipboard();

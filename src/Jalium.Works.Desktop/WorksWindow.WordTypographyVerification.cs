@@ -104,7 +104,8 @@ public partial class WorksWindow
         await SelectStoryAsync();
         await ApplyAsync(TextEmphasisMark.UnderDot);
         await SendVerificationKeysAsync("Right");
-        await Until(() => Ready() && marks[TextEmphasisMark.UnderDot].IsCurrent, "collapse the emphasized selection");
+        await Until(() => Ready() && marks[TextEmphasisMark.UnderDot].IsCurrent &&
+            page.CurrentTextSelection(tab.Session.Snapshot) is null, "collapse the emphasized selection");
 
         Width = 1392;
         Height = 920;
@@ -124,16 +125,20 @@ public partial class WorksWindow
             await SendVerificationKeysAsync("ctrl+Home");
             await Until(() => page.ChartPastePosition == new TextRangePoint(heading.Id, 0), "go to the first character");
             await SendVerificationKeysAsync("ctrl+a");
-            await Until(() => page.ChartPastePosition == new TextRangePoint(detail.Id, detail.Text.Length), "select both paragraphs");
+            await Until(() => BothSelected() && page.ChartPastePosition == new TextRangePoint(detail.Id, detail.Text.Length),
+                "select both paragraphs");
         }
 
         async Task ApplyAsync(TextEmphasisMark mark)
         {
             var revision = tab.Session.Snapshot.Revision;
             marks[mark].PerformClick();
-            await Until(() => Ready() && marks[mark].IsCurrent && marks.Count(pair => pair.Value.IsCurrent) == 1 &&
+            await Until(() => Ready() && BothSelected() && marks[mark].IsCurrent && marks.Count(pair => pair.Value.IsCurrent) == 1 &&
                 tab.Session.Snapshot.Revision == revision + 1 && HasMark(mark), $"apply {mark} once and return focus to the page");
         }
+
+        bool BothSelected() => page.CurrentTextSelection(tab.Session.Snapshot)?.Ranges is [var range] &&
+            range.Start == new TextRangePoint(heading.Id, 0) && range.End == new TextRangePoint(detail.Id, detail.Text.Length);
 
         bool HasMark(TextEmphasisMark mark) =>
             tab.Session.Snapshot.Document is TextDocument { Paragraphs: [var first, var second] } &&

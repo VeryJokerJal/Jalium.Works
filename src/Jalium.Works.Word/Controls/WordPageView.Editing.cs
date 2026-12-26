@@ -191,10 +191,12 @@ public sealed partial class WordPageView
             return false;
         _editComposition?.Cancel();
         _editPoint = _committingCaret ?? (_editPoint is { } point ? WordTextEditing.RetainCaret(previous, current, point) : null);
-        _restoreFormattingSelection = _formattingSelection?.Ranges ?? [];
         if (_committingCaret is null) _typingFormat = null;
         FinishTextDrag();
-        _multipleSelection = null;
+        // A character-only edit keeps source offsets stable. Rebind before the next frame so
+        // a second command, caret move or keystroke acts on the same text during repagination.
+        _multipleSelection = _formattingSelection is { } selected && ReferenceEquals(selected.Snapshot, old)
+            ? new WordPageTextSelection(snapshot, selected.Ranges) : null;
         _selectionAnchor = _editPoint;
         _selectionFocus = null;
         _selectPageEdge = _editPoint is null;
