@@ -22,6 +22,10 @@ SDK 包版本为 `0.39.0`，文档接口契约号为 `WorksSdk.ProtocolVersion =
 
 ## 文件格式与会话来源
 
+用 `WorksSdk.OpenAsync` 或 `OpenProtectedAsync` 打开输入流时，`WorksOpenOptions.MaximumBytes` 限制从当前位置开始读取的源文件字节数，可设为 1 至 96 MiB。恰好达到上限的文件仍可打开。为了区分文件结束和超限，读取器最多再读取 1 字节。超限后以 `RESOURCE_LIMIT` 结束。取消读取会抛出 `OperationCanceledException`。输入流由调用方管理，SDK 不会关闭或回绕它。
+
+如果多个文档共用一条网络流，宿主应先按协议把每份文档切成独立的有界流，防止预读下一个文档的内容。这个参数只约束输入大小，解包、字体和页面渲染各有自己的预算。
+
 `WorksSession.SourceInfo` 返回当前文件名、本机路径、识别到的格式与会话的只读状态。流式打开时，文件名来自 `WorksOpenOptions.FileNameHint`，本机路径为空。工作区会在会话信息之外显示组织空间、共享链接和离线来源。SDK 宿主可为自己的远程来源提供相应说明。
 
 ```csharp

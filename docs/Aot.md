@@ -4,6 +4,14 @@ Jalium Works 使用 .NET 10 Native AOT 构建 Windows x64 和 Linux x64 的桌�
 
 ## 持续验证
 
+[资源限制示例](../samples/Jalium.Works.Sdk.Headless/ResourceLimitsExample.cs) 在内存中使用普通文档和静态扩展。无窗口消费者必须输出 `WORKS_RESOURCE_LIMITS_SDK_OK`。示例逐项核对以下结果。
+
+- 文本流超限后，使用正确的上限可以正常打开。大尺寸页面的 PNG 输出超限时不留下部分图片，缩小裁剪区域后可以继续输出。
+- 字体清单已有 256 个系列时，新增系列返回 `RESOURCE_LIMIT`。修改已有替换规则仍能正常提交和撤销。
+- 外链请求遭拒时没有调用读取器。扩展建议超过字符上限或注册已撤销时，修订及撤销栈均保持原样。
+
+`SdkInputBudgetTests` 补充了非定位流、分段短读、正好达到上限、从非零位置起读和中途取消。服务端的 `eng/Verify-JobResourceQuotas.ps1` 独立检查工作进程资源限制。上述检查不涵盖通用模糊测试或第三方扩展隔离。
+
 可编辑图表剪贴板示例核对工作表计算结果、Word 分栏锚定、配色、替代文字、撤销以及 DOCX 和 PPTX 的内嵌工作簿。示例将演示图表粘回 Excel，编辑独立数据工作表后核对 XLSX 和 JWORK 回读的系列值。Linux X11 桌面验证实际图表预览、取消、两种配色、Excel 图表的源数据定位、源值重绘、原 XLSX 绘图保留和整次撤销。成功标记为 `WORKS_CHART_CLIPBOARD_SDK_OK` 和 `WORKS_CHART_CLIPBOARD_DESKTOP_OK`。 [可编辑图表剪贴板示例](../samples/Jalium.Works.Sdk.Headless/ChartClipboardExample.cs)
 
 可编辑图形剪贴板验证在 Word、PowerPoint 和 Excel 之间传递有文字的图形，检查目标配色、组合转换、撤销以及 DOCX、PPTX 和 XLSX 回读。Linux X11 桌面通过键盘和图形面板复制，验证分页粘贴、图形预览、取消与匹配目标配色。成功标记为 `WORKS_SHAPE_CLIPBOARD_SDK_OK` 和 `WORKS_SHAPE_CLIPBOARD_DESKTOP_OK`。 [可编辑图形剪贴板示例](../samples/Jalium.Works.Sdk.Headless/ShapeClipboardExample.cs)

@@ -5,6 +5,7 @@ using Jalium.Works.Output;
 using Jalium.Works.PowerPoint;
 using Jalium.Works.Sdk;
 using Jalium.Works.Word;
+using Format = Jalium.Works.Engine.DocumentFormat;
 
 internal static class ResourceLimitsExample
 {
@@ -79,7 +80,7 @@ internal static class ResourceLimitsExample
         await using var session = ExcelSdk.FromDocument(new(Guid.NewGuid(), [sheet]));
         var access = WorksObjectPermissions.Read | WorksObjectPermissions.WriteValues;
         var manifest = new WorksExtensionManifest("sample.quota", "预算核对", new(1, 0), WorksObjectSnapshot.ApiVersion,
-            DocumentKind.Workbook, [DocumentFormat.Works, DocumentFormat.Xlsx], true, [WorksObjectKind.Cell], access);
+            DocumentKind.Workbook, [Format.Works, Format.Xlsx], true, [WorksObjectKind.Cell], access);
         using var limited = session.RegisterExtension(manifest, Update, access, new(TimeSpan.FromSeconds(5), MaxCharacters: 1));
         await Reject("EXTENSION_INVALID_RESULT", () => limited.PreviewAsync(Guid.NewGuid(), "example", token));
         using var current = session.RegisterExtension(manifest, Update, access);
