@@ -61,6 +61,7 @@ env -u DISPLAY -u WAYLAND_DISPLAY "$sample" --drawing-roundtrip-sample "$proof/d
 grep -Fxq NATIVE_DRAWING_ROUNDTRIP_OK "$proof/drawings.txt"
 env -u DISPLAY -u WAYLAND_DISPLAY "$sample" --notes-workspace-sample "$proof/notes" > "$proof/notes.txt"
 grep -Fxq NOTES_WORKSPACE_OK "$proof/notes.txt"
+grep -Fxq WORKS_NOTES_RECOVERY_OK "$proof/notes.txt"
 env -u DISPLAY -u WAYLAND_DISPLAY "$sample" --mail-workspace-sample "$proof/mail" > "$proof/mail.txt"
 grep -Fq 'Reopened offline mail with byte-identical EML' "$proof/mail.txt"
 if [[ $(printf '%s\n' 0.37.0 "$version" | sort -V | head -n 1) == 0.37.0 ]]; then

@@ -8,11 +8,12 @@ namespace Jalium.Works.Notes;
 
 public sealed partial class NotesWorkspace
 {
-    private sealed record NavigationRow(NotesNode Node, int Depth)
+    private sealed record NavigationRow(NotesNode Node, int Depth, bool Locked, bool Protected)
     {
         public string Title => Node.Title;
         public Thickness Indent => new(8 + 13 * Depth, 4, 4, 4);
-        public string Icon => Node.Kind switch { NotesNodeKind.Notebook => "\uE82D", NotesNodeKind.SectionGroup => "\uE8B7", NotesNodeKind.Section => "\uE8A5", _ => "\uE7C3" };
+        public string State => Locked ? "已锁定" : Protected ? "已解锁" : "";
+        public string Icon => Locked ? "\uE72E" : Node.Kind switch { NotesNodeKind.Notebook => "\uE82D", NotesNodeKind.SectionGroup => "\uE8B7", NotesNodeKind.Section => "\uE8A5", _ => "\uE7C3" };
         public override string ToString() => Title;
     }
 
@@ -46,7 +47,8 @@ public sealed partial class NotesWorkspace
         internal WorkspaceState(NotesWorkspace owner)
         {
             _owner = owner;
-            NewNode = new(CreateNode, () => Session is not null);
+            Library = new(parameter => OnLibraryAction(parameter as string ?? ""));
+            NewNode = new(() => CreateNode(), () => Session is not null);
             RenameNode = new(Rename, () => _selected is not null && !string.IsNullOrWhiteSpace(NodeName));
             MovePage = new(MoveCurrentPage, () => _pageId.HasValue && _moveIndex >= 0 && _moveIndex < _destinations.Length);
             AddText = new(() => AddCard(NotesText.FromText(""), 330, 172), () => _pageId.HasValue);
@@ -97,7 +99,7 @@ public sealed partial class NotesWorkspace
         public IReadOnlyList<CardState> Cards => _cards;
         public IReadOnlyList<string> MoveDestinations => _destinations.Select(node => node.Title).ToArray();
         public string ZoomLabel => _zoom.ToString("P0", CultureInfo.InvariantCulture);
-        public string Status { get => _status; set => Set(ref _status, value); }
+        public string Status { get => _status; set { if (Set(ref _status, value)) Notify(nameof(BlankHint)); } }
         public string PageTitle { get => _pageTitle; set => Set(ref _pageTitle, value ?? ""); }
         public string NodeName { get => _rename; set { if (Set(ref _rename, value ?? "")) RenameNode.Requery(); } }
         public string Tag { get => _tag; set { if (Set(ref _tag, value ?? "")) AddTag.Requery(); } }
@@ -111,7 +113,7 @@ public sealed partial class NotesWorkspace
         public Visibility SearchVisibility => UiState.Visible(_query.Length != 0);
         public Visibility SelectionVisibility => UiState.Visible(_currentCard is not null);
         public Visibility EmptyVisibility => UiState.Visible(_pageId.HasValue && _cards.IsEmpty && _ink.IsEmpty && IsEditingCards);
-        public Visibility PageVisibility => UiState.Visible(_pageId.HasValue);
+        public Visibility PageVisibility => UiState.Visible(_pageId.HasValue && !Browsing);
         public string SearchCount => _hits.Length == 0 ? "没有匹配的笔记" : $"{_hits.Length} 个匹配结果";
         public string SelectedTags => _currentCard is { } card ? string.Join("  ", card.Model.Tags.Select(tag => "#" + tag)) : "";
         public string PageTrail => Session is { } session && _pageId is { } page
@@ -132,9 +134,10 @@ public sealed partial class NotesWorkspace
             get => _selected;
             set
             {
-                if (_refreshing || value is null || value == _selected) return;
+                if (_refreshing || PanelOpen || value is null || value == _selected) return;
                 if (!CommitPending()) return;
                 SelectNode(value.Node.Id);
+                if (value.Node.Kind is NotesNodeKind.Page or NotesNodeKind.Section) Browse(false);
             }
         }
 
@@ -143,19 +146,27 @@ public sealed partial class NotesWorkspace
             get => _searchHit;
             set
             {
-                if (value is null || value == _searchHit || !CommitPending()) return;
+                if (PanelOpen || value is null || value == _searchHit || !CommitPending()) return;
                 var snapshot = Session?.Snapshot;
                 if (snapshot is null || NotesSdk.ResolveTarget(snapshot, value.Hit.Target) is not { } target) return;
                 Set(ref _searchHit, value);
                 SelectNode(target.PageId, target.ObjectId);
+                Browse(false);
             }
         }
 
         internal void Attach(NotesSession session)
         {
-            if (Session is not null) Session.Changed -= OnChanged;
+            if (Session is not null)
+            {
+                Session.Changed -= OnChanged;
+                if (!ReferenceEquals(Session, session)) Session.Dispose();
+            }
             DisposeCards();
             Session = session;
+            ResetLibrary();
+            Query = Tag = "";
+            Recognition = null;
             session.Changed += OnChanged;
             _selected = null;
             _pageId = FirstPage(session.Snapshot);
@@ -183,7 +194,7 @@ public sealed partial class NotesWorkspace
                 if (edits.Count != 0) session.Apply(snapshot.Revision, [.. edits]);
                 return true;
             }
-            catch (Exception error) when (error is IOException or ArgumentException or InvalidOperationException)
+            catch (Exception error) when (error is IOException or InvalidDataException or ArgumentException or InvalidOperationException)
             {
                 Status = error.Message;
                 return false;
@@ -200,33 +211,44 @@ public sealed partial class NotesWorkspace
                 if (_owner._disposed || !ReferenceEquals(Session, sender)) return;
                 if (Session!.Snapshot.Revision != snapshot.Revision) return;
                 Refresh(snapshot, full: false);
-                _owner.QueueSave();
+                if (Session.HasPendingChanges) _owner.QueueSave();
             }
         }
 
         private void Refresh(NotesSnapshot snapshot, bool full)
         {
-            if (_pageId is not { } pageId || !snapshot.Nodes.Any(node => node.Id == pageId))
+            var hidden = NotesSdk.TrashedPages(snapshot);
+            if (_pageId is { } pageId && (hidden.Contains(pageId) || !snapshot.Nodes.Any(node => node.Id == pageId)))
                 _pageId = FirstPage(snapshot);
+            var locked = snapshot.LockedSections.Select(s => s.SectionId).ToHashSet();
+            var opened = snapshot.UnlockedSections.ToHashSet();
             _refreshing = true;
             try
             {
-                var children = snapshot.Nodes.ToLookup(node => node.ParentId);
+                var children = snapshot.Nodes.Where(node => !hidden.Contains(node.Id)).ToLookup(node => node.ParentId);
                 _navigation = children[null].SelectMany(node => Walk(node, 0)).ToArray();
-                _selected = _navigation.FirstOrDefault(row => row.Node.Id == (_selected?.Node.Id ?? _pageId));
+                _selected = _navigation.FirstOrDefault(row => row.Node.Id == _selected?.Node.Id)
+                    ?? _navigation.FirstOrDefault(row => row.Node.Id == _pageId)
+                    ?? _navigation.FirstOrDefault(row => row.Node.Kind == NotesNodeKind.Section)
+                    ?? _navigation.FirstOrDefault();
+                if (_selected?.Locked == true) _pageId = null;
                 NodeName = _selected?.Title ?? "";
                 PageTitle = snapshot.Nodes.FirstOrDefault(node => node.Id == _pageId)?.Title ?? "";
-                _destinations = _pageId.HasValue ? snapshot.Nodes.Where(node => node.Kind == NotesNodeKind.Section).ToArray() : [];
+                var sectionId = Ancestors(snapshot, _pageId).FirstOrDefault(node => node.Kind == NotesNodeKind.Section)?.Id;
+                _destinations = _pageId.HasValue && sectionId.HasValue && !opened.Contains(sectionId.Value)
+                    ? snapshot.Nodes.Where(node => node.Kind == NotesNodeKind.Section && node.Id != sectionId &&
+                        !locked.Contains(node.Id) && !opened.Contains(node.Id)).ToArray() : [];
                 if (MoveIndex >= _destinations.Length) MoveIndex = -1;
                 RefreshCards(snapshot, full);
                 Notify(nameof(Navigation)); Notify(nameof(SelectedNode)); Notify(nameof(PageTrail)); Notify(nameof(PageVisibility));
                 Notify(nameof(MoveDestinations)); Notify(nameof(EmptyVisibility));
                 Find();
                 Requery();
+                LibraryChanged();
 
                 IEnumerable<NavigationRow> Walk(NotesNode node, int depth)
                 {
-                    yield return new(node, depth);
+                    yield return new(node, depth, locked.Contains(node.Id), opened.Contains(node.Id));
                     foreach (var child in children[node.Id])
                         foreach (var row in Walk(child, depth + 1)) yield return row;
                 }
@@ -257,9 +279,16 @@ public sealed partial class NotesWorkspace
         private void SelectNode(Guid id, Guid? objectId = null)
         {
             if (Session?.Snapshot is not { } snapshot || _navigation.FirstOrDefault(row => row.Node.Id == id) is not { } row) return;
-            bool changePage = row.Node.Kind == NotesNodeKind.Page && _pageId != id;
+            var nextPage = row.Node.Kind switch
+            {
+                NotesNodeKind.Page => id,
+                NotesNodeKind.Section => _navigation.FirstOrDefault(r => r.Node.Kind == NotesNodeKind.Page &&
+                    r.Node.ParentId == id)?.Node.Id,
+                _ => _pageId
+            };
+            bool changePage = _pageId != nextPage;
             _selected = row;
-            if (changePage) _pageId = id;
+            _pageId = nextPage;
             Refresh(snapshot, full: changePage);
             if (changePage) _owner.ResetViewport();
             if (objectId is { } target && snapshot.Objects.FirstOrDefault(item => item.Id == target && item.PageId == _pageId) is { } item)
@@ -280,7 +309,7 @@ public sealed partial class NotesWorkspace
             Notify(nameof(SearchResults)); Notify(nameof(SearchHit)); Notify(nameof(SearchCount));
         }
 
-        private void CreateNode()
+        private void CreateNode(string? requestedTitle = null)
         {
             if (!CommitPending() || Session?.Snapshot is not { } snapshot || NewKind is < 0 or > 4) return;
             var kind = NewKind switch { 0 => NotesNodeKind.Notebook, 1 => NotesNodeKind.SectionGroup, 2 => NotesNodeKind.Section, _ => NotesNodeKind.Page };
@@ -301,6 +330,7 @@ public sealed partial class NotesWorkspace
             }
             string title = kind switch { NotesNodeKind.Notebook => "新笔记本", NotesNodeKind.SectionGroup => "新分区组",
                 NotesNodeKind.Section => "新分区", _ => NewKind == 4 ? "未命名子页" : "未命名页面" };
+            if (!string.IsNullOrWhiteSpace(requestedTitle)) title = requestedTitle.Trim();
             var newNode = new NotesNode(Guid.NewGuid(), kind, title, parent?.Id);
             if (CollectAndCommit([new SetNotesNode(newNode)])) SelectNode(newNode.Id);
         }
@@ -317,7 +347,7 @@ public sealed partial class NotesWorkspace
         private static Guid? FirstPage(NotesSnapshot snapshot)
         {
             var sections = snapshot.Nodes.Where(node => node.Kind == NotesNodeKind.Section).Select(node => node.Id).ToHashSet();
-            return snapshot.Nodes.FirstOrDefault(node => node.Kind == NotesNodeKind.Page &&
+            return snapshot.Nodes.FirstOrDefault(node => node.Kind == NotesNodeKind.Page && node.DeletedUtc is null &&
                 node.ParentId is { } parent && sections.Contains(parent))?.Id;
         }
 
@@ -402,7 +432,7 @@ public sealed partial class NotesWorkspace
                 if (!_owner._disposed) Status = "已保存到此设备";
             }
             catch (OperationCanceledException) when (_owner._disposed) { }
-            catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidOperationException)
+            catch (Exception error) when (Expected(error))
             { if (!_owner._disposed) Status = error.Message; }
         }
 
@@ -427,14 +457,19 @@ public sealed partial class NotesWorkspace
 
         private void DisposeCards()
         {
+            SetSelection(null);
             foreach (var card in _cards) card.Dispose();
             _cards = [];
-            _currentCard = null;
         }
 
         public void Dispose()
         {
-            if (Session is not null) Session.Changed -= OnChanged;
+            if (Session is not null)
+            {
+                Session.Changed -= OnChanged;
+                Session.Dispose();
+                Session = null;
+            }
             DisposeCards();
         }
     }

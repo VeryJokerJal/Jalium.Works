@@ -55,9 +55,12 @@ public static partial class NotesSdk
 
     public static NotesTarget? ResolveTarget(NotesSnapshot snapshot, NotesTarget target)
     {
+        var deleted = TrashedPages(snapshot);
         if (target.ObjectId is { } id)
-            return snapshot.Objects.FirstOrDefault(item => item.Id == id) is { } item ? new(item.PageId, id) : null;
-        return snapshot.Nodes.Any(node => node.Id == target.PageId && node.Kind == NotesNodeKind.Page) ? target : null;
+            return snapshot.Objects.FirstOrDefault(item => item.Id == id) is { } item && !deleted.Contains(item.PageId)
+                ? new(item.PageId, id) : null;
+        return !deleted.Contains(target.PageId) && snapshot.Nodes.Any(node => node.Id == target.PageId && node.Kind == NotesNodeKind.Page)
+            ? target : null;
     }
 
     public static ImmutableArray<NotesHit> Search(NotesSnapshot snapshot, string query, int limit = 128)
@@ -69,17 +72,19 @@ public static partial class NotesSdk
         bool tagOnly = query.StartsWith('#');
         if (tagOnly) query = query[1..].Trim();
         if (query.Length == 0) return [];
+        var deleted = TrashedPages(snapshot);
         var results = ImmutableArray.CreateBuilder<NotesHit>();
         var assets = snapshot.Assets.ToDictionary(asset => asset.Id);
         if (!tagOnly)
             foreach (var page in snapshot.Nodes)
             {
                 if (results.Count == limit) return results.ToImmutable();
-                if (page.Kind == NotesNodeKind.Page) Add(new(page.Id), NotesSearchKind.PageTitle, page.Title);
+                if (page.Kind == NotesNodeKind.Page && !deleted.Contains(page.Id)) Add(new(page.Id), NotesSearchKind.PageTitle, page.Title);
             }
         foreach (var item in snapshot.Objects)
         {
             if (results.Count == limit) break;
+            if (deleted.Contains(item.PageId)) continue;
             var target = new NotesTarget(item.PageId, item.Id);
             if (!tagOnly)
             {
@@ -130,8 +135,7 @@ public static partial class NotesSdk
     /// <summary>Exports editable plain text with list, task and tabular markers suitable for pasting into other editors.</summary>
     public static string ExportPageText(NotesSnapshot snapshot, Guid pageId)
     {
-        var page = snapshot.Nodes.FirstOrDefault(node => node.Id == pageId && node.Kind == NotesNodeKind.Page)
-            ?? throw new ArgumentException("笔记页面不存在。", nameof(pageId));
+        var page = RequirePage(snapshot, pageId);
         var builder = new StringBuilder(page.Title);
         foreach (var item in snapshot.Objects.Where(item => item.PageId == pageId).OrderBy(item => item.Bounds.Y).ThenBy(item => item.Bounds.X))
         {
@@ -164,7 +168,8 @@ public static partial class NotesSdk
                 NotesBlockKind.Code => "```" + Environment.NewLine, _ => ""
             });
             builder.Append(block.Text);
-            if (block.Target is { } target) builder.Append(" (").Append(CreateLink(snapshot, target)).Append(')');
+            if (block.Target is { } target)
+                builder.Append(ResolveTarget(snapshot, target) is null ? "（目标不可用）" : $" ({CreateLink(snapshot, target)})");
             if (block.Url is { } url) builder.Append(" (").Append(url).Append(')');
             if (block.Kind == NotesBlockKind.Code) builder.AppendLine().Append("```");
             builder.AppendLine();

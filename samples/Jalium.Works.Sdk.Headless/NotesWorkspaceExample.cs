@@ -7,7 +7,7 @@ internal static class NotesWorkspaceExample
     {
         directory = Path.GetFullPath(directory);
         Directory.CreateDirectory(directory);
-        var workspace = NotesSdk.Create();
+        using var workspace = NotesSdk.Create();
         var initial = workspace.Snapshot;
         var notebook = initial.Nodes.Single(node => node.Kind == NotesNodeKind.Notebook);
         var section = initial.Nodes.Single(node => node.Kind == NotesNodeKind.Section);
@@ -36,13 +36,35 @@ internal static class NotesWorkspaceExample
         var moved = workspace.Apply(edited.Revision, new MoveNotesNode(page.Id, archive.Id));
         string path = Path.Combine(directory, "workshop.jnotes");
         await NotesSdk.SaveCopyAsync(moved, path, token);
-        var restored = (await NotesSdk.OpenAsync(path, token)).Snapshot;
+        using var reopened = await NotesSdk.OpenAsync(path, token);
+        var restored = reopened.Snapshot;
         if (NotesSdk.ResolveLink(restored, link) != new NotesTarget(page.Id, attachment.Id) ||
             NotesSdk.Search(restored, "3 keys").Single() is not { Kind: NotesSearchKind.Ocr, SourcePage: 1 } ||
             restored.HitTest(page.Id, 71, 74)?.Id != text.Id ||
             restored.Assets.Single().Sha256 != original.Sha256 ||
             !NotesSdk.ExportPageText(restored, page.Id).Contains("- [x] 前台已收到清单", StringComparison.Ordinal))
             throw new InvalidDataException("The reopened workspace did not retain its layout, links, and search positions.");
+        // Exercise private sections on a separate in-memory session. The sample file remains usable.
+        using var copy = NotesSdk.FromSnapshot(restored);
+        string password = Guid.NewGuid().ToString("N");
+        var versioned = copy.Apply(restored.Revision, new SaveNotesPageVersion(page.Id, "交接原件"),
+            new SetNotesNode(restored.Nodes.Single(n => n.Id == page.Id) with { Title = "待复核" }),
+            new TrashNotesPage(followUp.Id));
+        if (NotesSdk.RecycleBin(versioned).Single().Id != followUp.Id) throw new InvalidDataException("Missing deleted page.");
+        var closed = await copy.ProtectSectionAsync(archive.Id, versioned.Revision, password, token);
+        if (!closed.Objects.IsEmpty || !closed.History.IsEmpty || !closed.Assets.IsEmpty ||
+            !NotesSdk.Search(closed, "3 keys").IsEmpty || !NotesSdk.RecycleBin(closed).IsEmpty)
+            throw new InvalidDataException("Locked content is still exposed.");
+        using var locked = NotesSdk.FromSnapshot(closed);
+        var unlocked = await locked.UnlockSectionAsync(archive.Id, closed.Revision, password, token);
+        var recovered = locked.Apply(unlocked.Revision, new RestoreNotesPage(followUp.Id),
+            new RestoreNotesPageVersion(unlocked.History.Single().Id));
+        if (recovered.Nodes.Single(n => n.Id == page.Id).Title != "工具柜交接" ||
+            NotesSdk.PageVersions(recovered, page.Id).Length != 2 || !NotesSdk.RecycleBin(recovered).IsEmpty ||
+            NotesSdk.ResolveLink(recovered, link)?.ObjectId != attachment.Id || recovered.Assets.Single().Sha256 != original.Sha256)
+            throw new InvalidDataException("Restoring a protected page lost an original link, asset or version.");
+        await locked.LockSectionAsync(archive.Id, recovered.Revision, token);
+        Console.WriteLine("WORKS_NOTES_RECOVERY_OK");
         Console.WriteLine("NOTES_WORKSPACE_OK");
         return 0;
     }

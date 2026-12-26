@@ -458,7 +458,86 @@ public partial class WorksWindow
             if (service.Attempts.Length != 6) throw new InvalidOperationException("Manual mode started an upload.");
             Console.WriteLine("WORKS_SHARED_OFFLINE_OK");
             await VerifyDiagramAsync();
+            await VerifyNotesAsync();
             exit = 0;
+
+            async Task VerifyNotesAsync()
+            {
+                _model.NotesCommand.Execute(null);
+                await Until(() => _model.CurrentContent is Jalium.Works.Notes.NotesWorkspace
+                    { CurrentPageId: not null, CurrentSectionId: not null }, "load notebooks");
+                var notes = (Jalium.Works.Notes.NotesWorkspace)_model.CurrentContent;
+                WorkButton Button(string name) => Part<WorkButton>(notes, "PART_" + name)!;
+                TextBox Field(string name) => Part<TextBox>(notes, "PART_" + name)!;
+                await Until(() => Button("NewNote") is { IsVisible: true, ActualWidth: > 20 }, "notes action strip");
+                Button("NewNote").PerformClick();
+                await Until(() => Field("NewTitle").IsVisible, "new note");
+                if (OperatingSystem.IsLinux())
+                {
+                    await Until(() => Field("NewTitle").IsKeyboardFocused, "new page name focus");
+                    await SendVerificationKeysAsync("Escape");
+                    await Until(() => Button("NewNote").IsKeyboardFocused && !Field("NewTitle").IsVisible, "restore notes focus");
+                    await SendVerificationKeysAsync("ctrl+n");
+                    await Until(() => Field("NewTitle").IsKeyboardFocused, "open notes with shortcut");
+                }
+                const string name = "复核本地笔记";
+                Field("NewTitle").Text = name;
+                if (OperatingSystem.IsLinux()) await SendVerificationKeysAsync("Return");
+                else Button("CreateNote").PerformClick();
+                await Until(() => notes.Snapshot!.Nodes.Any(n => n.Id == notes.CurrentPageId && n.Title == name), "commit note");
+                var id = notes.CurrentPageId!.Value;
+                var section = notes.CurrentSectionId!.Value;
+                Button("History").PerformClick();
+                await Until(() => Field("VersionName").IsVisible, "notes history");
+                Field("VersionName").Text = "初版";
+                Button("SaveVersion").PerformClick();
+                await Until(() => notes.Snapshot!.History.Any(v => v.PageId == id && v.Label == "初版"), "create notes checkpoint");
+                Button("CloseLibrary").PerformClick();
+                Button("ManageNote").PerformClick();
+                await Until(() => Field("Rename").IsVisible, "rename notes");
+                Field("Rename").Text = "修订稿";
+                Button("RenameNote").PerformClick();
+                await Until(() => notes.Snapshot!.Nodes.Any(n => n.Id == id && n.Title == "修订稿"), "edited note");
+                Button("History").PerformClick();
+                await Until(() => Button("RestoreEntry").IsVisible, "version preview");
+                Button("RestoreEntry").PerformClick();
+                await Until(() => notes.Snapshot!.Nodes.Any(n => n.Id == id && n.Title == name) &&
+                    notes.Snapshot!.History.Count(v => v.PageId == id) == 2, "restore before rename");
+                Button("ManageNote").PerformClick();
+                await Until(() => Button("TrashNote").IsVisible, "notes manage");
+                Button("TrashNote").PerformClick();
+                await Until(() => Button("ConfirmRemoval").IsVisible, "confirm notes removal");
+                Button("ConfirmRemoval").PerformClick();
+                await Until(() => notes.Snapshot!.Nodes.Any(n => n.Id == id && n.DeletedUtc.HasValue), "remove page");
+                Button("RecycleBin").PerformClick();
+                await Until(() => Button("RestoreEntry").IsVisible, "notes recycle bin");
+                Button("RestoreEntry").PerformClick();
+                await Until(() => notes.CurrentPageId == id && notes.Snapshot!.Nodes.Any(n => n.Id == id && !n.DeletedUtc.HasValue),
+                    "restore note");
+                Button("ProtectSection").PerformClick();
+                var secret = Part<PasswordBox>(notes, "PART_SectionPassword")!;
+                var repeat = Part<PasswordBox>(notes, "PART_PasswordAgain")!;
+                await Until(() => secret.IsVisible && repeat.IsVisible, "notes secret fields");
+                string password = Guid.NewGuid().ToString("N");
+                secret.Password = repeat.Password = password;
+                Button("SectionApply").PerformClick();
+                await Until(() => !notes.IsChangingSection && notes.CurrentPageId is null && !secret.IsVisible &&
+                    notes.Snapshot!.LockedSections.Any(s => s.SectionId == section), "seal notes");
+                if (secret.Password.Length != 0 || repeat.Password.Length != 0 || notes.Snapshot!.History.Any(v => v.PageId == id) ||
+                    !Jalium.Works.Notes.NotesSdk.Search(notes.Snapshot!, name).IsEmpty)
+                    throw new InvalidOperationException("Locked page or credentials were retained by the workspace.");
+                Button("BlankAction").PerformClick();
+                await Until(() => secret.IsVisible && !repeat.IsVisible, "unlock notebook");
+                secret.Password = password;
+                Button("SectionApply").PerformClick();
+                await Until(() => !notes.IsChangingSection && !secret.IsVisible &&
+                    notes.Snapshot!.UnlockedSections.Contains(section) && notes.Snapshot!.History.Count(v => v.PageId == id) == 2, "unseal notes");
+                await notes.FlushAsync();
+                using var stored = await Jalium.Works.Notes.NotesSdk.OpenAsync(notes.StoragePath!);
+                if (!stored.Snapshot.LockedSections.Any(s => s.SectionId == section) || stored.Snapshot.Nodes.Any(n => n.Id == id))
+                    throw new InvalidOperationException("Unlocking notes changed the protected file.");
+                Console.WriteLine("WORKS_NOTES_DESKTOP_OK");
+            }
 
             async Task VerifyDiagramAsync()
             {

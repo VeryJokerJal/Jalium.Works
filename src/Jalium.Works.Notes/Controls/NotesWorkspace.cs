@@ -2,12 +2,16 @@ using System.Diagnostics.CodeAnalysis;
 using Jalium.UI;
 using Jalium.UI.Controls;
 using Jalium.UI.Input;
+using Jalium.UI.Media;
 using Jalium.Works.Sdk.UI;
 
 namespace Jalium.Works.Notes;
 
 [TemplatePart(Name = "PART_EditorSurface", Type = typeof(FrameworkElement))]
+[TemplatePart(Name = "PART_SectionPassword", Type = typeof(PasswordBox))]
+[TemplatePart(Name = "PART_PasswordAgain", Type = typeof(PasswordBox))]
 [TemplatePart(Name = "PART_NoteScroll", Type = typeof(ScrollViewer))]
+[TemplatePart(Name = "PART_CardLayer", Type = typeof(FrameworkElement))]
 [TemplatePart(Name = "PART_InkViewport", Type = typeof(FrameworkElement))]
 [TemplatePart(Name = "PART_InkCanvas", Type = typeof(InkCanvas))]
 [TemplatePart(Name = "PART_LassoPreview", Type = typeof(NotesLassoPreview))]
@@ -21,6 +25,7 @@ public sealed partial class NotesWorkspace : Control, IDisposable
     private bool _disposed;
     private bool _seenLoaded;
     private string? _activePath;
+    private Size _lastViewport;
 
     static NotesWorkspace() => DefaultStyleKeyProperty.OverrideMetadata(typeof(NotesWorkspace),
         new FrameworkPropertyMetadata(typeof(NotesWorkspace)));
@@ -29,10 +34,12 @@ public sealed partial class NotesWorkspace : Control, IDisposable
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(NavigationRow))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(SearchRow))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(CardState))]
+    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(LibraryRow))]
     public NotesWorkspace()
     {
         _state = new WorkspaceState(this);
         Loaded += OnLoaded;
+        Unloaded += OnUnloaded;
     }
 
     public static readonly DependencyProperty StoragePathProperty = DependencyProperty.Register(nameof(StoragePath), typeof(string),
@@ -45,9 +52,34 @@ public sealed partial class NotesWorkspace : Control, IDisposable
     }
 
     public object TemplateState => _state;
+    public NotesSnapshot? Snapshot => _state.Session?.Snapshot;
+    public Guid? CurrentPageId => _state.InkPage;
+    public Guid? CurrentSectionId => _state.CurrentSection?.Id;
+    public bool IsChangingSection => _state.Working;
+
+    protected override Size MeasureOverride(Size availableSize)
+    {
+        _state.Fit(availableSize.Width);
+        if (_lastViewport != availableSize)
+        {
+            _lastViewport = availableSize;
+            // The absolute surface keeps its size across rail and toolbar changes. Measure
+            // existing cards in the new viewport without replacing editors or pending drafts.
+            if (GetTemplateChild("PART_CardLayer") is FrameworkElement layer) RefreshCards(layer);
+        }
+        return base.MeasureOverride(availableSize);
+
+        static void RefreshCards(DependencyObject node)
+        {
+            if (node is NotesCard card) { card.InvalidateMeasure(); return; }
+            for (int i = 0; i < VisualTreeHelper.GetChildrenCount(node); i++)
+                if (VisualTreeHelper.GetChild(node, i) is { } child) RefreshCards(child);
+        }
+    }
 
     public override void OnApplyTemplate()
     {
+        ClearCredentials();
         DisconnectInk();
         if (_scroll is not null) _scroll.PreviewMouseWheel -= ZoomWheel;
         base.OnApplyTemplate();
@@ -80,6 +112,12 @@ public sealed partial class NotesWorkspace : Control, IDisposable
         _ = LoadAsync();
     }
 
+    private void OnUnloaded(object? sender, RoutedEventArgs e)
+    {
+        ClearCredentials();
+        if (!_disposed && !_state.Working) _state.Dismiss();
+    }
+
     private async Task LoadAsync()
     {
         if (_disposed || _state.Session is not null && StoragePath == _activePath) return;
@@ -99,9 +137,10 @@ public sealed partial class NotesWorkspace : Control, IDisposable
                 _state.Attach(session);
                 if (session.Path is not null && session.HasPendingChanges) QueueSave();
             }
+            else session.Dispose();
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException or InvalidOperationException or System.Text.Json.JsonException)
+        catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException or ArgumentException or InvalidOperationException or System.Text.Json.JsonException)
         {
             if (!token.IsCancellationRequested && !_disposed) _state.Status = error.Message;
         }
@@ -133,7 +172,7 @@ public sealed partial class NotesWorkspace : Control, IDisposable
                 _state.Status = session.HasPendingChanges ? "有未保存的修改" : "已保存到此设备";
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidOperationException)
+        catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException or InvalidOperationException)
         {
             if (!token.IsCancellationRequested && !_disposed && ReferenceEquals(_state.Session, session))
                 _state.Status = error.Message;
@@ -170,6 +209,8 @@ public sealed partial class NotesWorkspace : Control, IDisposable
         if (_disposed) return;
         _disposed = true;
         Loaded -= OnLoaded;
+        Unloaded -= OnUnloaded;
+        ClearCredentials();
         DisconnectInk();
         if (_scroll is not null) _scroll.PreviewMouseWheel -= ZoomWheel;
         _lifetime.Cancel();

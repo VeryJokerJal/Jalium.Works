@@ -91,14 +91,16 @@ public sealed record EraseNotesStrokes(Guid ObjectId, ImmutableArray<Guid> Strok
         var removed = StrokeIds.ToHashSet();
         var remaining = ink.Strokes.Where(stroke => !removed.Contains(stroke.Id)).ToImmutableArray();
         if (remaining.Length == ink.Strokes.Length) return snapshot;
-        if (remaining.IsEmpty && !snapshot.Objects.Any(other => other.Content is NotesText text &&
+        // Links from hidden pages cannot be inspected while locked. Keep an empty anchor for them.
+        if (remaining.IsEmpty && snapshot.LockedSections.IsEmpty &&
+            !NotesSdk.WithVersions(snapshot).Any(other => other.Content is NotesText text &&
                 text.Blocks.Any(block => block.Target?.ObjectId == ObjectId)))
             return snapshot with { Objects = snapshot.Objects.Remove(item) };
         return new SetNotesObject(item with { Content = new NotesInk(remaining) }).Apply(snapshot);
     }
 }
 
-public sealed class NotesSession
+public sealed partial class NotesSession : IDisposable
 {
     private readonly object _gate = new();
     private readonly SemaphoreSlim _saveGate = new(1, 1);
@@ -109,6 +111,7 @@ public sealed class NotesSession
     internal NotesSession(NotesSnapshot snapshot, string? path = null, string? fingerprint = null)
     {
         NotesValidation.Validate(snapshot);
+        NotesProtection.RequireClosed(snapshot);
         _snapshot = snapshot;
         Path = path;
         _fingerprint = fingerprint;
@@ -116,7 +119,7 @@ public sealed class NotesSession
     }
 
     public string? Path { get; }
-    public NotesSnapshot Snapshot { get { lock (_gate) return _snapshot; } }
+    public NotesSnapshot Snapshot { get { lock (_gate) { ThrowIfDisposed(); return _snapshot; } } }
     public bool HasPendingChanges { get { lock (_gate) return !ReferenceEquals(_snapshot, _saved); } }
     public event EventHandler<NotesSnapshot>? Changed;
 
@@ -128,13 +131,31 @@ public sealed class NotesSession
         NotesSnapshot committed;
         lock (_gate)
         {
+            ThrowIfDisposed();
+            if (_changingProtection) throw new NotesConflictException("正在更改分区保护，请稍后再试。");
             var previous = _snapshot;
             if (previous.Revision != expectedRevision) throw new NotesConflictException("笔记已更改，请重新读取当前版本。");
             committed = previous;
-            foreach (var edit in edits) committed = edit.Apply(committed);
+            HashSet<Guid>? deleted = null;
+            bool trashExists = previous.Nodes.Any(n => n.DeletedUtc.HasValue);
+            foreach (var edit in edits)
+            {
+                if (trashExists)
+                {
+                    deleted ??= NotesSdk.TrashedPages(committed);
+                    NotesEdits.RequireActiveTargets(committed, edit, deleted);
+                }
+                committed = edit.Apply(committed);
+                if (edit is TrashNotesPage or RestoreNotesPage or PurgeNotesPage or MoveNotesNode or SetNotesNode)
+                {
+                    trashExists |= edit is TrashNotesPage;
+                    deleted = null;
+                }
+            }
             if (ReferenceEquals(previous, committed)) return previous;
             committed = committed with { Revision = checked(previous.Revision + 1) };
             NotesValidation.Validate(committed);
+            NotesProtection.CheckTransition(previous, committed);
             _snapshot = committed;
         }
         Changed?.Invoke(this, committed);
@@ -148,11 +169,18 @@ public sealed class NotesSession
         await _saveGate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            var snapshot = Snapshot;
-            if (ReferenceEquals(snapshot, _saved)) return;
-            string fingerprint = await NotesStore.WriteAsync(path, snapshot, _fingerprint, cancellationToken).ConfigureAwait(false);
+            NotesSnapshot snapshot, stored;
             lock (_gate)
             {
+                ThrowIfDisposed();
+                snapshot = _snapshot;
+                if (ReferenceEquals(snapshot, _saved)) return;
+                stored = SealOpenSections(snapshot, cancellationToken);
+            }
+            string fingerprint = await NotesStore.WriteAsync(path, stored, _fingerprint, cancellationToken).ConfigureAwait(false);
+            lock (_gate)
+            {
+                if (_disposed) return;
                 _fingerprint = fingerprint;
                 _saved = snapshot;
             }
@@ -163,6 +191,24 @@ public sealed class NotesSession
 
 internal static class NotesEdits
 {
+    internal static void RequireActiveTargets(NotesSnapshot current, NotesEdit edit, HashSet<Guid> deleted)
+    {
+        if (deleted.Count == 0 || edit is TrashNotesPage or RestoreNotesPage or PurgeNotesPage) return;
+        bool InvalidObject(Guid id) => current.Objects.Any(o => o.Id == id && deleted.Contains(o.PageId));
+        if (edit switch
+        {
+            SetNotesNode n => deleted.Contains(n.Node.Id) || deleted.Contains(n.Node.ParentId ?? Guid.Empty),
+            MoveNotesNode n => deleted.Contains(n.NodeId) || deleted.Contains(n.ParentId ?? Guid.Empty),
+            SetNotesObject o => deleted.Contains(o.Object.PageId) || InvalidObject(o.Object.Id),
+            MoveNotesObject o => deleted.Contains(o.PageId ?? Guid.Empty) || InvalidObject(o.ObjectId),
+            SetNotesObjectLayer o => InvalidObject(o.ObjectId),
+            AddNotesInkStroke ink => deleted.Contains(ink.PageId) || InvalidObject(ink.ObjectId),
+            TransformNotesStrokes ink => InvalidObject(ink.ObjectId),
+            EraseNotesStrokes ink => InvalidObject(ink.ObjectId),
+            _ => false
+        }) throw new InvalidOperationException("请先从回收站恢复该页。");
+    }
+
     internal static int Find<T>(ImmutableArray<T> items, Predicate<T> condition)
     {
         for (int index = 0; index < items.Length; index++)

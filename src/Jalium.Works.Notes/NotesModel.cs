@@ -9,7 +9,11 @@ public enum NotesBlockKind { Paragraph, Heading, Bullet, Numbered, Task, Code }
 public enum NotesSourceKind { Text, Ocr, Transcript }
 public enum NotesSearchKind { PageTitle, Text, TableCell, MediaCaption, Tag, AttachmentName, Ocr, Transcript }
 
-public sealed record NotesNode(Guid Id, NotesNodeKind Kind, string Title, Guid? ParentId = null);
+public sealed record NotesNode(Guid Id, NotesNodeKind Kind, string Title, Guid? ParentId = null)
+{
+    [JsonInclude]
+    public DateTimeOffset? DeletedUtc { get; internal init; }
+}
 public sealed record NotesTarget(Guid PageId, Guid? ObjectId = null);
 public sealed record NotesBlock(string Text, NotesBlockKind Kind = NotesBlockKind.Paragraph, bool Checked = false,
     NotesTarget? Target = null, string? Url = null);
@@ -62,8 +66,27 @@ public sealed record NotesAsset(Guid Id, string FileName, string MediaType,
 public sealed record NotesSnapshot(Guid Id, long Revision, ImmutableArray<NotesNode> Nodes, ImmutableArray<NotesObject> Objects,
     ImmutableArray<NotesAsset> Assets)
 {
+    private readonly ImmutableArray<NotesPageVersion> _history = [];
+    private readonly ImmutableArray<NotesLockedSection> _lockedSections = [];
+
+    // Version 1 files omit both arrays. Source-generated readers may supply default instead of an empty array.
+    public ImmutableArray<NotesPageVersion> History
+    {
+        get => _history;
+        init => _history = value.IsDefault ? [] : value;
+    }
+    public ImmutableArray<NotesLockedSection> LockedSections
+    {
+        get => _lockedSections;
+        init => _lockedSections = value.IsDefault ? [] : value;
+    }
+
+    [JsonIgnore]
+    public ImmutableArray<Guid> UnlockedSections { get; internal init; } = [];
+
     public NotesObject? HitTest(Guid pageId, double x, double y)
     {
+        if (NotesSdk.TrashedPages(this).Contains(pageId)) return null;
         for (int index = Objects.Length - 1; index >= 0; index--)
         {
             var item = Objects[index];

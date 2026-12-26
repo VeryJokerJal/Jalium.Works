@@ -6,21 +6,25 @@ internal static class NotesValidation
 {
     internal const int MaximumAssetBytes = 8 * 1024 * 1024;
     internal const int MaximumStoreBytes = 64 * 1024 * 1024;
-    private const int MaximumTotalAssets = 32 * 1024 * 1024;
-    private const int MaximumTotalText = 2_000_000;
+    internal const int MaximumPoints = 250_000;
+    internal const int MaximumHistoricalObjects = 32768;
+    internal const int MaximumTotalAssets = 32 * 1024 * 1024;
+    internal const int MaximumTotalText = 2_000_000;
     internal const double CoordinateLimit = 100_000;
 
     internal static void Validate(NotesSnapshot snapshot)
     {
         if (snapshot.Id == Guid.Empty || snapshot.Revision < 0 || snapshot.Nodes.IsDefaultOrEmpty ||
             snapshot.Nodes.Length > 8192 || snapshot.Objects.IsDefault || snapshot.Objects.Length > 8192 ||
-            snapshot.Assets.IsDefault || snapshot.Assets.Length > 1024) Invalid();
+            snapshot.Assets.IsDefault || snapshot.Assets.Length > 1024 || snapshot.History.IsDefault ||
+            snapshot.History.Length > 128 || snapshot.UnlockedSections.IsDefault || snapshot.LockedSections.IsDefault) Invalid();
         var ids = new HashSet<Guid>();
         var nodes = new Dictionary<Guid, NotesNode>();
         foreach (var node in snapshot.Nodes)
         {
             if (node is null || node.Id == Guid.Empty || !ids.Add(node.Id) || !Enum.IsDefined(node.Kind) ||
                 !Text(node.Title, 256, singleLine: true) || string.IsNullOrWhiteSpace(node.Title)) Invalid();
+            if (node.DeletedUtc is { } deleted && (node.Kind != NotesNodeKind.Page || deleted.Offset != TimeSpan.Zero)) Invalid();
             nodes.Add(node.Id, node);
         }
         foreach (var node in snapshot.Nodes)
@@ -41,7 +45,8 @@ internal static class NotesValidation
                 if (++depth > 24 || !nodes.TryGetValue(ancestor, out owner) || owner.Id == node.Id) Invalid();
             }
         }
-        long bytes = 0;
+        var hidden = NotesProtection.ValidateHeaders(snapshot, nodes, ids);
+        long bytes = hidden.AssetBytes;
         var media = new Dictionary<Guid, NotesAsset>();
         foreach (var asset in snapshot.Assets)
         {
@@ -61,9 +66,33 @@ internal static class NotesValidation
                 !nodes.TryGetValue(item.PageId, out var page) || page.Kind != NotesNodeKind.Page || !Bounds(item.Bounds)) Invalid();
             objects.Add(item.Id, item);
         }
-        long characters = 0;
-        long points = 0;
-        foreach (var item in snapshot.Objects)
+        long characters = hidden.Characters;
+        long points = hidden.InkPoints;
+        foreach (var item in snapshot.Objects) ValidateObject(item);
+        int versions = hidden.HistoricalObjects;
+        var perPage = new Dictionary<Guid, int>();
+        foreach (var version in snapshot.History)
+        {
+            if (version is null || version.Id == Guid.Empty || !ids.Add(version.Id) ||
+                !nodes.TryGetValue(version.PageId, out var page) || page.Kind != NotesNodeKind.Page ||
+                !Text(version.Title, 256, true) || string.IsNullOrWhiteSpace(version.Title) ||
+                !Text(version.Label, 100, true) || string.IsNullOrWhiteSpace(version.Label) ||
+                version.Revision < 0 || version.Revision > snapshot.Revision ||
+                version.CapturedUtc.Offset != TimeSpan.Zero || version.Objects.IsDefault ||
+                version.Objects.Length > 8192 || (versions += version.Objects.Length) > MaximumHistoricalObjects) Invalid();
+            perPage[version.PageId] = perPage.GetValueOrDefault(version.PageId) + 1;
+            if (perPage[version.PageId] > 16) Invalid();
+            var previousIds = new HashSet<Guid>();
+            foreach (var item in version.Objects)
+            {
+                if (item is null || item.Id == Guid.Empty || !previousIds.Add(item.Id) || item.PageId != version.PageId ||
+                    !Bounds(item.Bounds)) Invalid();
+                ValidateObject(item);
+            }
+        }
+        NotesProtection.ValidateAssets(snapshot);
+
+        void ValidateObject(NotesObject item)
         {
             if (item.Tags.IsDefault || item.Tags.Length > 24 || item.Tags.Any(tag => !Text(tag, 80, singleLine: true) || string.IsNullOrWhiteSpace(tag)) ||
                 item.Tags.Distinct(StringComparer.OrdinalIgnoreCase).Count() != item.Tags.Length ||
@@ -88,7 +117,7 @@ internal static class NotesValidation
                     }
                     break;
                 case NotesTable table when !table.Rows.IsDefaultOrEmpty && table.Rows.Length <= 64 &&
-                    table.Rows[0].Length is > 0 and <= 16:
+                    !table.Rows[0].IsDefault && table.Rows[0].Length is > 0 and <= 16:
                     foreach (var row in table.Rows)
                     {
                         if (row.IsDefault || row.Length != table.Rows[0].Length) Invalid();
@@ -109,7 +138,7 @@ internal static class NotesValidation
                         if (stroke is null || stroke.Id == Guid.Empty || !strokeIds.Add(stroke.Id) ||
                             stroke.Color is not { Length: 7 } color || color[0] != '#' || color.Skip(1).Any(value => !char.IsAsciiHexDigit(value)) ||
                             !double.IsFinite(stroke.Width) || stroke.Width is < .1 or > 256 ||
-                            stroke.Points.IsDefaultOrEmpty || stroke.Points.Length > 4096 || (points += stroke.Points.Length) > 250_000 ||
+                            stroke.Points.IsDefaultOrEmpty || stroke.Points.Length > 4096 || (points += stroke.Points.Length) > MaximumPoints ||
                             stroke.Points.Any(point => !double.IsFinite(point.X) || !double.IsFinite(point.Y) || !float.IsFinite(point.Pressure) ||
                                 point.X < 0 || point.X > item.Bounds.Width || point.Y < 0 || point.Y > item.Bounds.Height || point.Pressure is < 0 or > 1))
                             Invalid();
@@ -125,7 +154,8 @@ internal static class NotesValidation
         }
 
         bool TargetExists(NotesTarget target) => target.ObjectId is { } objectId
-            ? objects.ContainsKey(objectId) : nodes.TryGetValue(target.PageId, out var page) && page.Kind == NotesNodeKind.Page;
+            ? objects.ContainsKey(objectId) || hidden.Objects.Contains(objectId)
+            : hidden.Pages.Contains(target.PageId) || nodes.TryGetValue(target.PageId, out var page) && page.Kind == NotesNodeKind.Page;
         bool IsImage(Guid id) => media.TryGetValue(id, out var asset) && asset.MediaType is "image/png" or "image/jpeg";
     }
 

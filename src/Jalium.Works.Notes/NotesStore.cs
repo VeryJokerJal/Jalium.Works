@@ -8,7 +8,7 @@ namespace Jalium.Works.Notes;
 
 internal static class NotesStore
 {
-    private const int Version = 1;
+    private const int Version = 2;
 
     internal static async Task<NotesSession> OpenAsync(string path, bool create, CancellationToken token)
     {
@@ -16,19 +16,23 @@ internal static class NotesStore
         if (!File.Exists(path) && create) return new NotesSession(NotesSdk.CreateSnapshot(), path);
         var bytes = await ReadAsync(path, token).ConfigureAwait(false);
         var record = JsonSerializer.Deserialize(bytes, NotesJson.Default.NotesStoreRecord);
-        if (record is not { Version: Version, Snapshot: not null }) throw new InvalidDataException("笔记工作区格式不受支持。");
+        if (record is not { Version: 1 or Version, Snapshot: not null })
+            throw new InvalidDataException("笔记工作区格式不受支持。");
         return new NotesSession(record.Snapshot, path, Digest(bytes));
     }
 
     internal static async Task<string> WriteAsync(string path, NotesSnapshot snapshot, string? expected, CancellationToken token)
     {
+        NotesProtection.RequireClosed(snapshot);
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         // Cooperating processes serialize verification and replacement using an adjacent exclusive handle.
         using var gate = await AcquireAsync(path + ".lock", token).ConfigureAwait(false);
         bool exists = File.Exists(path);
         string? actual = exists ? Digest(await ReadAsync(path, token).ConfigureAwait(false)) : null;
         if (actual != expected) throw new NotesConflictException("工作区文件已被另一个会话更改，请重新打开。");
-        var payload = JsonSerializer.SerializeToUtf8Bytes(new NotesStoreRecord(Version, snapshot), NotesJson.Default.NotesStoreRecord);
+        int version = snapshot.History.IsEmpty && snapshot.LockedSections.IsEmpty && !snapshot.Nodes.Any(n => n.DeletedUtc.HasValue)
+            ? 1 : Version;
+        var payload = JsonSerializer.SerializeToUtf8Bytes(new NotesStoreRecord(version, snapshot), NotesJson.Default.NotesStoreRecord);
         if (payload.Length > NotesValidation.MaximumStoreBytes) throw new InvalidDataException("笔记工作区超出保存容量。");
         string partial = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try
@@ -51,7 +55,13 @@ internal static class NotesStore
         for (int attempt = 0; ; attempt++)
         {
             token.ThrowIfCancellationRequested();
-            try { return new FileStream(path, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None); }
+            try
+            {
+                // Older versions leave an adjacent lock file behind. Never remove a pre-existing file.
+                return File.Exists(path)
+                    ? new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None)
+                    : new FileStream(path, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None, 1, FileOptions.DeleteOnClose);
+            }
             catch (IOException) when (attempt < 39) { await Task.Delay(50, token).ConfigureAwait(false); }
         }
     }
@@ -73,6 +83,7 @@ internal sealed record NotesStoreRecord(int Version, NotesSnapshot Snapshot);
 
 [JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase)]
 [JsonSerializable(typeof(NotesStoreRecord))]
+[JsonSerializable(typeof(NotesSectionContent))]
 internal sealed partial class NotesJson : JsonSerializerContext;
 
 public sealed class NotesAssetBytesConverter : JsonConverter<ImmutableArray<byte>>

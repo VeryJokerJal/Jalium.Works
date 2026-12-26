@@ -385,7 +385,7 @@ Console.WriteLine(report.Projects.Single(p => p.ProjectId == b.Id).Start);
 
 ## 本地笔记和邮件
 
-`NotesSdk.OpenOrCreateAsync` 接受一个宿主指定的 `.jnotes` 文件路径。`NotesSession` 读写修订快照。`NotesSdk.CreateLink` 和 `ResolveLink` 使用稳定的页面及对象 ID。`NotesSdk.Search` 返回页面、对象及匹配来源，`ExportPageText` 返回可编辑的文本表示。Windows 宿主在创建 `NotesWorkspace` 时设置 `StoragePath`，可在结束时调用 `FlushAsync` 再释放控件。
+`NotesSdk.OpenOrCreateAsync` 接受一个宿主指定的 `.jnotes` 文件路径。`NotesSession` 读写修订快照。`NotesSdk.CreateLink` 和 `ResolveLink` 使用稳定的页面及对象 ID。`NotesSdk.Search` 返回页面、对象及匹配来源，`ExportPageText` 返回可编辑的文本表示。桌面宿主在创建 `NotesWorkspace` 时设置 `StoragePath`，可在结束时调用 `FlushAsync` 再释放控件。
 
 `MailSdk.OpenWorkspaceAsync` 接受一个本地邮箱目录。`MailWorkspaceSession` 可导入 EML 流，按文件夹、日期、发件人和文本查找，获取会话，并把原始 EML 或指定附件写入宿主流。`SaveDraftAsync` 使用预期修订避免覆盖较新的草稿。预览只呈现本地解析得到的文字，邮件中的外链、远程图片和脚本不会执行。Windows 宿主为 `MailWorkspace.StoragePath` 设置邮箱目录，可直接调用 `ImportFileAsync` 与 `FlushAsync`。
 
@@ -400,6 +400,36 @@ Console.WriteLine(report.Projects.Single(p => p.ProjectId == b.Id).Start);
 `TasksSdk.OpenAsync` 在邮箱目录加载本地待办。`TaskWorkspaceSession.EnsureMailTaskAsync` 以已导入邮件的标识建立一对一关联。`FindByMailAsync` 查询同一记录，原始 EML 与待办状态分别持久保存。`SetCompletedAsync` 要求待办修订和实例标识，在同一次写入中保存完成历史、重置下一次的子任务状态并按原时区推进截止时间。`SetMyDayAsync` 记录查看者选定的日期。宿主通过 `RefreshRemindersAsync` 获取待确认提醒，使用 `DismissReminderAsync` 持久清除提示。[无窗口待办样例](../samples/Jalium.Works.Sdk.Headless/TasksWorkspaceExample.cs)
 
 Windows 宿主使用 `TasksSdk.CreateTheme()` 加载待办工作区和提醒模板。`TasksWorkspace.OpenMailCommand` 接收原邮件标识，`MailWorkspace.OpenTaskCommand` 接收待办 ID。将 `TaskReminderCenter` 放在窗口覆盖层并绑定同一存储目录即可显示提示，其 `OpenTaskCommand` 接收 `TaskOccurrenceKey`。直接定位可调用 `TasksWorkspace.OpenTaskAsync` 或 `MailWorkspace.OpenMessageAsync`。
+
+### 笔记版本、回收站和分区保护
+
+在目录中选择页面，进入「管理所选项目」可重命名、移动页面或将它和子页一起移入回收站。「历史版本」可给当前内容命名、预览摘要并原位恢复。恢复前会为不同的当前内容自动留一份备份。每页最多 16 个版本，每个工作区最多 128 个。容量不足时保留已有内容并提示先整理旧版本。
+
+| 键盘操作 | 在笔记中执行的动作 |
+| --- | --- |
+| Ctrl+F | 聚焦搜索，可输入 `#标签` |
+| Ctrl+N | 新建笔记本、分区组、分区、页面或子页 |
+| Ctrl+H | 查看当前页面的历史版本 |
+| Ctrl+S | 提交编辑并写入本地工作区 |
+| Esc | 关闭面板、清空搜索或退出窄屏目录 |
+
+```csharp
+using var notes = await NotesSdk.OpenOrCreateAsync(path, cancellationToken);
+var start = notes.Snapshot;
+var checkpoint = notes.Apply(start.Revision, new SaveNotesPageVersion(pageId, "提交前"));
+var version = NotesSdk.PageVersions(checkpoint, pageId)[0];
+
+var closed = await notes.ProtectSectionAsync(sectionId, checkpoint.Revision, password, cancellationToken);
+var opened = await notes.UnlockSectionAsync(sectionId, closed.Revision, password, cancellationToken);
+var next = notes.Apply(opened.Revision, new RestoreNotesPageVersion(version.Id));
+await notes.LockSectionAsync(sectionId, next.Revision, cancellationToken);
+```
+
+上述示例假定 `pageId` 属于当前未受保护的 `sectionId`。传入当前修订号可拒绝过时写入。使用 `TrashNotesPage`、`NotesSdk.RecycleBin` 和 `RestoreNotesPage` 管理回收站。执行 `PurgeNotesPage` 前需要解锁其他分区并处理残留的内部引用，永久删除会同时释放失去所有引用的附件。依赖版本、回收站或分区密码的文件使用 v2 存储，当前读取器兼容 v1。
+
+分区密码长度为 8 至 1024 个字符，丢失后无法找回。文件中的分区名称、对象和页面标识、容量计数等元数据仍可见。页面标题、正文、墨迹、附件、回收站页面与版本内容一起加密。保护操作会先写入关联文件，独立的内存会话需由宿主保存。解锁只改变当前会话，自动保存仍会加密已解锁的分区。移除密码时需要再次输入密码，此后分区将以明文写入文件。已生成的导出副本、调用方保留的快照或剪贴板内容不会被追溯清除。
+
+实现使用 .NET 的 [PBKDF2](https://learn.microsoft.com/en-us/dotnet/api/system.security.cryptography.rfc2898derivebytes.pbkdf2?view=net-10.0) 和 [AES-GCM](https://learn.microsoft.com/en-us/dotnet/api/system.security.cryptography.aesgcm.encrypt?view=net-10.0)。每个分区使用独立随机盐，PBKDF2-HMAC-SHA256 迭代 600,000 次，生成 256 位密钥。每次加密生成新的 12 字节随机 nonce，并校验工作区、分区和索引元数据。请在会话结束时释放 `NotesSession`。跨分区共用的附件需要先拆为独立副本。分区密码仅保护本地文件，尚无在线用户权限管理。[可运行示例](../samples/Jalium.Works.Sdk.Headless/NotesWorkspaceExample.cs)
 
 ### 邮箱连接和发件箱
 
