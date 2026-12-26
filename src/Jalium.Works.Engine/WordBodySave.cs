@@ -155,6 +155,16 @@ internal sealed record WordBodySave(ImmutableArray<WordParagraphTextChange> Para
                 current = current with { Typography = previous.Typography };
                 if (current == previous) return true;
             }
+            if (!previous.PhoneticGuides.IsEmpty || !current.PhoneticGuides.IsEmpty)
+            {
+                if (current with { Runs = previous.Runs, PhoneticGuides = previous.PhoneticGuides } != previous ||
+                    !previous.Links.IsEmpty || !previous.Bookmarks.IsEmpty || !previous.Fields.IsEmpty ||
+                    spans?.Covers(previous.Id) == true || !layout.TextParagraphs.TryGetValue(previous.Id, out var guideSource) ||
+                    !guideSource.CanRewriteRuns || !CanWriteRuns(current.Runs)) return false;
+                if (!previous.PhoneticGuides.SequenceEqual(current.PhoneticGuides) || !previous.Runs.SequenceEqual(current.Runs))
+                    runChanges.Add(new(guideSource.Position, current));
+                return true;
+            }
             if (previous.Bookmarks.Any(mark => mark.TableColumns is not null) || current.Bookmarks.Any(mark => mark.TableColumns is not null))
             {
                 // The column annotations are written on table rows and cells. Text-only patches can preserve them in place.

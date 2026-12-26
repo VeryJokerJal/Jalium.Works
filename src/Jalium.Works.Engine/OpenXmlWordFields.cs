@@ -8,7 +8,7 @@ internal static partial class OpenXmlFormat
 {
     private static string FieldKey(Guid paragraph, int index) => $"field:{paragraph:N}:{index}";
 
-    private enum WordInlineEvent { Leaf, SimpleBegin, SimpleEnd, HiddenRevision, MoveBoundary }
+    private enum WordInlineEvent { Leaf, SimpleBegin, SimpleEnd, HiddenRevision, MoveBoundary, GuideBegin, GuideEnd }
 
     private static IEnumerable<(XElement Element, WordInlineEvent Event)> WordInlines(XElement container, XNamespace ns, bool revisions = false)
     {

@@ -153,6 +153,7 @@ public static partial class TextNavigation
         var links = paragraph.Links.OrderBy(link => link.Start).ToArray();
         var cuts = links.SelectMany(link => new[] { link.Start, link.Start + link.Length })
             .Concat(paragraph.Bookmarks.SelectMany(bookmark => new[] { bookmark.Start, bookmark.Start + bookmark.Length }))
+            .Concat(paragraph.PhoneticGuides.SelectMany(guide => new[] { guide.Start, guide.Start + guide.Length }))
             .Concat(TextFields.Visible(paragraph.Fields).SelectMany(field => new[] { field.Start, field.Start + field.Length }))
             .Concat(additionalCuts)
             .Distinct().Order().ToArray();

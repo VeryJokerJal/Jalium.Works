@@ -53,11 +53,36 @@ internal static class TextPhoneticGuides
             if (guide is null || guide.Start < end || !Valid(guide, source, boundaries))
                 throw new InvalidDataException("请为同一段落内互不重叠的完整文字设置有效读音、语言、字号和对齐方式。");
             end = guide.Start + guide.Length;
-            if (paragraph.Fields.Any(field => field.Start < end && field.Start + field.Length > guide.Start) ||
-                paragraph.Links.Any(link => (link.Start > guide.Start && link.Start < end) ||
-                    (link.Start + link.Length > guide.Start && link.Start + link.Length < end)))
+            if (CrossesBoundary(paragraph, guide))
                 throw new InvalidDataException("注音不能覆盖域或跨越链接边界。");
         }
+    }
+
+    private static bool CrossesBoundary(TextParagraph paragraph, TextPhoneticGuide guide)
+    {
+        int end = guide.Start + guide.Length;
+        return paragraph.Fields.Any(field => field.Start < end && field.Start + field.Length > guide.Start) ||
+            paragraph.Links.Any(link => (link.Start > guide.Start && link.Start < end) ||
+                (link.Start + link.Length > guide.Start && link.Start + link.Length < end));
+    }
+
+    internal static TextParagraph Import(TextParagraph paragraph, List<TextPhoneticGuide> guides, Action loss)
+    {
+        string source = paragraph.Text;
+        var boundaries = StringInfo.ParseCombiningCharacters(source);
+        var valid = ImmutableArray.CreateBuilder<TextPhoneticGuide>();
+        int end = 0;
+        foreach (var guide in guides)
+        {
+            if (valid.Count == MaximumPerParagraph || guide.Start < end || !Valid(guide, source, boundaries) || CrossesBoundary(paragraph, guide))
+            {
+                loss();
+                continue;
+            }
+            valid.Add(guide);
+            end = guide.Start + guide.Length;
+        }
+        return paragraph with { PhoneticGuides = valid.ToImmutable() };
     }
 
     internal static bool Valid(TextPhoneticGuide guide, string source, int[] boundaries)

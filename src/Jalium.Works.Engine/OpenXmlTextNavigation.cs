@@ -235,6 +235,7 @@ internal static partial class OpenXmlFormat
             if (paragraph.Fields is [var directory] && directory.Start == 0 && directory.Length == paragraph.Text.Length &&
                 directory.Definition.HasResult && TextFieldSpans.IsDirectoryInstruction(directory.Definition.Code))
                 AddMarks(element, 0);
+            var guides = paragraph.PhoneticGuides.IsEmpty ? null : new WordGuideWriter(paragraph.PhoneticGuides);
             foreach (var segment in TextNavigation.Segments(paragraph,
                 comments.Cuts(paragraph.Id).Concat(review?.Cuts ?? []).Concat(noteCuts).Concat(permissions.Cuts(paragraph.Id))
                     .Concat(ends.Select(group => group.Key)).Concat(fieldStarts.Select(group => group.Key)).Concat(fieldEnds.Select(group => group.Key))))
@@ -251,7 +252,8 @@ internal static partial class OpenXmlFormat
                     parent = current is null ? element : WriteLink(paragraph.Id, current, linkIndex++);
                     if (current is not null) element.Add(parent);
                 }
-                AddMarks(parent, segment.Offset);
+                AddMarks(guides?.Inside(segment.Offset) ?? parent, segment.Offset);
+                var destination = guides?.Destination(parent, segment.Offset, segment.Run) ?? parent;
                 var run = writeContent(segment.Run);
                 if (current is not null && segment.Run.Format.CharacterStyleId is null &&
                     segment.Run.Picture is null && segment.Run.Equation is null && segment.Run.ContentControl is null)
@@ -264,8 +266,8 @@ internal static partial class OpenXmlFormat
                     }
                     properties.AddFirst(StyleProperty("rStyle", hyperlinkStyleId));
                 }
-                if (review is null) parent.Add(run);
-                else review.Visible(parent, segment.Offset, segment.Run, run);
+                if (review is null) destination.Add(run);
+                else review.Visible(destination, segment.Offset, segment.Run, run);
                 offset = segment.Offset + segment.Run.Text.Length;
             }
             AddMarks(element, offset);

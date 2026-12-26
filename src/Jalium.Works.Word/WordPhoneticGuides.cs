@@ -52,6 +52,8 @@ internal static class WordPhoneticGuides
         }
         if (replacement is not null)
             guides.Insert(index, replacement with { Start = start, Length = length });
-        return new(paragraphId, guides.ToImmutable());
+        var updated = guides.ToImmutable();
+        TextPhoneticGuides.Validate(paragraph with { PhoneticGuides = updated });
+        return new(paragraphId, updated);
     }
 }

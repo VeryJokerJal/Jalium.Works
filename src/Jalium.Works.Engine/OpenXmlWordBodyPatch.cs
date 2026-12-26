@@ -124,6 +124,7 @@ internal static partial class OpenXmlFormat
                 return false;
             foreach (var child in element.Elements().Where(child => child != properties))
             {
+                if (child.Name == ns + "ruby" && CanRewriteWordGuide(child)) continue;
                 if (child.Name == ns + "t" && child.Nodes().All(node => node is XText) &&
                     child.Attributes().All(attribute => attribute.IsNamespaceDeclaration || attribute.Name == XNamespace.Xml + "space"))
                     continue;
@@ -187,7 +188,7 @@ internal static partial class OpenXmlFormat
             var paragraph = paragraphs[change.Position];
             var ns = paragraph.Name.Namespace;
             paragraph.Elements().Where(child => child.Name == ns + "r" || child.Name == ns + "proofErr").Remove();
-            paragraph.Add(change.Paragraph.Runs.Select(run => InWordNamespace(WriteProofedRun(run, change.Paragraph.Proofing), ns)));
+            paragraph.Add(WriteWordSimpleRuns(change.Paragraph, ns));
         }
         foreach (var change in edit.Typography)
         {
@@ -342,7 +343,7 @@ internal static partial class OpenXmlFormat
                 AppendWordSpanResult(result, model, 0, model.Text.Length, identity);
                 paragraph.Add(InWordNamespace(result, body.Name.Namespace).Elements());
             }
-            else paragraph.Add(model.Runs.Select(run => InWordNamespace(WriteProofedRun(run, model.Proofing), body.Name.Namespace)));
+            else paragraph.Add(WriteWordSimpleRuns(model, body.Name.Namespace));
             if (insertion.WrappedOffset is { } offset) Wrapped(insertion.BeforeBlock, offset).AddBeforeSelf(paragraph);
             else if (insertion.BeforeBlock == original.Length) body.Add(paragraph);
             else original[insertion.BeforeBlock].AddBeforeSelf(paragraph);

@@ -572,8 +572,29 @@ internal static partial class OpenXmlFormat
             () => notices.Add(Loss("DOC-FIELD", part, "部分跨段、无效或超出容量的域仅随原文件保留。")));
         var ns = paragraph.Name.Namespace;
         int pictureIndex = 0, equationIndex = 0, controlIndex = 0;
-        foreach (var (run, inlineEvent) in WordInlines(paragraph, ns, revisions: true))
+        List<TextPhoneticGuide>? guides = null;
+        int guideStart = -1;
+        bool guideLoss = false;
+        void GuideLoss()
         {
+            if (guideLoss) return;
+            guideLoss = true;
+            notices.Add(Loss("DOC-PHONETIC-GUIDE", part, "部分注音的格式、范围或位置无法完整保留，已保留可读的正文。"));
+        }
+
+        foreach (var (run, inlineEvent) in WordBodyInlines(paragraph, ns))
+        {
+            if (inlineEvent == WordInlineEvent.GuideBegin)
+            {
+                guideStart = fields.IsVisible ? positions.Offset : -1;
+                continue;
+            }
+            if (inlineEvent == WordInlineEvent.GuideEnd)
+            {
+                if (guideStart < 0 || !fields.IsVisible || guides?.Count >= TextPhoneticGuides.MaximumPerParagraph) GuideLoss();
+                else if (ReadWordGuide(run, guideStart, positions.Offset - guideStart, GuideLoss) is { } guide) (guides ??= []).Add(guide);
+                continue;
+            }
             if (inlineEvent == WordInlineEvent.MoveBoundary)
             {
                 revisionPositions.MoveBoundary(run);
@@ -650,7 +671,7 @@ internal static partial class OpenXmlFormat
                 || run.Elements().Any(item => FigureChoice(item) is null && !IsWordObject(item) && item.Name.LocalName is not ("rPr" or "t" or "tab" or "br" or "cr" or "noBreakHyphen" or "drawing" or "fldChar" or "instrText" or "commentReference" or "footnoteReference" or "endnoteReference" or "lastRenderedPageBreak")))
                 notices.Add(Loss("DOC-RUN", part, "部分嵌入对象或高级字符格式无法在编辑副本中保留。"));
             var buffer = new StringBuilder();
-            var link = run.Ancestors(ns + "hyperlink").FirstOrDefault();
+            var link = (run.Annotation<XElement>() ?? run).Ancestors(ns + "hyperlink").FirstOrDefault();
             if (link is not null && format.CharacterStyleId == "Hyperlink") format = format with { CharacterStyleId = null };
             foreach (var item in run.Elements())
             {
@@ -699,7 +720,7 @@ internal static partial class OpenXmlFormat
                 if (fields.Cache(text))
                 {
                     runs.Add(new TextRun(text, format));
-                    revisionPositions.Visible(run, positions.Offset, text, Child(leaf, "rPrChange"));
+                    revisionPositions.Visible(run.Annotation<XElement>() ?? run, positions.Offset, text, Child(leaf, "rPrChange"));
                     positions.AddText(buffer.Length, link);
                 }
                 buffer.Clear();
@@ -708,7 +729,7 @@ internal static partial class OpenXmlFormat
         if (runs.Count == 0)
             runs.Add(new TextRun(""));
         revisionPositions.Complete();
-        return positions.Apply(formatting with
+        var result = positions.Apply(formatting with
         {
             Runs = runs.ToImmutable(),
             NativeParagraphId = uint.TryParse((string?)paragraph.Attribute(Word14 + "paraId"), System.Globalization.NumberStyles.AllowHexSpecifier,
@@ -717,6 +738,7 @@ internal static partial class OpenXmlFormat
             Fields = fields.Complete(),
             Proofing = ReadWordParagraphProofing(paragraph, properties, part, notices)
         });
+        return guides is null ? result : TextPhoneticGuides.Import(result, guides, GuideLoss);
     }
 
     private static void WriteText(PackageWriter package, TextDocument document, DocumentFormat format)
@@ -848,7 +870,8 @@ internal static partial class OpenXmlFormat
         if (navigation.Revisions.ParagraphFormat(paragraph.Id, numbering) is { } format) properties.Add(format);
         var result = new XElement(W + "p", navigation.NativeParagraphIdentity(paragraph), properties.HasElements ? properties : null);
         int pictureIndex = 0, equationIndex = 0, controlIndex = 0;
-        if (paragraph.Links.IsEmpty && paragraph.Bookmarks.IsEmpty && paragraph.Fields.IsEmpty && !navigation.HasAnnotations(paragraph.Id))
+        if (paragraph.Links.IsEmpty && paragraph.Bookmarks.IsEmpty && paragraph.Fields.IsEmpty &&
+            paragraph.PhoneticGuides.IsEmpty && !navigation.HasAnnotations(paragraph.Id))
             result.Add(paragraph.Runs.Select(WriteContent));
         else
             navigation.Append(result, paragraph, WriteContent);

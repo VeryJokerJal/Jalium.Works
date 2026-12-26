@@ -1,3 +1,7 @@
+using System.IO.Compression;
+using System.Xml.Linq;
+using OpenXmlValidator = DocumentFormat.OpenXml.Validation.OpenXmlValidator;
+using WordPackage = DocumentFormat.OpenXml.Packaging.WordprocessingDocument;
 using Jalium.Works.Engine;
 using Jalium.Works.Sdk;
 using Jalium.Works.Word;
@@ -7,6 +11,78 @@ namespace Jalium.Works.Tests;
 
 public sealed class WordPhoneticGuideTests
 {
+    [Theory]
+    [InlineData(TextPhoneticAlignment.Center, "center")]
+    [InlineData(TextPhoneticAlignment.Left, "left")]
+    [InlineData(TextPhoneticAlignment.Right, "right")]
+    [InlineData(TextPhoneticAlignment.DistributeLetter, "distributeLetter")]
+    [InlineData(TextPhoneticAlignment.DistributeSpace, "distributeSpace")]
+    public async Task WordPackageKeepsNativeRubyWithMixedStylesAndEditableReadings(TextPhoneticAlignment alignment, string value)
+    {
+        var guide = new TextPhoneticGuide(1, 2, "chóng qìng", "zh-CN", 8, alignment) { BasePointSize = 18, Raise = 16.5 };
+        var paragraph = new TextParagraph(Guid.NewGuid(), [new("赴重", new(Bold: true)), new("庆开会")])
+            { PhoneticGuides = [guide] };
+        await using var word = WordSdk.FromDocument(new(Guid.NewGuid(), [paragraph], new()));
+        using var data = new MemoryStream();
+        await word.SaveCopyAsync(data, Format.Docx);
+        using (var package = WordPackage.Open(new MemoryStream(data.ToArray()), false))
+            Assert.Empty(new OpenXmlValidator().Validate(package).Select(item => item.Description));
+
+        XNamespace w = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
+        using (var zip = new ZipArchive(new MemoryStream(data.ToArray()), ZipArchiveMode.Read))
+        using (var content = zip.GetEntry("word/document.xml")!.Open())
+        {
+            var ruby = Assert.Single(XDocument.Load(content).Descendants(w + "ruby"));
+            var settings = ruby.Element(w + "rubyPr")!;
+            Assert.Equal(value, (string?)settings.Element(w + "rubyAlign")!.Attribute(w + "val"));
+            Assert.Equal("16", (string?)settings.Element(w + "hps")!.Attribute(w + "val"));
+            Assert.Equal("33", (string?)settings.Element(w + "hpsRaise")!.Attribute(w + "val"));
+            Assert.Equal("重庆", ruby.Element(w + "rubyBase")!.Value);
+            Assert.Equal("chóng qìng", ruby.Element(w + "rt")!.Value);
+        }
+        data.Position = 0;
+        await using var copy = await WordSdk.OpenAsync(data, new WorksOpenOptions("trip.docx"));
+        var row = Assert.Single(WordSdk.GetDocument(copy).Paragraphs);
+        Assert.Equal(paragraph.Text, row.Text);
+        Assert.Equal(guide, Assert.Single(row.PhoneticGuides));
+        Assert.DoesNotContain(copy.Compatibility, item => item.Code is "DOC-RUN" or "DOC-PHONETIC-GUIDE");
+        Assert.Equal("赴重", string.Concat(row.Runs.Where(run => run.Format.Bold).Select(run => run.Text)));
+        var changed = guide with { Reading = "Chóngqìng" };
+        WordSdk.SetPhoneticGuide(copy, row.Id, changed);
+        Assert.Contains(copy.PreviewSave(Format.Docx).Notices, item => item.Code == "DOC-PACKAGE-PRESERVED");
+        using var saved = new MemoryStream();
+        await copy.SaveCopyAsync(saved, Format.Docx);
+        saved.Position = 0;
+        await using var final = await WordSdk.OpenAsync(saved, new WorksOpenOptions("saved.docx"));
+        var updated = Assert.Single(WordSdk.GetDocument(final).Paragraphs);
+        Assert.Equal(row.Text, updated.Text);
+        Assert.Equal(changed, Assert.Single(updated.PhoneticGuides));
+    }
+
+    [Fact]
+    public async Task ABookmarkAndCommentInsideTheBaseStayAnchoredToTheOriginalCharacters()
+    {
+        var paragraph = TextParagraph.Create("新幹線") with
+        {
+            PhoneticGuides = [new(0, 3, "しんかんせん", "ja-JP")],
+            Bookmarks = [new(Guid.NewGuid(), "station", 1, 1)]
+        };
+        await using var word = WordSdk.FromDocument(new(Guid.NewGuid(), [paragraph], new()));
+        WordSdk.AddComment(word, paragraph.Id, 1, 1, "Li", "读音核对");
+        using var data = new MemoryStream();
+        await word.SaveCopyAsync(data, Format.Docx);
+        using (var package = WordPackage.Open(new MemoryStream(data.ToArray()), false))
+            Assert.Empty(new OpenXmlValidator().Validate(package).Select(item => item.Description));
+        data.Position = 0;
+        await using var copy = await WordSdk.OpenAsync(data, new WorksOpenOptions("train.docx"));
+        var doc = WordSdk.GetDocument(copy);
+        var row = Assert.Single(doc.Paragraphs);
+        Assert.Equal("新幹線", row.Text);
+        Assert.Equal("しんかんせん", Assert.Single(row.PhoneticGuides).Reading);
+        Assert.True(Assert.Single(row.Bookmarks) is { Start: 1, Length: 1 });
+        Assert.True(Assert.Single(doc.CommentThreads).Anchor is { Start: 1, Length: 1 });
+    }
+
     [Fact]
     public async Task ReadingsAreIndependentOfTextAndFollowTheSourceAcrossEdits()
     {
@@ -17,7 +93,8 @@ public sealed class WordPhoneticGuideTests
         Assert.True(WordSdk.SetPhoneticGuide(word, paragraph.Id, river).Changed);
         Assert.True(WordSdk.SetPhoneticGuide(word, paragraph.Id, city, 1).Changed);
         Assert.False(WordSdk.SetPhoneticGuide(word, paragraph.Id, city).Changed);
-        Assert.Throws<EditConflictException>(() => WordSdk.ClearPhoneticGuide(word, paragraph.Id, 1, 2, 1));
+        var conflict = Assert.Throws<WorksSdkException>(() => WordSdk.ClearPhoneticGuide(word, paragraph.Id, 1, 2, 1));
+        Assert.Equal("REVISION_CONFLICT", conflict.Diagnostic.Code);
         Assert.Equal<TextPhoneticGuide>([city, river], WordSdk.GetPhoneticGuides(word, paragraph.Id));
         var layout = await WordSdk.GetPageTextLayoutAsync(word, 1);
         Assert.Equal(paragraph.Text, layout.GetSelectionText(new(paragraph.Id, 0), new(paragraph.Id, paragraph.Text.Length)));
