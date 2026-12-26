@@ -425,7 +425,7 @@
   <DataTemplate x:Key="Works.SlideCommentMessage">
     <Grid Margin="0,0,0,6">
       <Grid.ColumnDefinitions><ColumnDefinition Width="30" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
-      <Border Grid.ColumnSpan="2" Background="{DynamicResource Works.WarnTint}" CornerRadius="5"
+      <Border x:Name="PART_ReviewMatch" Grid.ColumnSpan="2" Background="{DynamicResource Works.WarnTint}" CornerRadius="5"
               IsHitTestVisible="False" Visibility="{Binding SearchHitVisibility}" />
       <Border Width="24" Height="24" CornerRadius="12" Background="{DynamicResource Works.Selection}"
               HorizontalAlignment="Left" VerticalAlignment="Top" Visibility="{Binding RootVisibility}">

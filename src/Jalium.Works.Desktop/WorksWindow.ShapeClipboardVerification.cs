@@ -301,6 +301,35 @@ public partial class WorksWindow
         }
         Console.WriteLine("WORKS_NATIVE_MODERN_REVIEW_COPY_DESKTOP_OK");
 
+        LifetimePart<SlideStage>(modernEditor, "PART_Stage")!.Focus();
+        await SendClipboardShortcutAsync("ctrl+f");
+        await WaitAsync(() => LifetimePart<TextBox>(modernEditor, "PART_DeckSearch") is { IsVisible: true, IsKeyboardFocusWithin: true },
+            "open presentation search with focus");
+        var search = LifetimePart<TextBox>(modernEditor, "PART_DeckSearch")!;
+        search.SetCurrentValue(TextBox.TextProperty, modernReply);
+        await WaitAsync(() => LifetimePart<ListBox>(modernEditor, "PART_DeckSearchResults") is { Items.Count: 2 },
+            "find both copied replies");
+        await SendClipboardShortcutAsync("Return");
+        await WaitAsync(() => ReviewVisible(1), "highlight the original message in the visible review area");
+        await SendClipboardShortcutAsync("Return");
+        await WaitAsync(() => ReviewVisible(2), "highlight the copied message in the visible review area");
+        await SendClipboardShortcutAsync("Escape");
+        await WaitAsync(() => !search.IsVisible && Find<Border>(modernPane, item => item.Name == "PART_ReviewMatch") is null,
+            "clear the review highlight when search closes");
+        if (modernTab.Session.IsDirty) throw new InvalidOperationException("Review search changed the saved presentation.");
+        Console.WriteLine("WORKS_PRESENTATION_REVIEW_SEARCH_DESKTOP_OK");
+
+        bool ReviewVisible(int number)
+        {
+            var list = LifetimePart<ListBox>(modernPane, "PART_CommentThreads")!;
+            if (Find<Border>(list, item => item.Name == "PART_ReviewMatch") is null ||
+                Find<TextBlock>(list, item => item.Text?.StartsWith($"第 {number} 张", StringComparison.Ordinal) == true) is null ||
+                Find<TextBlock>(list, item => item.Text == modernReply) is not { ActualHeight: > 0 } target)
+                return false;
+            double top = target.TranslatePoint(default, list).Y;
+            return top >= -1 && top + target.ActualHeight <= list.ActualHeight + 1;
+        }
+
         async Task<T> OpenAsync<T>(string path) where T : DocumentPane
         {
             await _model.OpenPathAsync(path, remember: false, autoShow: true);

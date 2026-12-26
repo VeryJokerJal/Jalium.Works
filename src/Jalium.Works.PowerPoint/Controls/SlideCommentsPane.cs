@@ -189,7 +189,7 @@ public partial class PowerPointEditor
                     return new MessageRow(message, quoted, _replyTo == message.Id, _searchHit == message.Id,
                         new(() => SelectReply(thread.Id, message.Id), () => _owner.CanEdit));
                 }).ToArray();
-                return new CommentRow(thread, place, rows, _replyThread == thread.Id,
+                return new CommentRow(thread, place, rows, rows[0].Selected,
                     new(() => Locate(thread), () => hasSlide), rows[0].Reply,
                     new(() => Apply(new SetSlideCommentResolved(thread.Id, !thread.Resolved)), () => _owner.CanEdit),
                     new(() => Apply(new DeleteSlideComment(thread.Id)), () => _owner.CanEdit));
