@@ -5,10 +5,16 @@ using Jalium.Works.Sdk.UI;
 namespace Jalium.Works.Desktop;
 
 [TemplatePart(Name = "PART_OpenTabs", Type = typeof(WorkItemsControl))]
+[TemplatePart(Name = "PART_TabViewport", Type = typeof(FrameworkElement))]
+[TemplatePart(Name = "PART_EarlierTabs", Type = typeof(WorkButton))]
+[TemplatePart(Name = "PART_LaterTabs", Type = typeof(WorkButton))]
 [TemplatePart(Name = "PART_CommandPalette", Type = typeof(CommandPalette))]
 public partial class WorkspaceControl : Control
 {
+    private const double TabEdgeTolerance = 0.5;
     private WorkItemsControl? _tabItems;
+    private FrameworkElement? _tabViewport;
+    private WorkButton? _earlierTabs, _laterTabs;
     private bool _tabResizePending;
     internal CommandPalette? Palette => GetTemplateChild("PART_CommandPalette") as CommandPalette;
     static WorkspaceControl() => DefaultStyleKeyProperty.OverrideMetadata(typeof(WorkspaceControl), new FrameworkPropertyMetadata(typeof(WorkspaceControl)));
@@ -18,14 +24,60 @@ public partial class WorkspaceControl : Control
         CancelTabDrag();
         HideTabDragPreview();
         if (_tabScroll is not null) _tabScroll.ScrollChanged -= OnTabViewportChanged;
+        if (_earlierTabs is not null) _earlierTabs.Click -= ScrollOneTab;
+        if (_laterTabs is not null) _laterTabs.Click -= ScrollOneTab;
         base.OnApplyTemplate();
         _tabItems = GetTemplateChild("PART_OpenTabs") as WorkItemsControl;
+        _tabViewport = GetTemplateChild("PART_TabViewport") as FrameworkElement;
+        _earlierTabs = GetTemplateChild("PART_EarlierTabs") as WorkButton;
+        _laterTabs = GetTemplateChild("PART_LaterTabs") as WorkButton;
         BindTabDragParts();
+        if (_earlierTabs is not null) _earlierTabs.Click += ScrollOneTab;
+        if (_laterTabs is not null) _laterTabs.Click += ScrollOneTab;
         if (_tabScroll is not null) _tabScroll.ScrollChanged += OnTabViewportChanged;
+        Dispatcher.BeginInvoke(UpdateTabNavigation);
+    }
+
+    private void UpdateTabNavigation()
+    {
+        if (_tabScroll is not { ViewportWidth: > 0 } scroll || _tabViewport is not { ActualWidth: > 0 } host ||
+            _earlierTabs is null || _laterTabs is null) return;
+
+        // Compare against the full strip so the buttons don't keep themselves visible after a resize.
+        // A gap for an incoming tab must not change the drop target under the pointer.
+        if (_tabDrag is null && _incomingTabPanel is null)
+        {
+            var visibility = scroll.ExtentWidth > host.ActualWidth + TabEdgeTolerance
+                ? Visibility.Visible : Visibility.Collapsed;
+            _earlierTabs.Visibility = _laterTabs.Visibility = visibility;
+        }
+        _earlierTabs.IsEnabled = scroll.HorizontalOffset > TabEdgeTolerance;
+        _laterTabs.IsEnabled = scroll.HorizontalOffset < scroll.ScrollableWidth - TabEdgeTolerance;
+    }
+
+    private void ScrollOneTab(object sender, RoutedEventArgs e)
+    {
+        if (_tabScroll is not { ViewportWidth: > 0 } scroll || DataContext is not WorkspaceModel model ||
+            _tabDrag is not null || _incomingTabPanel is not null) return;
+
+        // Move just far enough to reveal the nearest clipped title, whatever its measured width.
+        bool forward = ReferenceEquals(sender, _laterTabs);
+        double distance = scroll.ViewportWidth;
+        foreach (var tab in model.Tabs)
+        {
+            if (TabContainer(tab) is not { ActualWidth: > 0 } item) continue;
+            double left = item.TranslatePoint(default, scroll).X;
+            double clipped = forward ? left + item.ActualWidth - scroll.ViewportWidth : -left;
+            if (clipped > TabEdgeTolerance) distance = Math.Min(distance, clipped);
+        }
+        double offset = scroll.HorizontalOffset + (forward ? distance : -distance);
+        scroll.ScrollToHorizontalOffset(Math.Clamp(offset, 0, scroll.ScrollableWidth));
+        e.Handled = true;
     }
 
     private void OnTabViewportChanged(object sender, ScrollChangedEventArgs e)
     {
+        UpdateTabNavigation();
         // An offset change belongs to the user or drag auto-scroll. Only a narrower viewport needs correction.
         if (e.ViewportWidthChange >= 0 || _tabResizePending || _tabDrag is not null || _incomingTabPanel is not null) return;
         _tabResizePending = true;

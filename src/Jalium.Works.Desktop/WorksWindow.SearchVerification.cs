@@ -126,6 +126,11 @@ public partial class WorksWindow
             await Until(() => _model.ActiveTab is { Session.IsReadOnly: true, Editor: WordEditor word } &&
                 Part<RichTextBox>(word, "PART_Text")?.Selection.Text == "预算", "read-only selection");
             Console.WriteLine("WORKS_SEARCH_ACCESS_OK");
+            var tabStrip = Part<ScrollViewer>(WorkspaceView, "PART_TabScroll")!;
+            var earlier = Part<WorkButton>(WorkspaceView, "PART_EarlierTabs")!;
+            var later = Part<WorkButton>(WorkspaceView, "PART_LaterTabs")!;
+            await Until(() => tabStrip is { IsVisible: true, ViewportWidth: > 0, ScrollableWidth: <= 0.5 } &&
+                !earlier.IsVisible && !later.IsVisible, "hide tab navigation when the documents fit");
 
             var book = DocumentSession.Create(DocumentKind.Workbook);
             var sheet = ((WorkbookDocument)book.Snapshot.Document).Sheets[0];
@@ -205,6 +210,18 @@ public partial class WorksWindow
                 VisibleText(list, "匹配的回复") && VisibleText(list, target) &&
                 Find(list, "回复 ") is null, "scroll to the resolved slide reply and select its shape");
             Console.WriteLine("WORKS_SEARCH_SLIDE_REPLY_OK");
+            var selectedTab = _model.ActiveTab;
+            var originalOrder = _model.Tabs.ToArray();
+            await Until(() => earlier is { IsVisible: true, IsEnabled: true } && later is { IsVisible: true, IsEnabled: false } &&
+                tabStrip.HorizontalScrollBarVisibility == ScrollBarVisibility.Hidden, "show tab navigation at the right edge");
+            await ScrollTabs(earlier, forward: false);
+            if (tabStrip.HorizontalOffset > 1 || !later.IsEnabled)
+                throw new InvalidOperationException("The first document could not be reached from the overflow controls.");
+            await ScrollTabs(later, forward: true);
+            if (tabStrip.ScrollableWidth - tabStrip.HorizontalOffset > 1 || !earlier.IsEnabled ||
+                selectedTab != _model.ActiveTab || !originalOrder.SequenceEqual(_model.Tabs))
+                throw new InvalidOperationException("Browsing document titles moved the current document or lost its position.");
+            Console.WriteLine("WORKS_TAB_OVERFLOW_OK");
             (Width, Height) = originalSize;
 
             var report = await Output.DocumentOutput.RenderPdfAsync(deck.Snapshot, "年度预算");
@@ -336,6 +353,19 @@ public partial class WorksWindow
             if (service.Attempts.Length != 6) throw new InvalidOperationException("Manual mode started an upload.");
             Console.WriteLine("WORKS_SHARED_OFFLINE_OK");
             exit = 0;
+
+            async Task ScrollTabs(WorkButton button, bool forward)
+            {
+                for (int i = 0; i < originalOrder.Length && button.IsEnabled; i++)
+                {
+                    double before = tabStrip.HorizontalOffset;
+                    button.PerformClick();
+                    await Until(() => (tabStrip.HorizontalOffset - before) * (forward ? 1 : -1) > 0.5,
+                        "scroll to the adjacent document title");
+                    await Task.Delay(70);
+                }
+                if (button.IsEnabled) throw new InvalidOperationException("A tab navigation button stayed enabled at its limit.");
+            }
 
             async Task OpenResult(DocumentSession model, DocumentKind kind, RemoteSearchLocation target)
             {

@@ -727,6 +727,12 @@ public partial class WorksWindow
                         await LifetimeIdleAsync();
                         if (rail.HorizontalOffset > 1 || _model.ActiveTab != viewing)
                             throw new InvalidOperationException("The tab rail overrode manual scrolling.");
+                        var later = LifetimePart<WorkButton>(WorkspaceView, "PART_LaterTabs")!;
+                        if (!later.IsEnabled || !later.IsVisible || !later.Focus())
+                            throw new InvalidOperationException("Tab navigation was unavailable to the keyboard.");
+                        await Press("Return");
+                        await Until(() => rail.HorizontalOffset > 0.5 && _model.ActiveTab == viewing,
+                            "browse clipped document titles from the keyboard");
                         Console.WriteLine("WORKS_ACTIVE_TAB_RESIZE_OK");
                     }
                     finally

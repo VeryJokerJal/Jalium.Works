@@ -89,6 +89,12 @@
     <Setter Property="Height" Value="38" /><Setter Property="Width" Value="40" />
     <Setter Property="Accent" Value="{DynamicResource Works.TabInk}" />
   </Style>
+  <Style x:Key="Works.TabScrollAction" TargetType="{x:Type widgets:WorkButton}" BasedOn="{StaticResource Works.TabAction}">
+    <Setter Property="Width" Value="30" />
+    <Setter Property="Height" Value="34" />
+    <Setter Property="VerticalAlignment" Value="Center" />
+    <Setter Property="Visibility" Value="Collapsed" />
+  </Style>
 
   <DataTemplate x:Key="Works.EditorTab">
     <Grid Height="43" Margin="0,0,2,0">
@@ -299,13 +305,18 @@
                 <widgets:WorkButton Style="{StaticResource Works.TabAction}" Icon="&#xE712;" Command="{Binding TabMenuCommand}" CommandParameter="More"
                                     IsCurrent="{Binding MoreTabMenuOpen}" AccessibleName="更多文档操作" ToolTip="更多文档操作" />
               </StackPanel>
-              <ScrollViewer x:Name="PART_TabScroll" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled"
-                            IsOverlayScrollBarEnabled="True">
-                <widgets:WorkItemsControl x:Name="PART_OpenTabs" ItemsSource="{Binding Tabs}" ItemTemplate="{StaticResource Works.EditorTab}"
-                                          automation:AutomationProperties.Name="已打开文档">
-                  <ItemsControl.ItemsPanel><ItemsPanelTemplate><works:DocumentTabPanel /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
-                </widgets:WorkItemsControl>
-              </ScrollViewer>
+              <DockPanel x:Name="PART_TabViewport" LastChildFill="True">
+                <widgets:WorkButton x:Name="PART_EarlierTabs" DockPanel.Dock="Left" Style="{StaticResource Works.TabScrollAction}"
+                                    Icon="&#xE76B;" AccessibleName="查看左侧标签" ToolTip="查看左侧标签" Margin="0,0,4,0" />
+                <widgets:WorkButton x:Name="PART_LaterTabs" DockPanel.Dock="Right" Style="{StaticResource Works.TabScrollAction}"
+                                    Icon="&#xE76C;" AccessibleName="查看右侧标签" ToolTip="查看右侧标签" Margin="4,0,0,0" />
+                <ScrollViewer x:Name="PART_TabScroll" HorizontalScrollBarVisibility="Hidden" VerticalScrollBarVisibility="Disabled">
+                  <widgets:WorkItemsControl x:Name="PART_OpenTabs" ItemsSource="{Binding Tabs}" ItemTemplate="{StaticResource Works.EditorTab}"
+                                            automation:AutomationProperties.Name="已打开文档">
+                    <ItemsControl.ItemsPanel><ItemsPanelTemplate><works:DocumentTabPanel /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+                  </widgets:WorkItemsControl>
+                </ScrollViewer>
+              </DockPanel>
             </DockPanel>
           </Border>
 
