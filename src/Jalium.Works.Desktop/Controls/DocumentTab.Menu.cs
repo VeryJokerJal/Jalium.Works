@@ -22,12 +22,11 @@ internal sealed partial class DocumentTab
                 Path.GetDirectoryName(path) is not { Length: > 0 } folder)
                 return FileSourceLabels.OriginLabel(Document);
 
-            // Keep the nearest folders readable when a deep path would be ellipsized.
-            if (folder.Length <= 28) return folder;
-            var parent = Path.GetDirectoryName(folder);
-            var start = parent is null ? "" : Path.GetFileName(parent);
+            // Show the nearest folder first. The tooltip and filter retain the complete path.
             var leaf = Path.GetFileName(folder);
-            return "…" + Path.DirectorySeparatorChar + (start.Length == 0 ? leaf : Path.Combine(start, leaf));
+            if (string.IsNullOrEmpty(leaf)) return folder;
+            var parent = Path.GetDirectoryName(folder);
+            return string.IsNullOrEmpty(parent) ? leaf : $"{leaf}  ·  {parent}";
         }
     }
 
