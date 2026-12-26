@@ -116,6 +116,17 @@ internal sealed class DocumentSearchIndex
 
     internal static string Snippet(Match match) => RemoteSearchText.Snippet(match.Entry.Text, match.Start, match.Length);
 
+    internal RemoteDocumentExcerpt? Excerpt(DocumentArchive.ArchiveDocument record, string term, RemoteSearchLocation requested)
+    {
+        var target = requested with { Start = 0, Length = 0 };
+        var entry = _entries.FirstOrDefault(row => row.Location == target);
+        if (entry is null || entry.Field == RemoteSearchField.Metadata || requested.Length != term.Length ||
+            RemoteSearchText.Find(entry.Text, term) != requested.Start) return null;
+        var (start, text, continues) = RemoteSearchText.Excerpt(entry.Text, requested.Start, requested.Length);
+        return new(new(record.Id, record.Current.Revision, record.Name, record.Kind, entry.Field, requested, text),
+            start, continues);
+    }
+
     private IEnumerable<int> FindCandidates(string query)
     {
         if (query.Length < 3 || !char.IsAscii(query[0]) || !char.IsAscii(query[1]) || !char.IsAscii(query[2]) ||

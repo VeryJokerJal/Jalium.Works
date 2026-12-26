@@ -41,6 +41,30 @@ internal static class RemoteSearchText
             (start + length == source.Length || Array.BinarySearch(breaks, start + length) >= 0);
     }
 
+    internal static bool IsDisplayControl(char value) => char.IsControl(value) ||
+        value is '\u061C' or '\u200E' or '\u200F' or >= '\u202A' and <= '\u202E' or >= '\u2066' and <= '\u2069';
+
+    internal static (int Start, string Text, bool Continues) Excerpt(string source, int start, int length)
+    {
+        if (!ContainsRange(source, start, length) || length > 128) throw new ArgumentOutOfRangeException(nameof(start));
+        const int budget = RemoteDocumentExcerpts.MaximumCharactersPerSource;
+        int left = Math.Max(0, start - (budget - length) / 2);
+        int right = (int)Math.Min(source.Length, (long)left + budget);
+        left = Math.Max(0, right - budget);
+        if ((left > 0 || right < source.Length) && !Simple(source))
+        {
+            var breaks = StringInfo.ParseCombiningCharacters(source);
+            int index = Array.BinarySearch(breaks, left);
+            if (index < 0) left = breaks[~index];
+            if (right < source.Length) right = Floor(breaks, right);
+        }
+        // Replace control code units in place to preserve the mapping to the source.
+        var text = source.AsSpan(left, right - left).ToArray();
+        for (int i = 0; i < text.Length; i++)
+            if (IsDisplayControl(text[i])) text[i] = ' ';
+        return (left, new string(text), right < source.Length);
+    }
+
     internal static string Snippet(string source, int start, int length)
     {
         int left = Math.Max(0, start - 48), right = Math.Min(source.Length, start + length + 48);

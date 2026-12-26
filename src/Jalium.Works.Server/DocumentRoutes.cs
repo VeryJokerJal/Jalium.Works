@@ -19,6 +19,13 @@ internal static class DocumentRoutes
             if (request.DocumentId is { } documentId) ServiceAuditScope.SetResource(context, documentId);
             return await archive.SearchAsync(principal(context), request, token);
         }).WithAudit(RemoteServiceOperation.SearchDocuments);
+        documents.MapPost("/search/excerpts", async (HttpContext context, DocumentArchive archive, CancellationToken token) =>
+        {
+            var request = await ReadJson(context, WorksProtocolJson.Default.RemoteExcerptRequest, token, 16384);
+            if (request.Valid() && request.Sources is [{ } source])
+                ServiceAuditScope.SetResource(context, source.DocumentId, source.Revision);
+            return await archive.ReadExcerptsAsync(principal(context), request, token);
+        }).WithAudit(RemoteServiceOperation.ReadDocumentExcerpts);
         documents.MapPost("/{id:guid}/search/resolve", async (HttpContext context, DocumentArchive archive, Guid id, CancellationToken token) =>
         {
             var request = await ReadJson(context, WorksProtocolJson.Default.RemoteSearchNavigationRequest, token, 8192);

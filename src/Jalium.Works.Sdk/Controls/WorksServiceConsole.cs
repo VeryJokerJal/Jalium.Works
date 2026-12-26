@@ -166,6 +166,7 @@ public sealed class WorksServiceConsole : Control
             RemoteServiceOperation.BeginDocumentUpload => "开始上传",
             RemoteServiceOperation.ImportDocument => "导入文档",
             RemoteServiceOperation.SearchDocuments => "搜索文档",
+            RemoteServiceOperation.ReadDocumentExcerpts => "读取原文摘录",
             RemoteServiceOperation.ReadFileSpace => "读取文件空间",
             RemoteServiceOperation.DownloadJob => "下载作业结果",
             RemoteServiceOperation.EditDocument => "编辑文档",

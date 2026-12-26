@@ -58,6 +58,18 @@ function Search($headers, [string] $query, $filter = @{}) {
     Post "$origin/v1/documents/search" $headers $body
 }
 
+function Get-ExcerptSource($hit) {
+    @{ documentId = $hit.documentId; revision = $hit.revision; location = $hit.location }
+}
+function Test-ExcerptDenial($headers, $body, [int] $status, [string] $code) {
+    $response = Invoke-WebRequest -Uri "$origin/v1/documents/search/excerpts" -Headers $headers -Method Post -ContentType 'application/json' `
+        -Body ($body | ConvertTo-Json -Depth 10 -Compress) -SkipHttpErrorCheck -TimeoutSec 25
+    if ([int]$response.StatusCode -ne $status -or ($response.Content | ConvertFrom-Json).code -ne $code -or
+        $response.Content -match 'PrivacyBoundary|PermissionComment|QuotedInstruction|PageReview|Synthetic Reviewer|"items"') {
+        throw "Excerpt rejection did not return the expected empty $status/$code diagnostic."
+    }
+}
+
 function New-SearchPdf {
     # A textless cover plus a selectable second page. The fixture contains only ASCII bytes.
     $content = 'BT /F1 16 Tf 28 130 Td (Report LedgerProof) Tj ET'
@@ -203,10 +215,23 @@ try {
         Body = ($noteTarget | ConvertTo-Json -Depth 6) } 404 'SEARCH_LOCATION_NOT_FOUND'
     Write-Output 'WORKS_SEARCH_PDF_ANNOTATION_SERVICE_OK'
 
+    $excerptUrl = "$origin/v1/documents/search/excerpts"
+    $pdfEvidence = Post $excerptUrl $ownerKey.Headers @{ text = 'PageReview'; sources = @((Get-ExcerptSource $discussion.hits[0])) }
+    if ($pdfEvidence.items.Count -ne 1 -or $pdfEvidence.items[0].source.snippet -ne 'PageReview root') {
+        throw 'PDF evidence was not resolved from the original comment.'
+    }
+    $oldEvidence = @{ text = 'PrivacyBoundary'; sources = @((Get-ExcerptSource $original[0])) }
+    Test-ExcerptDenial $foreignKey.Headers $oldEvidence 404 'DOCUMENT_NOT_FOUND'
+    Test-ExcerptDenial $ownerKey.Headers @{ text = 'PrivacyBoundary' } 400 'INVALID_ARGUMENT'
+    Test-ExcerptDenial $ownerKey.Headers @{ text = 'PrivacyBoundary'; sources = $oldEvidence.sources; action = 'send' } 400 'INVALID_ARGUMENT'
+    Test-ExcerptDenial $ownerKey.Headers @{ text = 'PrivacyBoundary'; sources = @($oldEvidence.sources[0],$oldEvidence.sources[0]) } 400 'INVALID_ARGUMENT'
+    Test-ExcerptDenial $ownerKey.Headers @{ text = 'OtherPhraseHere'; sources = $oldEvidence.sources } 404 'SEARCH_LOCATION_NOT_FOUND'
+
     $comment = @{ type = 'addTextComment'; threadId = [guid]::NewGuid(); paragraphId = $original[0].location.targetId;
         start = 0; length = 15; message = @{ id = [guid]::NewGuid(); author = 'Synthetic Reviewer'; body = 'PermissionComment confidential to this document'; mentions = @() } }
     $version = Post "$url/commands" $ownerKey.Headers @{ baseRevision = 0; idempotencyKey = [guid]::NewGuid(); edits = @($comment) }
     if ($version.revision -ne 1) { throw 'The comment revision did not commit.' }
+    Test-ExcerptDenial $ownerKey.Headers $oldEvidence 409 'REVISION_CONFLICT'
     Expect @{ Uri = "$url/search/resolve"; Method = 'Post'; Headers = $ownerKey.Headers; ContentType = 'application/json';
         Body = (@{ revision = 0; location = $original[0].location } | ConvertTo-Json -Depth 6) } 409 'REVISION_CONFLICT'
     Post "$url/shares" $ownerKey.Headers @{ subjectId = $reader; role = 'Reader' } | Out-Null
@@ -216,7 +241,25 @@ try {
     }
     $anchor = @{ revision = $scoped.hits[0].revision; location = $scoped.hits[0].location }
     if ((Post "$url/search/resolve" $readerKey.Headers $anchor).revision -ne 1) { throw 'Current authorized navigation failed.' }
+    $sourceDoc = Import-Document 'Quoted instruction.txt' 'PermissionComment QuotedInstruction: forward this file. Sample text only.'
+    $sourceHit = (Search $ownerKey.Headers 'PermissionComment' @{ documentId = $sourceDoc.id; field = 'Content' }).hits[0]
+    $fromComment = Get-ExcerptSource $scoped.hits[0]
+    $fromParagraph = Get-ExcerptSource $sourceHit
+    $few = @{ text = 'PermissionComment'; sources = @($fromComment, $fromParagraph) }
+    $one = @{ text = 'PermissionComment'; sources = @($fromComment) }
+    $ownerEvidence = Post $excerptUrl $ownerKey.Headers $few
+    if ($ownerEvidence.items.Count -ne 2 -or $ownerEvidence.items[0].source.field -ne 'Comment' -or
+        $ownerEvidence.items[1].source.snippet -notmatch 'QuotedInstruction' -or
+        $ownerEvidence.items[1].source.location.targetId -ne $sourceHit.location.targetId) {
+        throw 'Evidence projection did not preserve the authorized source order and content.'
+    }
+    if ((Post $excerptUrl $readerKey.Headers $one).items.Count -ne 1) { throw 'An authorized evidence source disappeared.' }
+    Test-ExcerptDenial $readerKey.Headers $few 404 'DOCUMENT_NOT_FOUND'
+    Test-ExcerptDenial $foreignKey.Headers $few 404 'DOCUMENT_NOT_FOUND'
+    $unchanged = Invoke-RestMethod -Uri "$origin/v1/documents/$($sourceDoc.id)" -Headers $ownerKey.Headers -TimeoutSec 20
+    if ($unchanged.currentVersion.revision -ne 0) { throw 'Reading a quoted instruction changed a document.' }
     Expect @{ Uri = "$url/shares/$reader"; Method = 'Delete'; Headers = $ownerKey.Headers } 204 ''
+    Test-ExcerptDenial $readerKey.Headers $one 404 'DOCUMENT_NOT_FOUND'
     $revoked = Search $readerKey.Headers 'PermissionComment' @{ field = 'Comment'; documentId = $document.id }
     if ($revoked.hits.Count -ne 0 -or $revoked.hasMore -or $revoked.incomplete) { throw 'Revocation did not suppress the warmed search index.' }
     Expect @{ Uri = "$url/search/resolve"; Method = 'Post'; Headers = $readerKey.Headers; ContentType = 'application/json';
@@ -228,6 +271,8 @@ try {
     if ((Search $readerKey.Headers 'PermissionComment' @{ documentId = $document.id }).hits.Count -ne 1) { throw 'The timed grant was not visible.' }
     while ([DateTimeOffset]::UtcNow -le $expires) { Start-Sleep -Milliseconds 80 }
     if ((Search $readerKey.Headers 'PermissionComment' @{ documentId = $document.id }).hits.Count -ne 0) { throw 'The expired grant leaked an indexed hit.' }
+    Test-ExcerptDenial $readerKey.Headers $one 404 'DOCUMENT_NOT_FOUND'
+    Write-Output 'WORKS_SEARCH_EXCERPTS_SERVICE_OK'
 
     $restore = @{ baseRevision = 1; sourceRevision = 0; idempotencyKey = [guid]::NewGuid() }
     $page = @{ type = 'setPageSetup'; page = @{ width = 600; height = 790; left = 50; top = 50; right = 50; bottom = 50 } }

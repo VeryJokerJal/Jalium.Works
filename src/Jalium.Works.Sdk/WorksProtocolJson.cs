@@ -63,6 +63,8 @@ namespace Jalium.Works.Sdk;
 [JsonSerializable(typeof(RemotePresenceSnapshot))]
 [JsonSerializable(typeof(RemoteDocumentSearchQuery))]
 [JsonSerializable(typeof(RemoteDocumentSearchResult))]
+[JsonSerializable(typeof(RemoteExcerptRequest))]
+[JsonSerializable(typeof(RemoteDocumentExcerpts))]
 [JsonSerializable(typeof(RemoteSearchNavigationRequest))]
 [JsonSerializable(typeof(RemoteSearchNavigation))]
 [JsonSerializable(typeof(RemoteDocumentAuditPage))]
