@@ -20,6 +20,7 @@ internal static partial class OpenDocumentText
             var runs = ImmutableArray.CreateBuilder<TextRun>();
             var links = ImmutableArray.CreateBuilder<ParagraphLink>();
             var bookmarks = ImmutableArray.CreateBuilder<ParagraphBookmark>();
+            List<TextPhoneticGuide>? guides = null;
             var openMarks = new Dictionary<string, int>(StringComparer.Ordinal);
             var buffer = new StringBuilder();
             var baseline = _styleResolver.ForParagraph(paragraph);
@@ -33,11 +34,13 @@ internal static partial class OpenDocumentText
                 Bookmark(name, start, 0);
                 Loss("ODT-BOOKMARK-RANGE", "书签", "跨段或未闭合的书签仅保留其起点。");
             }
-            return paragraph with
+            var result = paragraph with
             {
                 Runs = runs.Count == 0 ? [new TextRun("")] : runs.ToImmutable(),
                 Links = links.ToImmutable(), Bookmarks = [.. bookmarks.OrderBy(item => item.Start)]
             };
+
+            return guides is null ? result : TextPhoneticGuides.Import(result, guides, GuideLoss);
 
             void Walk(XElement parent, Properties properties, string? characterStyle, bool linked, int depth)
             {
@@ -112,10 +115,23 @@ internal static partial class OpenDocumentText
                             else Loss("ODT-LINK", "正文链接", "部分链接目标无法安全地映射到可编辑链接。");
                         }
                     }
+                    else if (child.Name == Text + "ruby")
+                    {
+                        Space();
+                        int start = length;
+                        var basisElements = child.Elements(Text + "ruby-base");
+                        foreach (var element in basisElements)
+                            Walk(element, properties, characterStyle, linked, depth + 1);
+                        if (band is null && length > start && basisElements.Take(2).Count() == 1 &&
+                            guides?.Count != TextPhoneticGuides.MaximumPerParagraph &&
+                            ReadGuide(child, start, length - start) is { } guide)
+                            (guides ??= []).Add(guide);
+                        else GuideLoss();
+                    }
                     else if (band is not null)
                     {
                         Loss("ODT-PAGE-BAND", "页眉页脚", "部分页眉页脚对象需要原文件保留。");
-                        if (child.Name.Namespace == Text && child.Name.LocalName is not ("note" or "ruby" or "change" or "change-start" or "change-end"))
+                        if (child.Name.Namespace == Text && child.Name.LocalName is not ("note" or "change" or "change-start" or "change-end"))
                             ReadLiteral(child.Value, format);
                     }
                     else if (child.Name == Text + "note")
@@ -145,7 +161,7 @@ internal static partial class OpenDocumentText
                     else
                     {
                         Loss("ODT-INLINE", child.Name.LocalName, "此行内对象需要原件保留其原生语义。");
-                        if (child.Name.Namespace == Text && child.Name.LocalName is not ("ruby" or "change" or "change-start" or "change-end"))
+                        if (child.Name.Namespace == Text && child.Name.LocalName is not ("change" or "change-start" or "change-end"))
                             ReadLiteral(child.Value, format);
                     }
                 }

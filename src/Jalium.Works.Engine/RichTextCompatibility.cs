@@ -44,6 +44,8 @@ internal static partial class RichTextFormat
         if (emphasis) Loss("EXPORT-RTF-EMPHASIS", "样式", "RTF 副本不保留样式中的文字着重号。");
         foreach (var paragraph in TextNavigation.Story(document))
         {
+            if (!paragraph.PhoneticGuides.IsEmpty)
+                Loss("EXPORT-RTF-RUBY", "拼音指南", "RTF 副本保留正文，省略上方的注音。");
             if (!emphasis && paragraph.Runs.Any(run => run.Format.Emphasis is not null and not TextEmphasisMark.None))
             {
                 emphasis = true;

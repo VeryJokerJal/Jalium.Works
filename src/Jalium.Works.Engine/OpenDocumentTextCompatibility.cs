@@ -62,6 +62,8 @@ internal static partial class OpenDocumentText
 
         foreach (var paragraph in TextNavigation.Story(document))
         {
+            if (paragraph.PhoneticGuides.Any(guide => guide.Raise is not null || guide.BasePointSize is not null))
+                Loss("EXPORT-ODT-RUBY", "拼音指南", "ODT 保留注音、字号和对齐方式，由目标编辑器根据正文计算注音高度。");
             if (paragraph.Runs.Any(run => run.Picture is { Svg: null, AssetId: var asset, Crop: not null } && asset == Guid.Empty))
                 Loss("EXPORT-ODT-PICTURE-CROP", "图片", "缺少原图尺寸，百分比裁剪无法写入 ODT。更新图片预览后可保留裁剪。");
             if (!paragraph.Fields.IsEmpty || paragraph.Runs.Any(run => run.Equation is not null || run.ContentControl is not null) ||

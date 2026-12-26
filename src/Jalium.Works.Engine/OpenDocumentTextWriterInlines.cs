@@ -16,8 +16,9 @@ internal static partial class OpenDocumentText
                     (At: bookmark.Start + bookmark.Length, Xml: Bookmark("bookmark-end", bookmark)) })
                 .OrderBy(item => item.At).ToArray();
             var notes = _noteAnchors[paragraph.Id].ToArray();
-            int link = 0, mark = 0, note = 0, offset = 0;
-            XElement? active = null;
+            var guides = paragraph.PhoneticGuides;
+            int link = 0, mark = 0, note = 0, offset = 0, guide = 0;
+            XElement? active = null, guideBase = null;
             foreach (var run in paragraph.Runs)
             {
                 token.ThrowIfCancellationRequested();
@@ -34,6 +35,17 @@ internal static partial class OpenDocumentText
                 {
                     Boundary();
                     int next = end;
+                    if (guide < guides.Length)
+                    {
+                        var current = guides[guide];
+                        if (offset == current.Start && guideBase is null)
+                        {
+                            var basis = new XElement(Text + "ruby-base");
+                            Add(WriteGuide(current, basis));
+                            guideBase = basis;
+                        }
+                        next = Math.Min(next, guideBase is null ? current.Start : current.Start + current.Length);
+                    }
                     if (link < links.Length) next = Math.Min(next, active is null ? links[link].Start : links[link].Start + links[link].Length);
                     if (mark < markers.Length) next = Math.Min(next, markers[mark].At);
                     if (note < notes.Length) next = Math.Min(next, notes[note].Note.Offset);
@@ -50,6 +62,11 @@ internal static partial class OpenDocumentText
 
             void Boundary()
             {
+                if (guideBase is not null && offset >= guides[guide].Start + guides[guide].Length)
+                {
+                    guideBase = null;
+                    guide++;
+                }
                 if (active is not null && offset >= links[link].Start + links[link].Length)
                 {
                     active = null;
@@ -70,7 +87,8 @@ internal static partial class OpenDocumentText
 
             void Add(object item)
             {
-                if (active is null) sequence.Add(item);
+                if (guideBase is not null) guideBase.Add(item);
+                else if (active is null) sequence.Add(item);
                 else active.Add(item);
             }
             static XElement Bookmark(string element, ParagraphBookmark bookmark) =>
