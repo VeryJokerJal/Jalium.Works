@@ -93,8 +93,17 @@ public sealed partial class NotesWorkspace : Control, IDisposable
     public async Task FlushAsync(CancellationToken cancellationToken = default)
     {
         if (_disposed) return;
-        bool committed = Dispatcher.CheckAccess() ? _state.CommitPending() :
-            await Dispatcher.InvokeAsync(_state.CommitPending).Task.ConfigureAwait(false);
+        bool PrepareSave()
+        {
+            if (_state.HasPendingRecording)
+            {
+                _state.StopAudio();
+                throw new InvalidOperationException("请先插入或放弃尚未保存的录音与时间标记。");
+            }
+            return _state.CommitPending();
+        }
+        bool committed = Dispatcher.CheckAccess() ? PrepareSave() :
+            await Dispatcher.InvokeAsync(PrepareSave).Task.ConfigureAwait(false);
         if (!committed) throw new InvalidDataException(_state.Status);
         if (_state.Session is not { Path: not null } session) return;
         try { await session.SaveAsync(cancellationToken).ConfigureAwait(false); }
@@ -128,7 +137,8 @@ public sealed partial class NotesWorkspace : Control, IDisposable
     private void OnUnloaded(object? sender, RoutedEventArgs e)
     {
         ClearCredentials();
-        if (!_disposed && !_state.Working) _state.Dismiss();
+        _state.StopAudio();
+        if (!_disposed && !_state.Working && !_state.HasPendingRecording) _state.Dismiss();
     }
 
     private async Task LoadAsync()
@@ -153,7 +163,7 @@ public sealed partial class NotesWorkspace : Control, IDisposable
             else session.Dispose();
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { }
-        catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException or ArgumentException or InvalidOperationException or System.Text.Json.JsonException)
+        catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException or ArgumentException or InvalidOperationException or NotSupportedException or System.Text.Json.JsonException)
         {
             if (!token.IsCancellationRequested && !_disposed) _state.Status = error.Message;
         }

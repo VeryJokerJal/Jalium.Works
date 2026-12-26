@@ -80,7 +80,7 @@ internal sealed partial class WorkspaceModel
         if (_notes is not null)
         {
             try { await _notes.FlushAsync(_lifetime.Token); }
-            catch (Jalium.Works.Notes.NotesConflictException)
+            catch (InvalidOperationException error) when (error is Jalium.Works.Notes.NotesConflictException || _notes.HasPendingRecording)
             {
                 Navigate(WorkspacePage.Notes);
                 throw;

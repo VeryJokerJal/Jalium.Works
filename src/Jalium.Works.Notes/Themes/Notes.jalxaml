@@ -134,6 +134,46 @@
     </Style.Triggers>
   </Style>
 
+  <DataTemplate x:Key="Notes.WaveBar">
+    <Border Margin="1,0" CornerRadius="2" Height="{Binding Height}" VerticalAlignment="Center">
+      <Border.Style>
+        <Style TargetType="{x:Type Border}">
+          <Setter Property="Background" Value="{DynamicResource Works.Muted}" />
+          <Setter Property="Opacity" Value="0.44" />
+          <Style.Triggers>
+            <DataTrigger Binding="{Binding Played}" Value="True">
+              <Setter Property="Background" Value="{DynamicResource Works.Accent}" />
+              <Setter Property="Opacity" Value="1" />
+            </DataTrigger>
+          </Style.Triggers>
+        </Style>
+      </Border.Style>
+    </Border>
+  </DataTemplate>
+
+  <DataTemplate x:Key="Notes.VoiceRow">
+    <Border BorderThickness="0,0,0,1" BorderBrush="{DynamicResource Works.Line}" Padding="0,6">
+      <DockPanel>
+        <sdk:WorkButton DockPanel.Dock="Left" Height="34" Width="91" Padding="5,0" VerticalAlignment="Center"
+                        Command="{Binding Listen}" ToolTip="播放这一段" AccessibleName="{Binding PlayName}">
+          <StackPanel Orientation="Horizontal">
+            <sdk:WorkGlyph Text="&#xE768;" Width="14" Height="14" Foreground="{DynamicResource Works.Accent}" Margin="0,0,5,0" />
+            <TextBlock Text="{Binding At}" FontWeight="SemiBold" FontSize="13" Foreground="{DynamicResource Works.Accent}" />
+          </StackPanel>
+        </sdk:WorkButton>
+        <sdk:WorkButton DockPanel.Dock="Right" Style="{StaticResource Works.IconButton}" Width="30" Icon="&#xE74D;"
+                        VerticalAlignment="Center" Command="{Binding Remove}" AccessibleName="{Binding RemoveName}" ToolTip="删除此时间标记" />
+        <sdk:WorkButton HorizontalContentAlignment="Stretch" Padding="8,3" Height="50" Command="{Binding Choose}" IsCurrent="{Binding Current}"
+                        AccessibleName="{Binding Text}" ToolTip="{Binding Text}">
+          <StackPanel>
+            <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Label}" FontSize="12" />
+            <TextBlock Style="{StaticResource Works.BodyText}" Text="{Binding Text}" TextTrimming="CharacterEllipsis" Margin="0,3,0,0" />
+          </StackPanel>
+        </sdk:WorkButton>
+      </DockPanel>
+    </Border>
+  </DataTemplate>
+
   <DataTemplate x:Key="Notes.TableTools">
     <StackPanel Orientation="Horizontal">
       <sdk:WorkButton Content="加行" Height="26" Padding="4,0" Command="{Binding ResizeTable}" CommandParameter="AddRow" AccessibleName="在下方插入行" />
@@ -203,6 +243,22 @@
                 </sdk:WorkItemsControl>
               </ScrollViewer>
               <Image Source="{Binding Image}" Visibility="{Binding PreviewVisibility}" Stretch="Uniform" />
+              <sdk:WorkButton Visibility="{Binding AudioVisibility}" Command="{Binding OpenVoice}" Padding="9,5"
+                              HorizontalContentAlignment="Stretch" VerticalContentAlignment="Center" AccessibleName="打开录音和时间标记">
+                <DockPanel>
+                  <Border DockPanel.Dock="Left" Background="{DynamicResource Works.Rail}" Width="41" Height="41" CornerRadius="21" Margin="0,0,12,0">
+                    <sdk:WorkGlyph Text="&#xE768;" Width="21" Height="21" Foreground="{DynamicResource Works.Accent}" />
+                  </Border>
+                  <StackPanel VerticalAlignment="Center">
+                    <sdk:WorkItemsControl ItemsSource="{Binding MiniWave}" ItemTemplate="{StaticResource Notes.WaveBar}" Height="34" IsHitTestVisible="False">
+                      <ItemsControl.ItemsPanel>
+                        <ItemsPanelTemplate><UniformGrid Rows="1" Columns="34" /></ItemsPanelTemplate>
+                      </ItemsControl.ItemsPanel>
+                    </sdk:WorkItemsControl>
+                    <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding VoiceSummary}" Margin="0,3,0,0" />
+                  </StackPanel>
+                </DockPanel>
+              </sdk:WorkButton>
             </Grid>
           </DockPanel>
         </Border>
@@ -336,6 +392,8 @@
                     <sdk:WorkButton Content="文字" Icon="&#xE8D2;" Height="31" Padding="8,0" Command="{Binding AddText}" AccessibleName="添加文字笔记" />
                     <sdk:WorkButton Content="表格" Icon="&#xE80A;" Height="31" Padding="8,0" Command="{Binding AddTable}" AccessibleName="添加笔记表格" />
                     <sdk:WorkButton Content="图片或附件" Icon="&#xE723;" Height="31" Padding="8,0" Command="{Binding AddAttachment}" />
+                    <sdk:WorkButton x:Name="PART_Voice" Content="录音" Icon="&#xE720;" Height="31" Padding="8,0"
+                                    Command="{Binding Library}" CommandParameter="Voice" AccessibleName="录音与时间标记" />
                     <Border Margin="10,0,9,0" Padding="3,1" CornerRadius="8" Background="{DynamicResource Works.Rail}"
                             BorderBrush="{DynamicResource Works.Line}" BorderThickness="1">
                       <StackPanel Orientation="Horizontal">
@@ -536,6 +594,117 @@
                           </StackPanel>
                         </sdk:WorkButton>
                       </UniformGrid>
+                    </StackPanel>
+                    <StackPanel Visibility="{Binding VoicePanel}">
+                      <StackPanel Visibility="{Binding VoiceLanding}">
+                        <Border Background="{DynamicResource Works.Rail}" CornerRadius="10" Padding="18,19">
+                          <StackPanel>
+                            <Border Background="{DynamicResource Works.Surface}" Width="52" Height="52" CornerRadius="26" HorizontalAlignment="Left" Margin="0,0,0,14">
+                              <sdk:WorkGlyph Text="&#xE720;" Width="25" Height="25" Foreground="{DynamicResource Works.Accent}" />
+                            </Border>
+                            <TextBlock Style="{StaticResource Works.SectionTitle}" Text="边录边记" FontSize="19" />
+                            <TextBlock Style="{StaticResource Works.BodyText}" LineHeight="23" TextWrapping="Wrap" Margin="0,7,0,0"
+                                       Text="点击开始后使用系统默认麦克风，最长录制 4 分钟。输入笔记时会标记时间，回听时可以直接跳到那一段。" />
+                          </StackPanel>
+                        </Border>
+                        <WrapPanel Margin="0,16,0,6">
+                          <sdk:WorkButton x:Name="PART_VoiceBegin" Style="{StaticResource Works.Primary}" Height="36" Content="开始录音"
+                                          Command="{Binding Library}" CommandParameter="VoiceBegin" Margin="0,0,9,4" />
+                          <sdk:WorkButton x:Name="PART_VoiceImport" Style="{StaticResource Works.Outline}" Height="36" Content="导入 WAV"
+                                          Command="{Binding Library}" CommandParameter="VoiceImport" Margin="0,0,0,4" />
+                        </WrapPanel>
+                        <TextBlock Style="{StaticResource Works.SecondaryText}" LineHeight="19" TextWrapping="Wrap"
+                                   Text="录音仅在插入后保存在这本笔记中。可导入不超过 8 MiB 的 16 位 PCM WAV 文件。" />
+                      </StackPanel>
+                      <StackPanel Visibility="{Binding VoiceConfirm}">
+                        <TextBlock Text="放弃尚未保存的内容？" Style="{StaticResource Works.SectionTitle}" FontSize="17" TextWrapping="Wrap" />
+                        <TextBlock Text="放弃后，本次尚未插入的录音和标记将无法找回。" Style="{StaticResource Works.BodyText}" Margin="0,8,0,15"
+                                   TextWrapping="Wrap" LineHeight="21" />
+                        <WrapPanel>
+                          <sdk:WorkButton x:Name="PART_VoiceKeep" Style="{StaticResource Works.Primary}" Content="继续编辑"
+                                          Command="{Binding Library}" CommandParameter="VoiceKeep" Margin="0,0,10,0" />
+                          <sdk:WorkButton x:Name="PART_VoiceDiscard" Content="放弃更改" Height="34"
+                                          Command="{Binding Library}" CommandParameter="VoiceDiscard" />
+                        </WrapPanel>
+                      </StackPanel>
+                      <StackPanel Visibility="{Binding VoiceStudio}">
+                        <TextBlock Visibility="{Binding VoiceExisting}" Text="{Binding VoiceFile}" Style="{StaticResource Works.SecondaryText}" Margin="1,0,1,9" TextTrimming="CharacterEllipsis" />
+                        <Border Background="{DynamicResource Works.Rail}" CornerRadius="10" Padding="14,12">
+                          <StackPanel>
+                            <DockPanel>
+                              <sdk:WorkButton x:Name="PART_VoiceStop" DockPanel.Dock="Right" Height="32" Padding="12,0" Content="停止录音"
+                                              Visibility="{Binding VoiceLive}" Command="{Binding Library}" CommandParameter="VoiceStop"
+                                              Style="{StaticResource Works.Outline}" Foreground="{DynamicResource Works.Warn}" />
+                              <Border DockPanel.Dock="Left" Visibility="{Binding VoiceLive}" Background="{DynamicResource Works.Warn}"
+                                      CornerRadius="5" Width="10" Height="10" Margin="0,0,8,0" />
+                              <TextBlock DockPanel.Dock="Left" Style="{StaticResource Works.SectionTitle}" FontSize="25" Text="{Binding VoiceTimer}"
+                                         VerticalAlignment="Center" Margin="0,0,8,0" />
+                              <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding VoiceTotal}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                            </DockPanel>
+                            <sdk:WorkItemsControl ItemsSource="{Binding AudioWave}" ItemTemplate="{StaticResource Notes.WaveBar}"
+                                                  Height="38" Margin="0,8,0,3" IsHitTestVisible="False">
+                              <ItemsControl.ItemsPanel>
+                                <ItemsPanelTemplate><UniformGrid Columns="52" Rows="1" /></ItemsPanelTemplate>
+                              </ItemsControl.ItemsPanel>
+                            </sdk:WorkItemsControl>
+                            <StackPanel Visibility="{Binding VoiceReady}">
+                              <Slider x:Name="PART_VoiceSeek" Value="{Binding VoicePosition, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                      Minimum="0" Maximum="1000" SmallChange="5" LargeChange="100" Height="26"
+                                      automation:AutomationProperties.Name="录音播放位置" />
+                              <WrapPanel HorizontalAlignment="Center" Margin="0,6,0,0">
+                                <sdk:WorkButton Content="退 5 秒" Height="32" Padding="6,0" Command="{Binding Library}" CommandParameter="VoiceEarlier" />
+                                <sdk:WorkButton x:Name="PART_VoiceToggle" Style="{StaticResource Works.Primary}" Height="34" Padding="10,0"
+                                                AccessibleName="{Binding VoicePlayLabel}" Margin="5,0"
+                                                Command="{Binding Library}" CommandParameter="VoiceToggle">
+                                  <StackPanel Orientation="Horizontal">
+                                    <sdk:WorkGlyph Text="{Binding VoicePlayIcon}" Width="15" Height="15" Margin="0,0,6,0"
+                                                   Foreground="{DynamicResource Works.OnAccent}" />
+                                    <TextBlock Text="{Binding VoicePlayLabel}" FontSize="14" Foreground="{DynamicResource Works.OnAccent}" />
+                                  </StackPanel>
+                                </sdk:WorkButton>
+                                <sdk:WorkButton Content="进 5 秒" Height="32" Padding="6,0" Command="{Binding Library}" CommandParameter="VoiceLater" />
+                              </WrapPanel>
+                            </StackPanel>
+                          </StackPanel>
+                        </Border>
+                        <DockPanel Visibility="{Binding VoiceSave}" Margin="0,12,0,1">
+                          <sdk:WorkButton x:Name="PART_VoiceInsert" Style="{StaticResource Works.Primary}" DockPanel.Dock="Right"
+                                          Content="插入此页" Margin="8,0,0,0" Command="{Binding Library}" CommandParameter="VoiceInsert" />
+                          <TextBox x:Name="PART_VoiceName" Text="{Binding VoiceTitle, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                   Style="{StaticResource Works.Field}" Height="35" MaxLength="120" PlaceholderText="录音名称"
+                                   automation:AutomationProperties.Name="录音名称" />
+                        </DockPanel>
+                        <WrapPanel Margin="0,12,0,6">
+                          <Border Visibility="{Binding VoiceReady}" CornerRadius="7" Background="{DynamicResource Works.Rail}" Padding="2" Margin="0,0,10,2">
+                            <StackPanel Orientation="Horizontal">
+                              <sdk:WorkButton x:Name="PART_VoiceNote" Content="笔记" Height="27" Padding="8,0" Command="{Binding Library}"
+                                              CommandParameter="VoiceNote" IsCurrent="{Binding IsTimeNote}" AccessibleName="记一个时间点" />
+                              <sdk:WorkButton x:Name="PART_VoiceTranscript" Content="转录" Height="27" Padding="8,0" Command="{Binding Library}"
+                                              CommandParameter="VoiceTranscript" IsCurrent="{Binding IsTranscript}" AccessibleName="手动输入片段转录" />
+                            </StackPanel>
+                          </Border>
+                          <TextBlock Style="{StaticResource Works.GroupLabel}" Text="{Binding VoiceRange}" VerticalAlignment="Center" Margin="0,0,8,2" />
+                          <StackPanel Orientation="Horizontal">
+                            <sdk:WorkButton x:Name="PART_VoiceStart" Content="设起点" Height="30" Padding="6,0" Command="{Binding Library}" CommandParameter="VoiceStart" />
+                            <sdk:WorkButton x:Name="PART_VoiceEnd" Content="设终点" Visibility="{Binding VoiceReady}" Height="30" Padding="6,0" Command="{Binding Library}" CommandParameter="VoiceEnd" />
+                            <sdk:WorkButton x:Name="PART_VoiceClear" Content="清空" Visibility="{Binding VoiceCancelEdit}" Height="30" Padding="6,0" Command="{Binding Library}" CommandParameter="VoiceClear" />
+                          </StackPanel>
+                        </WrapPanel>
+                        <DockPanel>
+                          <sdk:WorkButton x:Name="PART_AddCue" DockPanel.Dock="Right" Content="{Binding VoiceAddLabel}" Margin="8,0,0,0" Height="35"
+                                          Command="{Binding Library}" CommandParameter="VoiceAdd" Style="{StaticResource Works.Outline}" />
+                          <TextBox x:Name="PART_VoiceText" Text="{Binding VoiceText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                   Style="{StaticResource Works.Field}" MaxLength="20000" Height="35" PlaceholderText="{Binding VoicePrompt}"
+                                   automation:AutomationProperties.Name="当前时间标记文字" />
+                        </DockPanel>
+                        <StackPanel Visibility="{Binding VoiceProvider}" Margin="0,8,0,0">
+                          <TextBlock Style="{StaticResource Works.SecondaryText}" LineHeight="19" TextWrapping="Wrap"
+                                     Text="仅将起点和终点之间的声音交给宿主转录服务。请先确认片段可以分享。" />
+                          <sdk:WorkButton x:Name="PART_VoiceTranscribe" Content="转录选中片段" HorizontalAlignment="Left" Height="30" Margin="0,3,0,0"
+                                          Command="{Binding Library}" CommandParameter="VoiceTranscribe" />
+                        </StackPanel>
+                        <sdk:WorkItemsControl ItemsSource="{Binding AudioRows}" ItemTemplate="{StaticResource Notes.VoiceRow}" Margin="0,7,0,0" />
+                      </StackPanel>
                     </StackPanel>
                     <StackPanel Visibility="{Binding FileSyncPanel}">
                       <Border Background="{DynamicResource Works.Rail}" Padding="14,12,14,13" CornerRadius="9">

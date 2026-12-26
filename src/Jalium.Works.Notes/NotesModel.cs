@@ -6,8 +6,8 @@ namespace Jalium.Works.Notes;
 
 public enum NotesNodeKind { Notebook, SectionGroup, Section, Page }
 public enum NotesBlockKind { Paragraph, Heading, Bullet, Numbered, Task, Code }
-public enum NotesSourceKind { Text, Ocr, Transcript }
-public enum NotesSearchKind { PageTitle, Text, TableCell, MediaCaption, Tag, AttachmentName, Ocr, Transcript }
+public enum NotesSourceKind { Text, Ocr, Transcript, TimeNote }
+public enum NotesSearchKind { PageTitle, Text, TableCell, MediaCaption, Tag, AttachmentName, Ocr, Transcript, TimeNote }
 
 public sealed record NotesNode(Guid Id, NotesNodeKind Kind, string Title, Guid? ParentId = null)
 {
@@ -17,7 +17,11 @@ public sealed record NotesNode(Guid Id, NotesNodeKind Kind, string Title, Guid? 
 public sealed record NotesTarget(Guid PageId, Guid? ObjectId = null);
 public sealed record NotesBlock(string Text, NotesBlockKind Kind = NotesBlockKind.Paragraph, bool Checked = false,
     NotesTarget? Target = null, string? Url = null);
-public sealed record NotesSourceText(NotesSourceKind Kind, string Text, int? SourcePage = null, TimeSpan? StartsAt = null);
+public sealed record NotesSourceText(NotesSourceKind Kind, string Text, int? SourcePage = null, TimeSpan? StartsAt = null)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public TimeSpan? EndsAt { get; init; }
+}
 public sealed record NotesHit(NotesTarget Target, NotesSearchKind Kind, string Excerpt, int Offset, int? ItemIndex = null,
     int? SourcePage = null, TimeSpan? StartsAt = null);
 

@@ -65,7 +65,9 @@ internal static class WorksGlyphPaths
         ['\uE74D'] = Outline("M3.5 7 H20.5 M9 7 V4 H15 V7 M6 7 L7 20 H17 L18 7 M10 10 V17 M14 10 V17"), // Delete
         ['\uE74E'] = Outline("M5 3 H17 L21 7 V19 Q21 21 19 21 H5 Q3 21 3 19 V5 Q3 3 5 3 Z M7 3 V9 H16 V3 M7 21 V14 H17 V21"), // Save
         ['\uE753'] = Outline("M7 19 H17.5 A4.3 4.3 0 0 0 18 10.4 A6 6 0 0 0 6.8 8.8 A5.1 5.1 0 0 0 7 19 Z"), // Cloud
+        ['\uE720'] = Outline("M8 7 A4 4 0 0 1 16 7 V12 A4 4 0 0 1 8 12 Z M5 11 V12 A7 7 0 0 0 19 12 V11 M12 19 V22 M9 22 H15"), // Microphone
         ['\uE768'] = Outline("M7 4 L20 12 L7 20 Z"), // Play
+        ['\uE769'] = Outline("M6 5 H9 V19 H6 Z M15 5 H18 V19 H15 Z"), // Pause
         ['\uE76B'] = Outline("M15 5 L8 12 L15 19"), // Chevron left
         ['\uE76C'] = Outline("M9 5 L16 12 L9 19"), // Chevron right
         ['\uE779'] = Outline("M6 3 H19 Q21 3 21 5 V19 Q21 21 19 21 H6 Q4 21 4 19 V5 Q4 3 6 3 Z M2.5 8 H5 M2.5 16 H5 M15.5 9 A2.5 2.5 0 1 1 10.5 9 A2.5 2.5 0 1 1 15.5 9 M8.5 17 Q8.5 13.5 13 13.5 Q17.5 13.5 17.5 17"), // Contact

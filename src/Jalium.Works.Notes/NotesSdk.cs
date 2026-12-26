@@ -112,7 +112,8 @@ public static partial class NotesSdk
                     var source = item.SourceText[index];
                     Add(target, source.Kind switch
                     {
-                        NotesSourceKind.Ocr => NotesSearchKind.Ocr, NotesSourceKind.Transcript => NotesSearchKind.Transcript, _ => NotesSearchKind.Text
+                        NotesSourceKind.Ocr => NotesSearchKind.Ocr, NotesSourceKind.Transcript => NotesSearchKind.Transcript,
+                        NotesSourceKind.TimeNote => NotesSearchKind.TimeNote, _ => NotesSearchKind.Text
                     }, source.Text, index, source.SourcePage, source.StartsAt);
                 }
             }

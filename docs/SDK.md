@@ -401,6 +401,26 @@ Console.WriteLine(report.Projects.Single(p => p.ProjectId == b.Id).Start);
 
 Windows 宿主使用 `TasksSdk.CreateTheme()` 加载待办工作区和提醒模板。`TasksWorkspace.OpenMailCommand` 接收原邮件标识，`MailWorkspace.OpenTaskCommand` 接收待办 ID。将 `TaskReminderCenter` 放在窗口覆盖层并绑定同一存储目录即可显示提示，其 `OpenTaskCommand` 接收 `TaskOccurrenceKey`。直接定位可调用 `TasksWorkspace.OpenTaskAsync` 或 `MailWorkspace.OpenMessageAsync`。
 
+### 录音、时间标记与片段转录
+
+在笔记工具栏选择「录音」。点击「开始录音」才会使用系统默认麦克风。输入第一个字时记下当前时间，按 Enter 添加标记。停止后可回听、改名，选择「插入此页」才将录音和标记写入工作区。关闭未插入的预览需要确认，按 Esc 可以返回编辑。
+
+- **回听**。点击录音卡打开波形，拖动进度条或前后跳 5 秒。点击标记的时间播放该段，点击文字可修改。未设终点的标记默认播放到下一个较晚的标记或录音末尾。暂停后继续播放会保留该段的终点。
+- **转录**。在进度条上依次「设起点」「设终点」，选择「转录」输入原话。搜索笔记或转录文字会定位到那一段，等待你点击播放。修改、删除已经插入的标记前会保存页面版本。
+- **设备与文件**。Windows 使用 [WinMM](https://learn.microsoft.com/en-us/windows/win32/api/mmeapi/nf-mmeapi-waveinopen)，Linux 通过系统的 [ALSA](https://www.alsa-project.org/alsa-doc/alsa-lib/group___p_c_m.html) 访问默认设备。录音为 16 kHz、16 位单声道，最长 4 分钟。也可以导入最大 8 MiB、采样率为 8 至 48 kHz、单声道或双声道的 16 位 PCM [WAV 文件](https://learn.microsoft.com/en-us/windows/win32/xaudio2/resource-interchange-file-format--riff-)。每个录音最多 128 个标记。
+- **宿主扩展**。`NotesWorkspace.AudioDevice` 可替换录放设备。默认未接入语音识别服务。宿主提供 `INotesTranscriber` 并设置 `NotesWorkspace.Transcriber` 后，普通分区可点击「转录选中片段」。服务只收到按采样帧截取的独立 WAV，不含原文件名、其他标记或笔记页面。结果先填入输入框，确认后再添加。
+
+```csharp
+// 用搜索结果中的源条目索引定位区间。请勿使用按时间排序后的行号。
+var hit = NotesSdk.Search(snapshot, "验收时间")
+    .First(h => h.Kind == NotesSearchKind.TimeNote);
+var recording = NotesSdk.OpenRecording(snapshot, hit.Target.ObjectId!.Value);
+var excerpt = recording.Excerpt(hit.ItemIndex!.Value);
+ReadOnlyMemory<byte> pcm = excerpt.Samples;
+```
+
+用 `NotesSdk.CreateRecording` 构造对象，将 `SetNotesAsset` 与 `SetNotesObject` 放在同一次 `Apply` 中。用 `SetNotesCue` 追加或替换标记，`DeleteNotesCue` 删除指定标记。仅需预览文本时调用 `NotesSdk.TranscribeExcerptAsync`。需要将结果直接写回时调用 `NotesSession.TranscribeAsync` 并传入当前修订号。期间发生编辑时会拒绝写入。已解锁的受保护分区默认禁止调用转录服务，宿主需先获得内容所有人的许可，再显式传入 `allowProtectedContent: true`。仅文字分享不包含音频和标记。完整页面包包含原录音，分享前请核对范围。
+
 ### 笔记版本、回收站和分区保护
 
 在目录中选择页面，进入「管理所选项目」可重命名、移动页面或将它和子页一起移入回收站。「历史版本」可给当前内容命名、预览摘要并原位恢复。恢复前会为不同的当前内容自动留一份备份。每页最多 16 个版本，每个工作区最多 128 个。容量不足时保留已有内容并提示先整理旧版本。
@@ -425,7 +445,7 @@ var next = notes.Apply(opened.Revision, new RestoreNotesPageVersion(version.Id))
 await notes.LockSectionAsync(sectionId, next.Revision, cancellationToken);
 ```
 
-上述示例假定 `pageId` 属于当前未受保护的 `sectionId`。传入当前修订号可拒绝过时写入。使用 `TrashNotesPage`、`NotesSdk.RecycleBin` 和 `RestoreNotesPage` 管理回收站。执行 `PurgeNotesPage` 前需要解锁其他分区并处理残留的内部引用，永久删除会同时释放失去所有引用的附件。依赖版本、回收站或分区密码的文件使用 v2 存储，当前读取器兼容 v1。
+上述示例假定 `pageId` 属于当前未受保护的 `sectionId`。传入当前修订号可拒绝过时写入。使用 `TrashNotesPage`、`NotesSdk.RecycleBin` 和 `RestoreNotesPage` 管理回收站。执行 `PurgeNotesPage` 前需要解锁其他分区并处理残留的内部引用，永久删除会同时释放失去所有引用的附件。可读取 v1、v2 和 v3。历史版本、回收站和分区保护至少需要 v2。可见页面或其历史版本包含录音时间笔记或显式终点时，保存为 v3。
 
 分区密码长度为 8 至 1024 个字符，丢失后无法找回。文件中的分区名称、对象和页面标识、容量计数等元数据仍可见。页面标题、正文、墨迹、附件、回收站页面与版本内容一起加密。保护操作会先写入关联文件，独立的内存会话需由宿主保存。解锁只改变当前会话，自动保存仍会加密已解锁的分区。移除密码时需要再次输入密码，此后分区将以明文写入文件。已生成的导出副本、调用方保留的快照或剪贴板内容不会被追溯清除。
 

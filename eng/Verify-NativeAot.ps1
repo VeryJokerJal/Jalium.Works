@@ -158,7 +158,7 @@ try {
                 'WORKS_SEARCH_WORD_REPLY_OK','WORKS_SEARCH_WORKSHEET_REPLY_OK','WORKS_SEARCH_SLIDE_REPLY_OK',
                 'WORKS_TAB_OVERFLOW_OK','WORKS_SEARCH_PDF_PAGE_OK','WORKS_SEARCH_PDF_ANNOTATION_OK','WORKS_PDF_COMPACT_TOOLS_OK',
                 'WORKS_SEARCH_OUTAGE_OK','WORKS_TAB_RENAME_OK','WORKS_TAB_MENU_OK','WORKS_VISIO_FIELDS_OK','WORKS_VISIO_TABLE_OK','WORKS_VISIO_REVIEW_OK','WORKS_VISIO_IMPORT_OK','WORKS_VISIO_DESKTOP_OK','WORKS_NOTES_DESKTOP_OK',
-                'WORKS_NOTES_TRANSFER_UI_OK','WORKS_SOURCE_PROMPT_OK','WORKS_SOURCE_REVIEW_OK',
+                'WORKS_NOTES_TRANSFER_UI_OK','WORKS_NOTES_AUDIO_UI_OK','WORKS_SOURCE_PROMPT_OK','WORKS_SOURCE_REVIEW_OK',
                 'WORKS_SHARED_CHECKPOINT_OK','WORKS_SHARED_OFFLINE_OK') {
             if ($result -notcontains $marker) { throw "Missing desktop recovery evidence $marker." }
         }
@@ -477,7 +477,8 @@ JALIUM_WORKS_VERIFY_COMMANDS=restart "$1"
     $notesEvidence | Out-Host
     if ($notesExitCode -ne 0 -or $notesEvidence -notcontains 'NOTES_WORKSPACE_OK' -or
         $notesEvidence -notcontains 'WORKS_NOTES_RECOVERY_OK' -or $notesEvidence -notcontains 'WORKS_NOTES_EXCHANGE_OK' -or
-        $notesEvidence -notcontains 'WORKS_NOTES_SYNC_OK') {
+        $notesEvidence -notcontains 'WORKS_NOTES_SYNC_OK' -or
+        $notesEvidence -notcontains 'WORKS_NOTES_AUDIO_OK') {
         throw 'The native notes verification failed.'
     }
 

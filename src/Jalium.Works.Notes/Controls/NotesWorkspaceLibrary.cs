@@ -61,6 +61,12 @@ public sealed partial class NotesWorkspace
             _state.OnLibraryAction("Dismiss");
             e.Handled = true;
         }
+        else if (e.Key == Key.Enter && e.KeyboardModifiers == ModifierKeys.None &&
+            e.OriginalSource is TextBox field && field == GetTemplateChild("PART_VoiceText"))
+        {
+            _state.OnLibraryAction("VoiceAdd");
+            e.Handled = true;
+        }
         else if (e.Key == Key.Enter && (e.KeyboardModifiers == ModifierKeys.Control ||
             e.OriginalSource is PasswordBox or TextBox && e.KeyboardModifiers == ModifierKeys.None))
         {
@@ -177,14 +183,14 @@ public sealed partial class NotesWorkspace
         public string RemoveLabel => _panel == "History" ? "删除版本" : "永久删除";
         public string PanelTitle => _panel switch
         {
-            "Sync" => "核对笔记版本", "New" => "新建笔记", "Copy" => "分享与导出", "Manage" => "管理所选项目", "History" => "历史版本",
+            "Voice" => VoiceHeading, "Sync" => "核对笔记版本", "New" => "新建笔记", "Copy" => "分享与导出", "Manage" => "管理所选项目", "History" => "历史版本",
             "Transfer" => _import is null ? "导出确认" : "导入报告",
             "Bin" => "回收站", "Protect" => "保护分区", "Unlock" => "解锁分区", "Remove" => "移除分区密码",
             "Lock" => "锁定分区", "Trash" => "移入回收站", "Purge" => "永久删除页面",
             "DeleteVersion" => "删除历史版本", _ => ""
         };
         public double PanelWidth => Math.Max(260, Math.Min(_width - 24,
-            _panel switch { "History" or "Bin" => 614, "Sync" => 532, "New" or "Transfer" => 490, _ => 422 }));
+            _panel switch { "History" or "Bin" => 614, "Voice" => 562, "Sync" => 532, "New" or "Transfer" => 490, _ => 422 }));
         public string PrimaryLabel => _panel switch
         {
             "Protect" => "设置密码并锁定", "Lock" => "保存并锁定", "Unlock" => "解锁",
@@ -218,7 +224,7 @@ public sealed partial class NotesWorkspace
             _panel = panel;
             PanelError = "";
             foreach (var name in new[] { nameof(CanNavigate), nameof(Panel), nameof(PanelWidth), nameof(TimelineWidth), nameof(PanelTitle), nameof(NewPanel),
-                nameof(FileSyncPanel), nameof(TransferPanel), nameof(CanTransfer), nameof(TransferInfo), nameof(TransferTitle), nameof(TransferCommand),
+                nameof(VoicePanel), nameof(FileSyncPanel), nameof(TransferPanel), nameof(CanTransfer), nameof(TransferInfo), nameof(TransferTitle), nameof(TransferCommand),
                 nameof(TransferMessage), nameof(PrivateCopy), nameof(ManagePanel), nameof(CopyPanel), nameof(SecurityPanel), nameof(NeedsPassword), nameof(NeedsRepeat),
                 nameof(MayRemove), nameof(SecurityMessage), nameof(PrimaryLabel), nameof(Confirmation), nameof(ConfirmationMessage),
                 nameof(TimelinePanel), nameof(SaveVersionPanel), nameof(EmptyTitle), nameof(EmptyHelp), nameof(RestoreLabel),
@@ -226,6 +232,7 @@ public sealed partial class NotesWorkspace
             if (!PanelOpen) return;
             _owner.FocusLibrary(panel switch
             {
+                "Voice" => _voiceClip is null ? "PART_VoiceBegin" : "PART_VoiceToggle",
                 "New" => "PART_NewTitle", "Manage" => "PART_Rename", "History" => "PART_VersionName",
                 "Protect" or "Unlock" or "Remove" => "PART_SectionPassword", "Lock" => "PART_SectionApply",
                 _ => "PART_CloseLibrary"
@@ -237,6 +244,7 @@ public sealed partial class NotesWorkspace
             _target = null;
             ClearTransfer();
             ResetSync();
+            if (_panel == "Voice") ResetVoice();
             DetailTitle = Details = Entry = "";
             Timeline = MoveTargets = NewTypes = [];
             Notify(nameof(Timeline));
@@ -246,7 +254,7 @@ public sealed partial class NotesWorkspace
 
         internal void Dismiss()
         {
-            if (!PanelOpen || Working) return;
+            if (!PanelOpen || Working || !CloseVoice()) return;
             var target = _origin;
             bool resumeSave = _panel == "Sync" && !NeedsReview && Session is { HasPendingChanges: true };
             ResetLibrary();
@@ -256,6 +264,7 @@ public sealed partial class NotesWorkspace
 
         internal void OnLibraryAction(string action)
         {
+            if (action == "Dismiss" && _recognitionRequest is not null) _recognitionRequest.Cancel();
             if (Working || _owner._disposed) return;
             if (action == "Browse") { Browse(!Browsing); return; }
             if (Session is null) { if (action == "Blank") _ = _owner.LoadAsync(); return; }
@@ -267,7 +276,8 @@ public sealed partial class NotesWorkspace
                 if (action == "Blank") action = Locked ? "Protect" : "New";
                 if (action == "Submit")
                     action = _panel switch { "New" => "Create", "Manage" => "Rename", "History" => "SaveVersion",
-                        "Protect" or "Unlock" or "Lock" or "Remove" => "Secure", _ => "" };
+                        "Protect" or "Unlock" or "Lock" or "Remove" => "Secure",
+                        "Voice" when NewClip && !_discard => "VoiceInsert", _ => "" };
                 switch (action)
                 {
                     case "New":
@@ -307,6 +317,8 @@ public sealed partial class NotesWorkspace
                     case "CreateChanges" when _panel == "Sync": _ = ChooseSourceAsync(true); break;
                     case "PrevChanges" when _panel == "Sync": ShowRows(-6); break;
                     case "NextChanges" when _panel == "Sync": ShowRows(6); break;
+                    case "Voice": OpenVoicePanel(); break;
+                    case string voice when voice.StartsWith("Voice", StringComparison.Ordinal): VoiceCommand(voice); break;
                     case "Import": _ = PickImportAsync(); break;
                     case "Transfer": _ = TransferAsync(); break;
                     case "Html": ReviewExport(NotesFormat.Html); break;

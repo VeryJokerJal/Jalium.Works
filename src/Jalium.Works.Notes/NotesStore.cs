@@ -8,7 +8,7 @@ namespace Jalium.Works.Notes;
 
 internal static class NotesStore
 {
-    private const int Version = 2;
+    private const int Version = 3;
 
     internal static async Task<NotesSession> OpenAsync(string path, bool create, CancellationToken token)
     {
@@ -16,7 +16,7 @@ internal static class NotesStore
         if (!File.Exists(path) && create) return new NotesSession(NotesSdk.CreateSnapshot(), path);
         var bytes = await ReadAsync(path, token).ConfigureAwait(false);
         var record = JsonSerializer.Deserialize(bytes, NotesJson.Default.NotesStoreRecord);
-        if (record is not { Version: 1 or Version, Snapshot: not null })
+        if (record is not { Version: 1 or 2 or Version, Snapshot: not null })
             throw new InvalidDataException("笔记工作区格式不受支持。");
         return new NotesSession(record.Snapshot, path, Digest(bytes));
     }
@@ -29,8 +29,10 @@ internal static class NotesStore
         using var gate = await AcquireAsync(path + ".lock", token).ConfigureAwait(false);
         await VerifyAsync(path, expected, token).ConfigureAwait(false);
         bool exists = expected is not null;
-        int version = snapshot.History.IsEmpty && snapshot.LockedSections.IsEmpty && !snapshot.Nodes.Any(n => n.DeletedUtc.HasValue)
-            ? 1 : Version;
+        bool timedAudio = NotesSdk.WithVersions(snapshot).Any(item =>
+            item.SourceText.Any(s => s.Kind == NotesSourceKind.TimeNote || s.EndsAt.HasValue));
+        int version = timedAudio ? Version :
+            snapshot.History.IsEmpty && snapshot.LockedSections.IsEmpty && !snapshot.Nodes.Any(n => n.DeletedUtc.HasValue) ? 1 : 2;
         var payload = JsonSerializer.SerializeToUtf8Bytes(new NotesStoreRecord(version, snapshot), NotesJson.Default.NotesStoreRecord);
         if (payload.Length > NotesValidation.MaximumStoreBytes) throw new InvalidDataException("笔记工作区超出保存容量。");
         string partial = path + "." + Guid.NewGuid().ToString("N") + ".tmp";

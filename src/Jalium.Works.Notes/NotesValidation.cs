@@ -48,6 +48,7 @@ internal static class NotesValidation
         var hidden = NotesProtection.ValidateHeaders(snapshot, nodes, ids);
         long bytes = hidden.AssetBytes;
         var media = new Dictionary<Guid, NotesAsset>();
+        var recordings = new Dictionary<Guid, NotesAudioClip>();
         foreach (var asset in snapshot.Assets)
         {
             if (asset is null || asset.Id == Guid.Empty || !ids.Add(asset.Id) ||
@@ -101,8 +102,17 @@ internal static class NotesValidation
             {
                 if (source is null || !Enum.IsDefined(source.Kind) ||
                     source.SourcePage is < 1 || source.StartsAt < TimeSpan.Zero ||
-                    source.Kind == NotesSourceKind.Transcript && source.StartsAt is null ||
-                    source.Kind != NotesSourceKind.Transcript && source.StartsAt is not null) Invalid();
+                    (source.Kind is NotesSourceKind.Transcript or NotesSourceKind.TimeNote) != source.StartsAt.HasValue) Invalid();
+                if (source.Kind == NotesSourceKind.TimeNote || source.EndsAt.HasValue)
+                {
+                    if (source.SourcePage.HasValue || string.IsNullOrWhiteSpace(source.Text) || source.StartsAt is null ||
+                        item.Content is not NotesAttachment file || !media.TryGetValue(file.AssetId, out var asset))
+                        throw new InvalidDataException("录音时间标记缺少对应的声音或文字。");
+                    if (!recordings.TryGetValue(file.AssetId, out var clip))
+                        recordings.Add(file.AssetId, clip = NotesAudioClip.Read(asset));
+                    if (!clip.IsValidRange(source.StartsAt.Value, source.EndsAt ?? clip.Duration))
+                        throw new InvalidDataException("时间标记超出录音范围。");
+                }
                 AddText(source.Text, 20_000);
             }
             switch (item.Content)

@@ -23,7 +23,8 @@ public sealed partial class NotesWorkspace
         public string Location => $"{PageTitle} · " + (Hit.Kind switch
         {
             NotesSearchKind.Tag => "标签", NotesSearchKind.Ocr => $"OCR 第 {Hit.SourcePage ?? 1} 页",
-            NotesSearchKind.Transcript => $"转录 {Hit.StartsAt:c}", NotesSearchKind.TableCell => "表格", _ => "笔记"
+            NotesSearchKind.TimeNote => $"录音笔记 {Hit.StartsAt:mm\\:ss\\.f}",
+            NotesSearchKind.Transcript => $"转录 {Hit.StartsAt:mm\\:ss\\.f}", NotesSearchKind.TableCell => "表格", _ => "笔记"
         });
         public override string ToString() => Excerpt;
     }
@@ -152,6 +153,8 @@ public sealed partial class NotesWorkspace
                 Set(ref _searchHit, value);
                 SelectNode(target.PageId, target.ObjectId);
                 Browse(false);
+                if (value.Hit.StartsAt.HasValue && _currentCard is { HasAudio: true } recording)
+                    OpenVoicePanel(recording.Model.Id, value.Hit.ItemIndex);
             }
         }
 
@@ -369,12 +372,17 @@ public sealed partial class NotesWorkspace
         private void AddCard(NotesContent content, double width, double height, params NotesEdit[] before)
         {
             if (_pageId is not { } page || !CommitPending()) return;
-            double y = Math.Max(52, Math.Max(_inkBottom,
-                _cards.Select(card => card.Model.Bounds.Y + card.Model.Bounds.Height).DefaultIfEmpty().Max()) + 22);
-            var item = new NotesObject(Guid.NewGuid(), page, new(48, Math.Max(0, Math.Min(NotesValidation.CoordinateLimit - height, y)), width, height), content);
+            var item = new NotesObject(Guid.NewGuid(), page, NextCardBounds(width, height), content);
             if (!CollectAndCommit([.. before, new SetNotesObject(item)])) return;
             if (_cards.FirstOrDefault(card => card.Model.Id == item.Id) is { } card) SetSelection(card);
             _owner.Reveal(item.Bounds);
+        }
+
+        private NotesBounds NextCardBounds(double width, double height)
+        {
+            double y = Math.Max(52, Math.Max(_inkBottom,
+                _cards.Select(card => card.Model.Bounds.Y + card.Model.Bounds.Height).DefaultIfEmpty().Max()) + 22);
+            return new(48, Math.Clamp(y, 0, NotesValidation.CoordinateLimit - height), width, height);
         }
 
         internal void SetSelection(CardState? card)
@@ -477,6 +485,7 @@ public sealed partial class NotesWorkspace
 
         public void Dispose()
         {
+            ResetVoice();
             if (Session is not null)
             {
                 Session.Changed -= OnChanged;

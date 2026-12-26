@@ -81,6 +81,8 @@ public sealed partial class NotesWorkspace
             ResizeTable = new(action => ChangeTable(action as string ?? ""));
             SetTable();
             if (model.Content is NotesAttachment link) _attachment = snapshot.Assets.First(asset => asset.Id == link.AssetId);
+            ReadVoice();
+            OpenVoice = new(() => _workspace.OpenVoicePanel(Model.Id), () => HasAudio);
             _image = DecodePreview(snapshot, model);
             CopyObjectLink = new(() =>
             {
@@ -114,15 +116,15 @@ public sealed partial class NotesWorkspace
         public Visibility ExportVisibility => UiState.Visible(_attachment is not null);
         public Visibility CaptionVisibility => UiState.Visible(Caption.Length != 0);
         public BitmapImage? Image => _image;
-        public string Label => Model.Content switch
+        public string Label => HasAudio ? "录音" : Model.Content switch
         {
             NotesTable => "表格", NotesImage => "图片", NotesAttachment => "附件", _ => "文字"
         };
-        public string Glyph => Model.Content switch
+        public string Glyph => HasAudio ? "\uE720" : Model.Content switch
         {
             NotesTable => "\uE80A", NotesImage => "\uEB9F", NotesAttachment => "\uE723", _ => "\uE8D2"
         };
-        public string Caption => Model.Content is NotesAttachment { PreviewAssetId: not null, Caption.Length: > 0 } file
+        public string Caption => Model.Content is NotesAttachment { Caption.Length: > 0 } file && (HasAudio || file.PreviewAssetId.HasValue)
             ? file.Caption : _attachment?.FileName ?? (Model.Content as NotesImage)?.Caption ?? "";
         public string Hint => "输入笔记";
         public WorksCommand CopyObjectLink { get; }
@@ -150,6 +152,7 @@ public sealed partial class NotesWorkspace
             if (Model == next) return;
             var before = Model;
             Model = next;
+            if (HasAudio && before.SourceText != next.SourceText) Notify(nameof(VoiceSummary));
             if (before.Content != next.Content)
             {
                 Set(ref _draft, EncodeText(next), nameof(Draft));

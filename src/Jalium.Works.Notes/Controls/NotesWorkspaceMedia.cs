@@ -34,7 +34,15 @@ public sealed partial class NotesWorkspace
                     AddCard(new NotesImage(image.Id, name), 340, height, new SetNotesAsset(image));
                     return;
                 }
-                var original = NotesAsset.Create(name, ext == ".pdf" ? "application/pdf" : "application/octet-stream", bytes);
+                var original = NotesAsset.Create(name, ext switch
+                {
+                    ".pdf" => "application/pdf", ".wav" => "audio/wav", _ => "application/octet-stream"
+                }, bytes);
+                if (ext == ".wav")
+                {
+                    AddCard(new NotesAttachment(original.Id, name), 460, 165, new SetNotesAsset(original));
+                    return;
+                }
                 NotesAsset? preview = null;
                 if (ext == ".pdf")
                 {

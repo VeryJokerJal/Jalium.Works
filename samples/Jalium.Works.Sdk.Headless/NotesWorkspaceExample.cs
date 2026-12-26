@@ -77,6 +77,24 @@ internal static class NotesWorkspaceExample
             Console.WriteLine("WORKS_NOTES_SYNC_OK");
         }
 
+        // Synthetic silence exercises frame boundaries and search without opening an audio device.
+        using (var library = NotesSdk.Create())
+        {
+            var clip = NotesAudioClip.FromPcm16("交接.wav", 16000, 1, new byte[64000]);
+            var voice = NotesSdk.CreateRecording(library.Snapshot.Nodes.Single(n => n.Kind == NotesNodeKind.Page).Id,
+                new(48, 54, 460, 165), clip, "复核记录",
+                [new(NotesSourceKind.TimeNote, "验收时间", StartsAt: TimeSpan.FromMilliseconds(250)),
+                 new(NotesSourceKind.Transcript, "周五到场", StartsAt: TimeSpan.FromSeconds(1))
+                 { EndsAt = TimeSpan.FromMilliseconds(1500) }]);
+            var snapshot = library.Apply(0, new SetNotesAsset(clip.Asset), new SetNotesObject(voice));
+            var hit = NotesSdk.Search(snapshot, "验收").Single();
+            var sound = NotesSdk.OpenRecording(snapshot, hit.Target.ObjectId!.Value);
+            if (hit.Kind != NotesSearchKind.TimeNote || sound.Excerpt(hit.ItemIndex!.Value).FrameCount != 12000 ||
+                sound.Excerpt(NotesSdk.Search(snapshot, "周五").Single().ItemIndex!.Value).FrameCount != 8000)
+                throw new InvalidDataException("Recording search returned an incorrect audio interval.");
+            Console.WriteLine("WORKS_NOTES_AUDIO_OK");
+        }
+
         // Exercise private sections on a separate in-memory session. The sample file remains usable.
         using var copy = NotesSdk.FromSnapshot(restored);
         string password = Guid.NewGuid().ToString("N");

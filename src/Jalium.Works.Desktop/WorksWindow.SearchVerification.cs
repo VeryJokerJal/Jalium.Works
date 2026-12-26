@@ -39,6 +39,27 @@ internal sealed partial class RemoteFilesWorkspace
 
 public partial class WorksWindow
 {
+    // No test may open the user's microphone or speakers.
+    private sealed class VerificationAudio : Jalium.Works.Notes.INotesAudioDevice
+    {
+        public int Starts { get; private set; }
+        public (TimeSpan Start, TimeSpan End)? Played { get; private set; }
+
+        public Task RecordAsync(Jalium.Works.Notes.NotesRecordingBuffer buffer, CancellationToken token)
+        {
+            Starts++;
+            buffer.Write(new byte[64000]);
+            return Task.Delay(Timeout.Infinite, token);
+        }
+
+        public Task PlayAsync(Jalium.Works.Notes.NotesAudioClip audio, TimeSpan start, TimeSpan end,
+            IProgress<TimeSpan> position, CancellationToken token)
+        {
+            Played = (start, end);
+            return Task.CompletedTask;
+        }
+    }
+
     private async Task VerifyServiceRecoveryAsync()
     {
         int exit = 1;
@@ -587,6 +608,40 @@ public partial class WorksWindow
                     return null;
                 }
                 Console.WriteLine("WORKS_NOTES_TRANSFER_UI_OK");
+
+                var device = new VerificationAudio();
+                notes.AudioDevice = device;
+                Button("Voice").PerformClick();
+                await Until(() => Button("VoiceBegin").IsVisible, "audio input consent");
+                if (device.Starts != 0) throw new InvalidOperationException("Microphone opened without consent.");
+                Button("VoiceBegin").PerformClick();
+                await Until(() => notes.IsRecording && Button("VoiceStop").IsVisible, "start synthetic input");
+                Button("VoiceStop").PerformClick();
+                await Until(() => !notes.IsRecording && notes.HasPendingRecording && Button("VoiceInsert").IsVisible, "review audio");
+                Button("CloseLibrary").PerformClick();
+                await Until(() => Button("VoiceKeep").IsVisible, "recording loss warning");
+                Button("VoiceKeep").PerformClick();
+                await Until(() => Button("VoiceStart").IsVisible, "keep recording");
+                var seek = Part<Slider>(notes, "PART_VoiceSeek")!;
+                seek.Value = 250;
+                Button("VoiceStart").PerformClick();
+                seek.Value = 750;
+                Button("VoiceEnd").PerformClick();
+                Button("VoiceToggle").PerformClick();
+                await Until(() => device.Played.HasValue, "preview synthetic interval");
+                if (device.Played != (TimeSpan.FromMilliseconds(500), TimeSpan.FromMilliseconds(1500)))
+                    throw new InvalidOperationException("The player received the wrong recording interval.");
+                Button("VoiceTranscript").PerformClick();
+                Field("VoiceText").Text = "供应商复核完成";
+                Button("AddCue").PerformClick();
+                Button("VoiceInsert").PerformClick();
+                await Until(() => !notes.HasPendingRecording && !Button("VoiceInsert").IsVisible, "save time note");
+                await notes.FlushAsync();
+                var note = Jalium.Works.Notes.NotesSdk.Search(notes.Snapshot!, "供应商复核完成").Single();
+                var audio = Jalium.Works.Notes.NotesSdk.OpenRecording(notes.Snapshot!, note.Target.ObjectId!.Value);
+                if (note.Kind != Jalium.Works.Notes.NotesSearchKind.Transcript || audio.Excerpt(note.ItemIndex!.Value).FrameCount != 16000)
+                    throw new InvalidOperationException("Editing or saving changed a recording marker.");
+                Console.WriteLine("WORKS_NOTES_AUDIO_UI_OK");
                 Console.WriteLine("WORKS_NOTES_DESKTOP_OK");
             }
 
