@@ -1,4 +1,5 @@
 using System.Collections.Immutable;
+using System.Globalization;
 using System.Xml;
 
 namespace Jalium.Works.Engine;
@@ -25,8 +26,17 @@ public sealed record SlideCommentTextRange(int Start, string Quote)
         if (shape.Kind is not (SlideObjectKind.Text or SlideObjectKind.Rectangle or SlideObjectKind.Ellipse) ||
             start < 0 || length is < 0 or > SlideComments.MaximumBody || start > shape.Text.Length - length ||
             start > SlideRichText.MaximumCharacters - length || shape.Text.Contains('\r')) return false;
-        return (start == shape.Text.Length || !char.IsLowSurrogate(shape.Text[start])) &&
-            (start + length == shape.Text.Length || !char.IsLowSurrogate(shape.Text[start + length]));
+        // Check both edges against extended grapheme clusters. An index next to a combining
+        // mark or within an emoji sequence can be a valid UTF-16 boundary and still split a character.
+        if (start == 0 && length == shape.Text.Length || System.Text.Ascii.IsValid(shape.Text)) return true;
+        int end = start + length;
+        for (int offset = 0; offset < end;)
+        {
+            int next = offset + StringInfo.GetNextTextElementLength(shape.Text.AsSpan(offset));
+            if (offset < start && next > start || next > end) return false;
+            offset = next;
+        }
+        return true;
     }
 }
 

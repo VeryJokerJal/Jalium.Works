@@ -2013,7 +2013,26 @@ else
     foreach (var notice in preview.Notices) Console.WriteLine($"{notice.Location}  {notice.Message}");
 ```
 
-以上路径适用于能保留源包的 PPTX。带有文本范围、外部关系、任务、反应或无法识别的批注扩展时，复制预检可能要求另存副本。请先检查 `PPT-PACKAGE-COMMENTS` 指出的部件。新建空白文稿导出 PPTX，以及重新生成兼容副本时，使用经典批注。 [无界面示例](../samples/Jalium.Works.Sdk.Headless/SlideCommentsExample.cs) · [原包验证](../tests/Jalium.Works.Tests/ModernSlideReviewTests.cs)
+`AddTextComment` 给文本框、矩形或椭圆中的文字加批注。基于同一修订的 `SlideObject.Text` 计算起始位置与长度。位置从零开始，按 UTF-16 代码单元计数，段间换行占一个位置。选区必须覆盖完整字符，长度为 1 到 8192。以下示例定位首张幻灯片中第一个含有“源数据”的文本框。
+
+```csharp
+var snapshot = session.GetSnapshot();
+var page = PowerPointSdk.GetDocument(session, snapshot.Revision).Slides[0];
+var box = page.Objects.FirstOrDefault(shape => shape.Kind == SlideObjectKind.Text &&
+    shape.Text.Contains("源数据", StringComparison.Ordinal));
+if (box is not null)
+{
+    int start = box.Text.IndexOf("源数据", StringComparison.Ordinal);
+    var id = PowerPointSdk.AddTextComment(session, page.Id, box.Id, start, "源数据".Length,
+        "林晓", "请注明统计周期。", expectedRevision: snapshot.Revision);
+    var found = PowerPointSdk.LocateComment(session, id);
+    Console.WriteLine(found.TextRange?.Quote);
+}
+```
+
+`thread.Anchor.TextRange` 保留审阅时的原文。只有同一对象的原位置仍与引文一致时，`LocateComment` 才返回可用的 `TextRange`。编辑、删除对象或对外分享后，批注中仍可能包含此前的文字。现代 PPTX 使用 [原生文字范围](https://learn.microsoft.com/en-us/openspecs/office_standards/ms-odrawxml/066d1f9f-fb4c-411b-8283-29195ab2a8bd)。复制未改动的受支持对象时，保留范围及其可选上下文。经典 PPTX 由 Jalium 的批注扩展保存选区，JWORK 保留模型中的引用。桌面端可直接选择单段中的文字。跨段引用会定位到起始段。
+
+原包更新适用于可保留源部件的 PPTX。文字范围无法对应或发生修改，或有外部关系、任务、反应及无法识别的批注扩展时，复制预检可能要求另存副本。请先检查 `PPT-PACKAGE-COMMENTS` 指出的部件。新建空白文稿导出 PPTX，以及重新生成兼容副本时，使用经典批注。 [无界面示例](../samples/Jalium.Works.Sdk.Headless/SlideCommentsExample.cs) · [原包验证](../tests/Jalium.Works.Tests/ModernSlideReviewTests.cs)
 
 ## 演示文稿页面尺寸
 

@@ -20,7 +20,7 @@ public sealed class SlideCommentTests
     public async Task TextCommentKeepsItsExactUnicodeSelectionAndNeverRetargetsAnotherOccurrence()
     {
         const string quote = "计划🌐\n预算";
-        var box = Shape(quote + " · " + quote);
+        var box = Shape(quote + " · " + quote + " e\u0301 👩‍💻");
         int start = box.Text.LastIndexOf(quote, StringComparison.Ordinal);
         var page = Slide(box);
         await using var session = PowerPointSdk.FromDocument(new PresentationDocument(Guid.NewGuid(), [page]));
@@ -29,6 +29,10 @@ public sealed class SlideCommentTests
         Assert.Throws<ArgumentOutOfRangeException>(() => PowerPointSdk.AddTextComment(session, page.Id, box.Id, 2, 1, "Lin", "Split"));
         Assert.Throws<ArgumentOutOfRangeException>(() => PowerPointSdk.AddTextComment(session, page.Id, box.Id, 0, int.MaxValue, "Lin", "Overflow"));
         Assert.Throws<ArgumentOutOfRangeException>(() => PowerPointSdk.AddTextComment(session, page.Id, box.Id, 1, 0, "Lin", "Empty"));
+        int accent = box.Text.IndexOf('e');
+        Assert.Throws<ArgumentOutOfRangeException>(() => PowerPointSdk.AddTextComment(session, page.Id, box.Id, accent, 1, "Lin", "Accent"));
+        Assert.Throws<ArgumentOutOfRangeException>(() => PowerPointSdk.AddTextComment(session, page.Id, box.Id, accent + 1, 1, "Lin", "Combining"));
+        Assert.Throws<ArgumentOutOfRangeException>(() => PowerPointSdk.AddTextComment(session, page.Id, box.Id, box.Text.Length - 2, 2, "Lin", "Joined"));
         Assert.Same(initial, session.GetSnapshot());
         var threadId = PowerPointSdk.AddTextComment(session, page.Id, box.Id, start, quote.Length, "Lin", "这里", When, initial.Revision);
         var stale = Assert.Throws<WorksSdkException>(() => PowerPointSdk.AddTextComment(session, page.Id, box.Id, 0, 2, "Lin", "Old",
