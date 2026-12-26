@@ -147,6 +147,28 @@ public sealed class RemoteDocumentSearchTests
         Assert.Null((nav with { Location = location with { Length = 3 } }).ResolveComment(doc));
     }
 
+    [Fact]
+    public async Task PdfPageTextRequiresTheSelectedModelAndOneBasedPage()
+    {
+        var model = Guid.NewGuid();
+        var location = new RemoteSearchLocation(RemoteSearchLocationKind.PdfPageText, model, Start: 9, Length: 2) { PageNumber = 4 };
+        var result = new RemoteSearchNavigation(Guid.NewGuid(), 8, model, location);
+        var query = new RemoteDocumentSearchQuery("预算", DocumentKind.Pdf) { IncludePdfText = true };
+        using var http = new HttpClient(new SearchHandler(async (request, token) =>
+        {
+            Assert.Equal(query, await request.Content!.ReadFromJsonAsync<RemoteDocumentSearchQuery>(cancellationToken: token));
+            return Reply(new RemoteDocumentSearchResult([new(result.DocumentId, 8, "预算.pdf", DocumentKind.Pdf,
+                RemoteSearchField.Content, location, "年度预算")], false, false));
+        })) { BaseAddress = new Uri("http://127.0.0.1:5184/") };
+        Assert.Equal(location, Assert.Single((await new WorksDocumentClient(http).SearchAsync(query)).Hits).Location);
+        Assert.Equal(new RemotePagePresence(4), result.ToEditorLocation());
+        Assert.Null((result with { ModelId = Guid.NewGuid() }).ToEditorLocation());
+        foreach (var invalid in new[] { location with { PageNumber = null }, location with { PageNumber = 0 },
+            location with { Row = 4 }, location with { ContainerId = Guid.NewGuid() }, location with { Length = 129 },
+            location with { Kind = RemoteSearchLocationKind.Paragraph }, location with { Start = int.MaxValue } })
+            Assert.Null((result with { Location = invalid }).ToEditorLocation());
+    }
+
     private static HttpResponseMessage Reply<T>(T value) => new(HttpStatusCode.OK) { Content = JsonContent.Create(value) };
 
     private sealed class SearchHandler(Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> respond) : HttpMessageHandler

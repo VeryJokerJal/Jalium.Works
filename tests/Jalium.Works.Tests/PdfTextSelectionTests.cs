@@ -24,6 +24,18 @@ public sealed class PdfTextSelectionTests
 
         var forward = page.Select(1, 2);
         var backward = page.Select(2, 1);
+        var index = await PdfSdk.ReadTextIndexAsync(session, revision);
+        Assert.Equal(session.DocumentId, index.DocumentId);
+        Assert.Equal(revision, index.Revision);
+        Assert.False(index.Incomplete);
+        Assert.Equal(new PdfIndexedPage(1, page.Text), Assert.Single(index.Pages));
+        var match = Assert.IsType<PdfTextSelection>(page.SelectText(1, 3));
+        Assert.Equal(forward.Bounds.ToArray(), match.Bounds.ToArray());
+        Assert.Equal(forward.Text, match.Text);
+        Assert.Null(page.SelectText(2, 1));
+        Assert.Null(page.SelectText(-1, 1));
+        Assert.Null(page.SelectText(0, int.MaxValue));
+        Assert.Null(page.SelectText(0, 0));
         Assert.Equal((1, revision, 1, 2), (forward.PageNumber, forward.Revision, forward.Start, forward.End));
         Assert.Equal((forward.Start, forward.End, forward.Text), (backward.Start, backward.End, backward.Text));
         Assert.Equal("B\nC", NormalizeLineBreaks(forward.Text));
@@ -54,6 +66,12 @@ public sealed class PdfTextSelectionTests
         Assert.Equal(4, page.GlyphCount);
         var emojiUnit = page.Select(1, 1);
         Assert.Equal(emoji, emojiUnit.Text);
+        int start = page.Text.IndexOf(emoji, StringComparison.Ordinal);
+        Assert.Equal(emoji, page.SelectText(start, emoji.Length)?.Text);
+        Assert.Null(page.SelectText(start, 2));
+        Assert.Null(page.SelectText(start + 3, 2));
+        Assert.Null(page.SelectText(page.Text.IndexOf(combining, StringComparison.Ordinal), 1));
+        Assert.Equal(page.Text, Assert.Single((await PdfSdk.ReadTextIndexAsync(session)).Pages).Text);
         Assert.Equal(1, HitCenter(page, Assert.Single(emojiUnit.Bounds)));
         var combiningUnit = page.Select(2, 2);
         Assert.Equal(combining, combiningUnit.Text);
@@ -69,6 +87,9 @@ public sealed class PdfTextSelectionTests
 
         Assert.Equal(6, page.GlyphCount);
         var selection = page.Select(4, 1);
+        var indexed = Assert.Single((await PdfSdk.ReadTextIndexAsync(session)).Pages);
+        Assert.Equal(page.Text, indexed.Text);
+        Assert.Equal(selection.Text, page.SelectText(indexed.Text.IndexOf(selection.Text, StringComparison.Ordinal), selection.Text.Length)?.Text);
         Assert.Equal("文書\n書中", NormalizeLineBreaks(selection.Text));
         Assert.Equal(2, selection.Bounds.Length);
         Assert.True(selection.Bounds[0].X > selection.Bounds[1].X + selection.Bounds[1].Width);
@@ -111,6 +132,10 @@ public sealed class PdfTextSelectionTests
         await using var scan = PdfSdk.FromDocument(ScannedDocument());
         var vectorPage = await PdfSdk.ReadTextPageAsync(vector, 2);
         var scannedPage = await PdfSdk.ReadTextPageAsync(scan, 1);
+        var index = await PdfSdk.ReadTextIndexAsync(scan);
+        Assert.True(index.Incomplete);
+        Assert.Empty(index.Pages);
+        Assert.Null(scannedPage.SelectText(0, 1));
 
         Assert.Equal(2, vectorPage.PageNumber);
         foreach (var page in new[] { vectorPage, scannedPage })
@@ -131,6 +156,7 @@ public sealed class PdfTextSelectionTests
         var encrypted = await PdfSdk.ProtectCopyAsync(source, "selection-reader".AsMemory(), "selection-owner".AsMemory(),
             new(PdfEncryptionAlgorithm.Aes128, AllowExtraction: false));
         await using var secured = PdfSdk.FromDocument(encrypted);
+        await Assert.ThrowsAsync<WorksSdkException>(() => PdfSdk.ReadTextIndexAsync(secured));
         await AssertCode("PDF_PASSWORD_REQUIRED", () => PdfSdk.ReadTextPageAsync(secured, 1));
 
         using var reader = await PdfSdk.AuthorizeAsync(secured, "selection-reader".AsMemory());

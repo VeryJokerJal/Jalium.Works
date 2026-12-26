@@ -27,6 +27,7 @@ public partial class PdfReader
 
     private void ClearFindCue()
     {
+        _pendingTextHit = null;
         _findPage = 0;
         _findBounds = [];
         _tools.NotifySearchGeometry();

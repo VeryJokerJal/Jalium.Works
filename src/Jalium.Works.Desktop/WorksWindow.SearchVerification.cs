@@ -207,6 +207,22 @@ public partial class WorksWindow
             Console.WriteLine("WORKS_SEARCH_SLIDE_REPLY_OK");
             (Width, Height) = originalSize;
 
+            var report = await Output.DocumentOutput.RenderPdfAsync(deck.Snapshot, "年度预算");
+            using var reportBytes = new MemoryStream(report.Bytes, writable: false);
+            var reportSession = await DocumentStore.OpenAsync(reportBytes, "预算审阅.pdf", readOnly: true);
+            var reportModel = (PdfDocument)reportSession.Snapshot.Document;
+            var index = Pdf.PdfSdk.CreateTextIndex(reportModel, reportSession.Snapshot.Revision, CancellationToken.None);
+            var textPage = index.Pages.Single(page => page.PageNumber == 2);
+            int offset = textPage.Text.IndexOf("预算", StringComparison.Ordinal);
+            if (offset < 0) throw new InvalidDataException("The exported review page lost its searchable text.");
+            await OpenResult(reportSession, DocumentKind.Pdf, new(RemoteSearchLocationKind.PdfPageText, reportModel.Id,
+                Start: offset, Length: 2) { PageNumber = 2 });
+            await Until(() => _model.ActiveTab is { Session.IsReadOnly: true, Editor: Pdf.PdfReader reader } &&
+                reader.CapturePresenceLocation() is RemotePagePresence { PageNumber: 2 } &&
+                Part<ItemsControl>(reader, "PART_FindCues") is { IsVisible: true, Items.Count: > 0, ActualWidth: > 0 },
+                "highlight the exact search target on PDF page two");
+            Console.WriteLine("WORKS_SEARCH_PDF_PAGE_OK");
+
             _model.RemoteFilesCommand.Execute(null);
             await Until(() => panel.IsVisible, "return to search");
             service.SearchUnavailable = true;
@@ -326,9 +342,11 @@ public partial class WorksWindow
                 _model.RemoteFilesCommand.Execute(null);
                 await Until(() => ReferenceEquals(files, _model.CurrentContent), "file space navigation");
                 using var data = new MemoryStream();
-                await DocumentStore.WriteCopyAsync(model, data, DocumentFormat.Works);
+                var format = kind == DocumentKind.Pdf ? DocumentFormat.Pdf : DocumentFormat.Works;
+                await DocumentStore.WriteCopyAsync(model, data, format);
                 var revision = version with { ModelId = model.Snapshot.Document.Id, Bytes = data.Length,
-                    Sha256 = Convert.ToHexString(SHA256.HashData(data.ToArray())), Name = $"{kind}.jwork" };
+                    Sha256 = Convert.ToHexString(SHA256.HashData(data.ToArray())), Format = format,
+                    Name = kind == DocumentKind.Pdf ? "预算审阅.pdf" : $"{kind}.jwork" };
                 var snapshot = new RemoteDocument(Guid.NewGuid(), revision.Name, kind, RemoteDocumentRole.Reader, revision, []);
                 data.Position = 0;
                 await _model.OpenSearchSnapshotAsync(files, data, snapshot,

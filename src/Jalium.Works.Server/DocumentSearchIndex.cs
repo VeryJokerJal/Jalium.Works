@@ -1,5 +1,6 @@
 using System.Collections.Immutable;
 using Jalium.Works.Engine;
+using Jalium.Works.Pdf;
 using Jalium.Works.Sdk;
 
 namespace Jalium.Works.Server;
@@ -47,9 +48,10 @@ internal sealed class DocumentSearchIndex
     internal static DocumentSearchIndex Build(DocumentArchive.ArchiveDocument archive, OfficeDocument? model, CancellationToken token)
     {
         var entries = ImmutableArray.CreateBuilder<Entry>();
-        bool incomplete = model is null;
+        var pdf = model is PdfDocument document ? PdfSdk.CreateTextIndex(document, archive.Current.Revision, token) : null;
+        bool incomplete = model is null || pdf is { Incomplete: true };
         int size = 0;
-        foreach (var row in Project(archive, model))
+        foreach (var row in Project(archive, model, pdf))
         {
             token.ThrowIfCancellationRequested();
             if (string.IsNullOrWhiteSpace(row.Text)) continue;
@@ -104,11 +106,16 @@ internal sealed class DocumentSearchIndex
         return Upper(characters[0]) << 14 | Upper(characters[1]) << 7 | Upper(characters[2]);
     }
 
-    private static IEnumerable<Entry> Project(DocumentArchive.ArchiveDocument archive, OfficeDocument? document)
+    private static IEnumerable<Entry> Project(DocumentArchive.ArchiveDocument archive, OfficeDocument? document, PdfTextIndex? pdf)
     {
         yield return new(RemoteSearchField.Metadata, new(RemoteSearchLocationKind.DocumentName, archive.Current.ModelId), archive.Name);
         switch (document)
         {
+            case PdfDocument when pdf is not null:
+                foreach (var page in pdf.Pages)
+                    yield return new(RemoteSearchField.Content, new(RemoteSearchLocationKind.PdfPageText, pdf.DocumentId)
+                        { PageNumber = page.PageNumber }, page.Text);
+                break;
             case TextDocument text:
                 foreach (var thread in text.CommentThreads)
                 foreach (var message in thread.Messages)

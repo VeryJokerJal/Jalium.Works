@@ -37,6 +37,32 @@ internal sealed partial class NativePdfStructure
         return new(frame, ReadPositionedGlyphs(frame, index, NativePdfTextClipMode.Selection));
     }
 
+    // Use the same clip and page geometry as the reader. The unprotected parser rejects encrypted trailers.
+    internal static (int PageCount, IEnumerable<NativePdfTextSearchPage?> Pages) ReadSelectablePages(
+        ReadOnlyMemory<byte> bytes, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        if (bytes.Length is < 20 or > MaximumBytes) throw Invalid();
+        var reader = new NativePdfStructure(bytes, token, allowPageUnits: true);
+        var metadata = reader.Read();
+        return (metadata.Pages.Length, Pages());
+
+        IEnumerable<NativePdfTextSearchPage?> Pages()
+        {
+            for (int page = 1; page <= metadata.Pages.Length; page++)
+            {
+                token.ThrowIfCancellationRequested();
+                NativePdfTextSearchPage? item;
+                try { item = reader.ReadDocumentSelectionPage(metadata, page); }
+                catch (Exception error) when (error is InvalidDataException or DecoderFallbackException or NotSupportedException)
+                {
+                    item = null;
+                }
+                yield return item;
+            }
+        }
+    }
+
     internal static bool TryReadAuthorizedPageText(ReadOnlyMemory<byte> bytes, ReadOnlyMemory<char> password, int pageNumber,
         [NotNullWhen(true)] out string? text, CancellationToken token)
     {

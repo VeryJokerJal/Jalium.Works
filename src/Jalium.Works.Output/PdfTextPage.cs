@@ -66,6 +66,38 @@ public sealed class PdfTextPage
     public int GlyphCount => _clusters.Length;
     public bool HasText => GlyphCount > 0;
 
+    /// <summary>Selectable text in reading order, including inferred spaces and line breaks.</summary>
+    public string Text => _text;
+
+    /// <summary>Map a UTF-16 match to its visible glyphs. Keeps ligatures intact and rejects partial text elements.</summary>
+    public PdfTextSelection? SelectText(int start, int length)
+    {
+        if (!HasText || start < 0 || length <= 0 || start > _text.Length - length) return null;
+        int end = start + length;
+        int first = FindCluster(start), last = FindCluster(end - 1);
+        if (first == _clusters.Length || last == _clusters.Length || _clusters[first].Start > start ||
+            _clusters[last].Start >= end) return null;
+        if (_clusters[first].Start != start || _clusters[last].End != end)
+        {
+            int[] boundaries = StringInfo.ParseCombiningCharacters(_text);
+            if (Array.BinarySearch(boundaries, start) < 0 ||
+                (end < _text.Length && Array.BinarySearch(boundaries, end) < 0)) return null;
+        }
+        return Select(first, last);
+
+        int FindCluster(int offset)
+        {
+            int left = 0, right = _clusters.Length;
+            while (left < right)
+            {
+                int middle = left + (right - left) / 2;
+                if (_clusters[middle].End <= offset) left = middle + 1;
+                else right = middle;
+            }
+            return left;
+        }
+    }
+
     /// <summary>Returns the unit at fractions of the visible rotated page, measured from the upper left.
     /// When nearest is enabled, points beyond the page are clamped to its edge.</summary>
     public int? HitTest(double x, double y, bool nearest = false)
@@ -180,7 +212,7 @@ public static partial class DocumentOutput
         }
     }, token);
 
-    private static PdfTextPage BuildTextPage(NativePdfTextSearchPage page, int pageNumber, long revision,
+    internal static PdfTextPage BuildTextPage(NativePdfTextSearchPage page, int pageNumber, long revision,
         CancellationToken token)
     {
         var letters = page.Glyphs is IReadOnlyList<NativePdfTextGlyph> positioned

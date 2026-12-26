@@ -1053,7 +1053,7 @@
                         </Image.Style>
                       </Image>
                       <works:PdfPageLinksPanel x:Name="PART_PdfPageLinks" Visibility="{Binding PageLinksVisibility}" />
-                      <ItemsControl IsHitTestVisible="False" ItemsSource="{Binding FindCues}" ItemTemplate="{StaticResource Works.PdfFindCue}">
+                      <ItemsControl x:Name="PART_FindCues" IsHitTestVisible="False" ItemsSource="{Binding FindCues}" ItemTemplate="{StaticResource Works.PdfFindCue}">
                         <ItemsControl.ItemsPanel><ItemsPanelTemplate><Grid /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
                       </ItemsControl>
                       <ItemsControl IsHitTestVisible="False" ItemsSource="{Binding TextSelectionCues}" ItemTemplate="{StaticResource Works.PdfTextSelectionCue}">

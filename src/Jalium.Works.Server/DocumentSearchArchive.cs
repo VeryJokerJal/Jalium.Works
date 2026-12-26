@@ -29,7 +29,8 @@ internal sealed partial class DocumentArchive
         {
             token.ThrowIfCancellationRequested();
             bool titleOnly = query.Field == RemoteSearchField.Metadata && record.Kind != DocumentKind.Workbook;
-            var index = titleOnly || budget.IsCancellationRequested
+            bool metadataOnly = titleOnly || record.Kind == DocumentKind.Pdf && !query.IncludePdfText;
+            var index = metadataOnly || budget.IsCancellationRequested
                 ? DocumentSearchIndex.Build(record, null, token) : await SearchIndexAsync(record, token);
             var hits = index.Find(term, query.Field, query.Limit + 1, query.IncludeWorksheetComments, token);
             bool incomplete = index.Incomplete && !titleOnly;
@@ -129,31 +130,27 @@ internal sealed partial class DocumentArchive
         try
         {
             DocumentSearchIndex created;
-            if (record.Kind == DocumentKind.Pdf) created = DocumentSearchIndex.Build(record, null, token);
-            else
+            try
             {
-                try
+                created = await recovery.ExecuteAsync(async ct =>
                 {
-                    created = await recovery.ExecuteAsync(async ct =>
-                    {
-                        using var attempt = CancellationTokenSource.CreateLinkedTokenSource(ct);
-                        attempt.CancelAfter(TimeSpan.FromSeconds(3));
-                        await using var session = await OpenAsync(Blob(record, record.Current.Sha256), record.Current.Name,
-                            readOnly: true, attempt.Token);
-                        return DocumentSearchIndex.Build(record, session.GetSnapshot().Document, attempt.Token);
-                    }, IndexFailure, token);
-                }
-                catch (Exception error) when (IndexFailure(error) && !token.IsCancellationRequested)
+                    using var attempt = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                    attempt.CancelAfter(TimeSpan.FromSeconds(3));
+                    await using var session = await OpenAsync(Blob(record, record.Current.Sha256), record.Current.Name,
+                        readOnly: true, attempt.Token);
+                    return DocumentSearchIndex.Build(record, session.GetSnapshot().Document, attempt.Token);
+                }, IndexFailure, token);
+            }
+            catch (Exception error) when (IndexFailure(error) && !token.IsCancellationRequested)
+            {
+                lock (_searchCacheLock)
                 {
-                    lock (_searchCacheLock)
-                    {
-                        if (_indexRecovery.Count >= 64 && !_indexRecovery.ContainsKey(key))
-                            _indexRecovery.Remove(_indexRecovery.First().Key);
-                        _indexRecovery[key] = recovery;
-                    }
-                    // Report partial projection only if this revision is still permitted when results are emitted.
-                    return DocumentSearchIndex.Build(record, null, token);
+                    if (_indexRecovery.Count >= 64 && !_indexRecovery.ContainsKey(key))
+                        _indexRecovery.Remove(_indexRecovery.First().Key);
+                    _indexRecovery[key] = recovery;
                 }
+                // Report partial projection only if this revision is still permitted when results are emitted.
+                return DocumentSearchIndex.Build(record, null, token);
             }
 
             lock (_searchCacheLock)

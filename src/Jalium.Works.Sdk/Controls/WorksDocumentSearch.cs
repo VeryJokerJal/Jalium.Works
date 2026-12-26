@@ -210,7 +210,10 @@ public sealed class WorksDocumentSearch : Control
         private async Task RequestAsync(RemoteDocumentSearchHit? hit)
         {
             if (_busy || _owner.Client is not { } client) return;
-            var query = new RemoteDocumentSearchQuery(Text.Trim(), _kind, _field, Limit: 40) { IncludeWorksheetComments = true };
+            var query = new RemoteDocumentSearchQuery(Text.Trim(), _kind, _field, Limit: 40)
+            {
+                IncludeWorksheetComments = true, IncludePdfText = true
+            };
             using var request = _requests.Begin();
             if (request is null) return;
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(request.Token);
@@ -274,6 +277,7 @@ public sealed class WorksDocumentSearch : Control
             {
                 RemoteSearchLocationKind.WorksheetNote => "备注",
                 RemoteSearchLocationKind.SlideNotes => "演讲备注",
+                RemoteSearchLocationKind.PdfPageText => $"第 {hit.Location.PageNumber} 页",
                 RemoteSearchLocationKind.TextNote => "脚注或尾注",
                 _ when hit.Field == RemoteSearchField.Comment => "批注",
                 _ when hit.Field == RemoteSearchField.Content => "正文",

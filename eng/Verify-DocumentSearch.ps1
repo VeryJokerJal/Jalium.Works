@@ -58,6 +58,26 @@ function Search($headers, [string] $query, $filter = @{}) {
     Post "$origin/v1/documents/search" $headers $body
 }
 
+function New-SearchPdf {
+    # A textless cover plus a selectable second page. The fixture contains only ASCII bytes.
+    $content = 'BT /F1 16 Tf 28 130 Td (Report LedgerProof) Tj ET'
+    $objects = @(
+        '<< /Type /Catalog /Pages 2 0 R >>',
+        '<< /Type /Pages /Count 2 /Kids [3 0 R 4 0 R] /MediaBox [0 0 420 240] >>',
+        '<< /Type /Page /Parent 2 0 R /Resources << >> >>',
+        '<< /Type /Page /Parent 2 0 R /Resources << /Font << /F1 5 0 R >> >> /Contents 6 0 R >>',
+        '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>',
+        "<< /Length $($content.Length) >>`nstream`n$content`nendstream"
+    )
+    $pdf = "%PDF-1.7`n"
+    $table = "xref`n0 7`n0000000000 65535 f `n"
+    for ($i = 0; $i -lt $objects.Count; $i++) {
+        $table += $pdf.Length.ToString('D10', [Globalization.CultureInfo]::InvariantCulture) + " 00000 n `n"
+        $pdf += "$($i + 1) 0 obj`n$($objects[$i])`nendobj`n"
+    }
+    $pdf + $table + "trailer`n<< /Size 7 /Root 1 0 R >>`nstartxref`n$($pdf.Length)`n%%EOF`n"
+}
+
 try {
     $ready = $false
     for ($attempt = 0; $attempt -lt 100 -and !$process.HasExited; $attempt++) {
@@ -128,6 +148,27 @@ try {
         if ($hidden.hits.Count -ne 0 -or $hidden.hasMore -or $hidden.incomplete) { throw 'An unshared worksheet reply was disclosed.' }
     }
     Write-Output 'WORKS_SEARCH_WORKSHEET_SERVICE_OK'
+
+    $report = Import-Document 'Annual report.pdf' (New-SearchPdf)
+    $pdfFilter = @{ documentId = $report.id; field = 'Content' }
+    $nameOnly = Search $ownerKey.Headers 'LedgerProof' $pdfFilter
+    if ($nameOnly.hits.Count -ne 0 -or !$nameOnly.incomplete) { throw 'The legacy PDF projection changed.' }
+    $pdfFilter.includePdfText = $true
+    $page = Search $ownerKey.Headers 'LedgerProof' $pdfFilter
+    if ($page.hits.Count -ne 1 -or !$page.incomplete -or $page.hits[0].location.kind -ne 'PdfPageText' -or
+        $page.hits[0].location.pageNumber -ne 2 -or $page.hits[0].location.start -ne 7 -or
+        $page.hits[0].location.targetId -ne $report.currentVersion.modelId) {
+        throw 'The PDF page, text offset or partial coverage was not reported.'
+    }
+    $pageTarget = @{ revision = 0; location = $page.hits[0].location }
+    $pdfUrl = "$origin/v1/documents/$($report.id)"
+    $resolvedPage = Post "$pdfUrl/search/resolve" $ownerKey.Headers $pageTarget
+    if ($resolvedPage.location.pageNumber -ne 2) { throw 'PDF navigation discarded the one-based page number.' }
+    $hiddenPage = Search $readerKey.Headers 'LedgerProof' $pdfFilter
+    if ($hiddenPage.hits.Count -ne 0 -or $hiddenPage.incomplete -or $hiddenPage.hasMore) { throw 'A private PDF or its page coverage leaked.' }
+    Expect @{ Uri = "$pdfUrl/search/resolve"; Method = 'Post'; Headers = $readerKey.Headers; ContentType = 'application/json'
+        Body = ($pageTarget | ConvertTo-Json -Depth 6) } 404 'DOCUMENT_NOT_FOUND'
+    Write-Output 'WORKS_SEARCH_PDF_SERVICE_OK'
 
     $comment = @{ type = 'addTextComment'; threadId = [guid]::NewGuid(); paragraphId = $original[0].location.targetId;
         start = 0; length = 15; message = @{ id = [guid]::NewGuid(); author = 'Synthetic Reviewer'; body = 'PermissionComment confidential to this document'; mentions = @() } }

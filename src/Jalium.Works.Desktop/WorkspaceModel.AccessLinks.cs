@@ -65,6 +65,7 @@ internal sealed partial class WorkspaceModel
                 (Word.WordEditor word, RemoteSearchLocationKind.TextComment) => word.SelectCommentSearchResult(navigation),
                 (Excel.ExcelEditor excel, RemoteSearchLocationKind.WorksheetComment) => excel.SelectCommentSearchResult(navigation),
                 (PowerPoint.PowerPointEditor deck, RemoteSearchLocationKind.SlideComment) => deck.SelectCommentSearchResult(navigation),
+                (Pdf.PdfReader pdf, RemoteSearchLocationKind.PdfPageText) => pdf.SelectSearchResult(navigation),
                 _ => (tab.Editor, navigation.ToEditorLocation()) switch
                 {
                     (Word.WordEditor word, RemoteTextPresence range) => word.SelectSearchResult(range),

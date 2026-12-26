@@ -75,13 +75,20 @@ public partial class PdfReader
             await UiState.PublishAsync(Dispatcher, request, () =>
             {
                 if (ReferenceEquals(access, _access) && page == CurrentPageNumber)
+                {
                     _textPage = text;
+                    if (_pendingTextHit is not null) RevealTextHit(text);
+                }
             }).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (request.Token.IsCancellationRequested) { }
         catch (Exception error) when (error is not OutOfMemoryException)
         {
             // The page can still be read and printed when its text geometry is unavailable.
+            await UiState.PublishAsync(Dispatcher, request, () =>
+            {
+                if (ReferenceEquals(access, _access) && page == CurrentPageNumber) CancelTextHit();
+            }).ConfigureAwait(false);
         }
     }
 

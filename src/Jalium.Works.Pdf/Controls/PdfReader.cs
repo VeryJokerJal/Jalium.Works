@@ -220,7 +220,7 @@ public partial class PdfReader : DocumentPane
                 authorized = null;
                 _tools.ShowSecurity(false, false, "", PermissionSummary(_access!.Info));
                 UpdateOrganizer();
-                _ = RenderAsync(PageForView(_pdf.PageCount));
+                _ = RenderAsync(OpeningPage(_pdf.PageCount));
             }).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (request.Token.IsCancellationRequested) { }
@@ -264,6 +264,7 @@ public partial class PdfReader : DocumentPane
         var pdf = _pdf;
         if (page < 0 || page >= (printed?.Count ?? pdf?.PageCount ?? 0))
             return;
+        if (_pendingTextHit is { PageNumber: int target } && target != page + 1) _pendingTextHit = null;
         using var request = _render.Begin();
         if (request is null) return;
         var preview = PreviewRequest();
