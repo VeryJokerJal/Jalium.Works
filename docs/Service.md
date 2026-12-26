@@ -230,8 +230,11 @@ PDF 到 DOCX 的任务使用 `format=Docx&allowLoss=true`，从文字层生成�
 | `WorksheetComment` | 消息 ID | 工作表 ID | `row` 和 `column` 从 0 开始 |
 | `WorksheetNote` | 备注 ID | 工作表 ID | `row` 和 `column` 从 0 开始 |
 | `PdfPageText` | PDF 模型 ID | 无 | `pageNumber` 从 1 开始，`start` 从本页的 0 开始 |
+| `PdfAnnotation` | 消息 ID | 线程 ID | `pageNumber` 从 1 开始，`start` 从该消息的 0 开始 |
 
-查询未加密 PDF 正文时，传 `"includePdfText": true`，并将 `field` 设为 `Content` 或省略。服务按页返回首处命中。未启用该选项的客户端只会收到 PDF 文件名结果。页码对应原文件，跳过无文字层的页面时保留原页码。索引不执行 OCR，也不会尝试解锁受保护的文件。单页最多索引 32,768 个 UTF-16 代码单元。
+查询未加密 PDF 正文时，传 `"includePdfText": true`，并将 `field` 设为 `Content` 或省略。服务按页返回首处命中。未启用该选项时不返回 PDF 正文。页码对应原文件，跳过无文字层的页面时保留原页码。索引不执行 OCR，也不会尝试解锁受保护的文件。单页最多索引 32,768 个 UTF-16 代码单元。
+
+查询 PDF 讨论时，传 `"includePdfAnnotations": true`，并将 `field` 设为 `Comment` 或省略。该选项与正文开关独立。两项均未启用时，只检索 PDF 文件名。服务检查前 256 页，沿用共享审阅的消息 ID、线程 ID 和可见性规则。隐藏、无法辨认原批注、回复关系成环和超过层数限制的消息不参与搜索。单条批注最多保留 16,384 个 UTF-16 代码单元。正文与批注各自有索引和重试状态。
 
 服务先按租户、访问权和回收站状态筛选候选文档，再建立索引。生成响应前重新核对权限、版本和名称。只有仍然可见的结果才影响摘要、`hasMore` 和 `incomplete`。修订在查询期间变化时，服务跳过旧版本。客户端打开结果前须调用 `POST /v1/documents/{id}/search/resolve` 并提交该结果的 `revision` 和 `location`。失去读取权后，旧定位请求返回 404。定位响应本身不授予下载权限。
 

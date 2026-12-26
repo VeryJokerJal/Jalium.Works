@@ -2546,6 +2546,10 @@ var page = await documents.SearchAsync(query, token);
 
 要查 PDF 页内文字，设置 `IncludePdfText = true`。桌面搜索控件默认启用该选项。搜索结果的 `Location.Kind` 为 `PdfPageText`，`PageNumber` 从 1 开始。对已复核的修订调用 `PdfReader.SelectSearchResult(navigation)`，阅读器在页面加载后用本次渲染的文字坐标显示高亮。只需页码时可用 `ToEditorLocation()` 获取 `RemotePagePresence`。
 
+PDF 批注单独设置 `IncludePdfAnnotations = true`，按 `RemoteSearchField.Comment` 筛选。桌面搜索默认启用这个选项。对 `PdfAnnotation` 结果，`PdfReader.SelectSearchResult(navigation)` 打开页面批注，选中回复或批注内的匹配文字，并定位到页内的标记。自定义 `PdfAnnotationPane` 的模板应保留只读文本框 `PART_ReviewText`。当面板里仍有正在编辑的批注时，重新定位返回 `false`，调用方可以先让用户完成当前编辑。
+
+无窗口宿主在核对下载的文件摘要和修订后，调用 `await PdfSdk.ResolveAnnotationSearchResultAsync(session, navigation, cancellationToken: token)`。返回值中的 `Annotation` 是命中的批注或回复，`Root` 是讨论的首条消息，`MatchedText` 来自原文件。没有匹配的文档、页面、可见消息或有效文字范围时返回 `null`。批注地址只适用于该修订，写入副本后应重新搜索。
+
 本地无窗口程序可在同一会话修订中读取索引和定位框。下例按页查找“预算”，并取得首次命中的高亮区域。
 
 ```csharp
