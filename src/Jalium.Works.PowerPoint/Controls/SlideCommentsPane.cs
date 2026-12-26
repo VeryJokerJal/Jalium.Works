@@ -90,6 +90,7 @@ public partial class PowerPointEditor
         private bool _open;
         private int _scope;
         private Guid? _replyThread, _replyTo, _searchHit;
+        private (Guid Slide, Guid Shape, SlideCommentTextRange Range)? _textTarget;
         private bool _pendingOnly;
         private string _author = "本地审阅者", _body = "", _summary = "", _target = "";
         private CommentRow[] _rows = [];
@@ -101,8 +102,8 @@ public partial class PowerPointEditor
             _owner = owner;
             Send = new(SendComment, () => owner.CanEdit && owner.CurrentSlide is not null &&
                 !string.IsNullOrWhiteSpace(Body) && SlideComments.ValidText(Author.Trim(), SlideComments.MaximumAuthor) &&
-                !string.IsNullOrWhiteSpace(Author));
-            NewThread = new(() => SelectReply(null, null), () => _replyThread is not null);
+                !string.IsNullOrWhiteSpace(Author) && HasCurrentTarget);
+            NewThread = new(() => SelectReply(null, null), () => _replyThread is not null || _textTarget is not null);
             TogglePending = new(() =>
             {
                 _pendingOnly = !_pendingOnly;
@@ -138,7 +139,23 @@ public partial class PowerPointEditor
         public string Target { get => _target; private set => Set(ref _target, value); }
         public string SendLabel => _replyThread is null ? "添加批注" : "发送回复";
         public CommentRow[] Rows => _rows;
-        public Visibility NewThreadVisibility => UiState.Visible(_replyThread is not null);
+        public string CancelLabel => _textTarget is null ? "取消回复" : "取消引用";
+        public Visibility NewThreadVisibility => UiState.Visible(_replyThread is not null || _textTarget is not null);
+        private bool HasCurrentTarget => _textTarget is not { } target ||
+            _owner.CurrentSlide?.Id == target.Slide && _owner.SelectedObject is { } shape && shape.Id == target.Shape &&
+            target.Range.Matches(shape);
+
+        internal void StartTextComment(Guid slide, Guid shape, SlideCommentTextRange range)
+        {
+            if (!IsOpen) return;
+            _replyThread = _replyTo = null;
+            _textTarget = (slide, shape, range);
+            Refresh();
+            _owner.Dispatcher.BeginInvoke(() =>
+            {
+                if (IsOpen && _textTarget is not null) _owner._commentsPane?.FocusComposer();
+            });
+        }
 
         internal void Open()
         {
@@ -153,6 +170,7 @@ public partial class PowerPointEditor
             if (resetDraft)
             {
                 _replyThread = _replyTo = null;
+                _textTarget = null;
                 if (Set(ref _pendingOnly, false, nameof(PendingOnly))) Notify(nameof(EmptyHint));
                 Set(ref _scope, 0, nameof(Scope));
                 Body = "";
@@ -181,7 +199,9 @@ public partial class PowerPointEditor
                     ? SlideObjectTree.All(location.slide.Objects).FirstOrDefault(item => item.Id == objectId) : null;
                 string place = hasSlide ? $"第 {location.Number} 张" : "所在页已删除";
                 if (anchor.ObjectId is not null)
-                    place += targetShape is null ? " · 对象已移除" : " · " + ObjectCaption(targetShape, anchor.ObjectLabel);
+                    place += targetShape is null ? " · 对象已移除" : anchor.TextRange is { } range
+                        ? (range.Matches(targetShape) ? " · " : " · 原文已变 ") + Quote(range)
+                        : " · " + ObjectCaption(targetShape, anchor.ObjectLabel);
                 var messages = thread.Messages.ToDictionary(message => message.Id);
                 var rows = thread.Messages.Select(message =>
                 {
@@ -195,11 +215,13 @@ public partial class PowerPointEditor
                     new(() => Apply(new DeleteSlideComment(thread.Id)), () => _owner.CanEdit));
             }).ToArray();
             Target = recipient is not null ? $"回复 {recipient.Author}" :
+                _textTarget is { } pinned ? (HasCurrentTarget ? "批注 " : "选区已变 ") + Quote(pinned.Range) :
                 _owner.SelectedObject is { } shape ? $"批注 · {ObjectCaption(shape, "")}" : "批注 · 当前幻灯片";
             Notify(nameof(Rows));
             Notify(nameof(EmptyVisibility));
             Notify(nameof(EmptyHint));
             Notify(nameof(SendLabel));
+            Notify(nameof(CancelLabel));
             Notify(nameof(EditorVisibility));
             Notify(nameof(NewThreadVisibility));
             Send.Requery();
@@ -232,6 +254,7 @@ public partial class PowerPointEditor
 
         private void SelectReply(Guid? thread, Guid? message)
         {
+            _textTarget = null;
             _replyThread = thread;
             _replyTo = message;
             Refresh();
@@ -240,13 +263,13 @@ public partial class PowerPointEditor
 
         private void SendComment()
         {
-            if (_owner.CurrentSlide is not { } slide) return;
+            if (!_owner.TryCommitInput() || !HasCurrentTarget || _owner.CurrentSlide is not { } slide) return;
             var message = PowerPointSdk.CommentMessage(Author, Body);
             DocumentEdit edit = _replyThread is { } threadId ? new ReplyToSlideComment(threadId, message with { ReplyTo = _replyTo })
-                : new AddSlideComment(Guid.NewGuid(), slide.Id, _owner.SelectedObject?.Id, message);
-            if (!Apply(edit)) return;
+                : new AddSlideComment(Guid.NewGuid(), slide.Id, _owner.SelectedObject?.Id, message) { TextRange = _textTarget?.Range };
+            if (!_owner.Execute(edit)) return;
             Body = "";
-            if (_replyThread is not null) SelectReply(null, null);
+            if (_replyThread is not null || _textTarget is not null) SelectReply(null, null);
         }
 
         private bool Apply(DocumentEdit edit) => _owner.TryCommitInput() && _owner.Execute(edit);
@@ -258,6 +281,26 @@ public partial class PowerPointEditor
             if (_owner.CurrentSlide is not { } slide || slide.Id != thread.Anchor.SlideId) return;
             _owner._picked = thread.Anchor.ObjectId is { } id ? SlideObjectTree.RootOf(slide.Objects, id) : null;
             _owner.UpdateStage(refreshThumbnails: false);
+            if (thread.Anchor.TextRange is not { } range || _owner.SelectedObject is not { } shape || shape.Id != thread.Anchor.ObjectId) return;
+            if (!range.Matches(shape))
+            {
+                _owner.Report?.Invoke("原文已变更，已定位到原来的对象。");
+                return;
+            }
+            if (_owner.SelectedRichTextTarget && _owner._richTextPane is not null)
+            {
+                _owner.ToggleRichTextPane();
+                _owner._tools.RichText.SelectQuote(range);
+            }
+        }
+
+        private static string Quote(SlideCommentTextRange range)
+        {
+            if (range.Length == 0) return "文字插入点";
+            string value = range.Quote.ReplaceLineEndings(" ");
+            int end = Math.Min(value.Length, 64);
+            if (char.IsHighSurrogate(value[end - 1])) end--;
+            return "「" + value[..end] + (end < value.Length ? "…" : "") + "」";
         }
 
         private static string ObjectCaption(SlideObject item, string fallback)

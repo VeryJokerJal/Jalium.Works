@@ -319,6 +319,46 @@ public partial class WorksWindow
         if (modernTab.Session.IsDirty) throw new InvalidOperationException("Review search changed the saved presentation.");
         Console.WriteLine("WORKS_PRESENTATION_REVIEW_SEARCH_DESKTOP_OK");
 
+        LifetimePart<WorkButton>(modernEditor, "PART_ShowSlideComments")!.PerformClick();
+        await WaitAsync(() => Find<WorkButton>(modernEditor, button => button.Content is "编辑富文本" && button.IsEnabled) is not null,
+            "find the text formatting entry for the copied shape");
+        Find<WorkButton>(modernEditor, button => button.Content is "编辑富文本" && button.IsEnabled)!.PerformClick();
+        var formatting = LifetimePart<SlideRichTextPane>(modernEditor, "PART_SlideRichText")!;
+        await WaitAsync(() => LifetimePart<TextBox>(formatting, "PART_Paragraph") is { IsVisible: true, Text: "源数据" } &&
+            LifetimePart<WorkButton>(formatting, "PART_CommentSelection") is { IsVisible: true, IsEnabled: true },
+            "find the selected text review entry");
+        var reviewField = LifetimePart<TextBox>(formatting, "PART_Paragraph")!;
+        reviewField.Focus();
+        reviewField.Select(1, 2);
+        await WaitAsync(() => reviewField.IsKeyboardFocusWithin && reviewField.SelectedText == "数据", "select the source word");
+        await SendClipboardShortcutAsync("ctrl+alt+m");
+        await WaitAsync(() => composer.IsKeyboardFocusWithin &&
+            Find<TextBlock>(modernPane, label => label.Text == "批注 「数据」") is not null, "quote the selected word");
+        const string question = "确认这两个字的口径。";
+        composer.SetCurrentValue(TextBox.TextProperty, question);
+        await WaitAsync(() => LifetimePart<WorkButton>(modernPane, "PART_SendComment") is { IsEnabled: true },
+            "write a review for the selected text");
+        await SendClipboardShortcutAsync("ctrl+Return");
+        await WaitAsync(() => modernTab.Session.Snapshot.Document is PresentationDocument { CommentThreads.Length: 3 } deck &&
+            deck.CommentThreads.Any(item => item.Anchor.SlideId == deck.Slides[1].Id &&
+                item.Anchor.TextRange is { Start: 1, Quote: "数据" } && item.Messages[0].Body == question), "create a text review on the copy");
+        if (!await _model.SaveAsync(modernTab, saveAs: false) || modernTab.Session.IsDirty)
+            throw new InvalidOperationException("The selected text review was not saved to the original file.");
+        await using (var saved = await PowerPointSdk.OpenAsync(modernPath))
+        {
+            var ranged = PowerPointSdk.GetCommentThreads(saved).Single(item => item.Anchor.TextRange is not null);
+            if (PowerPointSdk.LocateComment(saved, ranged.Id).TextRange != new SlideCommentTextRange(1, "数据"))
+                throw new InvalidOperationException("The selected text review did not locate the saved range.");
+        }
+        pending.PerformClick();
+        await WaitAsync(() => pending.IsCurrent && Find<TextBlock>(modernPane, label => label.Text == question) is not null,
+            "isolate the open text review");
+        Find<WorkButton>(modernPane, button => button.Content is "定位" && button.IsEnabled)!.PerformClick();
+        await WaitAsync(() => reviewField.IsKeyboardFocusWithin && reviewField.SelectedText == "数据" && reviewField.SelectionStart == 1,
+            "restore the exact text selection and focus from the review");
+        if (modernTab.Session.IsDirty) throw new InvalidOperationException("Selecting a quoted range edited the document.");
+        Console.WriteLine("WORKS_PRESENTATION_TEXT_RANGE_DESKTOP_OK");
+
         bool ReviewVisible(int number)
         {
             var list = LifetimePart<ListBox>(modernPane, "PART_CommentThreads")!;

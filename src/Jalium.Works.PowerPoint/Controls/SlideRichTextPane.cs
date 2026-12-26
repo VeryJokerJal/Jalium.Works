@@ -3,9 +3,15 @@ using System.Collections.Immutable;
 using System.Globalization;
 using Jalium.UI;
 using Jalium.UI.Controls;
+using Jalium.UI.Input;
 using Jalium.Works.Engine;
 
 namespace Jalium.Works.PowerPoint;
+
+internal interface ISlideTextReview
+{
+    WorksCommand CommentSelection { get; }
+}
 
 /// <summary>A templateable paragraph and character formatting pane for slide text.</summary>
 public sealed class SlideRichTextPane : Control
@@ -46,6 +52,35 @@ public sealed class SlideRichTextPane : Control
         int end = source[..last].ReplaceLineEndings("\n").Length;
         return (Math.Min(start, value.Length), Math.Min(end - start, Math.Max(0, value.Length - start)));
     }
+
+    internal void SelectQuote(string paragraph, int start, int length)
+    {
+        Dispatcher.BeginInvoke(() =>
+        {
+            if (_paragraph is not { IsVisible: true } input || input.Text.ReplaceLineEndings("\n") != paragraph) return;
+            input.Focus();
+            input.Select(NativeIndex(start), NativeIndex(start + length) - NativeIndex(start));
+            input.BringIntoView();
+
+            int NativeIndex(int position)
+            {
+                int index = 0;
+                for (int offset = 0; offset < position && index < input.Text.Length; offset++, index++)
+                    if (input.Text[index] == '\r' && index + 1 < input.Text.Length && input.Text[index + 1] == '\n') index++;
+                return index;
+            }
+        });
+    }
+
+    protected override void OnPreviewKeyDown(KeyEventArgs e)
+    {
+        base.OnPreviewKeyDown(e);
+        if (e.Handled || e.Key != Key.M || e.KeyboardModifiers != (ModifierKeys.Control | ModifierKeys.Alt) ||
+            _paragraph?.IsKeyboardFocusWithin != true || TemplateState is not ISlideTextReview tools ||
+            !tools.CommentSelection.CanExecute(null)) return;
+        e.Handled = true;
+        tools.CommentSelection.Execute(null);
+    }
 }
 
 public partial class PowerPointEditor
@@ -74,7 +109,7 @@ public partial class PowerPointEditor
         _tools.RichText.Open();
     }
 
-    private sealed class RichTextTools : Bindable
+    private sealed class RichTextTools : Bindable, ISlideTextReview
     {
         private readonly PowerPointEditor _owner;
         private SlideObject? _source;
@@ -93,6 +128,7 @@ public partial class PowerPointEditor
             ListMarker = new(owner, () => CanEdit && IsPicture, message => Status = message,
                 () => { if (!_loading && CanEdit) Dirty = true; });
             Dismiss = new(owner.ToggleRichTextPane);
+            CommentSelection = new(ReviewSelectedText, () => CanEdit && _cell is null && owner._commentsPane is not null);
             Apply = new(() => ApplyDraft(), () => CanEdit);
             PreviewFit = new(PreviewLayout, () => CanEdit && _cell is null);
             FollowLayout = new(RestoreInheritedLayout, () => CanEdit && HasPlaceholder);
@@ -129,6 +165,7 @@ public partial class PowerPointEditor
         public WorksCommand Format { get; }
         public WorksCommand ToggleWrap { get; }
         public WorksCommand InsertEquation { get; }
+        public WorksCommand CommentSelection { get; }
         public bool IsOpen { get; private set; }
         internal bool Dirty { get; private set; }
         public Visibility Visibility => UiState.Visible(IsOpen);
@@ -254,8 +291,52 @@ public partial class PowerPointEditor
             Dirty = _loading = false;
             Notify(nameof(CanEdit)); Notify(nameof(IsReadOnly)); Notify(nameof(ParagraphLabel));
             Notify(nameof(Title)); Notify(nameof(TextBoxOptions)); Notify(nameof(PlaceholderOptions));
-            foreach (var command in new[] { Apply, PreviewFit, FollowLayout, FollowCharacters, Previous, Next, Insert, Remove, Bold, Italic, Underline, Format, ToggleWrap, InsertEquation })
+            foreach (var command in new[] { Apply, PreviewFit, FollowLayout, FollowCharacters, Previous, Next, Insert, Remove, Bold, Italic, Underline, Format, ToggleWrap, InsertEquation, CommentSelection })
                 command.Requery();
+        }
+
+        private void ReviewSelectedText()
+        {
+            if (_source is not { } source || _cell is not null || _owner.CurrentSlide is not { } slide ||
+                _owner._richTextPane is not { } pane) return;
+            string text = Content.ReplaceLineEndings("\n");
+            var (start, length) = pane.Selection(text, atCaret: true);
+            if (length == 0)
+            {
+                Status = "请先在当前段落中选择要批注的文字。";
+                return;
+            }
+            int index = _index;
+            if (!_owner.TryCommitInput() || _owner.SelectedObject is not { } shape || shape.Id != source.Id ||
+                _owner.CurrentSlide?.Id != slide.Id || _model is null || index != _index) return;
+            int offset = _model.Paragraphs.Take(index).Sum(paragraph => paragraph.PlainText.Length + 1);
+            var range = SlideCommentTextRange.Capture(shape, offset + start, length);
+            if (range is null || !text.AsSpan(start, length).SequenceEqual(range.Quote))
+            {
+                Status = "请重新选择完整文字，选区最多可包含 8192 个 UTF-16 代码单元。";
+                return;
+            }
+            _owner._tools.ToggleCommentsCommand.Execute(null);
+            _owner._tools.Comments.StartTextComment(slide.Id, shape.Id, range);
+        }
+
+        internal void SelectQuote(SlideCommentTextRange range)
+        {
+            if (!IsOpen || _model is null || _source is null || !range.Matches(_source)) return;
+            int start = range.Start;
+            for (int index = 0; index < _model.Paragraphs.Length; index++)
+            {
+                string paragraph = _model.Paragraphs[index].PlainText;
+                if (start <= paragraph.Length)
+                {
+                    Select(index);
+                    int length = Math.Min(range.Length, paragraph.Length - start);
+                    _owner._richTextPane?.SelectQuote(paragraph, start, length);
+                    if (length < range.Length) Status = "引用跨越多个段落，这里已定位到起始段。";
+                    return;
+                }
+                start -= paragraph.Length + 1;
+            }
         }
 
         private void Select(int index)

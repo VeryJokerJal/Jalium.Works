@@ -535,8 +535,8 @@
               <DockPanel LastChildFill="True" Margin="0,6,0,0">
                 <sdk:WorkButton x:Name="PART_SendComment" DockPanel.Dock="Right" Style="{StaticResource Works.Primary}"
                                 Content="{Binding SendLabel}" AccessibleName="{Binding SendLabel}" Command="{Binding Send}" Height="30" />
-                <sdk:WorkButton x:Name="PART_ExitReply" DockPanel.Dock="Right" Content="取消回复" Command="{Binding NewThread}"
-                                ToolTip="退出回复并保留草稿 (Esc)" Visibility="{Binding NewThreadVisibility}" Margin="0,0,4,0" Height="30" />
+                <sdk:WorkButton x:Name="PART_ExitReply" DockPanel.Dock="Right" Content="{Binding CancelLabel}" Command="{Binding NewThread}"
+                                ToolTip="取消当前目标并保留草稿 (Esc)" Visibility="{Binding NewThreadVisibility}" Margin="0,0,4,0" Height="30" />
                 <TextBlock Style="{StaticResource Works.SecondaryText}" Text="Ctrl + Enter 发送" VerticalAlignment="Center"
                            FontSize="11" TextTrimming="CharacterEllipsis" />
               </DockPanel>
@@ -2672,8 +2672,14 @@
               <TextBox x:Name="PART_Paragraph" Style="{StaticResource Works.Field}" MinHeight="94" MaxHeight="140" IsReadOnly="{Binding IsReadOnly}"
                        TextWrapping="Wrap" AcceptsReturn="True" VerticalScrollBarVisibility="Auto" Margin="0,0,0,10"
                        Text="{Binding Content, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" automation:AutomationProperties.Name="当前段落文字" />
-              <sdk:WorkButton Style="{StaticResource Works.Outline}" Content="插入行内公式" Command="{Binding InsertEquation}"
-                              Visibility="{Binding TextBoxOptions}" HorizontalAlignment="Left" Height="29" Margin="0,0,0,10" automation:AutomationProperties.Name="在段落中插入公式" />
+              <Grid Visibility="{Binding TextBoxOptions}" Margin="0,0,0,10">
+                <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                <sdk:WorkButton Style="{StaticResource Works.Outline}" Content="插入行内公式" Command="{Binding InsertEquation}"
+                                Height="30" Margin="0,0,3,0" Padding="4,0" automation:AutomationProperties.Name="在段落中插入公式" />
+                <sdk:WorkButton x:Name="PART_CommentSelection" Grid.Column="1" Style="{StaticResource Works.Outline}" Content="批注选区"
+                                Command="{Binding CommentSelection}" Height="30" Margin="3,0,0,0" Padding="4,0"
+                                ToolTip="批注选中文字 (Ctrl+Alt+M)" AccessibleName="给选中文字添加批注" />
+              </Grid>
               <Border Background="{DynamicResource Works.Paper}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="1" CornerRadius="7" Padding="9" Margin="0,0,0,9">
                 <StackPanel>
                   <TextBlock Style="{StaticResource Works.GroupLabel}" Text="字符样式" />
