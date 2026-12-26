@@ -1182,6 +1182,22 @@ var edited = WordSdk.ApplyCharacterFormat(word, selection, change);
 
 `ApplyCharacterFormat` 使用当前文档修订，一次提交所有已选范围。空的变更字段保留现有属性。检查结果中混合的属性返回空值。字体和颜色输入使用直接值，`TextHighlightColor.None` 清除高亮，`TextBaseline.Normal` 恢复基线，`Hidden: false` 显示选中的隐文。DOCX 和 JWORK 保存字符属性及支持的样式继承。追踪修订时格式修改保留原先格式供审阅。 [WordprocessingML 字符属性](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.wordprocessing.runproperties?view=openxml-3.0.1) · [上下标](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.wordprocessing.verticaltextalignment?view=openxml-3.0.1)
 
+### Word 着重号
+
+`TextFormat.Emphasis` 和 `TextStyleProperties.Emphasis` 支持直接格式与样式继承。未指定时沿用样式，显式 `TextEmphasisMark.None` 清除着重号并覆盖继承值。混合选区的 `InspectCharacterFormat` 返回的 `Emphasis` 为空。
+
+```csharp
+// 选择“核对金额后提交”中的“金额”。每次编辑后重新获取版式。
+var page = await WordSdk.GetPageTextLayoutAsync(word, 1);
+var range = page.SelectText([new(new(paragraph.Id, 2), new(paragraph.Id, 4))]);
+var change = new WordCharacterFormatChange { Emphasis = TextEmphasisMark.UnderDot };
+WordSdk.ApplyCharacterFormat(word, range, change);
+```
+
+分页编辑的「字符格式 → 着重号」可设置下点 `UnderDot`、上点 `Dot`、上圈 `Circle` 和逗号形 `Comma`。模板可绑定 `Character.SetEmphasis`，将枚举名称作为命令参数。固定页面按字素绘制标记，跳过空白。选中、复制和搜索仍使用原文，连续编辑视图保留设置但不绘制标记。
+
+DOCX 使用 [w:em 字符属性](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.wordprocessing.emphasis?view=openxml-3.0.1) 和[原生取值](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.wordprocessing.emphasismarkvalues?view=openxml-3.0.1)。JWORK 保留模型。HTML 使用 `text-emphasis-style` 和 [`text-emphasis-position`](https://developer.mozilla.org/en-US/docs/Web/CSS/Reference/Properties/text-emphasis-position) 的支持子集。导出到 ODT、RTF 会提示着重号丢失。 [完整无窗口示例](../samples/Jalium.Works.Sdk.Headless/WordEmphasisExample.cs)
+
 ### Word 打印版式
 
 `WordSdk.OpenPrintJobAsync(session, options, revision)` 准备一份冻结的打印任务。已有 `WordPagePreview` 可调用 `CreatePrintJob(options)` 复用原文页幅和页数。`WordPrintOptions.Ranges` 使用从 1 开始的版式物理页码，支持多个闭区间。重叠的范围会合并，所选页保持文档顺序。`SourcePageCount` 返回应用选区和拼版前的页数。

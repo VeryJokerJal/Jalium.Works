@@ -13,6 +13,9 @@ namespace Jalium.Works.Tests;
 
 public sealed class WordEmphasisTests
 {
+    [Fact]
+    public Task PublicSdkExamplePreservesSelectedText() => WordEmphasisExample.RunAsync(default);
+
     [Theory]
     [InlineData(TextEmphasisMark.Dot)]
     [InlineData(TextEmphasisMark.Comma)]

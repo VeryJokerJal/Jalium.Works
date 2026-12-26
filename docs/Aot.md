@@ -4,6 +4,8 @@ Jalium Works 使用 .NET 10 Native AOT 构建 Windows x64 和 Linux x64 的桌�
 
 ## 持续验证
 
+[Word 着重号示例](../samples/Jalium.Works.Sdk.Headless/WordEmphasisExample.cs) 在内存中为中文选区加下点，重新打开 DOCX，核对文字与选区，输出单页 PNG 和 PDF，并撤销编辑。Windows 和 Linux 无窗口示例均要求 `WORKS_WORD_EMPHASIS_SDK_OK`。Linux 桌面通过 Jalium 模板切换五种选项，核对键盘焦点、撤销和重做，要求 `WORKS_WORD_EMPHASIS_DESKTOP_OK`。
+
 [资源限制示例](../samples/Jalium.Works.Sdk.Headless/ResourceLimitsExample.cs) 在内存中使用普通文档和静态扩展。无窗口消费者必须输出 `WORKS_RESOURCE_LIMITS_SDK_OK`。示例逐项核对以下结果。
 
 - 文本流超限后，使用正确的上限可以正常打开。大尺寸页面的 PNG 输出超限时不留下部分图片，缩小裁剪区域后可以继续输出。
