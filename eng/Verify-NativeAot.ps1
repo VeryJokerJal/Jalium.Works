@@ -379,7 +379,7 @@ JALIUM_WORKS_VERIFY_COMMANDS=restart "$1"
     }
     $version = [string]([xml](Get-Content -LiteralPath Directory.Build.props -Raw)).Project.PropertyGroup[0].Version
     $hashes = @{}
-    foreach ($product in 'Engine', 'Output', 'Sdk', 'Word', 'Excel', 'PowerPoint', 'Pdf', 'Notes', 'Mail', 'Project') {
+    foreach ($product in 'Engine', 'Output', 'Sdk', 'Word', 'Excel', 'PowerPoint', 'Pdf', 'Notes', 'Mail', 'Project', 'Visio') {
         $id = "Jalium.Works.$product"
         Invoke-CheckedDotNet @('pack', "src/$id", '-c', 'Release', '--disable-build-servers', '-o', $feed,
             '-p:RestoreLockedMode=true', '-p:ContinuousIntegrationBuild=true', "-p:ArtifactsPath=$work/build/pack")

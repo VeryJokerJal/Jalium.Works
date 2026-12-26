@@ -10,9 +10,12 @@ Jalium Works SDK provides product-specific document editing, revision snapshots,
 | Jalium.Works.Pdf | `PdfSdk` | `PdfReader` |
 | Jalium.Works.Notes | `NotesSdk` | `NotesWorkspace` |
 | Jalium.Works.Project | `ProjectSdk` | `ProjectWorkspace` |
+| Jalium.Works.Visio | `VisioSdk` | `VisioWorkspace` |
 | Jalium.Works.Mail | `MailSdk`, `CalendarSdk`, `ContactsSdk`, `TasksSdk` | `MailWorkspace`, `CalendarWorkspace`, `ContactsWorkspace`, `TasksWorkspace` |
 
 Use `ProjectSdk.Schedule` to calculate a work breakdown structure, critical tasks, daily resource usage and costs. `ProjectSdk.OpenOrCreateAsync` opens a revisioned local `.jplan` file. In a Jalium host, merge `ProjectSdk.CreateTheme()` and bind `ProjectWorkspace.StoragePath`. The scheduler uses project-local dates and supports whole-task leveling.
+
+Use `VisioSdk.Create("Purchasing", DiagramTemplate.Flowchart)` to start a drawing. `VisioSdk.FromDocument` creates an in-memory session and `VisioSdk.OpenOrCreateAsync` opens a revisioned `.jdiagram` store. Change shapes and connections with `WithShape`, `Move` and `WithConnector`, then commit the draft with `ApplyAsync`. `GetScene` derives routed paths. `RenderSvg` and `RenderPdfAsync` include visible, printable layers. Merge `VisioSdk.CreateTheme()` in a Jalium host and set `VisioWorkspace.StoragePath` to enable local autosave.
 
 Word, Excel, PowerPoint, and PDF expose `OpenAsync` and a typed `GetDocument` method. Use the session's `GetSnapshot` and `ApplyCommands` to work with revisions. Use `SaveCopyAsync` to write to a host-owned stream. `NotesSdk.OpenOrCreateAsync` opens a local `.jnotes` store. `MailSdk.OpenWorkspaceAsync` opens a local mailbox directory for EML and drafts.
 
