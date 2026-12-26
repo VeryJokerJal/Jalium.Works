@@ -255,6 +255,30 @@ public partial class WorksWindow
         }
         Console.WriteLine("WORKS_NATIVE_MODERN_PRESENTATION_REVIEW_DESKTOP_OK");
 
+        await WaitAsync(() => LifetimePart<WorkButton>(modernEditor, "PART_DuplicateSlide") is { IsVisible: true, IsEnabled: true },
+            "find the duplicate command on the reviewed slide");
+        LifetimePart<WorkButton>(modernEditor, "PART_DuplicateSlide")!.PerformClick();
+        await WaitAsync(() => modernTab.Session.Snapshot.Document is PresentationDocument { Slides.Length: 2, CommentThreads.Length: 2 } &&
+            Find<WorkButton>(modernPane, button => button.Content is "解决" && button.IsEnabled) is not null,
+            "select the copy of the reviewed slide");
+        Find<WorkButton>(modernPane, button => button.Content is "解决" && button.IsEnabled)!.PerformClick();
+        await WaitAsync(() => modernTab.Session.Snapshot.Document is PresentationDocument deck &&
+            deck.CommentThreads is [{ Resolved: false }, { Resolved: true } copied] && copied.Anchor.SlideId == deck.Slides[1].Id,
+            "resolve only the copied review");
+        if (!await _model.SaveAsync(modernTab, saveAs: false) || modernTab.Session.IsDirty)
+            throw new InvalidOperationException("Saving the modern review copy changed the source location.");
+        await using (var saved = await PowerPointSdk.OpenAsync(modernPath))
+        {
+            var slides = PowerPointSdk.GetDocument(saved).Slides;
+            var sourceReview = PowerPointSdk.GetCommentThreads(saved, slides[0].Id).Single();
+            var copiedReview = PowerPointSdk.GetCommentThreads(saved, slides[1].Id).Single();
+            if (sourceReview.Resolved || !copiedReview.Resolved || sourceReview.Id == copiedReview.Id ||
+                copiedReview.Anchor.ObjectId != slides[1].Objects.Single().Id || copiedReview.Anchor.ObjectId == textBox.Id ||
+                copiedReview.Messages[2].Body != modernReply || copiedReview.Messages[2].ReplyTo != copiedReview.Messages[0].Id)
+                throw new InvalidOperationException("Duplicating the reviewed slide lost its independent object, reply or state.");
+        }
+        Console.WriteLine("WORKS_NATIVE_MODERN_REVIEW_COPY_DESKTOP_OK");
+
         async Task<T> OpenAsync<T>(string path) where T : DocumentPane
         {
             await _model.OpenPathAsync(path, remember: false, autoShow: true);

@@ -42,8 +42,10 @@ public sealed class ModernSlideReviewTests
                 extensions.Add(new XElement(P + "ext", new XAttribute("uri", "{BB962C8B-B14F-4D97-AF65-F5344CB8AC3E}"),
                     new XElement(p14 + "creationId", new XAttribute("val", 417))));
                 var properties = slide.Descendants(P + "sp").First().Descendants(P + "cNvPr").First();
-                properties.Add(new XElement(A + "extLst", new XElement(A + "ext", new XAttribute("uri", "{FF2B5EF4-FFF2-40B4-BE49-F238E27FC236}"),
-                    new XElement(a16 + "creationId", new XAttribute("id", drawingId)))));
+                var drawingExtensions = properties.Element(A + "extLst");
+                if (drawingExtensions is null) properties.Add(drawingExtensions = new XElement(A + "extLst"));
+                drawingExtensions.Add(new XElement(A + "ext", new XAttribute("uri", "{FF2B5EF4-FFF2-40B4-BE49-F238E27FC236}"),
+                    new XElement(a16 + "creationId", new XAttribute("id", drawingId))));
                 Write(zip, SlidePart, slide);
                 var comments = Read(zip, CommentsPart);
                 comments.Descendants(Pc + "sldMk").Single().SetAttributeValue("cId", 417);
@@ -53,6 +55,7 @@ public sealed class ModernSlideReviewTests
                 Write(zip, CommentsPart, comments);
                 originalComments = ReadBytes(zip, CommentsPart);
             }
+            ValidatePresentation(path);
 
             await using var session = await PowerPointSdk.OpenAsync(path);
             var original = PowerPointSdk.GetCommentThreads(session).Single(thread => thread.Messages[0].Body == FirstBody);
@@ -120,9 +123,7 @@ public sealed class ModernSlideReviewTests
                 Assert.Equal(2, Read(zip, AuthorsPart).Elements(Modern + "author").Count());
                 Assert.Equal(mixed, zip.GetEntry("ppt/commentAuthors.xml") is not null);
             }
-            using (var document = Pptx.Open(path, false))
-                Assert.Empty(new OpenXmlValidator(FileFormatVersions.Microsoft365).Validate(document)
-                    .Select(item => $"{item.Part?.Uri} {item.Path?.XPath} {item.Description}"));
+            ValidatePresentation(path);
             await using (var opened = await PowerPointSdk.OpenAsync(path))
             {
                 var threads = PowerPointSdk.GetCommentThreads(opened);
@@ -147,11 +148,112 @@ public sealed class ModernSlideReviewTests
                 Assert.Empty(Read(zip, NativeSlide(zip, 1).Part).Descendants(Modern + "commentRel"));
                 Assert.Equal(originalComments, ReadBytes(zip, CommentsPart));
             }
+            ValidatePresentation(path);
             await using var final = await PowerPointSdk.OpenAsync(path);
             Assert.True(PowerPointSdk.GetCommentThreads(final).Single(item => item.Id == added).Resolved);
             Assert.DoesNotContain(PowerPointSdk.GetCommentThreads(final), item => item.Id == copied.Id);
         }
         finally { File.Delete(path); }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task RemovingOneSideOfACopyLeavesExactlyOneIndependentReview(bool removeSource)
+    {
+        using var bytes = await ModernFixtureAsync();
+        await using var session = await PowerPointSdk.OpenAsync(bytes, new("independent-copy.pptx"));
+        var original = Assert.Single(PowerPointSdk.GetCommentThreads(session));
+        var copy = Guid.NewGuid();
+        PowerPointSdk.ReplyToComment(session, original.Id, "Nori", "Added before duplicating", replyTo: original.Messages[1].Id);
+        PowerPointSdk.DuplicateSlide(session, original.Anchor.SlideId, copy);
+        var clone = Assert.Single(PowerPointSdk.GetCommentThreads(session, copy));
+        PowerPointSdk.DeleteComment(session, removeSource ? original.Id : clone.Id);
+        var survivor = Assert.Single(PowerPointSdk.GetCommentThreads(session));
+        using var saved = new MemoryStream();
+        await session.SaveCopyAsync(saved, Engine.DocumentFormat.Pptx);
+        using (var zip = new ZipArchive(saved, ZipArchiveMode.Read, leaveOpen: true))
+        {
+            var pruned = NativeSlide(zip, removeSource ? 0 : 1).Part;
+            Assert.Empty(Read(zip, pruned).Descendants(Modern + "commentRel"));
+            var relations = Read(zip, "ppt/slides/_rels/" + Path.GetFileName(pruned) + ".rels");
+            Assert.DoesNotContain(relations.Elements(), item => ((string?)item.Attribute("Type"))?.EndsWith("/comments", StringComparison.Ordinal) == true);
+            Assert.Single(zip.Entries, item => item.FullName.StartsWith("ppt/comments/", StringComparison.Ordinal));
+            Assert.Equal(removeSource, zip.GetEntry(CommentsPart) is null);
+            var native = Read(zip, ModernPart(zip, NativeSlide(zip, removeSource ? 1 : 0).Part)).Element(Modern + "cm")!;
+            Assert.Equal(NativeAuthorId, (string?)native.Attribute("authorId"));
+            Assert.Equal(2, native.Descendants(Modern + "reply").Count());
+        }
+        saved.Position = 0;
+        await using var opened = await PowerPointSdk.OpenAsync(saved, new("single-review.pptx"));
+        var actual = Assert.Single(PowerPointSdk.GetCommentThreads(opened));
+        Assert.Equal(survivor.Id, actual.Id);
+        Assert.Equal(survivor.Anchor, actual.Anchor);
+        Assert.Equal(survivor.Messages.ToArray(), actual.Messages.ToArray());
+        Assert.Equal(actual.Messages[1].Id, actual.Messages[2].ReplyTo);
+    }
+
+    [Theory]
+    [InlineData("anchor")]
+    [InlineData("reply")]
+    [InlineData("identity")]
+    public async Task AmbiguousNativeReviewCannotBeSilentlyRemovedOrRegenerated(string defect)
+    {
+        using var bytes = await ModernFixtureAsync();
+        using (var zip = new ZipArchive(bytes, ZipArchiveMode.Update, leaveOpen: true))
+        {
+            if (defect == "identity")
+            {
+                const string path = "jalium/identities.xml";
+                var identities = Read(zip, path);
+                var slide = identities.Elements().Single(node => (string?)node.Attribute("key") == "slide:0");
+                var slideId = Guid.Parse((string)slide.Attribute("id")!);
+                var duplicate = Guid.NewGuid();
+                foreach (var native in new[] { NativeThreadId, NativeReplyId })
+                    identities.Add(new XElement(slide.Name, new XAttribute("key", $"ppt-review-modern:{slideId:N}:{Guid.Parse(native):N}:message"),
+                        new XAttribute("id", duplicate)));
+                Write(zip, path, identities);
+            }
+            else
+            {
+                var comments = Read(zip, CommentsPart);
+                if (defect == "anchor") comments.Descendants(Ac + "spMk").Single()
+                    .SetAttributeValue(XNamespace.Get("urn:test:review") + "opaque", "keep");
+                else comments.Descendants(Modern + "replyLst").Single().Add(new XComment("keep"));
+                Write(zip, CommentsPart, comments);
+            }
+        }
+        bytes.Position = 0;
+        await using var session = await PowerPointSdk.OpenAsync(bytes, new("ambiguous-review.pptx"));
+        var thread = Assert.Single(PowerPointSdk.GetCommentThreads(session));
+        Assert.Equal(defect == "identity" ? 1 : 2, thread.Messages.Length);
+        PowerPointSdk.DeleteComment(session, thread.Id);
+        Assert.Contains(session.PreflightSave(Engine.DocumentFormat.Pptx).Notices,
+            item => item.Code == "PPT-PACKAGE-COMMENTS" && item.Location == CommentsPart);
+        PowerPointSdk.DuplicateSlide(session, thread.Anchor.SlideId, Guid.NewGuid());
+        var blocked = session.PreflightSave(Engine.DocumentFormat.Pptx);
+        Assert.Contains(blocked.Notices, item => item.Code == "PPT-PACKAGE-COMMENTS" && item.Location == CommentsPart &&
+            item.Targets.Single().ContainerId == thread.Anchor.SlideId);
+    }
+
+    private static async Task<MemoryStream> ModernFixtureAsync()
+    {
+        var shape = new SlideObject(Guid.NewGuid(), SlideObjectKind.Text, new(12, 18, 120, 40), "Amount");
+        var slide = new Slide(Guid.NewGuid(), "#FFFFFF", [shape]);
+        var bytes = new MemoryStream();
+        await using var seed = PowerPointSdk.FromDocument(new PresentationDocument(Guid.NewGuid(), [slide]));
+        await seed.SaveCopyAsync(bytes, Engine.DocumentFormat.Pptx);
+        using (var zip = new ZipArchive(bytes, ZipArchiveMode.Update, leaveOpen: true)) Attach(zip);
+        bytes.Position = 0;
+        return bytes;
+    }
+
+    private static void ValidatePresentation(string path)
+    {
+        using var document = Pptx.Open(path, false);
+        var errors = new OpenXmlValidator(FileFormatVersions.Microsoft365).Validate(document)
+            .Select(item => $"{item.Part?.Uri} {item.Path?.XPath} {item.Description}").ToArray();
+        if (errors.Length > 0) Assert.Fail(string.Join(Environment.NewLine, errors));
     }
 
     private static (string Part, uint Id) NativeSlide(ZipArchive zip, int index)
@@ -254,12 +356,7 @@ public sealed class ModernSlideReviewTests
                 secondPart = Assert.Single(zip.Entries.Select(item => item.FullName), name =>
                     name.StartsWith("ppt/comments/modern-comment-works", StringComparison.Ordinal));
             }
-            using (var document = Pptx.Open(path, false))
-            {
-                var errors = new OpenXmlValidator(FileFormatVersions.Microsoft365).Validate(document)
-                    .Select(item => $"{item.Part?.Uri} {item.Path?.XPath} {item.Description}");
-                Assert.Empty(errors);
-            }
+            ValidatePresentation(path);
             await using (var reopened = await PowerPointSdk.OpenAsync(path))
             {
                 var actual = PowerPointSdk.GetCommentThreads(reopened);
