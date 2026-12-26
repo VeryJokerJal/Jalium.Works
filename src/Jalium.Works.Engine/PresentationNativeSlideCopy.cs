@@ -24,6 +24,7 @@ internal sealed class PresentationNativeSlideCopyPlanner(PresentationPackageLayo
         .Select(edge => edge.Target).ToHashSet(StringComparer.OrdinalIgnoreCase);
 
     internal PresentationNativeSlideCopy? Plan(PresentationSourceSlide source, Slide original, int originIndex, Slide copy, int copyIndex,
+        PresentationCopyPath path,
         out CompatibilityNotice? blocked, out bool canRegenerate)
     {
         blocked = null;
@@ -35,7 +36,7 @@ internal sealed class PresentationNativeSlideCopyPlanner(PresentationPackageLayo
             return null;
         }
 
-        var expected = DuplicatePresentationSlide.CopySlide(original, copy.Id, out var objectIds);
+        var expected = path.CopySlide(original, out var objectIds);
         if (!SameStructure(expected, copy))
         {
             blocked = Dependency(source.Part, original.Id, "同一次编辑更改了副本的版式、动画或阅读顺序。");
@@ -57,7 +58,7 @@ internal sealed class PresentationNativeSlideCopyPlanner(PresentationPackageLayo
         var parts = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var pending = new Queue<string>();
         pending.Enqueue(source.Part);
-        int commentParts = 0;
+        var commentParts = new HashSet<PresentationCopyRelationship>();
         while (pending.TryDequeue(out var part))
         {
             if (!parts.Add(part)) continue;
@@ -76,8 +77,10 @@ internal sealed class PresentationNativeSlideCopyPlanner(PresentationPackageLayo
                 var kind = OpenXmlFormat.CopyRelationshipKind(edge.Type);
                 if (kind is PresentationCopyRelationship.Comment or PresentationCopyRelationship.ModernComment)
                 {
-                    if (kind == PresentationCopyRelationship.Comment && source.CopyableComments && part == source.Part && ++commentParts == 1 &&
-                        !_outgoing[edge.Target].Any()) continue;
+                    if (source.CopyableComments && part == source.Part && commentParts.Add(kind) && !_outgoing[edge.Target].Any() &&
+                        (kind == PresentationCopyRelationship.Comment ||
+                         layout.Review.Modern.Pages.TryGetValue(original.Id, out var modern) && modern.CanPrune && modern.Part == edge.Target))
+                        continue;
                     blocked = Dependency(edge.Target, original.Id, "源批注部件含有无法独立复制的扩展。");
                     return null;
                 }
@@ -124,9 +127,9 @@ internal sealed class PresentationNativeSlideCopyPlanner(PresentationPackageLayo
             if (!key.StartsWith(prefix, StringComparison.Ordinal)) continue;
             var suffix = key.AsSpan(prefix.Length);
             if (suffix.StartsWith("shape:", StringComparison.Ordinal))
-                identities.Add(KeyValuePair.Create(string.Concat(destination, ":", suffix), DuplicatePresentationSlide.CopyObjectId(copy.Id, id)));
+                identities.Add(KeyValuePair.Create(string.Concat(destination, ":", suffix), path.ObjectId(id)));
             else if (suffix.StartsWith("animation:", StringComparison.Ordinal))
-                identities.Add(KeyValuePair.Create(string.Concat(destination, ":", suffix), DuplicatePresentationSlide.CopyAnimationId(copy.Id, id)));
+                identities.Add(KeyValuePair.Create(string.Concat(destination, ":", suffix), path.AnimationId(id)));
         }
         return new(source.Part, source.NotesPart, [.. parts], identities.ToImmutable(), notes,
             expected.Hidden == copy.Hidden ? null : copy.Hidden, shapes.ToImmutable());
@@ -137,8 +140,7 @@ internal sealed class PresentationNativeSlideCopyPlanner(PresentationPackageLayo
         {
             Objects = expected.Objects,
             InheritedArtwork = expected.InheritedArtwork,
-            DuplicateSourceId = expected.DuplicateSourceId,
-            DuplicateOriginId = expected.DuplicateOriginId,
+            DuplicateSources = expected.DuplicateSources,
             Animations = expected.Animations,
             ReadingOrder = expected.ReadingOrder,
             Rehearsal = expected.Rehearsal,

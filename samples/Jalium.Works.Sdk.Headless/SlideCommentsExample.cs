@@ -102,6 +102,38 @@ internal static class SlideCommentsExample
         if ((string?)native.Attribute("status") != "active" || native.Element(ns + "replyLst")?.Elements(ns + "reply").Count() != 2)
             throw new InvalidDataException("The package did not retain its modern comment markup.");
         Console.WriteLine("WORKS_NATIVE_MODERN_PRESENTATION_REVIEW_SDK_OK");
+        await VerifyModernCopiesAsync(reopened, changed, token);
+    }
+
+    private static async Task VerifyModernCopiesAsync(WorksSession session, SlideCommentThread source, CancellationToken token)
+    {
+        Guid copy = Guid.NewGuid();
+        PowerPointSdk.DuplicateSlide(session, source.Anchor.SlideId, copy);
+        var thread = PowerPointSdk.GetCommentThreads(session, copy).Single();
+        PowerPointSdk.SetCommentResolved(session, thread.Id, true);
+        var added = new Slide(Guid.NewGuid(), null, []);
+        PowerPointSdk.InsertSlide(session, 2, added);
+        var note = PowerPointSdk.AddComment(session, added.Id, null, "Mori", "Review this page separately.");
+        using var saved = new MemoryStream();
+        var result = await session.SaveCopyAsync(saved, DocumentFormat.Pptx, cancellationToken: token);
+        if (!result.Preview.Notices.Any(notice => notice.Code == "PPT-PACKAGE-NATIVE-SLIDE-COPY"))
+            throw new InvalidDataException("The reviewed slide was not duplicated inside its original PPTX.");
+        using (var zip = new ZipArchive(saved, ZipArchiveMode.Read, leaveOpen: true))
+        {
+            if (zip.GetEntry("ppt/commentAuthors.xml") is not null ||
+                zip.Entries.Count(entry => entry.FullName.StartsWith("ppt/comments/modern-comment-works", StringComparison.Ordinal)) != 2)
+                throw new InvalidDataException("An inserted or copied slide lost its native modern review part.");
+        }
+        saved.Position = 0;
+        await using var reopened = await PowerPointSdk.OpenAsync(saved, new("copied-modern-review.pptx"), token);
+        var actual = PowerPointSdk.GetCommentThreads(reopened, copy).Single();
+        if (actual.Id != thread.Id || actual.Id == source.Id || !actual.Resolved ||
+            actual.Anchor.ObjectId != PowerPointSdk.GetDocument(reopened).Slides[1].Objects.Single().Id ||
+            actual.Anchor.ObjectId == source.Anchor.ObjectId || actual.Messages[2].ReplyTo != thread.Messages[1].Id ||
+            PowerPointSdk.GetCommentThreads(reopened, source.Anchor.SlideId).Single().Resolved ||
+            PowerPointSdk.GetCommentThreads(reopened, added.Id).Single().Id != note)
+            throw new InvalidDataException("The new or copied review changed its identity, target, hierarchy or resolution.");
+        Console.WriteLine("WORKS_NATIVE_MODERN_REVIEW_COPY_SDK_OK");
     }
 
     private static void CheckNativeComments(Stream copy)

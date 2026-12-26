@@ -551,6 +551,10 @@ internal static partial class OpenXmlFormat
         package.Add("ppt/theme/theme1.xml", DeckTheme(), ThemeMime);
     }
 
+    internal static Dictionary<Guid, int> PresentationShapeNumbers(Slide slide) =>
+        SlideObjectTree.All(slide.Objects).Select((item, index) => (item.Id, Number: index + 2))
+            .ToDictionary(item => item.Id, item => item.Number);
+
     private sealed class PresentationSlideWriter(PackageWriter package, PresentationDocument document,
         SlideVisualWriter visualWriter, IReadOnlyDictionary<Guid, int> slideNumbers, IReadOnlyDictionary<Guid, uint> showNumbers)
     {
@@ -569,8 +573,7 @@ internal static partial class OpenXmlFormat
             };
             var external = new List<(string Id, string Type, string Target)>();
             var bulletWriter = new PresentationBulletWriter(package, document.Assets, slideRelations);
-            var nativeShapeNumbers = SlideObjectTree.All(slide.Objects).Select((item, index) => (item.Id, Number: index + 2))
-                .ToDictionary(item => item.Id, item => item.Number);
+            var nativeShapeNumbers = PresentationShapeNumbers(slide);
             var objects = slide.Objects.Select(value => WriteObject(value));
             XElement WriteObject(SlideObject value, bool summaryItem = false)
             {

@@ -112,7 +112,7 @@ internal sealed record PresentationPackageEdit(ImmutableArray<PresentationSlideE
         if (blocked is not null) return null;
         var insertion = PresentationSlideInsertion.Create(before, after, layout, removed, removal, out blocked);
         if (blocked is not null) return null;
-        var review = PresentationReviewEdit.Create(before, after, layout, out blocked);
+        var review = PresentationReviewEdit.Create(before, after, layout, insertion, out blocked);
         if (blocked is not null) return null;
         if (after with { HandoutMaster = before.HandoutMaster, Slides = before.Slides,
                 Sections = before.Sections, Assets = before.Assets, MediaAssets = before.MediaAssets, VisualAssets = before.VisualAssets,

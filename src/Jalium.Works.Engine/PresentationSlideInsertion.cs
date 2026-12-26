@@ -7,7 +7,8 @@ internal sealed record PresentationSlideInsertionSource(bool CanWritePages, Immu
 
 internal sealed record PresentationSlideAddition(Guid Id, int Index, string Layout, PresentationNativeSlideCopy? Copy);
 
-internal sealed record PresentationSlideInsertion(PresentationDocument Document, ImmutableArray<PresentationSlideAddition> Pages)
+internal sealed record PresentationSlideInsertion(PresentationDocument Document, ImmutableArray<PresentationSlideAddition> Pages,
+    ImmutableDictionary<Guid, PresentationModernInsertedPage> ModernPages)
 {
     internal static PresentationSlideInsertion? Create(PresentationDocument before, PresentationDocument after,
         PresentationPackageLayout layout, ImmutableHashSet<Guid> removed, PresentationSlideRemoval? removal, out CompatibilityNotice? blocked)
@@ -28,12 +29,6 @@ internal sealed record PresentationSlideInsertion(PresentationDocument Document,
             blocked = Dependency(layout.MainPart, added[0].slide.Id, "源文稿的自定义放映含有需要保留的扩展关系。");
             return null;
         }
-        var ids = added.Select(item => item.slide.Id).ToHashSet();
-        if (!source.CanWriteComments && after.CommentThreads.FirstOrDefault(thread => ids.Contains(thread.Anchor.SlideId)) is { } thread)
-        {
-            blocked = Dependency(source.CommentAuthors ?? layout.MainPart, thread.Anchor.SlideId, "源文稿的批注作者部件无法安全追加。");
-            return null;
-        }
         if (!source.CanWriteNotes && added.FirstOrDefault(item => item.slide.Notes.Length != 0).slide is { } notesSlide)
         {
             blocked = Dependency(source.NotesMaster ?? layout.MainPart, notesSlide.Id, "源文稿的讲者备注母版无法安全追加。");
@@ -41,22 +36,42 @@ internal sealed record PresentationSlideInsertion(PresentationDocument Document,
         }
 
         var pages = ImmutableArray.CreateBuilder<PresentationSlideAddition>(added.Length);
+        var modern = ImmutableDictionary.CreateBuilder<Guid, PresentationModernInsertedPage>();
+        var originalComments = before.CommentThreads.ToLookup(thread => thread.Anchor.SlideId);
+        var comments = after.CommentThreads.ToLookup(thread => thread.Anchor.SlideId);
         PresentationNativeSlideCopyPlanner? copies = null;
         foreach (var (slide, index) in added)
         {
             string? copiedLayout = null;
             PresentationNativeSlideCopy? copy = null;
-            Guid? origin = slide.DuplicateSourceId is { } direct && existing.ContainsKey(direct) ? direct : slide.DuplicateOriginId;
-            if (origin is { } original && layout.Slides.TryGetValue(original, out var opened) && existing.TryGetValue(original, out var prior))
+            var path = PresentationCopyPath.From(slide, layout);
+            if (path is { Source: var original } && layout.Slides.TryGetValue(original, out var opened) && existing.TryGetValue(original, out var prior))
             {
+                if (layout.Review.Modern.Pages.TryGetValue(original, out var priorReview) &&
+                    (!priorReview.CanEdit || priorReview.Part is not null && (!opened.CopyableComments || !priorReview.CanPrune)))
+                {
+                    blocked = PresentationReviewEdit.Dependency(priorReview.Part ?? opened.Part, original);
+                    return null;
+                }
                 copies ??= new(layout, removed, removal, [.. before.Slides.Select(item => item.Id)], after.Slides.Length);
-                copy = copies.Plan(opened, prior.Slide, prior.Index, slide, index, out var problem, out bool canRegenerate);
+                copy = copies.Plan(opened, prior.Slide, prior.Index, slide, index, path, out var problem, out bool canRegenerate);
                 if (copy is null && (!canRegenerate || opened.CopyDependency is not null))
                 {
                     blocked = problem ?? Dependency(opened.CopyDependency ?? opened.Part, original, "源页包含无法复制为可编辑对象的原生扩展。");
                     return null;
                 }
                 copiedLayout = opened.LayoutPart;
+            }
+            if (comments.Contains(slide.Id))
+            {
+                var review = PresentationModernInsertedPage.Create(layout, slide, path, copy, originalComments, comments[slide.Id], out blocked);
+                if (blocked is not null) return null;
+                if (review is not null) modern.Add(slide.Id, review);
+                if (!source.CanWriteComments && comments[slide.Id].Any(thread => review?.Threads.ContainsKey(thread.Id) != true))
+                {
+                    blocked = Dependency(source.CommentAuthors ?? layout.MainPart, slide.Id, "源文稿的批注作者部件无法安全追加。");
+                    return null;
+                }
             }
             string? slideLayout = slide.Design is { } design
                 ? source.Layouts.GetValueOrDefault(design.LayoutId)
@@ -68,7 +83,12 @@ internal sealed record PresentationSlideInsertion(PresentationDocument Document,
             }
             pages.Add(new(slide.Id, index, slideLayout, copy));
         }
-        return new(after, pages.MoveToImmutable());
+        var donor = modern.Count == 0 ? after : after with
+        {
+            CommentThreads = [.. after.CommentThreads.Where(thread =>
+                !modern.TryGetValue(thread.Anchor.SlideId, out var review) || !review.Threads.ContainsKey(thread.Id))]
+        };
+        return new(donor, pages.MoveToImmutable(), modern.ToImmutable());
     }
 
     private static CompatibilityNotice Dependency(string part, Guid slide, string reason) =>

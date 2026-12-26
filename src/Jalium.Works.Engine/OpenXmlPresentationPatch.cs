@@ -211,9 +211,21 @@ internal static partial class OpenXmlFormat
         }
         if (edit.Handout is { } handout) PatchHandoutMaster(package, parts, handout, token);
         var revisedSlides = updatedSlides?.ToImmutable() ?? layout.Slides;
-        string? commentAuthors = edit.Review is { } review ? PatchPresentationReview(package, layout, revisedSlides, review, identityMap, parts, deleted) :
-            layout.Insertion.CommentAuthors;
-        if (insertion is not null) insertion.Write(showNumbers ?? throw InvalidPresentationPatch(), edit.SlideOrder ?? throw InvalidPresentationPatch(), commentAuthors);
+        if (edit.Review is { } review)
+        {
+            var remember = PreparePresentationReviewIdentities(identityMap, review);
+            var authors = PatchClassicPresentationReview(package, layout, review, parts, deleted, remember);
+            WriteInsertedSlides(authors);
+            if (review.Modern is { } modern)
+                PatchModernPresentationReview(package, layout, revisedSlides, modern, insertion, parts, deleted, remember);
+        }
+        else WriteInsertedSlides(layout.Insertion.CommentAuthors);
+
+        void WriteInsertedSlides(string? authors)
+        {
+            insertion?.Write(showNumbers ?? throw InvalidPresentationPatch(), edit.SlideOrder ?? throw InvalidPresentationPatch(), authors);
+        }
+
         var revised = updatedSlides is null && ReferenceEquals(orderSource, layout.SlideOrder) ? null :
             layout with { Slides = revisedSlides, SlideOrder = orderSource };
         byte[] result = WritePatchedPackage(bytes, parts, deleted, token, binaryEdits: binaryEdits, binaryAdditions: binaries);

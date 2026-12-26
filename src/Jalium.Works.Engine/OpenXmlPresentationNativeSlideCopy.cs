@@ -29,6 +29,8 @@ internal static partial class OpenXmlFormat
             string slidePart = Pages[id].Part;
             var paths = copy.Parts.ToDictionary(path => path, path => path == copy.Source ? slidePart : Reserve(path), StringComparer.OrdinalIgnoreCase);
             var slide = _package.Xml(copy.Source);
+            // Reattach only the surviving threads after the copy's native IDs are known.
+            if (ModernCommentExtensions(slide).Any()) RemoveModernCommentExtension(slide);
             XElement? notes = copy.Notes is { } notesPart ? _package.Xml(notesPart) : null;
             RebaseNativeSlideIds(id, slide, notes);
             RemapCopiedSlideNumbers(slide, order);
@@ -96,6 +98,11 @@ internal static partial class OpenXmlFormat
                     if (Attr(entry, "Id") is not { } id || !edges.TryGetValue(id, out var edge)) throw InvalidPresentationPatch();
                     if (edge.External) continue;
                     var kind = CopyRelationshipKind(edge.Type);
+                    if (from == copy.Source && kind == PresentationCopyRelationship.ModernComment)
+                    {
+                        entry.Remove();
+                        continue;
+                    }
                     if (from == copy.Source && kind == PresentationCopyRelationship.Comment)
                     {
                         if (comments is null) entry.Remove();

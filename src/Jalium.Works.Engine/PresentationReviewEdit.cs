@@ -36,13 +36,15 @@ internal sealed record PresentationReviewEdit(ImmutableArray<PresentationReviewP
     ImmutableArray<PresentationCommentAuthor> Authors, ImmutableArray<Guid> ThreadOrder, PresentationModernReviewEdit? Modern)
 {
     internal static PresentationReviewEdit? Create(PresentationDocument before, PresentationDocument after, PresentationPackageLayout layout,
-        out CompatibilityNotice? blocked)
+        PresentationSlideInsertion? insertion, out CompatibilityNotice? blocked)
     {
         blocked = null;
         var source = layout.Review;
         if (before.CommentThreads.IsEmpty && after.CommentThreads.IsEmpty && source.Modern.Pages.IsEmpty) return null;
         var modernThreads = source.Modern.ThreadIds(before, after);
-        var modern = PresentationModernReviewEdit.Create(before, after, layout, modernThreads, out blocked);
+        if (insertion is not null)
+            foreach (var page in insertion.ModernPages.Values) modernThreads.UnionWith(page.Threads.Keys);
+        var modern = PresentationModernReviewEdit.Create(before, after, layout, modernThreads, insertion, out blocked);
         if (blocked is not null) return null;
         var originalSlides = before.Slides.ToDictionary(slide => slide.Id);
         var surviving = after.Slides.Select(slide => slide.Id).ToHashSet();

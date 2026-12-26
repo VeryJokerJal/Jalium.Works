@@ -7,7 +7,7 @@ internal static partial class OpenXmlFormat
 {
     private static void PatchModernPresentationReview(PackageReader package, PresentationPackageLayout layout,
         IReadOnlyDictionary<Guid, PresentationSourceSlide> slides, PresentationModernReviewEdit edit,
-        Dictionary<string, XElement> parts, HashSet<string> deleted, Action<string, Guid, bool> remember)
+        PresentationInsertionWriter? insertion, Dictionary<string, XElement> parts, HashSet<string> deleted, Action<string, Guid, bool> remember)
     {
         var ns = ModernReviewNamespace;
         if (!edit.Authors.IsEmpty)
@@ -31,24 +31,28 @@ internal static partial class OpenXmlFormat
         }
 
         string directory = layout.MainPart[..(layout.MainPart.LastIndexOf('/') + 1)] + "comments/";
+        var templates = new Dictionary<string, Dictionary<Guid, XElement>>(StringComparer.OrdinalIgnoreCase);
         foreach (var page in edit.Pages)
         {
             package.CheckCancellation();
+            var source = page.Source ?? insertion?.ModernPage(page.SlideId) ?? throw InvalidPresentationPatch();
+            string slidePart = page.Source is not null ? slides[page.SlideId].Part :
+                insertion?.Pages[page.SlideId].Part ?? throw InvalidPresentationPatch();
             string path;
             XElement list;
-            if (page.Source.Part is { } previous)
+            if (source.Part is { } previous)
             {
                 path = previous;
                 list = PackageXml(package, parts, path);
             }
             else
             {
-                path = AttachPackagePart(package, page.SlidePart, directory, "modern-comment-works", ".xml",
+                path = AttachPackagePart(package, slidePart, directory, "modern-comment-works", ".xml",
                     ModernReviewRelationship + "comments", ModernCommentsMime, "rIdWorksModernComments", parts, null, out string relationship);
                 parts.Add(path, list = new XElement(ns + "cmLst", new XAttribute(XNamespace.Xmlns + "p188", ns),
                     new XAttribute(XNamespace.Xmlns + "a", A), new XAttribute(XNamespace.Xmlns + "pc", PresentationCommandNamespace),
                     new XAttribute(XNamespace.Xmlns + "ac", DrawingCommandNamespace)));
-                var slide = PackageXml(package, parts, page.SlidePart);
+                var slide = PackageXml(package, parts, slidePart);
                 var pns = slide.Name.Namespace;
                 var root = slide.Element(pns + "extLst");
                 if (root is null) slide.Add(root = new XElement(pns + "extLst"));
@@ -65,7 +69,7 @@ internal static partial class OpenXmlFormat
                 var thread = change.Thread;
                 if (thread is null)
                 {
-                    var removed = page.Source.Threads[change.ThreadId];
+                    var removed = source.Threads[change.ThreadId];
                     Find(removed.NativeId).Remove();
                     remember(PresentationReviewIdentity.ModernKey(page.SlideId, removed.NativeId, "thread"), change.ThreadId, true);
                     foreach (var (id, nativeId) in removed.Messages)
@@ -90,12 +94,36 @@ internal static partial class OpenXmlFormat
                 {
                     var root = change.Added[0];
                     rootId = root.NativeId;
-                    firstReply = 1;
-                    comment = WriteModernComment(root, thread.Resolved);
                     var target = thread.Anchor.ObjectId is { } objectId ? FindDrawing(objectId) : null;
-                    var position = target is null ? thread.Anchor.OriginalPosition : new SlideCommentPosition(0, 0);
-                    comment.AddFirst(WriteModernCommentAnchor(page.Source, target),
-                        new XElement(ns + "pos", new XAttribute("x", Emu(position.X)), new XAttribute("y", Emu(position.Y))));
+                    var anchor = WriteModernCommentAnchor(source, target);
+                    if (change.Template is { } template)
+                    {
+                        // Always read the original XML, even if the source thread was
+                        // modified or deleted in the same transaction.
+                        if (!templates.TryGetValue(template.Part, out var originals))
+                        {
+                            originals = package.Xml(template.Part).Elements(ns + "cm")
+                                .ToDictionary(item => ReadModernGuid((string?)item.Attribute("id")) ?? throw InvalidPresentationPatch());
+                            templates.Add(template.Part, originals);
+                        }
+                        comment = new XElement(originals[template.NativeId]);
+                        comment.SetAttributeValue("id", ModernCommentGuid(rootId));
+                        if (((string?)comment.Attribute("status") is "resolved" or "closed") != thread.Resolved)
+                            comment.SetAttributeValue("status", thread.Resolved ? "resolved" : "active");
+                        ModernAnchorNodes(comment).Remove();
+                        comment.AddFirst(anchor);
+                        firstReply = 1;
+                        foreach (var reply in comment.Elements(ns + "replyLst").Elements(ns + "reply"))
+                            reply.SetAttributeValue("id", ModernCommentGuid(change.Added[firstReply++].NativeId));
+                        if (firstReply != template.MessageCount) throw InvalidPresentationPatch();
+                    }
+                    else
+                    {
+                        firstReply = 1;
+                        comment = WriteModernComment(root, thread.Resolved);
+                        var position = target is null ? thread.Anchor.OriginalPosition : new SlideCommentPosition(0, 0);
+                        comment.AddFirst(anchor, new XElement(ns + "pos", new XAttribute("x", Emu(position.X)), new XAttribute("y", Emu(position.Y))));
+                    }
                     if (list.Elements(ns + "cm").LastOrDefault() is { } last) last.AddAfterSelf(comment);
                     else list.AddFirst(comment);
                     remember(PresentationReviewIdentity.ModernKey(page.SlideId, rootId, "thread"), thread.Id, false);
@@ -123,16 +151,11 @@ internal static partial class OpenXmlFormat
                     else replies.AddFirst(reply);
                 }
             }
-            if (page.Source.CanPrune && !list.Elements(ns + "cm").Any())
+            if (source.CanPrune && !list.Elements(ns + "cm").Any())
             {
-                var slide = PackageXml(package, parts, page.SlidePart);
-                var extension = ModernCommentExtensions(slide).Single();
-                var extensions = extension.Parent ?? throw InvalidPresentationPatch();
-                extension.Remove();
-                if (HasOnlyAttributes(extensions) && extensions.Nodes().All(node => node is XText whitespace && string.IsNullOrWhiteSpace(whitespace.Value)))
-                    extensions.Remove();
-                var relations = PackageXml(package, parts, WorksheetRelationshipsPath(page.SlidePart));
-                relations.Elements(Relations + "Relationship").Single(item => Attr(item, "Id") == page.Source.Relationship &&
+                RemoveModernCommentExtension(PackageXml(package, parts, slidePart));
+                var relations = PackageXml(package, parts, WorksheetRelationshipsPath(slidePart));
+                relations.Elements(Relations + "Relationship").Single(item => Attr(item, "Id") == source.Relationship &&
                     Attr(item, "Type") == ModernReviewRelationship + "comments").Remove();
                 PackageXml(package, parts, "[Content_Types].xml").Elements(Types + "Override").Where(item =>
                     Attr(item, "PartName") is { } name && string.Equals(Uri.UnescapeDataString(name.TrimStart('/')), path,
@@ -145,8 +168,9 @@ internal static partial class OpenXmlFormat
 
             PresentationModernDrawingAnchor FindDrawing(Guid id)
             {
-                if (page.Source.Drawings.TryGetValue(id, out var drawing)) return drawing;
-                if (parts.TryGetValue(page.SlidePart, out var content) && slides[page.SlideId].Shapes.TryGetValue(id, out var binding))
+                if (source.Drawings.TryGetValue(id, out var drawing)) return drawing;
+                if (parts.TryGetValue(slidePart, out var content) && slides.TryGetValue(page.SlideId, out var existing) &&
+                    existing.Shapes.TryGetValue(id, out var binding))
                 {
                     objects ??= UniquePresentationShapes(Child(Child(content, "cSld"), "spTree"));
                     if (objects.TryGetValue(binding.NativeId, out var shape) && ModernDrawingAnchor(shape, binding.NativeId) is { } appended)
@@ -157,12 +181,22 @@ internal static partial class OpenXmlFormat
         }
     }
 
+    private static void RemoveModernCommentExtension(XElement slide)
+    {
+        var extension = ModernCommentExtensions(slide).Single();
+        var extensions = extension.Parent ?? throw InvalidPresentationPatch();
+        extension.Remove();
+        if (HasOnlyAttributes(extensions) && extensions.Nodes().All(node => node is XText whitespace && string.IsNullOrWhiteSpace(whitespace.Value)))
+            extensions.Remove();
+    }
+
     private static XElement WriteModernComment(PresentationModernMessageEdit addition, bool resolved)
     {
         var ns = ModernReviewNamespace;
         var message = addition.Message;
         return new XElement(ns + (addition.Parent.HasValue ? "reply" : "cm"),
-            new XAttribute("id", ModernCommentGuid(addition.NativeId)), new XAttribute("authorId", ModernCommentGuid(addition.AuthorId)),
+            new XAttribute("id", ModernCommentGuid(addition.NativeId)),
+            new XAttribute("authorId", ModernCommentGuid(addition.AuthorId ?? throw InvalidPresentationPatch())),
             new XAttribute("created", (message.CreatedAt ?? DateTimeOffset.UnixEpoch).ToString("o", CultureInfo.InvariantCulture)),
             resolved ? new XAttribute("status", "resolved") : null,
             new XElement(ns + "txBody", new XElement(A + "bodyPr"), new XElement(A + "lstStyle"),

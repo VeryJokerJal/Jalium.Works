@@ -5,9 +5,25 @@ namespace Jalium.Works.Engine;
 
 internal static partial class OpenXmlFormat
 {
-    private static string? PatchPresentationReview(PackageReader package, PresentationPackageLayout layout,
-        IReadOnlyDictionary<Guid, PresentationSourceSlide> slides, PresentationReviewEdit edit,
-        XElement identities, Dictionary<string, XElement> parts, HashSet<string> deleted)
+    private static Action<string, Guid, bool> PreparePresentationReviewIdentities(XElement identities, PresentationReviewEdit edit)
+    {
+        identities.Elements(Id + "object").Where(item => Attr(item, "key")?.StartsWith(PresentationReviewIdentity.OrderPrefix,
+            StringComparison.Ordinal) == true).Remove();
+        for (int index = 0; index < edit.ThreadOrder.Length; index++)
+            identities.Add(new XElement(Id + "object", new XAttribute("key", PresentationReviewIdentity.OrderPrefix + index.ToString(CultureInfo.InvariantCulture)),
+                new XAttribute("id", edit.ThreadOrder[index])));
+        var identityEntries = identities.Elements(Id + "object").Where(item => Attr(item, "key") is { } key &&
+            (key.StartsWith("ppt-review-native:", StringComparison.Ordinal) || key.StartsWith("ppt-review-modern:", StringComparison.Ordinal)))
+            .ToLookup(item => Attr(item, "key")!, StringComparer.Ordinal);
+        return (key, id, removed) =>
+        {
+            foreach (var entry in identityEntries[key]) if (entry.Parent is not null) entry.Remove();
+            if (!removed) identities.Add(new XElement(Id + "object", new XAttribute("key", key), new XAttribute("id", id)));
+        };
+    }
+
+    private static string? PatchClassicPresentationReview(PackageReader package, PresentationPackageLayout layout,
+        PresentationReviewEdit edit, Dictionary<string, XElement> parts, HashSet<string> deleted, Action<string, Guid, bool> remember)
     {
         var mainNamespace = package.Xml(layout.MainPart).Name.Namespace;
         string typePrefix = mainNamespace == P ? OfficeRelationship : StrictRelationship;
@@ -41,15 +57,6 @@ internal static partial class OpenXmlFormat
             }
         }
 
-        identities.Elements(Id + "object").Where(item => Attr(item, "key")?.StartsWith(PresentationReviewIdentity.OrderPrefix,
-            StringComparison.Ordinal) == true).Remove();
-        for (int index = 0; index < edit.ThreadOrder.Length; index++)
-            identities.Add(new XElement(Id + "object", new XAttribute("key", PresentationReviewIdentity.OrderPrefix + index.ToString(CultureInfo.InvariantCulture)),
-                new XAttribute("id", edit.ThreadOrder[index])));
-        var identityEntries = identities.Elements(Id + "object").Where(item => Attr(item, "key") is { } key &&
-            (key.StartsWith("ppt-review-native:", StringComparison.Ordinal) || key.StartsWith("ppt-review-modern:", StringComparison.Ordinal)))
-            .ToLookup(item => Attr(item, "key")!, StringComparer.Ordinal);
-
         foreach (var page in edit.Pages)
         {
             package.CheckCancellation();
@@ -73,8 +80,8 @@ internal static partial class OpenXmlFormat
             foreach (var (message, native) in page.Source.Messages)
             {
                 if (removed.Contains(message)) Find(message).Remove();
-                Remember(PresentationReviewIdentity.Key(page.SlideId, native.Key, thread: true), native.Thread, removed.Contains(message));
-                Remember(PresentationReviewIdentity.Key(page.SlideId, native.Key, thread: false), message, removed.Contains(message));
+                remember(PresentationReviewIdentity.Key(page.SlideId, native.Key, thread: true), native.Thread, removed.Contains(message));
+                remember(PresentationReviewIdentity.Key(page.SlideId, native.Key, thread: false), message, removed.Contains(message));
             }
             foreach (var updated in page.Updated)
             {
@@ -129,14 +136,6 @@ internal static partial class OpenXmlFormat
 
             XElement Find(Guid message) => byKey[page.Source.Messages[message].Key].SingleOrDefault() ?? throw InvalidPresentationPatch();
         }
-        if (edit.Modern is { } modern) PatchModernPresentationReview(package, layout, slides, modern, parts, deleted, Remember);
         return authorsPart;
-
-        void Remember(string key, Guid id, bool removed)
-        {
-            var entries = identityEntries[key];
-            foreach (var entry in entries) if (entry.Parent is not null) entry.Remove();
-            if (!removed) identities.Add(new XElement(Id + "object", new XAttribute("key", key), new XAttribute("id", id)));
-        }
     }
 }

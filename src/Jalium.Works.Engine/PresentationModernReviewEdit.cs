@@ -29,21 +29,21 @@ internal sealed record PresentationModernReviewSource(string? AuthorsPart, bool 
     }
 }
 
-internal sealed record PresentationModernMessageEdit(Guid NativeId, Guid AuthorId, SlideCommentMessage Message, Guid? Parent);
+internal sealed record PresentationModernMessageEdit(Guid NativeId, Guid? AuthorId, SlideCommentMessage Message, Guid? Parent);
 internal sealed record PresentationModernThreadEdit(Guid ThreadId, Guid? NativeId, SlideCommentThread? Thread, bool? Resolved,
-    ImmutableArray<PresentationModernMessageEdit> Added);
-internal sealed record PresentationModernReviewPageEdit(Guid SlideId, string SlidePart, PresentationModernReviewPageSource Source,
+    ImmutableArray<PresentationModernMessageEdit> Added, PresentationModernThreadTemplate? Template = null);
+internal sealed record PresentationModernReviewPageEdit(Guid SlideId, string Location, PresentationModernReviewPageSource? Source,
     ImmutableArray<PresentationModernThreadEdit> Changes);
 
 internal sealed record PresentationModernReviewEdit(ImmutableArray<PresentationModernReviewPageEdit> Pages,
     ImmutableArray<PresentationModernCommentAuthor> Authors)
 {
     internal static PresentationModernReviewEdit? Create(PresentationDocument before, PresentationDocument after, PresentationPackageLayout layout,
-        HashSet<Guid> threadIds, out CompatibilityNotice? blocked)
+        HashSet<Guid> threadIds, PresentationSlideInsertion? insertion, out CompatibilityNotice? blocked)
     {
         blocked = null;
         var source = layout.Review.Modern;
-        if (source.Pages.IsEmpty) return null;
+        if (source.Pages.IsEmpty && insertion?.ModernPages.IsEmpty != false) return null;
         var original = before.CommentThreads.Where(thread => threadIds.Contains(thread.Id)).ToLookup(thread => thread.Anchor.SlideId);
         var revised = after.CommentThreads.Where(thread => threadIds.Contains(thread.Id)).ToLookup(thread => thread.Anchor.SlideId);
         var priorSlides = before.Slides.ToDictionary(slide => slide.Id);
@@ -54,14 +54,15 @@ internal sealed record PresentationModernReviewEdit(ImmutableArray<PresentationM
         var nativeIds = source.NativeIds.ToHashSet();
         foreach (var slide in after.Slides)
         {
-            if (!source.Pages.TryGetValue(slide.Id, out var page) || !layout.Slides.TryGetValue(slide.Id, out var originalSlide)) continue;
-            string location = page.Part ?? originalSlide.Part;
+            var inserted = insertion?.ModernPages.GetValueOrDefault(slide.Id);
+            var page = source.Pages.GetValueOrDefault(slide.Id);
+            if (page is null && inserted is null) continue;
+            string location = page?.Part ?? layout.Slides.GetValueOrDefault(slide.Id)?.Part ?? layout.MainPart;
             var nativeChanges = ImmutableArray.CreateBuilder<PresentationModernThreadEdit>();
             var active = revised[slide.Id].ToDictionary(thread => thread.Id);
             var previous = original[slide.Id].ToDictionary(thread => thread.Id);
-            var prior = priorSlides[slide.Id];
             HashSet<Guid>? appendedObjects = null;
-            if (TextAnchorChanged(prior, slide, page.TextAnchors, active.Keys.ToHashSet()))
+            if (page is not null && TextAnchorChanged(priorSlides[slide.Id], slide, page.TextAnchors, active.Keys.ToHashSet()))
             {
                 blocked = PresentationReviewEdit.Dependency(location, slide.Id) with
                 {
@@ -72,7 +73,7 @@ internal sealed record PresentationModernReviewEdit(ImmutableArray<PresentationM
             foreach (var old in previous.Values)
                 if (!active.ContainsKey(old.Id))
                 {
-                    if (!page.Threads.TryGetValue(old.Id, out var binding) || !binding.CanDelete)
+                    if (page is null || !page.Threads.TryGetValue(old.Id, out var binding) || !binding.CanDelete)
                         return Fail(location, slide.Id, out blocked);
                     nativeChanges.Add(new(old.Id, binding.NativeId, null, null, []));
                 }
@@ -81,22 +82,24 @@ internal sealed record PresentationModernReviewEdit(ImmutableArray<PresentationM
             {
                 previous.TryGetValue(thread.Id, out var old);
                 if (thread == old) continue;
-                page.Threads.TryGetValue(thread.Id, out var binding);
+                var binding = page?.Threads.GetValueOrDefault(thread.Id);
+                var template = inserted?.Threads.GetValueOrDefault(thread.Id);
                 int retained = old?.Messages.Length ?? 0;
                 if (old is not null && (binding is not { CanUpdate: true } || old.Anchor != thread.Anchor ||
                     thread.Messages.Length < retained || !old.Messages.AsSpan().SequenceEqual(thread.Messages.AsSpan()[..retained])))
                     return Fail(location, slide.Id, out blocked);
-                if (old is null)
+                if (old is null && page is not null)
                 {
                     if (page.SlideNumber == 0) return Fail(location, slide.Id, out blocked);
                     if (thread.Anchor.ObjectId is { } shape && !page.Drawings.ContainsKey(shape))
                     {
-                        if (originalSlide.ShapeAppendIndex is null) return Fail(location, slide.Id, out blocked);
-                        appendedObjects ??= SlideObjectTree.All([.. slide.Objects.Skip(prior.Objects.Length)]).Select(item => item.Id).ToHashSet();
+                        if (layout.Slides[slide.Id].ShapeAppendIndex is null) return Fail(location, slide.Id, out blocked);
+                        appendedObjects ??= SlideObjectTree.All([.. slide.Objects.Skip(priorSlides[slide.Id].Objects.Length)])
+                            .Select(item => item.Id).ToHashSet();
                         if (!appendedObjects.Contains(shape)) return Fail(location, slide.Id, out blocked);
                     }
                 }
-                if (thread.Messages.Length > retained && !source.CanWriteAuthors)
+                if (thread.Messages.Length > retained + (template?.MessageCount ?? 0) && !source.CanWriteAuthors)
                     return Fail(source.AuthorsPart ?? layout.MainPart, slide.Id, out blocked);
                 bool? resolved = old?.Resolved == thread.Resolved ? null : thread.Resolved;
                 var messages = binding?.Messages.ToDictionary() ?? [];
@@ -111,6 +114,12 @@ internal sealed record PresentationModernReviewEdit(ImmutableArray<PresentationM
                     }
                     var id = message.Id;
                     while (!nativeIds.Add(id)) id = Guid.NewGuid();
+                    messages.Add(message.Id, id);
+                    if (template is not null && added.Count < template.MessageCount)
+                    {
+                        added.Add(new(id, null, message, parent));
+                        continue;
+                    }
                     var authorKey = (message.Author, message.Initials);
                     if (!authors.TryGetValue(authorKey, out var authorId))
                     {
@@ -118,15 +127,14 @@ internal sealed record PresentationModernReviewEdit(ImmutableArray<PresentationM
                         authors.Add(authorKey, authorId);
                         addedAuthors.Add(new(authorId, message.Author, message.Initials, true));
                     }
-                    messages.Add(message.Id, id);
                     added.Add(new(id, authorId, message, parent));
                 }
                 if (resolved.HasValue || added.Count != 0)
-                    nativeChanges.Add(new(thread.Id, binding?.NativeId, thread, resolved, added.ToImmutable()));
+                    nativeChanges.Add(new(thread.Id, binding?.NativeId, thread, resolved, added.ToImmutable(), template));
             }
             if (nativeChanges.Count == 0) continue;
-            if (!page.CanEdit) return Fail(location, slide.Id, out blocked);
-            pages.Add(new(slide.Id, originalSlide.Part, page, nativeChanges.ToImmutable()));
+            if (page is { CanEdit: false }) return Fail(location, slide.Id, out blocked);
+            pages.Add(new(slide.Id, location, page, nativeChanges.ToImmutable()));
         }
         return pages.Count == 0 ? null : new(pages.ToImmutable(), addedAuthors.ToImmutable());
     }

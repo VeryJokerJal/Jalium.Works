@@ -187,6 +187,26 @@ internal static partial class OpenXmlFormat
             }
         }
 
+        internal PresentationModernReviewPageSource ModernPage(Guid id)
+        {
+            var page = Pages[id];
+            var slide = _parts[page.Part];
+            var drawings = ImmutableDictionary.CreateBuilder<Guid, PresentationModernDrawingAnchor>();
+            var targets = _edit.ModernPages[id].Drawings;
+            if (!targets.IsEmpty)
+            {
+                var shapes = UniquePresentationShapes(Child(Child(slide, "cSld"), "spTree"));
+                foreach (var (objectId, nativeId) in targets)
+                {
+                    if (!shapes.TryGetValue(nativeId, out var shape) || ModernDrawingAnchor(shape, nativeId) is not { } drawing)
+                        throw InvalidPresentationPatch();
+                    drawings.Add(objectId, drawing);
+                }
+            }
+            return new(null, null, page.NativeId, ModernSlideCreationId(slide), true, false, drawings.ToImmutable(),
+                ImmutableDictionary<Guid, PresentationModernCommentBinding>.Empty, []);
+        }
+
         private Dictionary<string, uint> MergeAuthors(PackageReader donor, string? commentAuthors)
         {
             var ids = new Dictionary<string, uint>(StringComparer.Ordinal);

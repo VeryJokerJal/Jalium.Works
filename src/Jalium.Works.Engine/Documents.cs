@@ -823,9 +823,7 @@ public sealed record Slide(Guid Id, string? Background, ImmutableArray<SlideObje
 {
     // Preserves copy provenance within the editing session for native save preflight.
     [JsonIgnore]
-    internal Guid? DuplicateSourceId { get; init; }
-    [JsonIgnore]
-    internal Guid? DuplicateOriginId { get; init; }
+    internal ImmutableStack<Guid> DuplicateSources { get; init; } = ImmutableStack<Guid>.Empty;
 
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public SlideDesignBinding? Design { get; init; }
