@@ -74,6 +74,12 @@ public static partial class VisioSdk
                 Value(shape.Label, 2048);
                 Check(!shape.Fields.IsDefault && shape.Fields.Length <= 64 && (cells += shape.Fields.Length) <= 65536,
                     "形状数据字段过多。");
+                if (shape.Indicator is { } rule)
+                {
+                    Name(rule.Field);
+                    Check(double.IsFinite(rule.Low) && double.IsFinite(rule.High) && rule.Low < rule.High,
+                        "数据图形需要两个递增的数值阈值。");
+                }
                 if (shape.Fields.IsEmpty) continue;
                 var fields = Names();
                 foreach (var field in shape.Fields)
@@ -82,6 +88,17 @@ public static partial class VisioSdk
                     Name(field.Name);
                     Value(field.Value, 2048);
                     if (field.Formula is { } formula) Formula(formula);
+                    if (field.Link is { } link)
+                    {
+                        Check(field.Formula is null && Enum.IsDefined(link.Status) && link.RefreshedUtc.Offset == TimeSpan.Zero &&
+                            link.RefreshedUtc > DateTimeOffset.MinValue, "字段的外部数据关联无效。");
+                        DiagramTable.ValidateSource(link.Source);
+                        DiagramTable.ValidateName(link.KeyColumn);
+                        DiagramTable.ValidateName(link.ValueColumn);
+                        DiagramTable.ValidateKey(link.Key);
+                        Check((text += link.Source.Length + link.KeyColumn.Length + link.ValueColumn.Length + link.Key.Length) <= 2_000_000,
+                            "图示数据关联超出容量。");
+                    }
                 }
             }
             foreach (var edge in page.Connectors)

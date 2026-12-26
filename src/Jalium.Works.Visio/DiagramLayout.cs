@@ -16,6 +16,14 @@ public static partial class VisioSdk
         var issues = scene.Issues.ToBuilder();
         var members = scene.Figures.Select(f => f.Shape.Id).ToHashSet();
         issues.AddRange(Calculate(document, token).Issues.Where(issue => members.Contains(issue.TargetId)));
+        foreach (var f in scene.Figures)
+        {
+            if (f.Shape.Indicator is not null && !TryIndicator(f.Shape, out _))
+                issues.Add(new("DATA_INDICATOR", f.Shape.Id, "数据图形的字段缺失或不是数值，已使用原配色。"));
+            foreach (var field in f.Shape.Fields)
+                if (field.Link is { Status: not DiagramLinkStatus.Current } link)
+                    issues.Add(LinkProblem(f.Shape.Id, field.Name, link.Status));
+        }
         foreach (var artwork in DiagramArtwork.Build(scene, token))
             if (artwork.Labels.Any(label => label.Truncated))
                 issues.Add(new("LABEL_CLIPPED", artwork.Id, "显示文字超出可用空间，请缩短文字或扩大形状。"));

@@ -21,7 +21,7 @@ public static partial class VisioSdk
         var masters = document.Masters.ToDictionary(master => master.Id);
         var figures = page.Shapes.Where(shape => layers.Contains(shape.LayerId))
             .OrderByDescending(shape => shape.IsContainer)
-            .Select(shape => Resolve(shape, masters[shape.MasterId])).ToImmutableArray();
+            .Select(shape => ApplyIndicator(Resolve(shape, masters[shape.MasterId]))).ToImmutableArray();
         var byId = figures.ToDictionary(figure => figure.Shape.Id);
         var routes = ImmutableArray.CreateBuilder<DiagramRoute>();
         var issues = ImmutableArray.CreateBuilder<DiagramIssue>();
@@ -42,6 +42,17 @@ public static partial class VisioSdk
         if (jumps.Truncated)
             issues.Add(new("CROSSING_LIMIT", page.Id, "页面连线密度过高，部分跳线未显示。"));
         return new(document.Id, document.Revision, page, figures, routes.ToImmutable(), issues.ToImmutable());
+    }
+
+    private static DiagramFigure ApplyIndicator(DiagramFigure figure)
+    {
+        if (!TryIndicator(figure.Shape, out int band)) return figure;
+        return band switch
+        {
+            < 0 => figure with { Fill = "#FDE9E5", Stroke = "#C66B5C", Ink = "#873F32" },
+            > 0 => figure with { Fill = "#DDF4ED", Stroke = "#40967E", Ink = "#165948" },
+            _ => figure with { Fill = "#FFF1D6", Stroke = "#C98524", Ink = "#774811" }
+        };
     }
 
     internal static DiagramPage Page(DiagramDocument document, Guid pageId) =>

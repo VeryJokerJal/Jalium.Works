@@ -38,6 +38,7 @@ public sealed record DiagramShape(Guid Id, Guid LayerId, Guid MasterId, double X
 {
     /// <summary>Stable page-local number for Sheet.n! references. Zero denotes an unnumbered imported instance.</summary>
     public int SheetId { get; init; }
+    public DiagramIndicator? Indicator { get; init; }
     public string? WidthFormula { get; init; }
     public string? HeightFormula { get; init; }
     public double? Width { get; init; }
@@ -50,7 +51,10 @@ public sealed record DiagramShape(Guid Id, Guid LayerId, Guid MasterId, double X
     public ImmutableArray<DiagramField> Fields { get; init; } = [];
 }
 
-public sealed record DiagramField(string Name, string Value, string? Formula = null);
+public sealed record DiagramField(string Name, string Value, string? Formula = null)
+{
+    public DiagramDataLink? Link { get; init; }
+}
 public sealed record DiagramEndpoint(Guid ShapeId, DiagramPort Port = DiagramPort.Auto);
 
 /// <summary>A logical connection. Waypoints are fixed user handles, independent of the generated elbows.</summary>
