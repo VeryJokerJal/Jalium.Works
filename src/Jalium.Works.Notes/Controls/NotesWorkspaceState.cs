@@ -381,7 +381,9 @@ public sealed partial class NotesWorkspace
             if (_currentCard == card) return;
             if (_currentCard is { } preceding) preceding.IsSelected = false;
             _currentCard = card;
+            Tag = "";
             if (card is not null) card.IsSelected = true;
+            ToolbarChanged();
             Notify(nameof(SelectionVisibility)); Notify(nameof(SelectedTags));
             AddTag.Requery(); ToFront.Requery(); ToBack.Requery();
         }
@@ -400,9 +402,11 @@ public sealed partial class NotesWorkspace
         private void TagCurrent()
         {
             if (_currentCard is not { } card) return;
-            string tag = Tag.Trim().TrimStart('#');
-            if (tag.Length == 0 || !CommitPending()) return;
-            if (card.Model.Tags.Contains(tag, StringComparer.OrdinalIgnoreCase)) return;
+            string tag = Tag.Trim().TrimStart('#').TrimStart();
+            if (tag.Length == 0) { Status = "请输入标签名称"; return; }
+            if (!CommitPending()) return;
+            if (card.Model.Tags.Contains(tag, StringComparer.OrdinalIgnoreCase)) { Status = "该对象已有此标签"; return; }
+            if (card.Model.Tags.Length >= 24) { Status = "每个对象可添加 24 个标签"; return; }
             if (CollectAndCommit([new SetNotesObject(card.Model with { Tags = card.Model.Tags.Add(tag) })]))
             { Tag = ""; Notify(nameof(SelectedTags)); }
         }

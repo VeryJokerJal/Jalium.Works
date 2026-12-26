@@ -97,6 +97,31 @@
     </sdk:WorkButton>
   </DataTemplate>
 
+  <Style x:Key="Notes.Cell" TargetType="{x:Type TextBox}" BasedOn="{StaticResource Works.Field}">
+    <Setter Property="CornerRadius" Value="0" />
+    <Setter Property="BorderThickness" Value="1,0,0,1" />
+    <Setter Property="Padding" Value="7,1" />
+    <Setter Property="MaxLength" Value="8192" />
+    <Style.Triggers>
+      <DataTrigger Binding="{Binding Header}" Value="True">
+        <Setter Property="Background" Value="{DynamicResource Works.Paper}" />
+        <Setter Property="FontWeight" Value="SemiBold" />
+        <Setter Property="Foreground" Value="{DynamicResource Works.Accent}" />
+      </DataTrigger>
+    </Style.Triggers>
+  </Style>
+
+  <DataTemplate x:Key="Notes.TableTools">
+    <StackPanel Orientation="Horizontal">
+      <sdk:WorkButton Content="加行" Height="26" Padding="4,0" Command="{Binding ResizeTable}" CommandParameter="AddRow" AccessibleName="在下方插入行" />
+      <sdk:WorkButton Content="加列" Height="26" Padding="4,0" Command="{Binding ResizeTable}" CommandParameter="AddColumn" AccessibleName="在右侧插入列" />
+      <sdk:WorkButton Content="删行" Height="26" Padding="4,0" Command="{Binding ResizeTable}" CommandParameter="DeleteRow" AccessibleName="删除当前行" />
+      <sdk:WorkButton Content="删列" Height="26" Padding="4,0" Command="{Binding ResizeTable}" CommandParameter="DeleteColumn" AccessibleName="删除当前列" />
+      <sdk:WorkButton Style="{StaticResource Works.IconButton}" Height="25" Width="28" Icon="&#xE71B;"
+                      Command="{Binding CopyObjectLink}" AccessibleName="复制表格链接" />
+    </StackPanel>
+  </DataTemplate>
+
   <Style x:Key="Notes.CardHandle" TargetType="{x:Type Thumb}">
     <Setter Property="Template">
       <ControlTemplate TargetType="{x:Type Thumb}">
@@ -114,12 +139,12 @@
             <Grid DockPanel.Dock="Top" Height="30">
               <Border Background="{DynamicResource Works.Rail}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,0,0,1" Padding="10,2">
                 <DockPanel LastChildFill="True">
-                  <TextBlock DockPanel.Dock="Right" Text="⠿" FontSize="15" Foreground="{DynamicResource Works.Muted}" VerticalAlignment="Center" />
+                  <TextBlock DockPanel.Dock="Right" Text="⠿" FontSize="15" Foreground="{DynamicResource Works.Muted}" VerticalAlignment="Center" Margin="5,0,0,0" />
                   <sdk:WorkGlyph DockPanel.Dock="Left" Text="{Binding Glyph}" Width="22" VerticalAlignment="Center" />
                   <TextBlock Style="{StaticResource Works.GroupLabel}" Text="{Binding Label}" VerticalAlignment="Center" />
                 </DockPanel>
               </Border>
-              <Thumb x:Name="PART_NoteMove" Style="{StaticResource Notes.CardHandle}" Width="{Binding Width}" Height="30"
+              <Thumb x:Name="PART_NoteMove" Style="{StaticResource Notes.CardHandle}" Width="{Binding ContentWidth}" Height="30"
                      ShowGrip="False" automation:AutomationProperties.Name="拖动笔记对象" />
             </Grid>
             <DockPanel DockPanel.Dock="Bottom" Margin="10,0,10,7" LastChildFill="True">
@@ -135,10 +160,25 @@
             </DockPanel>
             <Grid Margin="10,8,10,7">
               <TextBox Style="{StaticResource Works.Field}" BorderThickness="0" Background="Transparent" Padding="0"
-                       FontSize="{Binding TextSize}" AcceptsReturn="True" AcceptsTab="True" TextWrapping="Wrap" MaxLength="60000"
+                       FontSize="14" AcceptsReturn="True" AcceptsTab="True" TextWrapping="Wrap" MaxLength="60000"
                        VerticalContentAlignment="Top" VerticalScrollBarVisibility="Auto" Visibility="{Binding Writable}" PlaceholderText="{Binding Hint}"
                        Text="{Binding Draft, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
                        automation:AutomationProperties.Name="笔记对象文本" />
+              <ScrollViewer Visibility="{Binding TableVisibility}" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto"
+                            automation:AutomationProperties.Name="可编辑笔记表格">
+                <sdk:WorkItemsControl ItemsSource="{Binding Cells}" Width="{Binding TableWidth}" Height="{Binding TableHeight}"
+                                      HorizontalAlignment="Left" VerticalAlignment="Top">
+                  <ItemsControl.ItemsPanel>
+                    <ItemsPanelTemplate><UniformGrid Rows="{Binding TableRows}" Columns="{Binding TableColumns}" /></ItemsPanelTemplate>
+                  </ItemsControl.ItemsPanel>
+                  <ItemsControl.ItemTemplate>
+                    <DataTemplate>
+                      <TextBox Style="{StaticResource Notes.Cell}" FontSize="14" VerticalAlignment="Stretch"
+                               Text="{Binding Text, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" automation:AutomationProperties.Name="{Binding Name}" />
+                    </DataTemplate>
+                  </ItemsControl.ItemTemplate>
+                </sdk:WorkItemsControl>
+              </ScrollViewer>
               <Image Source="{Binding Image}" Visibility="{Binding PreviewVisibility}" Stretch="Uniform" />
             </Grid>
           </DockPanel>
@@ -259,7 +299,7 @@
                   </StackPanel>
                 </DockPanel>
                 <DockPanel Margin="0,9,0,0">
-                  <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                  <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Top" Margin="4,1,0,0">
                     <sdk:WorkButton Style="{StaticResource Works.IconButton}" Width="29" Height="30" Icon="&#xE738;"
                                     Command="{Binding ZoomOut}" AccessibleName="缩小笔记画布" />
                     <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding ZoomLabel}" Width="47"
@@ -288,14 +328,6 @@
                       <sdk:WorkButton Content="转文字" Command="{Binding RecognizeText}" Height="31" Padding="8,0" />
                       <sdk:WorkButton Content="转数学" Command="{Binding RecognizeMath}" Height="31" Padding="8,0" />
                     </StackPanel>
-                    <StackPanel Orientation="Horizontal" Visibility="{Binding SelectionVisibility}" Margin="9,0,0,0">
-                      <sdk:WorkButton Content="置顶" Height="31" Padding="7,0" Command="{Binding ToFront}" />
-                      <sdk:WorkButton Content="置底" Height="31" Padding="7,0" Command="{Binding ToBack}" />
-                      <TextBox Style="{StaticResource Works.Field}" Width="97" Height="31" MaxLength="80" PlaceholderText="# 标签"
-                               Margin="7,0,0,0" Text="{Binding Tag, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
-                               automation:AutomationProperties.Name="新对象标签" />
-                      <sdk:WorkButton Content="添加标签" Height="31" Padding="7,0" Command="{Binding AddTag}" />
-                    </StackPanel>
                   </WrapPanel>
                 </DockPanel>
                 <Border Visibility="{Binding RecognitionVisibility}" Margin="0,8,0,1" Padding="9,4,5,4" CornerRadius="7"
@@ -311,12 +343,28 @@
             </Border>
             <Border DockPanel.Dock="Bottom" BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,1,0,0"
                     Background="{DynamicResource Works.Surface}" Padding="18,8">
-              <DockPanel>
-                <TextBlock DockPanel.Dock="Right" Style="{StaticResource Works.SecondaryText}" Text="{Binding SelectedTags}"
-                           TextTrimming="CharacterEllipsis" MaxWidth="320" />
-                <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Status}"
-                           automation:AutomationProperties.AutomationId="NotesWorkspaceStatus" />
-              </DockPanel>
+              <StackPanel>
+                <WrapPanel Visibility="{Binding SelectionVisibility}" Margin="-4,0,0,6">
+                  <ContentPresenter Content="{Binding SelectedTable}" ContentTemplate="{StaticResource Notes.TableTools}"
+                                    VerticalAlignment="Center" Visibility="{Binding SelectedTableVisibility}" Margin="0,2,12,2" />
+                  <StackPanel Orientation="Horizontal" Margin="0,2,9,2">
+                    <sdk:WorkButton Content="置顶" Height="30" Padding="7,0" Command="{Binding ToFront}" AccessibleName="将选中对象移至最前" />
+                    <sdk:WorkButton Content="置底" Height="30" Padding="7,0" Command="{Binding ToBack}" AccessibleName="将选中对象移至最后" />
+                  </StackPanel>
+                  <DockPanel Width="202" Height="30" Margin="0,2,0,2">
+                    <sdk:WorkButton x:Name="PART_AddObjectTag" DockPanel.Dock="Right" Content="添加标签" Width="84" Margin="5,0,0,0"
+                                    Style="{StaticResource Works.Outline}" Height="30" Padding="6,0" Command="{Binding AddTag}" />
+                    <TextBox x:Name="PART_ObjectTag" Style="{StaticResource Works.Field}" Height="30" MaxLength="80" PlaceholderText="# 标签"
+                             Text="{Binding Tag, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" automation:AutomationProperties.Name="新对象标签" />
+                  </DockPanel>
+                </WrapPanel>
+                <DockPanel>
+                  <TextBlock DockPanel.Dock="Right" Style="{StaticResource Works.SecondaryText}" Text="{Binding SelectedTags}"
+                             TextTrimming="CharacterEllipsis" MaxWidth="165" />
+                  <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Status}" TextTrimming="CharacterEllipsis"
+                             automation:AutomationProperties.AutomationId="NotesWorkspaceStatus" />
+                </DockPanel>
+              </StackPanel>
             </Border>
             <ScrollViewer x:Name="PART_NoteScroll" Background="{DynamicResource Works.Stage}" HorizontalScrollBarVisibility="Auto"
                           VerticalScrollBarVisibility="Auto" automation:AutomationProperties.Name="笔记画布">
@@ -338,15 +386,16 @@
                     <Style TargetType="{x:Type ContentPresenter}">
                       <Setter Property="Canvas.Left" Value="{Binding Left}" />
                       <Setter Property="Canvas.Top" Value="{Binding Top}" />
+                      <Setter Property="RenderTransform" Value="{Binding CardScale}" />
                     </Style>
                   </ItemsControl.ItemContainerStyle>
                   <ItemsControl.ItemTemplate>
                     <DataTemplate>
-                      <notes:NotesCard Width="{Binding Width}" Height="{Binding Height}" />
+                      <notes:NotesCard Width="{Binding ContentWidth}" Height="{Binding ContentHeight}" />
                     </DataTemplate>
                   </ItemsControl.ItemTemplate>
                 </sdk:WorkItemsControl>
-                <Canvas>
+                <Canvas IsHitTestVisible="{Binding IsInkInputEnabled}">
                   <Grid x:Name="PART_InkViewport" Width="0" Height="0" ClipToBounds="True">
                     <InkCanvas x:Name="PART_InkCanvas" Background="Transparent" EditingMode="None" EditingModeInverted="None"
                                IsHitTestVisible="False" Focusable="True" automation:AutomationProperties.Name="笔记手写画布" />
@@ -367,7 +416,7 @@
                                   Command="{Binding Library}" CommandParameter="Dismiss" IsEnabled="{Binding Idle}" AccessibleName="关闭面板" />
                   <TextBlock Style="{StaticResource Works.SectionTitle}" FontSize="20" Text="{Binding PanelTitle}" VerticalAlignment="Center" />
                 </DockPanel>
-                <TextBlock DockPanel.Dock="Bottom" Style="{StaticResource Works.SecondaryText}" Text="正在处理分区，请稍候…"
+                <TextBlock DockPanel.Dock="Bottom" Style="{StaticResource Works.SecondaryText}" Text="{Binding ProgressText}"
                            Visibility="{Binding WorkHint}" Margin="0,10,0,0" />
                 <TextBlock DockPanel.Dock="Bottom" Style="{StaticResource Works.BodyText}" Text="{Binding PanelError}" TextWrapping="Wrap"
                            Visibility="{Binding ErrorVisibility}" Margin="0,10,0,0" Foreground="{DynamicResource Works.Warn}"
@@ -383,8 +432,12 @@
                       <TextBox x:Name="PART_NewTitle" Style="{StaticResource Works.Field}" Height="37" Margin="0,14,0,0" MaxLength="256"
                                Text="{Binding Entry, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" PlaceholderText="名称（留空使用默认名称）"
                                automation:AutomationProperties.Name="新建项目名称" />
-                      <sdk:WorkButton x:Name="PART_CreateNote" Style="{StaticResource Works.Primary}" Margin="0,15,0,0" HorizontalAlignment="Right"
-                                      MinWidth="88" Content="创建" Command="{Binding Library}" CommandParameter="Create" />
+                      <DockPanel Margin="0,15,0,0">
+                        <sdk:WorkButton x:Name="PART_CreateNote" Style="{StaticResource Works.Primary}" DockPanel.Dock="Right"
+                                        MinWidth="88" Content="创建" Command="{Binding Library}" CommandParameter="Create" />
+                        <sdk:WorkButton x:Name="PART_ImportNotes" Style="{StaticResource Works.Nav}" HorizontalAlignment="Left" Visibility="{Binding CanImport}"
+                                        Icon="&#xE8B7;" Content="从文件导入页面…" Command="{Binding Library}" CommandParameter="Import" />
+                      </DockPanel>
                     </StackPanel>
                     <StackPanel Visibility="{Binding ManagePanel}">
                       <DockPanel>
@@ -405,15 +458,78 @@
                     </StackPanel>
                     <StackPanel Visibility="{Binding CopyPanel}">
                       <TextBlock Style="{StaticResource Works.GroupLabel}" Text="{Binding PageTitle}" TextTrimming="CharacterEllipsis" Margin="0,0,0,8" />
-                      <sdk:WorkButton Style="{StaticResource Works.Nav}" Icon="&#xE71B;" Content="复制页面链接" Command="{Binding Library}" CommandParameter="Link" />
-                      <sdk:WorkButton Style="{StaticResource Works.Nav}" Icon="&#xE7C3;" Content="复制页面文字" Command="{Binding Library}" CommandParameter="Text" />
+                      <TextBlock Style="{StaticResource Works.SecondaryText}" Visibility="{Binding PrivateCopy}" Foreground="{DynamicResource Works.Warn}"
+                                 TextWrapping="Wrap" Text="受保护页面的副本和剪贴板文字不受分区密码保护。" Margin="0,0,0,8" />
+                      <UniformGrid Columns="2" Rows="1">
+                        <sdk:WorkButton Style="{StaticResource Works.Nav}" Icon="&#xE71B;" Content="复制页面链接" Command="{Binding Library}" CommandParameter="Link" />
+                        <sdk:WorkButton Style="{StaticResource Works.Nav}" Icon="&#xE7C3;" Content="复制页面文字" Command="{Binding Library}" CommandParameter="Text" />
+                      </UniformGrid>
+                      <Border Margin="0,9,0,12" Height="1" Background="{DynamicResource Works.Line}" />
+                      <TextBlock Style="{StaticResource Works.GroupLabel}" Text="导出当前页" Margin="2,0,0,7" />
+                      <UniformGrid Rows="2" Columns="2">
+                        <sdk:WorkButton x:Name="PART_ExportHtml" Style="{StaticResource Works.Outline}" HorizontalContentAlignment="Stretch"
+                                        Height="66" Margin="3" Padding="11,6" AccessibleName="HTML 网页，可编辑的文字和表格" Command="{Binding Library}" CommandParameter="Html">
+                          <StackPanel>
+                            <StackPanel Orientation="Horizontal">
+                              <sdk:WorkGlyph Text="&#xE8A5;" Width="18" Margin="0,0,7,0" Foreground="{DynamicResource Works.Blue}" />
+                              <TextBlock Style="{StaticResource Works.BodyText}" Text="HTML 网页" FontWeight="SemiBold" VerticalAlignment="Center" />
+                            </StackPanel>
+                            <TextBlock Style="{StaticResource Works.SecondaryText}" Text="阅读顺序与表格" FontSize="12" TextTrimming="CharacterEllipsis" Margin="0,5,0,0" />
+                          </StackPanel>
+                        </sdk:WorkButton>
+                        <sdk:WorkButton x:Name="PART_ExportPdf" Style="{StaticResource Works.Outline}" HorizontalContentAlignment="Stretch"
+                                        Height="66" Margin="3" Padding="11,6" AccessibleName="PDF 文档，固定版式与笔迹" Command="{Binding Library}" CommandParameter="Pdf">
+                          <StackPanel>
+                            <StackPanel Orientation="Horizontal">
+                              <sdk:WorkGlyph Text="&#xEA90;" Width="18" Margin="0,0,7,0" Foreground="{DynamicResource Works.Warn}" />
+                              <TextBlock Style="{StaticResource Works.BodyText}" Text="PDF 文档" FontWeight="SemiBold" VerticalAlignment="Center" />
+                            </StackPanel>
+                            <TextBlock Style="{StaticResource Works.SecondaryText}" Text="固定版式与笔迹" FontSize="12" TextTrimming="CharacterEllipsis" Margin="0,5,0,0" />
+                          </StackPanel>
+                        </sdk:WorkButton>
+                        <sdk:WorkButton x:Name="PART_ExportPng" Style="{StaticResource Works.Outline}" HorizontalContentAlignment="Stretch"
+                                        Height="66" Margin="3" Padding="11,6" AccessibleName="PNG 图片，整页高清图片" Command="{Binding Library}" CommandParameter="Png">
+                          <StackPanel>
+                            <StackPanel Orientation="Horizontal">
+                              <sdk:WorkGlyph Text="&#xE7C3;" Width="18" Margin="0,0,7,0" Foreground="{DynamicResource Works.Green}" />
+                              <TextBlock Style="{StaticResource Works.BodyText}" Text="PNG 图片" FontWeight="SemiBold" VerticalAlignment="Center" />
+                            </StackPanel>
+                            <TextBlock Style="{StaticResource Works.SecondaryText}" Text="整页高清图片" FontSize="12" TextTrimming="CharacterEllipsis" Margin="0,5,0,0" />
+                          </StackPanel>
+                        </sdk:WorkButton>
+                        <sdk:WorkButton x:Name="PART_ExportPackage" Style="{StaticResource Works.Outline}" HorizontalContentAlignment="Stretch"
+                                        Height="66" Margin="3" Padding="11,6" AccessibleName="页面包，含原附件与标签" Command="{Binding Library}" CommandParameter="Package">
+                          <StackPanel>
+                            <StackPanel Orientation="Horizontal">
+                              <sdk:WorkGlyph Text="&#xE7B8;" Width="18" Margin="0,0,7,0" Foreground="{DynamicResource Works.TabActive}" />
+                              <TextBlock Style="{StaticResource Works.BodyText}" Text="页面包" FontWeight="SemiBold" VerticalAlignment="Center" />
+                            </StackPanel>
+                            <TextBlock Style="{StaticResource Works.SecondaryText}" Text="含原附件与标签" FontSize="12" TextTrimming="CharacterEllipsis" Margin="0,5,0,0" />
+                          </StackPanel>
+                        </sdk:WorkButton>
+                      </UniformGrid>
+                    </StackPanel>
+                    <StackPanel Visibility="{Binding TransferPanel}">
+                      <Border Background="{DynamicResource Works.Paper}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="1" CornerRadius="8" Padding="12,11">
+                        <StackPanel>
+                          <TextBlock Style="{StaticResource Works.BodyText}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" Text="{Binding TransferTitle}" />
+                          <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding TransferInfo}" TextTrimming="CharacterEllipsis" Margin="0,6,0,0" />
+                        </StackPanel>
+                      </Border>
+                      <TextBlock Style="{StaticResource Works.BodyText}" FontSize="14" LineHeight="22" Text="{Binding TransferMessage}" Margin="2,15,2,17" TextWrapping="Wrap"
+                                 automation:AutomationProperties.Name="{Binding TransferMessage}" />
+                      <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                        <sdk:WorkButton Content="关闭" Style="{StaticResource Works.Outline}" Command="{Binding Library}" CommandParameter="Dismiss" />
+                        <sdk:WorkButton x:Name="PART_TransferConfirm" Style="{StaticResource Works.Primary}" Visibility="{Binding CanTransfer}" Margin="8,0,0,0"
+                                        Content="{Binding TransferCommand}" Command="{Binding Library}" CommandParameter="Transfer" />
+                      </StackPanel>
                     </StackPanel>
                     <StackPanel Visibility="{Binding SecurityPanel}">
                       <DockPanel>
                         <sdk:WorkGlyph DockPanel.Dock="Left" Width="19" Margin="0,0,8,0" Text="&#xE72E;" Foreground="{DynamicResource Works.Accent}" />
                         <TextBlock Style="{StaticResource Works.BodyText}" FontWeight="SemiBold" Text="{Binding SectionTitle}" TextTrimming="CharacterEllipsis" />
                       </DockPanel>
-                      <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding SecurityMessage}" Margin="0,10,0,0" TextWrapping="Wrap" />
+                      <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding SecurityMessage}" LineHeight="20" Margin="0,10,0,0" TextWrapping="Wrap" />
                       <StackPanel Visibility="{Binding NeedsPassword}" Margin="0,14,0,0">
                         <TextBlock Style="{StaticResource Works.GroupLabel}" Text="分区密码" Margin="0,0,0,6" />
                         <PasswordBox x:Name="PART_SectionPassword" Style="{StaticResource Notes.Secret}" MaxLength="1024" automation:AutomationProperties.Name="分区密码" />
@@ -464,7 +580,7 @@
                               <TextBlock DockPanel.Dock="Top" Style="{StaticResource Works.SectionTitle}" FontSize="16" Text="{Binding DetailTitle}"
                                          TextTrimming="CharacterEllipsis" Margin="0,0,0,7" />
                               <ScrollViewer HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
-                                <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Details}" TextWrapping="Wrap" />
+                                <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Details}" TextWrapping="Wrap" LineHeight="20" />
                               </ScrollViewer>
                             </DockPanel>
                           </Border>
@@ -473,7 +589,7 @@
                     </StackPanel>
                     <StackPanel Visibility="{Binding Confirmation}">
                       <TextBlock Style="{StaticResource Works.BodyText}" Text="{Binding DetailTitle}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
-                      <TextBlock Style="{StaticResource Works.SecondaryText}" TextWrapping="Wrap" Text="{Binding ConfirmationMessage}" Margin="0,8,0,0" />
+                      <TextBlock Style="{StaticResource Works.SecondaryText}" TextWrapping="Wrap" Text="{Binding ConfirmationMessage}" LineHeight="20" Margin="0,8,0,0" />
                       <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,17,0,0">
                         <sdk:WorkButton Content="取消" Style="{StaticResource Works.Outline}" Margin="0,0,8,0" Command="{Binding Library}" CommandParameter="Dismiss" />
                         <sdk:WorkButton x:Name="PART_ConfirmRemoval" Content="{Binding PrimaryLabel}" Style="{StaticResource Works.Outline}"

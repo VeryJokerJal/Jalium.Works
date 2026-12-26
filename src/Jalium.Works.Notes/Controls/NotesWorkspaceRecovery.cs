@@ -22,6 +22,7 @@ public sealed partial class NotesWorkspace
                 return;
             }
             _owner.ClearCredentials();
+            ProgressText = operation == "Unlock" ? "正在解锁分区…" : "正在更新分区保护…";
             Working = true;
             try
             {
@@ -57,8 +58,8 @@ public sealed partial class NotesWorkspace
             {
                 if (!_owner._disposed && Session == session)
                 {
-                    PanelError = e is NotesConflictException ? e.Message : e is UnauthorizedAccessException ?
-                        "请检查密码和文件访问权限。" : e.Message;
+                    PanelError = e is UnauthorizedAccessException && operation == "Unlock"
+                        ? "无法解锁，请检查分区密码或文件是否完整。" : e.Message;
                     Working = false;
                     _owner.FocusLibrary(operation == "Lock" ? "PART_SectionApply" : "PART_SectionPassword");
                 }

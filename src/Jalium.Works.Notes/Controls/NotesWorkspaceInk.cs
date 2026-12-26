@@ -378,6 +378,7 @@ public sealed partial class NotesWorkspace
         internal ImmutableArray<NotesObject> InkItems => _ink;
         internal InkCanvasEditingMode InkMode { get; private set; } = InkCanvasEditingMode.None;
         public bool IsEditingCards => InkMode == InkCanvasEditingMode.None;
+        public bool IsInkInputEnabled => !IsEditingCards;
         public bool IsDrawingInk => InkMode == InkCanvasEditingMode.Ink;
         public bool IsSelectingInk => InkMode == InkCanvasEditingMode.Select;
         public bool IsErasingInk => InkMode == InkCanvasEditingMode.EraseByStroke;
@@ -412,7 +413,8 @@ public sealed partial class NotesWorkspace
             InkMode = mode;
             if (!IsEditingCards) SetSelection(null);
             _owner.SyncInkMode();
-            Notify(nameof(IsEditingCards)); Notify(nameof(IsDrawingInk)); Notify(nameof(IsSelectingInk)); Notify(nameof(IsErasingInk));
+            Notify(nameof(IsEditingCards)); Notify(nameof(IsInkInputEnabled));
+            Notify(nameof(IsDrawingInk)); Notify(nameof(IsSelectingInk)); Notify(nameof(IsErasingInk));
             Notify(nameof(EmptyVisibility)); RefreshRecognition();
         }
 

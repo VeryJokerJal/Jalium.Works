@@ -8,6 +8,7 @@
     <InternalsVisibleTo Include="Jalium.Works.Excel" />
     <InternalsVisibleTo Include="Jalium.Works.Word" />
     <InternalsVisibleTo Include="Jalium.Works.PowerPoint" />
+    <InternalsVisibleTo Include="Jalium.Works.Notes" />
     <InternalsVisibleTo Include="Jalium.Works.Visio" />
     <InternalsVisibleTo Include="Jalium.Works.Pdf" />
     <InternalsVisibleTo Include="Jalium.Works" />

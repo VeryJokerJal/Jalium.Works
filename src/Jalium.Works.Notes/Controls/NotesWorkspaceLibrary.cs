@@ -44,6 +44,12 @@ public sealed partial class NotesWorkspace
                     default: return;
                 }
             }
+            else if (e.KeyboardModifiers == ModifierKeys.None && e.OriginalSource is TextBox tag &&
+                tag == GetTemplateChild("PART_ObjectTag") && e.Key is Key.Enter or Key.Escape)
+            {
+                if (e.Key == Key.Enter) _state.AddTag.Execute(null);
+                else _state.Tag = "";
+            }
             else if (e.Key == Key.Escape && _state.Query.Length > 0) _state.Query = "";
             else if (e.Key == Key.Escape && _state.Browsing) _state.Browse(false);
             else return;
@@ -172,12 +178,13 @@ public sealed partial class NotesWorkspace
         public string PanelTitle => _panel switch
         {
             "New" => "新建笔记", "Copy" => "分享与导出", "Manage" => "管理所选项目", "History" => "历史版本",
+            "Transfer" => _import is null ? "导出确认" : "导入报告",
             "Bin" => "回收站", "Protect" => "保护分区", "Unlock" => "解锁分区", "Remove" => "移除分区密码",
             "Lock" => "锁定分区", "Trash" => "移入回收站", "Purge" => "永久删除页面",
             "DeleteVersion" => "删除历史版本", _ => ""
         };
         public double PanelWidth => Math.Max(260, Math.Min(_width - 24,
-            _panel switch { "History" or "Bin" => 614, "New" => 490, _ => 422 }));
+            _panel switch { "History" or "Bin" => 614, "New" or "Transfer" => 490, _ => 422 }));
         public string PrimaryLabel => _panel switch
         {
             "Protect" => "设置密码并锁定", "Lock" => "保存并锁定", "Unlock" => "解锁",
@@ -201,7 +208,7 @@ public sealed partial class NotesWorkspace
         {
             foreach (var name in new[] { nameof(HasPage), nameof(HasSection), nameof(ProtectionLabel), nameof(SectionTitle),
                 nameof(TrashLabel), nameof(BlankPage), nameof(BlankIcon), nameof(BlankTitle), nameof(BlankHint), nameof(BlankAction),
-                nameof(CanMovePage), nameof(CanTrashPage) }) Notify(name);
+                nameof(CanMovePage), nameof(CanTrashPage), nameof(CanImport), nameof(PrivateCopy) }) Notify(name);
         }
 
         private void ShowPanel(string panel, string? origin = null)
@@ -211,7 +218,8 @@ public sealed partial class NotesWorkspace
             _panel = panel;
             PanelError = "";
             foreach (var name in new[] { nameof(CanNavigate), nameof(Panel), nameof(PanelWidth), nameof(TimelineWidth), nameof(PanelTitle), nameof(NewPanel),
-                nameof(ManagePanel), nameof(CopyPanel), nameof(SecurityPanel), nameof(NeedsPassword), nameof(NeedsRepeat),
+                nameof(TransferPanel), nameof(CanTransfer), nameof(TransferInfo), nameof(TransferTitle), nameof(TransferCommand),
+                nameof(TransferMessage), nameof(PrivateCopy), nameof(ManagePanel), nameof(CopyPanel), nameof(SecurityPanel), nameof(NeedsPassword), nameof(NeedsRepeat),
                 nameof(MayRemove), nameof(SecurityMessage), nameof(PrimaryLabel), nameof(Confirmation), nameof(ConfirmationMessage),
                 nameof(TimelinePanel), nameof(SaveVersionPanel), nameof(EmptyTitle), nameof(EmptyHelp), nameof(RestoreLabel),
                 nameof(RemoveLabel), nameof(DetailTitle), nameof(MoveTargets), nameof(NewTypes) }) Notify(name);
@@ -227,6 +235,7 @@ public sealed partial class NotesWorkspace
         private void ResetLibrary()
         {
             _target = null;
+            ClearTransfer();
             DetailTitle = Details = Entry = "";
             Timeline = MoveTargets = NewTypes = [];
             Notify(nameof(Timeline));
@@ -288,6 +297,12 @@ public sealed partial class NotesWorkspace
                         break;
                     case "Confirm": ConfirmRemoval(); break;
                     case "Copy" when HasPage: ShowPanel("Copy", "PART_CopyNote"); break;
+                    case "Import": _ = PickImportAsync(); break;
+                    case "Transfer": _ = TransferAsync(); break;
+                    case "Html": ReviewExport(NotesFormat.Html); break;
+                    case "Pdf": ReviewExport(NotesFormat.Pdf); break;
+                    case "Png": ReviewExport(NotesFormat.Png); break;
+                    case "Package": ReviewExport(NotesFormat.PagePackage); break;
                     case "Link" when HasPage: CopyCurrentLink(); Dismiss(); break;
                     case "Text" when HasPage: CopyText(); Dismiss(); break;
                     case "Protect" when HasSection:

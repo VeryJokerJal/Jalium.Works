@@ -6,13 +6,14 @@ using Jalium.UI.Automation.Peers;
 using Jalium.UI.Controls;
 using Jalium.UI.Controls.Primitives;
 using Jalium.UI.Input;
+using Jalium.UI.Media;
 using Jalium.UI.Media.Imaging;
 using Jalium.Works.Sdk.UI;
 
 namespace Jalium.Works.Notes;
 
 [TemplatePart(Name = "PART_NoteMove", Type = typeof(Thumb))]
-public sealed class NotesCard : Control
+public sealed partial class NotesCard : Control
 {
     private Thumb? _handle;
     static NotesCard() => DefaultStyleKeyProperty.OverrideMetadata(typeof(NotesCard), new FrameworkPropertyMetadata(typeof(NotesCard)));
@@ -63,7 +64,7 @@ internal interface INotesCardInput
 
 public sealed partial class NotesWorkspace
 {
-    private sealed class CardState : Bindable, INotesCardInput, IDisposable
+    private sealed partial class CardState : Bindable, INotesCardInput, IDisposable
     {
         private readonly WorkspaceState _workspace;
         private readonly NotesAsset? _attachment;
@@ -77,6 +78,8 @@ public sealed partial class NotesWorkspace
             _workspace = workspace;
             Model = model;
             _draft = EncodeText(model);
+            ResizeTable = new(action => ChangeTable(action as string ?? ""));
+            SetTable();
             if (model.Content is NotesAttachment link) _attachment = snapshot.Assets.First(asset => asset.Id == link.AssetId);
             _image = DecodePreview(snapshot, model);
             CopyObjectLink = new(() =>
@@ -102,8 +105,10 @@ public sealed partial class NotesWorkspace
         public double Top => Display.Y * _workspace.Zoom;
         public double Width => Display.Width * _workspace.Zoom;
         public double Height => Display.Height * _workspace.Zoom;
-        public double TextSize => Math.Max(9, 14 * _workspace.Zoom);
-        public Visibility Writable => UiState.Visible(Model.Content is NotesText or NotesTable);
+        public double ContentWidth => Display.Width;
+        public double ContentHeight => Display.Height;
+        public ScaleTransform? CardScale => _workspace.Zoom == 1 ? null : new(_workspace.Zoom, _workspace.Zoom);
+        public Visibility Writable => UiState.Visible(Model.Content is NotesText);
         public Visibility PreviewVisibility => UiState.Visible(_image is not null);
         public Visibility LinkVisibility => UiState.Visible(LinkTarget is not null);
         public Visibility ExportVisibility => UiState.Visible(_attachment is not null);
@@ -117,20 +122,26 @@ public sealed partial class NotesWorkspace
         {
             NotesTable => "\uE80A", NotesImage => "\uEB9F", NotesAttachment => "\uE723", _ => "\uE8D2"
         };
-        public string Caption => _attachment?.FileName ?? (Model.Content as NotesImage)?.Caption ?? "";
-        public string Hint => Model.Content is NotesTable ? "用 Tab 分隔单元格，每行一条记录" : "输入笔记";
+        public string Caption => Model.Content is NotesAttachment { PreviewAssetId: not null, Caption.Length: > 0 } file
+            ? file.Caption : _attachment?.FileName ?? (Model.Content as NotesImage)?.Caption ?? "";
+        public string Hint => "输入笔记";
         public WorksCommand CopyObjectLink { get; }
         public WorksCommand FollowLink { get; }
         public WorksCommand Export { get; }
         private NotesTarget? LinkTarget => Model.Content is NotesText text ? text.Blocks.FirstOrDefault(block => block.Target is not null)?.Target : null;
-        public bool IsSelected { get => _selected; set { if (Set(ref _selected, value)) Notify(nameof(AccessoryVisibility)); } }
-        public Visibility AccessoryVisibility => UiState.Visible(IsSelected);
+        public bool IsSelected
+        {
+            get => _selected;
+            set { if (Set(ref _selected, value)) Notify(nameof(AccessoryVisibility)); }
+        }
+        public Visibility AccessoryVisibility => UiState.Visible(IsSelected && Model.Content is not NotesTable);
         public string Draft { get => _draft; set { if (Set(ref _draft, value ?? "")) _workspace.DraftChanged(); } }
 
         internal NotesEdit? MakeEdit(NotesSnapshot snapshot)
         {
-            if (Model.Content is not (NotesText or NotesTable) || Draft == EncodeText(Model)) return null;
-            NotesContent next = Model.Content is NotesText text ? new NotesText(ParseBlocks(Draft, snapshot, text.Blocks)) : new NotesTable(ParseRows(Draft));
+            if (Model.Content is NotesTable table) return EditCells(table);
+            if (Model.Content is not NotesText text || Draft == EncodeText(Model)) return null;
+            NotesContent next = new NotesText(ParseBlocks(Draft, snapshot, text.Blocks));
             return new SetNotesObject(Model with { Content = next });
         }
 
@@ -142,6 +153,7 @@ public sealed partial class NotesWorkspace
             if (before.Content != next.Content)
             {
                 Set(ref _draft, EncodeText(next), nameof(Draft));
+                SetTable();
                 FollowLink.Requery();
                 Notify(nameof(LinkVisibility));
             }
@@ -150,7 +162,16 @@ public sealed partial class NotesWorkspace
 
         internal void NotifyPosition()
         {
-            Notify(nameof(Left)); Notify(nameof(Top)); Notify(nameof(Width)); Notify(nameof(Height)); Notify(nameof(TextSize));
+            NotifyOffset();
+            Notify(nameof(ContentWidth)); Notify(nameof(ContentHeight)); Notify(nameof(CardScale));
+            if (Cells.Length == 0) return;
+            Notify(nameof(TableWidth)); Notify(nameof(TableHeight));
+        }
+
+        private void NotifyOffset()
+        {
+            Notify(nameof(Left));
+            Notify(nameof(Top));
         }
 
         void INotesCardInput.Select() => _workspace.SetSelection(this);
@@ -169,7 +190,7 @@ public sealed partial class NotesWorkspace
                 X = Math.Clamp(bounds.X + x / _workspace.Zoom, 0, NotesValidation.CoordinateLimit - bounds.Width),
                 Y = Math.Clamp(bounds.Y + y / _workspace.Zoom, 0, NotesValidation.CoordinateLimit - bounds.Height)
             };
-            NotifyPosition();
+            NotifyOffset();
             _workspace.NotifyExtent();
         }
 
@@ -178,7 +199,7 @@ public sealed partial class NotesWorkspace
             if (_drag is not { } drag) return;
             _drag = null;
             if (!canceled && drag != Model.Bounds) _workspace.MoveCard(this, drag.X, drag.Y);
-            NotifyPosition();
+            NotifyOffset();
             _workspace.NotifyExtent();
         }
 
@@ -190,7 +211,6 @@ public sealed partial class NotesWorkspace
 
         private static string EncodeText(NotesObject item)
         {
-            if (item.Content is NotesTable table) return string.Join("\n", table.Rows.Select(row => string.Join('\t', row)));
             if (item.Content is not NotesText text) return "";
             return string.Join("\n", text.Blocks.Select(block =>
             {
@@ -247,13 +267,6 @@ public sealed partial class NotesWorkspace
                 else output.Add(new(line, kind, check));
             }
             return output.ToImmutable();
-        }
-
-        private static ImmutableArray<ImmutableArray<string>> ParseRows(string value)
-        {
-            var rows = value.ReplaceLineEndings("\n").Split('\n').Select(line => line.Split('\t')).ToArray();
-            int width = rows.Max(row => row.Length);
-            return [.. rows.Select(row => Enumerable.Range(0, width).Select(index => index < row.Length ? row[index] : "").ToImmutableArray())];
         }
 
         private static BitmapImage? DecodePreview(NotesSnapshot snapshot, NotesObject item)

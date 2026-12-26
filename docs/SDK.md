@@ -431,6 +431,40 @@ await notes.LockSectionAsync(sectionId, next.Revision, cancellationToken);
 
 实现使用 .NET 的 [PBKDF2](https://learn.microsoft.com/en-us/dotnet/api/system.security.cryptography.rfc2898derivebytes.pbkdf2?view=net-10.0) 和 [AES-GCM](https://learn.microsoft.com/en-us/dotnet/api/system.security.cryptography.aesgcm.encrypt?view=net-10.0)。每个分区使用独立随机盐，PBKDF2-HMAC-SHA256 迭代 600,000 次，生成 256 位密钥。每次加密生成新的 12 字节随机 nonce，并校验工作区、分区和索引元数据。请在会话结束时释放 `NotesSession`。跨分区共用的附件需要先拆为独立副本。分区密码仅保护本地文件，尚无在线用户权限管理。[可运行示例](../samples/Jalium.Works.Sdk.Headless/NotesWorkspaceExample.cs)
 
+### 笔记格式迁移与单页分享
+
+在「新建 → 从文件导入页面」选择文件，先查看迁移报告，再确认添加到已解锁的分区。导入会分配新的页面、卡片和附件标识，原始文件不变。选择「分享与导出」可复制页面链接或文字，也可另存为新文件。受保护页面生成的副本不继承分区密码。
+
+| 格式 | 读取和导入 | 写出 | 保留范围 |
+| --- | --- | --- | --- |
+| JNOTES | 打开工作区 | 保存工作区 | 页面、子页、画布、附件、历史、回收站及分区保护 |
+| ONE、ONEPKG、ONETOC2 | 显示迁移报告 | 暂不支持 | 需要在原应用导出 PDF、HTML 或图片 |
+| HTML | 阅读顺序、段落、简单表格、内嵌图片 | 单页静态网页 | 不执行脚本，不下载远程图片，网页样式、布局与墨迹压力可能丢失 |
+| PDF | 原件和可选打印稿 | 单页固定版式 | 桌面生成至多前 24 页的独立预览，共用一份原始 PDF。无法预览时告知仅保留文件 |
+| PNG、JPEG | 图片卡片 | 整页 PNG | 保留可见外观，文字不再可编辑 |
+| Works 页面包 ZIP | 独立副本 | 单页清单和原附件 | 文字、表格、位置、页内链接、笔迹压力、标签、来源文字与原附件。跨页链接只保留文字 |
+
+页面包不会附带其他页、回收站或历史。接收端在内存中验证清单、每份附件的长度和摘要，不把压缩包路径展开到磁盘。普通 ZIP 文件不属于这种格式。每份附件最多 8 MiB，每个工作区最多 32 MiB 附件，包含预览。PNG 与 PDF 按卡片边框裁切，超大画布等比缩小。需要可编辑的完整正文时使用页面包或 HTML。
+
+```csharp
+using var grant = notes.SharePage(notes.Snapshot.Revision, pageId,
+    NotesShareRights.Text | NotesShareRights.Presentation);
+var plan = grant.Describe(NotesFormat.Pdf);
+if (plan.CanProceed)
+    await grant.SaveAsync(NotesFormat.Pdf, newPdfPath, token: cancellationToken);
+
+var reviewedRevision = notes.Snapshot.Revision;
+var preview = await NotesSdk.ReviewImportAsync(sourceName, data, cancellationToken);
+if (preview.Report.CanProceed && userAccepted)
+    notes.ImportPage(reviewedRevision, sectionId, preview);
+```
+
+`NotesSdk.Formats` 列出格式能力，`IdentifyFormat` 根据扩展名选择候选读取器。宿主可调用 `NotesSdk.AddPdfPrintout` 关联由宿主渲染的 PNG 和原始 PDF。`NotesWorkspace.ReviewImportAsync` 用默认面板展示导入预览。记录所预览的修订号，用同一个修订号提交可避免覆盖后续编辑。
+
+`NotesSession.SharePage` 生成可撤销的进程内单页授权，只将授权对象交给接收方。页面链接需要 `PageLink`，纯文字需要 `Text`，PNG 需要 `Presentation`。PDF 和 HTML 同时需要 `Text` 与 `Presentation`。页面包还需要 `OriginalFiles`。分享已解锁分区中的内容须显式指定 `allowProtectedContent: true`。工作区修订变化、重新加锁或释放授权后，旧授权不能再生成副本。已交付的字节无法收回。
+
+笔记表格可逐格编辑。选中单元格后，在卡片标题栏插入或删除行列，粘贴多格内容时以当前单元格为起点。`PasteNotesTable` 支持带引号的制表符和换行，`ChangeNotesTable` 的行列位置从 0 开始。删除非空行列、覆盖有内容的单元格会先保存可恢复的版本。每张表最多 64 行、16 列，每格最多 8192 个字符。
+
 ### 邮箱连接和发件箱
 
 `MailWorkspaceSession.AddAccountAsync` 注册邮箱地址、登录名、IMAP 和 SMTP 服务器及其 TLS 方式。连接支持直接 TLS 和强制 STARTTLS。发起操作时由宿主按账户传入密码、应用专用密码或现有 OAuth2 访问令牌。桌面端在运行期间按账户记住凭证，持久索引只保存连接设置。

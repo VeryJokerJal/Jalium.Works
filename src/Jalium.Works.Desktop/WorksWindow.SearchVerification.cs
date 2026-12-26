@@ -536,6 +536,57 @@ public partial class WorksWindow
                 using var stored = await Jalium.Works.Notes.NotesSdk.OpenAsync(notes.StoragePath!);
                 if (!stored.Snapshot.LockedSections.Any(s => s.SectionId == section) || stored.Snapshot.Nodes.Any(n => n.Id == id))
                     throw new InvalidOperationException("Unlocking notes changed the protected file.");
+                Button("CopyNote").PerformClick();
+                await Until(() => Button("ExportPackage").IsVisible, "page export choices");
+                Button("ExportPackage").PerformClick();
+                await Until(() => Button("TransferConfirm").IsVisible, "page package scope preview");
+                Button("CloseLibrary").PerformClick();
+                var oldRevision = notes.Snapshot!.Revision;
+                await notes.ReviewImportAsync("legacy.one", ReadOnlyMemory<byte>.Empty);
+                await Until(() => Button("CloseLibrary").IsVisible && !Button("TransferConfirm").IsVisible,
+                    "unsupported notebook cannot be imported");
+                Button("CloseLibrary").PerformClick();
+                await notes.ReviewImportAsync("采购表.html", System.Text.Encoding.UTF8.GetBytes(
+                    "<html><body><table><tr><td>供应商</td><td>采购</td></tr><tr><td>园林</td><td>交期已确认</td></tr></table></body></html>"));
+                await Until(() => Button("TransferConfirm").IsVisible, "web note preflight");
+                if (notes.Snapshot!.Revision != oldRevision) throw new InvalidOperationException("Review wrote into a notebook.");
+                Button("TransferConfirm").PerformClick();
+                await Until(() => notes.Snapshot!.Revision == oldRevision + 1 &&
+                    notes.Snapshot.Objects.Any(o => o.PageId == notes.CurrentPageId && o.Content is Jalium.Works.Notes.NotesTable),
+                    "accept web note");
+                var layer = Part<FrameworkElement>(notes, "PART_CardLayer")!;
+                await Until(() => FindCell(layer) is not null && HitsCell(), "table cell visible through ink layer");
+                Find(notes, "缩小笔记画布")!.PerformClick();
+                Find(notes, "缩小笔记画布")!.PerformClick();
+                Find(notes, "手写画笔")!.PerformClick();
+                await Until(() => Find(notes, "手写画笔")!.IsCurrent && !HitsCell(), "ink receives input");
+                Find(notes, "编辑笔记卡片")!.PerformClick();
+                await Until(HitsCell, "restore cell input at reduced zoom");
+                FindCell(layer)!.Text = "采购单位";
+                await notes.FlushAsync();
+                if (!notes.Snapshot!.Objects.Any(o => o.PageId == notes.CurrentPageId &&
+                    o.Content is Jalium.Works.Notes.NotesTable t && t.Rows[0][0] == "采购单位"))
+                    throw new InvalidOperationException("Edited notes cell was not committed.");
+
+                bool HitsCell()
+                {
+                    if (FindCell(layer) is not { } cell) return false;
+                    var point = cell.TranslatePoint(new(20, cell.ActualHeight / 2), notes);
+                    for (var node = notes.InputHitTest(point) as DependencyObject; node is not null;
+                        node = VisualTreeHelper.GetParent(node))
+                        if (node == cell) return true;
+                    return false;
+                }
+
+                static TextBox? FindCell(DependencyObject node)
+                {
+                    if (node is TextBox { Text: "供应商", IsVisible: true, ActualWidth: > 24, ActualHeight: > 5 } cell)
+                        return cell;
+                    for (int i = 0; i < VisualTreeHelper.GetChildrenCount(node); i++)
+                        if (FindCell(VisualTreeHelper.GetChild(node, i)!) is { } found) return found;
+                    return null;
+                }
+                Console.WriteLine("WORKS_NOTES_TRANSFER_UI_OK");
                 Console.WriteLine("WORKS_NOTES_DESKTOP_OK");
             }
 

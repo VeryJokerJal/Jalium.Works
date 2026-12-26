@@ -44,6 +44,25 @@ internal static class NotesWorkspaceExample
             restored.Assets.Single().Sha256 != original.Sha256 ||
             !NotesSdk.ExportPageText(restored, page.Id).Contains("- [x] 前台已收到清单", StringComparison.Ordinal))
             throw new InvalidDataException("The reopened workspace did not retain its layout, links, and search positions.");
+        using (var share = reopened.SharePage(restored.Revision, page.Id, NotesShareRights.All))
+        {
+            var package = await share.ExportAsync(NotesFormat.PagePackage, token: token);
+            var preview = await NotesSdk.ReviewImportAsync("page.zip", package.Bytes, token);
+            using var destination = NotesSdk.Create();
+            var copyResult = destination.ImportPage(0, destination.Snapshot.Nodes[1].Id, preview);
+            if (!preview.Report.CanProceed || copyResult.Snapshot.Assets.Single().Sha256 != original.Sha256 ||
+                NotesSdk.Search(copyResult.Snapshot, "3 keys").Single().Target.PageId != copyResult.PageId)
+                throw new InvalidDataException("Notes migration changed an attachment or source anchor.");
+            var html = await share.ExportAsync(NotesFormat.Html, token: token);
+            var document = await NotesSdk.ReviewImportAsync("page.html", html.Bytes, token);
+            var pdf = await share.ExportAsync(NotesFormat.Pdf, token: token);
+            var png = await share.ExportAsync(NotesFormat.Png, token: token);
+            if (!document.Report.CanProceed || !pdf.Bytes.AsSpan().StartsWith("%PDF-"u8) ||
+                !png.Bytes.AsSpan(1, 3).SequenceEqual("PNG"u8))
+                throw new InvalidDataException("Notes web, PDF or image export failed.");
+            Console.WriteLine("WORKS_NOTES_EXCHANGE_OK");
+        }
+
         // Exercise private sections on a separate in-memory session. The sample file remains usable.
         using var copy = NotesSdk.FromSnapshot(restored);
         string password = Guid.NewGuid().ToString("N");

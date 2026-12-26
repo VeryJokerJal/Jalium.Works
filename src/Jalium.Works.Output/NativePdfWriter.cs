@@ -90,7 +90,8 @@ internal sealed class NativePdfWriter(string title, string? subject = null)
             throw new InvalidOperationException("The PDF exceeds its font program budget.");
     }
 
-    internal bool TryWrite(Stream destination, int fontByteBudget, CancellationToken token, bool archival = false)
+    internal bool TryWrite(Stream destination, int fontByteBudget, CancellationToken token, bool archival = false,
+        bool preferFontSubsets = false)
     {
         ArgumentNullException.ThrowIfNull(destination);
         ArgumentOutOfRangeException.ThrowIfNegative(fontByteBudget);
@@ -110,7 +111,7 @@ internal sealed class NativePdfWriter(string title, string? subject = null)
         if (archival && metadata is null) return false;
 
         var programs = new List<(NativePdfFontUse Use, byte[] Bytes, string Name)>(_fonts.Count);
-        bool subset = _fonts.Values.Sum(font => (long)font.FullProgramSize) > fontByteBudget;
+        bool subset = preferFontSubsets || _fonts.Values.Sum(font => (long)font.FullProgramSize) > fontByteBudget;
         var tags = new HashSet<string>(StringComparer.Ordinal);
         foreach (var font in _fonts.Values)
         {

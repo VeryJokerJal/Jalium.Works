@@ -84,6 +84,7 @@ internal sealed record NotesStoreRecord(int Version, NotesSnapshot Snapshot);
 [JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase)]
 [JsonSerializable(typeof(NotesStoreRecord))]
 [JsonSerializable(typeof(NotesSectionContent))]
+[JsonSerializable(typeof(NotesPackageRecord))]
 internal sealed partial class NotesJson : JsonSerializerContext;
 
 public sealed class NotesAssetBytesConverter : JsonConverter<ImmutableArray<byte>>
