@@ -14,11 +14,11 @@ public enum SlideSearchPattern { Text, RegularExpression }
 [Flags]
 public enum SlideSearchContent
 {
-    Shapes = 1, Tables = 2, Notes = 4, AlternativeText = 8, ChartTitles = 16,
-    All = Shapes | Tables | Notes | AlternativeText | ChartTitles
+    Shapes = 1, Tables = 2, Notes = 4, AlternativeText = 8, ChartTitles = 16, Comments = 32,
+    All = Shapes | Tables | Notes | AlternativeText | ChartTitles | Comments
 }
 
-public enum SlideTextStory { Shape, TableCell, SpeakerNotes, AlternativeText, ChartTitle }
+public enum SlideTextStory { Shape, TableCell, SpeakerNotes, AlternativeText, ChartTitle, Comment }
 
 /// <summary>Filters on the effective character style. A null member accepts either state.</summary>
 public sealed record SlideSearchFormat(bool? Bold = null, bool? Italic = null, bool? Underline = null)
@@ -35,11 +35,22 @@ public sealed record SlideSearchSelection(Guid SlideId, ImmutableArray<Guid> Obj
 /// <summary>Searches the entire deck by default, including hidden slides and speaker notes.</summary>
 public sealed record SlideSearchOptions(string Query = "", SlideSearchPattern Pattern = SlideSearchPattern.Text,
     bool MatchCase = false, SlideSearchContent Content = SlideSearchContent.All, Guid? SlideId = null,
-    SlideSearchSelection? Selection = null, SlideSearchFormat? Format = null);
+    SlideSearchSelection? Selection = null, SlideSearchFormat? Format = null)
+{
+    /// <summary>Rejects query matches adjacent to a Unicode letter, number, combining mark or underscore.</summary>
+    public bool MatchWholeWord { get; init; }
+}
 
-/// <summary>Addresses a text story in a saved slide revision. Table coordinates are zero-based.</summary>
+/// <summary>Identifies the review message and its anchor as they appeared at the searched revision.</summary>
+public sealed record SlideSearchComment(Guid ThreadId, Guid MessageId, Guid? ReplyTo, string Author, bool Resolved,
+    SlideCommentAnchorState AnchorState);
+
+/// <summary>Table coordinates are zero-based. SlideNumber is one-based, or zero for a review on a removed slide.</summary>
 public sealed record SlideSearchLocation(Guid SlideId, int SlideNumber, SlideTextStory Story, Guid? ObjectId = null,
-    Guid? RootObjectId = null, int? Row = null, int? Column = null);
+    Guid? RootObjectId = null, int? Row = null, int? Column = null)
+{
+    public SlideSearchComment? Comment { get; init; }
+}
 
 /// <summary>Addresses a match using UTF-16 indices in the story's readable text.</summary>
 public sealed record SlideSearchMatch(SlideSearchLocation Location, int Start, string Text, string Before, string After);
@@ -82,7 +93,7 @@ public sealed class SlideReplacePreview
 
 public static partial class PowerPointSdk
 {
-    /// <summary>Searches native shapes, table cells, notes and metadata at a fixed revision.</summary>
+    /// <summary>Searches native shapes, table cells, notes, metadata and review messages at a fixed revision.</summary>
     public static SlideSearchResult Find(WorksSession session, SlideSearchOptions options, long? revision = null,
         CancellationToken cancellationToken = default)
     {
@@ -256,6 +267,7 @@ public static partial class PowerPointSdk
                 token.ThrowIfCancellationRequested();
                 CheckDuration();
                 if (length == 0 || !OnBoundary(start) || !OnBoundary(start + length)) continue;
+                if (options.MatchWholeWord && options.Query.Length != 0 && !WholeSlideWord(source.Text, start, length)) continue;
                 if (format is not null && options.Query.Length != 0 && !source.MatchesFormat(start, length, format)) continue;
                 if (found.Count >= ReplaceTextRanges.MaximumRanges)
                     throw new InvalidOperationException("匹配超过 20,000 处，请缩小查找范围。");
@@ -275,6 +287,18 @@ public static partial class PowerPointSdk
             if (pattern is not null && watch.Elapsed > TimeSpan.FromSeconds(4))
                 throw new InvalidOperationException("正则查找超时，请简化表达式或缩小幻灯片范围。");
         }
+    }
+
+    private static bool WholeSlideWord(string text, int start, int length)
+    {
+        int end = start + length;
+        Rune.DecodeLastFromUtf16(text.AsSpan(0, start), out var before, out _);
+        Rune.DecodeFromUtf16(text.AsSpan(end), out var after, out _);
+        return !IsWord(before) && !IsWord(after);
+
+        static bool IsWord(Rune value) => value.Value == '_' || Rune.IsLetterOrDigit(value) || Rune.GetUnicodeCategory(value) is
+            UnicodeCategory.NonSpacingMark or UnicodeCategory.SpacingCombiningMark or UnicodeCategory.EnclosingMark or
+            UnicodeCategory.LetterNumber or UnicodeCategory.OtherNumber;
     }
 
     private static Regex? CreatePattern(SlideSearchOptions options)
@@ -326,6 +350,9 @@ public static partial class PowerPointSdk
     private static IEnumerable<SlideStory> EnumerateSlideStories(PresentationDocument deck, SlideSearchOptions options, CancellationToken token)
     {
         var selection = options.Selection;
+        token.ThrowIfCancellationRequested();
+        var comments = options.Content.HasFlag(SlideSearchContent.Comments) && selection?.TableCells is null && !deck.CommentThreads.IsEmpty
+            ? deck.CommentThreads.ToLookup(thread => thread.Anchor.SlideId) : null;
         for (int i = 0; i < deck.Slides.Length; i++)
         {
             token.ThrowIfCancellationRequested();
@@ -334,16 +361,47 @@ public static partial class PowerPointSdk
                 continue;
             if (selection is null && options.Content.HasFlag(SlideSearchContent.Notes))
                 yield return new(new(slide.Id, i + 1, SlideTextStory.SpeakerNotes), slide.Notes, 100_000);
+            var targets = comments?.Contains(slide.Id) == true ? new Dictionary<Guid, Guid>() : null;
             foreach (var item in slide.Objects)
             {
-                foreach (var text in ObjectStories(slide.Id, i + 1, item, item.Id, options, selected: selection is null, token))
+                foreach (var text in ObjectStories(slide.Id, i + 1, item, item.Id, options, selected: selection is null, targets, token))
                     yield return text;
+            }
+            if (targets is not null)
+                foreach (var text in ReviewStories(comments![slide.Id], i + 1, targets, selection is not null, token))
+                    yield return text;
+        }
+        if (comments is null || selection is not null) yield break;
+        var remaining = deck.Slides.Select(slide => slide.Id).ToHashSet();
+        foreach (var orphan in comments)
+            if (!remaining.Contains(orphan.Key) && (options.SlideId is null || options.SlideId == orphan.Key))
+                foreach (var text in ReviewStories(orphan, 0, null, false, token)) yield return text;
+    }
+
+    private static IEnumerable<SlideStory> ReviewStories(IEnumerable<SlideCommentThread> threads, int number,
+        IReadOnlyDictionary<Guid, Guid>? targets, bool restrictToSelection, CancellationToken token)
+    {
+        foreach (var thread in threads)
+        {
+            token.ThrowIfCancellationRequested();
+            var anchor = thread.Anchor;
+            Guid? root = anchor.ObjectId is { } id && targets is not null && targets.TryGetValue(id, out var owner) ? owner : null;
+            if (restrictToSelection && root is null) continue;
+            var state = number == 0 ? SlideCommentAnchorState.SlideRemoved : anchor.ObjectId is null ? SlideCommentAnchorState.Slide :
+                root is null ? SlideCommentAnchorState.ObjectRemoved : SlideCommentAnchorState.Object;
+            foreach (var message in thread.Messages)
+            {
+                var location = new SlideSearchLocation(anchor.SlideId, number, SlideTextStory.Comment, anchor.ObjectId, root)
+                {
+                    Comment = new(thread.Id, message.Id, message.ReplyTo, message.Author, thread.Resolved, state)
+                };
+                yield return new(location, message.Body, SlideComments.MaximumBody, writable: false);
             }
         }
     }
 
     private static IEnumerable<SlideStory> ObjectStories(Guid slideId, int slideNumber, SlideObject item, Guid root,
-        SlideSearchOptions options, bool selected, CancellationToken token)
+        SlideSearchOptions options, bool selected, Dictionary<Guid, Guid>? targets, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
         var selection = options.Selection;
@@ -351,6 +409,7 @@ public static partial class PowerPointSdk
         var content = options.Content;
         if (selected)
         {
+            targets?.TryAdd(item.Id, root);
             if (selection?.TableCells is null)
             {
                 if (content.HasFlag(SlideSearchContent.Shapes) && (item.Text.Length != 0 || item.RichText is not null))
@@ -376,7 +435,7 @@ public static partial class PowerPointSdk
 
         if (item.Group is { } group)
             foreach (var member in group.Children)
-                foreach (var text in ObjectStories(slideId, slideNumber, member, root, options, selected, token)) yield return text;
+                foreach (var text in ObjectStories(slideId, slideNumber, member, root, options, selected, targets, token)) yield return text;
 
         SlideSearchLocation Location(SlideTextStory story) => new(slideId, slideNumber, story, item.Id, root);
     }
@@ -408,6 +467,7 @@ public static partial class PowerPointSdk
             Projection?.MatchesFormat(start, length, format, defaults!) ?? format.Matches(null, defaults!);
 
         internal string? ProtectedReason(SlideSearchMatch match) =>
+            Location.Comment is not null ? "批注和回复保留审阅原文。请在批注面板中回复或处理。" :
             !writable ? "该对象的文字需要使用其编辑工具修改。" :
             Projection?.ContainsEquation(match.Start, match.Text.Length) == true ? "匹配包含公式，保留其数学结构。" : null;
     }

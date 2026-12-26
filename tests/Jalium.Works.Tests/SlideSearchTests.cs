@@ -8,6 +8,98 @@ namespace Jalium.Works.Tests;
 public sealed class SlideSearchTests
 {
     [Fact]
+    public async Task ReviewSearchDistinguishesNestedMessagesAndHonorsSelectionAndRevision()
+    {
+        var (deck, _, group, child, table, _) = CreateDeck();
+        await using var session = PowerPointSdk.FromDocument(deck);
+        var slide = deck.Slides[0];
+        var root = PowerPointSdk.AddComment(session, slide.Id, child.Id, "Robin", "Verify Plan");
+        var reply = PowerPointSdk.ReplyToComment(session, root, "Lin", "Plan updated");
+        var nested = PowerPointSdk.ReplyToComment(session, root, "Mei", "📄 plan confirmed", replyTo: reply);
+        var revision = session.GetSnapshot().Revision;
+        PowerPointSdk.SetCommentResolved(session, root, true);
+        PowerPointSdk.AddComment(session, slide.Id, null, "Lee", "Plan for this page");
+        PowerPointSdk.AddComment(session, slide.Id, table.Id, "Tao", "Plan by region");
+        PowerPointSdk.AddComment(session, deck.Slides[1].Id, null, "Jo", "Plan after review");
+        var query = new SlideSearchOptions("plan", Content: SlideSearchContent.Comments);
+        var results = PowerPointSdk.Find(session, query).Matches;
+        Assert.Equal(6, results.Length);
+        var hit = Assert.Single(results, item => item.Location.Comment?.MessageId == nested);
+        Assert.Equal(3, hit.Start);
+        Assert.Equal(SlideTextStory.Comment, hit.Location.Story);
+        Assert.Equal(child.Id, hit.Location.ObjectId);
+        Assert.Equal(group.Id, hit.Location.RootObjectId);
+        Assert.Equal(new SlideSearchComment(root, nested, reply, "Mei", true, SlideCommentAnchorState.Object), hit.Location.Comment);
+        Assert.Equal(3, PowerPointSdk.Find(session, query with { Selection = new(slide.Id, [group.Id]) }).Matches.Length);
+        Assert.Single(PowerPointSdk.Find(session, query with { Selection = new(slide.Id, [table.Id]) }).Matches);
+        Assert.Empty(PowerPointSdk.Find(session, query with { Selection = new(slide.Id, [table.Id], new(0, 0, 0, 0)) }).Matches);
+        Assert.Empty(PowerPointSdk.Find(session, query with { Format = new(Bold: true) }).Matches);
+        Assert.Equal(5, PowerPointSdk.Find(session, query with { SlideId = slide.Id }).Matches.Length);
+        Assert.Equal(hit, Assert.Single(PowerPointSdk.Find(session, query with { MatchCase = true }).Matches));
+        Assert.Equal(hit, Assert.Single(PowerPointSdk.Find(session, query with
+        {
+            Pattern = SlideSearchPattern.RegularExpression, Query = @"plan(?=\s+confirmed)"
+        }).Matches));
+        var earlier = PowerPointSdk.Find(session, query, revision);
+        Assert.Equal(revision, earlier.Revision);
+        Assert.Equal(3, earlier.Matches.Length);
+        Assert.All(earlier.Matches, item => Assert.False(item.Location.Comment!.Resolved));
+    }
+
+    [Fact]
+    public async Task ReplaceAllProtectsReviewHistoryAndFindsOrphanedMessagesWithoutRetargeting()
+    {
+        var (deck, shape, _, _, _, _) = CreateDeck();
+        await using var session = PowerPointSdk.FromDocument(deck);
+        var id = deck.Slides[0].Id;
+        var thread = PowerPointSdk.AddComment(session, id, shape.Id, "Jia", "Plan history");
+        var reply = PowerPointSdk.ReplyToComment(session, thread, "Kai", "Review Plan");
+        var original = PowerPointSdk.GetCommentThreads(session);
+        var search = new SlideSearchOptions("plan");
+        var plan = PowerPointSdk.PreviewReplace(session, search, "Proposal");
+        Assert.Equal(8, plan.ChangeCount);
+        Assert.Equal(2, plan.Replacements.Count(row => row.BlockedReason?.Contains("批注", StringComparison.Ordinal) == true));
+        Assert.True(PowerPointSdk.ApplyReplace(session, plan).Changed);
+        Assert.Equal(original.ToArray(), PowerPointSdk.GetCommentThreads(session).ToArray());
+        var reviewOnly = PowerPointSdk.PreviewReplace(session, search, "Revision");
+        Assert.Equal(0, reviewOnly.ChangeCount);
+        Assert.False(PowerPointSdk.ApplyReplace(session, reviewOnly).Changed);
+        var slides = PowerPointSdk.GetDocument(session).Slides;
+        var removed = slides.SetItem(0, slides[0] with { Objects = slides[0].Objects.RemoveAt(0) });
+        session.ApplyCommands(new(session.DocumentId, session.GetSnapshot().Revision, Guid.NewGuid(), "test", [new SetSlides(removed)]));
+        var hits = PowerPointSdk.Find(session, search).Matches;
+        Assert.Equal(2, hits.Length);
+        Assert.All(hits, item =>
+        {
+            Assert.Equal(SlideCommentAnchorState.ObjectRemoved, item.Location.Comment!.AnchorState);
+            Assert.Equal(shape.Id, item.Location.ObjectId);
+            Assert.Null(item.Location.RootObjectId);
+        });
+        session.ApplyCommands(new(session.DocumentId, session.GetSnapshot().Revision, Guid.NewGuid(), "test", [new SetSlides([removed[1]])]));
+        var orphan = Assert.Single(PowerPointSdk.Find(session, search).Matches, hit => hit.Location.Comment?.MessageId == reply);
+        Assert.Equal(SlideCommentAnchorState.SlideRemoved, orphan.Location.Comment!.AnchorState);
+        Assert.Equal(id, orphan.Location.SlideId);
+        Assert.Equal(0, orphan.Location.SlideNumber);
+        Assert.Empty(PowerPointSdk.Find(session, search with { SlideId = removed[1].Id }).Matches);
+        Assert.Empty(PowerPointSdk.Find(session, search with { Selection = new(id, [shape.Id]) }).Matches);
+    }
+
+    [Fact]
+    public async Task WholeWordsHandleSupplementaryLettersCombiningMarksAndNonWordSeparators()
+    {
+        var (deck, _, _, _, _, _) = CreateDeck();
+        await using var session = PowerPointSdk.FromDocument(deck);
+        PowerPointSdk.AddComment(session, deck.Slides[0].Id, null, "林晓",
+            "plan plan2 _plan plan_ plan\u0301 plan中 中plan \U00010400plan plan\U00010400 🙂plan🙂 方案，方案外 新方案 Plan");
+        var query = new SlideSearchOptions("plan", Content: SlideSearchContent.Comments) { MatchWholeWord = true };
+        Assert.Equal(new[] { "plan", "plan", "Plan" }, PowerPointSdk.Find(session, query).Matches.Select(match => match.Text));
+        Assert.Equal(2, PowerPointSdk.Find(session, query with { MatchCase = true }).Matches.Length);
+        Assert.Single(PowerPointSdk.Find(session, query with { Query = "方案" }).Matches);
+        Assert.Single(PowerPointSdk.Find(session, query with { Query = "方案", Pattern = SlideSearchPattern.RegularExpression }).Matches);
+        Assert.Throws<OperationCanceledException>(() => PowerPointSdk.Find(session, query, cancellationToken: new(true)));
+    }
+
+    [Fact]
     public async Task SearchAddressesNativeStoriesAndRestrictsMergedCellAndGroupSelections()
     {
         var (deck, shape, group, child, table, chart) = CreateDeck();

@@ -51,6 +51,8 @@ public partial class PowerPointEditor
     {
         if (!TryCommitPendingInput() || Session?.Snapshot.Revision != revision) return false;
         var location = match.Location;
+        if (location.Comment is { AnchorState: SlideCommentAnchorState.SlideRemoved } removed)
+            return RevealReview(removed);
         Select(location.SlideId);
         if (CurrentSlide is not { } slide || slide.Id != location.SlideId) return false;
 
@@ -64,6 +66,8 @@ public partial class PowerPointEditor
 
         if (cell is null) _tableSelection = _tableFocus = _tableAnchor = null;
         Picked(this, new SlidePick(location.RootObjectId, cell));
+        if (location.Comment is { } comment) return RevealReview(comment);
+        _tools.Comments.ClearSearchHit();
         var field = location.Story == SlideTextStory.SpeakerNotes ? _notesEditor : cell is not null ? _tableTextBox : null;
         if (field is not null && match.Start <= field.Text.Length - match.Text.Length &&
             field.Text.AsSpan(match.Start, match.Text.Length).SequenceEqual(match.Text))
@@ -71,16 +75,24 @@ public partial class PowerPointEditor
             field.Select(match.Start, match.Text.Length);
         }
         return true;
+
+        bool RevealReview(SlideSearchComment review)
+        {
+            if (!_tools.Comments.IsOpen) _tools.ToggleCommentsCommand.Execute(null);
+            return _tools.Comments.Reveal(review);
+        }
     }
 
     private sealed record SlideSearchRow(int Index, SlideSearchMatch Match, SlideReplacement? Replacement)
     {
-        public string Location => $"第 {Match.Location.SlideNumber} 张";
+        public string Location => Match.Location.SlideNumber == 0 ? "所在页已删除" : $"第 {Match.Location.SlideNumber} 张";
         public string Story => Match.Location.Story switch
         {
             SlideTextStory.SpeakerNotes => "演讲备注",
             SlideTextStory.AlternativeText => "替代文本",
             SlideTextStory.ChartTitle => "图表标题",
+            SlideTextStory.Comment when Match.Location.Comment is { } review =>
+                $"{(review.ReplyTo.HasValue ? "回复" : "批注")} · {Compact(review.Author, 14)}",
             SlideTextStory.TableCell => $"表格 · {Match.Location.Row + 1} 行 {Match.Location.Column + 1} 列",
             _ when Match.Location.RootObjectId != Match.Location.ObjectId => "组合内文字",
             _ => "幻灯片文字"
@@ -117,7 +129,7 @@ public partial class PowerPointEditor
         private SlideSearchSelection? _selection;
         private Guid? _slideId;
         private bool _open, _replace, _options, _busy, _bindingRows, _applying;
-        private bool _case, _regex, _bold, _italic, _underline, _notes = true, _metadata = true;
+        private bool _case, _wholeWord, _regex, _bold, _italic, _underline, _notes = true, _metadata = true, _comments = true;
         private int _scope, _page;
         private long _revision = -1;
         private string _query = "", _replacement = "", _status = "", _scopeLabel = "";
@@ -181,12 +193,14 @@ public partial class PowerPointEditor
         public string Query { get => _query; set { if (Set(ref _query, value ?? "")) Queue(); } }
         public string Replacement { get => _replacement; set { if (Set(ref _replacement, value ?? "")) Queue(); } }
         public bool MatchCase { get => _case; set { if (Set(ref _case, value)) Queue(); } }
+        public bool MatchWholeWord { get => _wholeWord; set { if (Set(ref _wholeWord, value)) Queue(); } }
         public bool Regex { get => _regex; set { if (Set(ref _regex, value)) Queue(); } }
         public bool Bold { get => _bold; set { if (Set(ref _bold, value)) Queue(); } }
         public bool Italic { get => _italic; set { if (Set(ref _italic, value)) Queue(); } }
         public bool Underline { get => _underline; set { if (Set(ref _underline, value)) Queue(); } }
         public bool IncludeNotes { get => _notes; set { if (Set(ref _notes, value)) Queue(); } }
         public bool IncludeMetadata { get => _metadata; set { if (Set(ref _metadata, value)) Queue(); } }
+        public bool IncludeComments { get => _comments; set { if (Set(ref _comments, value)) Queue(); } }
 
         public int ScopeIndex
         {
@@ -229,6 +243,7 @@ public partial class PowerPointEditor
         internal void Close(bool activate = true)
         {
             if (!_open) return;
+            _owner._tools.Comments.ClearSearchHit();
             _open = false;
             _requests.Cancel();
             _busy = false;
@@ -296,6 +311,7 @@ public partial class PowerPointEditor
 
         private void Queue(string? completion = null)
         {
+            _owner._tools.Comments.ClearSearchHit();
             _requests.Cancel();
             _matches = [];
             _preview = null;
@@ -324,7 +340,8 @@ public partial class PowerPointEditor
             if (request is null) return;
             var snapshot = session.Snapshot;
             var options = new SlideSearchOptions(Query, Regex ? SlideSearchPattern.RegularExpression : SlideSearchPattern.Text,
-                MatchCase, Content(), _slideId, _selection, new(Bold ? true : null, Italic ? true : null, Underline ? true : null));
+                MatchCase, Content(), _slideId, _selection, new(Bold ? true : null, Italic ? true : null, Underline ? true : null))
+                { MatchWholeWord = MatchWholeWord };
             string replacement = Replacement;
             _revision = snapshot.Revision;
             _busy = true;
@@ -380,6 +397,7 @@ public partial class PowerPointEditor
         {
             var content = SlideSearchContent.Shapes | SlideSearchContent.Tables;
             if (IncludeNotes) content |= SlideSearchContent.Notes;
+            if (IncludeComments) content |= SlideSearchContent.Comments;
             if (IncludeMetadata) content |= SlideSearchContent.AlternativeText | SlideSearchContent.ChartTitles;
             return content;
         }

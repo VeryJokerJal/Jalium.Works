@@ -4,6 +4,7 @@ using System.Globalization;
 using Jalium.UI;
 using Jalium.UI.Controls;
 using Jalium.UI.Input;
+using Jalium.UI.Media;
 using Jalium.Works.Engine;
 
 namespace Jalium.Works.PowerPoint;
@@ -15,6 +16,9 @@ internal interface ISlideCommentComposer
 }
 
 /// <summary>A template-driven surface for presentation comment threads.</summary>
+[TemplatePart(Name = "PART_CommentsSurface", Type = typeof(FrameworkElement))]
+[TemplatePart(Name = "PART_CommentBody", Type = typeof(TextBox))]
+[TemplatePart(Name = "PART_CommentThreads", Type = typeof(ListBox))]
 public sealed class SlideCommentsPane : Control
 {
     private FrameworkElement? _surface;
@@ -37,6 +41,23 @@ public sealed class SlideCommentsPane : Control
     }
 
     internal void FocusComposer() => _composer?.Focus();
+
+    internal void RevealMessage(object row, object message) => Dispatcher.BeginInvoke(() =>
+    {
+        if (GetTemplateChild("PART_CommentThreads") is not ListBox { IsVisible: true } list || !list.Items.Contains(row)) return;
+        list.ScrollIntoView(row);
+        list.UpdateLayout();
+        if (list.ItemContainerGenerator.ContainerFromItem(row) is FrameworkElement container)
+            FindMessage(container)?.BringIntoView();
+
+        FrameworkElement? FindMessage(DependencyObject node)
+        {
+            if (node is FrameworkElement element && ReferenceEquals(element.DataContext, message)) return element;
+            for (int i = 0; i < VisualTreeHelper.GetChildrenCount(node); i++)
+                if (VisualTreeHelper.GetChild(node, i) is { } child && FindMessage(child) is { } result) return result;
+            return null;
+        }
+    });
 
     protected override void OnPreviewKeyDown(KeyEventArgs e)
     {
@@ -68,7 +89,7 @@ public partial class PowerPointEditor
         private readonly PowerPointEditor _owner;
         private bool _open;
         private int _scope;
-        private Guid? _replyThread, _replyTo;
+        private Guid? _replyThread, _replyTo, _searchHit;
         private bool _pendingOnly;
         private string _author = "本地审阅者", _body = "", _summary = "", _target = "";
         private CommentRow[] _rows = [];
@@ -127,6 +148,7 @@ public partial class PowerPointEditor
 
         internal void Close(bool resetDraft = false)
         {
+            _searchHit = null;
             if (Set(ref _open, false, nameof(IsOpen))) Notify(nameof(Visibility));
             if (resetDraft)
             {
@@ -164,7 +186,7 @@ public partial class PowerPointEditor
                 var rows = thread.Messages.Select(message =>
                 {
                     var quoted = message.ReplyTo is { } parent && parent != thread.Messages[0].Id ? messages.GetValueOrDefault(parent) : null;
-                    return new MessageRow(message, quoted, _replyTo == message.Id,
+                    return new MessageRow(message, quoted, _replyTo == message.Id, _searchHit == message.Id,
                         new(() => SelectReply(thread.Id, message.Id), () => _owner.CanEdit));
                 }).ToArray();
                 return new CommentRow(thread, place, rows, _replyThread == thread.Id,
@@ -182,6 +204,30 @@ public partial class PowerPointEditor
             Notify(nameof(NewThreadVisibility));
             Send.Requery();
             NewThread.Requery();
+        }
+
+        internal bool Reveal(SlideSearchComment hit)
+        {
+            if (!IsOpen) return false;
+            if (hit.AnchorState == SlideCommentAnchorState.SlideRemoved) Set(ref _scope, 1, nameof(Scope));
+            if (hit.Resolved) Set(ref _pendingOnly, false, nameof(PendingOnly));
+            _searchHit = hit.MessageId;
+            Refresh();
+            if (_rows.FirstOrDefault(row => row.Id == hit.ThreadId) is not { } thread ||
+                thread.Messages.FirstOrDefault(row => row.Id == hit.MessageId) is not { } message)
+            {
+                _searchHit = null;
+                return false;
+            }
+            _owner._commentsPane?.RevealMessage(thread, message);
+            return true;
+        }
+
+        internal void ClearSearchHit()
+        {
+            if (_searchHit is null) return;
+            _searchHit = null;
+            Refresh();
         }
 
         private void SelectReply(Guid? thread, Guid? message)
@@ -234,6 +280,7 @@ public partial class PowerPointEditor
         public sealed class CommentRow(SlideCommentThread thread, string place, MessageRow[] messages, bool selected,
             WorksCommand locate, WorksCommand reply, WorksCommand resolve, WorksCommand delete)
         {
+            public Guid Id => thread.Id;
             public string Place => place;
             public string State => thread.Resolved ? "已解决" : "待处理";
             public Visibility PendingVisibility => UiState.Visible(!thread.Resolved);
@@ -247,9 +294,12 @@ public partial class PowerPointEditor
             public WorksCommand Delete => delete;
         }
 
-        public sealed class MessageRow(SlideCommentMessage message, SlideCommentMessage? quoted, bool selected, WorksCommand reply)
+        public sealed class MessageRow(SlideCommentMessage message, SlideCommentMessage? quoted, bool selected, bool searchHit,
+            WorksCommand reply)
         {
             private readonly DateTimeOffset? _time = message.CreatedAt?.ToLocalTime();
+            public Guid Id => message.Id;
+            public Visibility SearchHitVisibility => UiState.Visible(searchHit);
             public string Author => message.Author;
             public string Body => message.Body;
             public string Initial => StringInfo.GetNextTextElement(string.IsNullOrEmpty(message.Initials) ? message.Author : message.Initials);

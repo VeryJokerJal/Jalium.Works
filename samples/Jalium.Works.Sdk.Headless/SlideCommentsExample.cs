@@ -134,6 +134,16 @@ internal static class SlideCommentsExample
             PowerPointSdk.GetCommentThreads(reopened, added.Id).Single().Id != note)
             throw new InvalidDataException("The new or copied review changed its identity, target, hierarchy or resolution.");
         Console.WriteLine("WORKS_NATIVE_MODERN_REVIEW_COPY_SDK_OK");
+        var query = new SlideSearchOptions("已核对", Content: SlideSearchContent.Comments,
+            Selection: new(copy, [actual.Anchor.ObjectId!.Value]));
+        var match = PowerPointSdk.Find(reopened, query, cancellationToken: token).Matches.Single();
+        var preview = PowerPointSdk.PreviewReplace(reopened, query, "不可写入", cancellationToken: token);
+        if (match.Location.Comment is not { Resolved: true, AnchorState: SlideCommentAnchorState.Object } located ||
+            located.ThreadId != thread.Id || located.MessageId != thread.Messages[2].Id || located.ReplyTo != thread.Messages[1].Id ||
+            preview.ChangeCount != 0 ||
+            preview.Replacements.Single().BlockedReason is null || PowerPointSdk.ApplyReplace(reopened, preview).Changed)
+            throw new InvalidDataException("Presentation search did not locate and protect the copied review message.");
+        Console.WriteLine("WORKS_PRESENTATION_REVIEW_SEARCH_SDK_OK");
     }
 
     private static void CheckNativeComments(Stream copy)
