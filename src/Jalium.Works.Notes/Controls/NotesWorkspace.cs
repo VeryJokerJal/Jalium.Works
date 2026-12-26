@@ -64,17 +64,23 @@ public sealed partial class NotesWorkspace : Control, IDisposable
         if (_lastViewport != availableSize)
         {
             _lastViewport = availableSize;
-            // The absolute surface keeps its size across rail and toolbar changes. Measure
-            // existing cards in the new viewport without replacing editors or pending drafts.
-            if (GetTemplateChild("PART_CardLayer") is FrameworkElement layer) RefreshCards(layer);
+            // An unchanged canvas can move under a new ancestor clip after the rail collapses.
+            // Refresh the display lists in place so focused editors and their selections survive.
+            if (GetTemplateChild("PART_EditorSurface") is FrameworkElement surface) RefreshViewport(surface);
         }
         return base.MeasureOverride(availableSize);
 
-        static void RefreshCards(DependencyObject node)
+        static void RefreshViewport(DependencyObject node)
         {
-            if (node is NotesCard card) { card.InvalidateMeasure(); return; }
+            if (node is UIElement element)
+            {
+                if (element.Visibility != Visibility.Visible) return;
+                element.InvalidateVisual();
+                if (element is NotesCard) element.InvalidateMeasure();
+                if (element is InkCanvas) return;
+            }
             for (int i = 0; i < VisualTreeHelper.GetChildrenCount(node); i++)
-                if (VisualTreeHelper.GetChild(node, i) is { } child) RefreshCards(child);
+                if (VisualTreeHelper.GetChild(node, i) is { } child) RefreshViewport(child);
         }
     }
 
@@ -194,13 +200,29 @@ public sealed partial class NotesWorkspace : Control, IDisposable
         var token = request.Token;
         try
         {
-            await Task.Delay(350, token);
+            await Task.Delay(550, token);
+            while (true)
+            {
+                bool composing = false;
+                bool Prepare()
+                {
+                    if (token.IsCancellationRequested || _disposed || !ReferenceEquals(_state.Session, session) || _state.NeedsReview)
+                        return false;
+                    if (InputMethod.IsComposing) { composing = true; return false; }
+                    return _state.CommitForSave();
+                }
+                bool ready = Dispatcher.CheckAccess() ? Prepare() : await Dispatcher.InvokeAsync(Prepare).Task;
+                if (ready) break;
+                if (!composing) return;
+                await Task.Delay(125, token);
+            }
             await session.SaveAsync(token);
             if (!token.IsCancellationRequested && !_disposed && ReferenceEquals(_state.Session, session))
-                _state.Status = session.HasPendingChanges ? "有未保存的修改" : "已保存到此设备";
+                _state.Status = _state.HasPage && string.IsNullOrWhiteSpace(_state.PageTitle) ? "请输入页面标题" :
+                    session.HasPendingChanges ? "有未保存的修改" : "已保存到此设备";
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { }
-        catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException or InvalidOperationException)
+        catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException or InvalidOperationException or NotSupportedException)
         {
             if (!token.IsCancellationRequested && !_disposed && ReferenceEquals(_state.Session, session))
             {

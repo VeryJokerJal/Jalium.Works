@@ -41,7 +41,7 @@ public sealed partial class NotesWorkspace
         private SearchRow? _searchHit;
         private CardState? _currentCard;
         private double _zoom = 1;
-        private bool _refreshing;
+        private bool _refreshing, _committingForSave;
         private int _newKind = 3, _moveIndex = -1;
         private string _query = "", _pageTitle = "", _rename = "", _tag = "", _status = "正在读取笔记…";
 
@@ -101,7 +101,11 @@ public sealed partial class NotesWorkspace
         public IReadOnlyList<string> MoveDestinations => _destinations.Select(node => node.Title).ToArray();
         public string ZoomLabel => _zoom.ToString("P0", CultureInfo.InvariantCulture);
         public string Status { get => _status; set { if (Set(ref _status, value)) Notify(nameof(BlankHint)); } }
-        public string PageTitle { get => _pageTitle; set => Set(ref _pageTitle, value ?? ""); }
+        public string PageTitle
+        {
+            get => _pageTitle;
+            set { if (Set(ref _pageTitle, value ?? "")) DraftChanged(); }
+        }
         public string NodeName { get => _rename; set { if (Set(ref _rename, value ?? "")) RenameNode.Requery(); } }
         public string Tag { get => _tag; set { if (Set(ref _tag, value ?? "")) AddTag.Requery(); } }
         public int NewKind { get => _newKind; set => Set(ref _newKind, value); }
@@ -155,6 +159,10 @@ public sealed partial class NotesWorkspace
                 Browse(false);
                 if (value.Hit.StartsAt.HasValue && _currentCard is { HasAudio: true } recording)
                     OpenVoicePanel(recording.Model.Id, value.Hit.ItemIndex);
+                else if (value.Hit.Kind == NotesSearchKind.Text && value.Hit.ItemIndex is { } index &&
+                    _currentCard is { Model.Content: NotesText body } text && index < body.Blocks.Length &&
+                    body.Blocks[index].Text.AsSpan().Contains(Query.Trim(), StringComparison.OrdinalIgnoreCase))
+                    text.FocusHit(index, value.Hit.Offset, Query.Trim().Length);
             }
         }
 
@@ -190,10 +198,11 @@ public sealed partial class NotesWorkspace
                 if (_pageId is { } id && snapshot.Nodes.FirstOrDefault(node => node.Id == id) is { } page)
                 {
                     string title = PageTitle.Trim();
+                    if (title.Length == 0 && !_committingForSave) { Status = "请输入页面标题"; return false; }
                     if (title.Length > 0 && title != page.Title) edits.Add(new SetNotesNode(page with { Title = title }));
                 }
                 foreach (var card in _cards)
-                    if (card.MakeEdit(snapshot) is { } edit) edits.Add(edit);
+                    if (card.MakeEdit() is { } edit) edits.Add(edit);
                 edits.AddRange(extra);
                 if (edits.Count != 0) session.Apply(snapshot.Revision, [.. edits]);
                 return true;
@@ -215,7 +224,7 @@ public sealed partial class NotesWorkspace
                 if (_owner._disposed || !ReferenceEquals(Session, sender)) return;
                 if (Session!.Snapshot.Revision != snapshot.Revision) return;
                 Refresh(snapshot, full: false);
-                if (Session.HasPendingChanges) _owner.QueueSave();
+                if (Session.HasPendingChanges && !_committingForSave) _owner.QueueSave();
             }
         }
 
@@ -237,7 +246,7 @@ public sealed partial class NotesWorkspace
                     ?? _navigation.FirstOrDefault();
                 if (_selected?.Locked == true) _pageId = null;
                 NodeName = _selected?.Title ?? "";
-                PageTitle = snapshot.Nodes.FirstOrDefault(node => node.Id == _pageId)?.Title ?? "";
+                if (!_committingForSave) PageTitle = snapshot.Nodes.FirstOrDefault(node => node.Id == _pageId)?.Title ?? "";
                 var sectionId = Ancestors(snapshot, _pageId).FirstOrDefault(node => node.Kind == NotesNodeKind.Section)?.Id;
                 _destinations = _pageId.HasValue && sectionId.HasValue && !opened.Contains(sectionId.Value)
                     ? snapshot.Nodes.Where(node => node.Kind == NotesNodeKind.Section && node.Id != sectionId &&
@@ -263,6 +272,7 @@ public sealed partial class NotesWorkspace
         private void RefreshCards(NotesSnapshot snapshot, bool full)
         {
             Guid? selection = _currentCard?.Model.Id;
+            var previous = _cards;
             var old = full ? new Dictionary<Guid, CardState>() : _cards.ToDictionary(card => card.Model.Id);
             if (full) DisposeCards();
             _ink = [.. snapshot.Objects.Where(item => item.PageId == _pageId && item.Content is NotesInk { Strokes.IsEmpty: false })];
@@ -275,7 +285,8 @@ public sealed partial class NotesWorkspace
             })];
             foreach (var card in old.Values) card.Dispose();
             SetSelection(_cards.FirstOrDefault(card => card.Model.Id == selection));
-            Notify(nameof(Cards));
+            // Preserve native text editors, selection and IME state when an autosave only changed their models.
+            if (full || !_cards.SequenceEqual(previous)) Notify(nameof(Cards));
             NotifyExtent();
             _owner.SyncInk();
         }
@@ -302,7 +313,11 @@ public sealed partial class NotesWorkspace
             }
         }
 
-        internal void NavigateTo(NotesTarget target) => SelectNode(target.PageId, target.ObjectId);
+        internal void NavigateTo(NotesTarget target)
+        {
+            Expand(null, refocus: false);
+            SelectNode(target.PageId, target.ObjectId);
+        }
 
         private void Find()
         {
@@ -374,7 +389,12 @@ public sealed partial class NotesWorkspace
             if (_pageId is not { } page || !CommitPending()) return;
             var item = new NotesObject(Guid.NewGuid(), page, NextCardBounds(width, height), content);
             if (!CollectAndCommit([.. before, new SetNotesObject(item)])) return;
-            if (_cards.FirstOrDefault(card => card.Model.Id == item.Id) is { } card) SetSelection(card);
+            if (_cards.FirstOrDefault(card => card.Model.Id == item.Id) is { } card)
+            {
+                SetSelection(card);
+                ExpandIfNeeded(card);
+                card.FocusText(0);
+            }
             _owner.Reveal(item.Bounds);
         }
 
@@ -388,6 +408,7 @@ public sealed partial class NotesWorkspace
         internal void SetSelection(CardState? card)
         {
             if (_currentCard == card) return;
+            if (_expandedCard is not null) Expand(null, refocus: false);
             if (_currentCard is { } preceding) preceding.IsSelected = false;
             _currentCard = card;
             Tag = "";
@@ -425,7 +446,19 @@ public sealed partial class NotesWorkspace
             if (_currentCard is { } card) CollectAndCommit([new SetNotesObjectLayer(card.Model.Id, front)]);
         }
 
-        internal void DraftChanged() => Status = "有未保存的修改";
+        internal bool CommitForSave()
+        {
+            _committingForSave = true;
+            try { return CommitPending(); }
+            finally { _committingForSave = false; }
+        }
+
+        internal void DraftChanged()
+        {
+            if (_refreshing || _owner._disposed) return;
+            if (Session?.Path is not null) _owner.QueueSave();
+            if (!NeedsReview) Status = "有未保存的修改";
+        }
 
         internal void ChangeZoom(int delta)
         {

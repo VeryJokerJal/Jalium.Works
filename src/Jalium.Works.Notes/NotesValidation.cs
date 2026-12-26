@@ -190,7 +190,7 @@ internal static class NotesValidation
         return true;
     }
 
-    private static bool Link(string value) => Text(value, 4096, singleLine: true) &&
+    internal static bool Link(string value) => Text(value, 4096, singleLine: true) &&
         Uri.TryCreate(value, UriKind.Absolute, out var uri) && (uri.Scheme == "mailto" ||
             uri.Scheme is "http" or "https" && uri.Host.Length != 0 && uri.UserInfo.Length == 0);
 

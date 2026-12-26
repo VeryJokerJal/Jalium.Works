@@ -642,6 +642,36 @@ public partial class WorksWindow
                 if (note.Kind != Jalium.Works.Notes.NotesSearchKind.Transcript || audio.Excerpt(note.ItemIndex!.Value).FrameCount != 16000)
                     throw new InvalidOperationException("Editing or saving changed a recording marker.");
                 Console.WriteLine("WORKS_NOTES_AUDIO_UI_OK");
+                Find(notes, "添加文字笔记")!.PerformClick();
+                await Until(() => CurrentParagraph(notes) is not null, "new paragraph focus");
+                var field = CurrentParagraph(notes)!;
+                field.Text = "核对十月承运清单";
+                field.Select(2, 0);
+                await Until(() => Jalium.Works.Notes.NotesSdk.Search(notes.Snapshot!, field.Text).Length == 1, "paragraph autosave");
+                if (!field.IsKeyboardFocused || field.CaretIndex != 2)
+                    throw new InvalidOperationException("Autosave interrupted text editing.");
+                Find(notes, "待办")!.PerformClick();
+                await Until(() => Find(notes, "标记为完成，核对十月") is not null, "format task");
+                Find(notes, "标记为完成，核对十月")!.PerformClick();
+                await notes.FlushAsync();
+                var textId = Jalium.Works.Notes.NotesSdk.Search(notes.Snapshot!, "十月承运").Single().Target.ObjectId!.Value;
+                var data = Jalium.Works.Notes.NotesSdk.ExportTextFragment(notes.Snapshot!, textId);
+                if (!data.Text.Contains("[x] 核对十月承运清单", StringComparison.Ordinal))
+                    throw new InvalidOperationException("Task editing lost its state.");
+                if (!Button("CollapseText").IsVisible) Find(notes, "展开编辑文字卡")!.PerformClick();
+                await Until(() => Button("CollapseText").IsVisible && CurrentParagraph(notes)?.Text == "核对十月承运清单",
+                    "expanded card focus");
+                Button("CollapseText").PerformClick();
+                await Until(() => !Button("CollapseText").IsVisible && CurrentParagraph(notes) is not null, "resume paragraph");
+                Console.WriteLine("WORKS_NOTES_TEXT_UI_OK");
+
+                static TextBox? CurrentParagraph(DependencyObject node)
+                {
+                    if (node is TextBox { IsVisible: true, IsKeyboardFocused: true, AcceptsReturn: true } field) return field;
+                    for (int i = 0; i < VisualTreeHelper.GetChildrenCount(node); i++)
+                        if (CurrentParagraph(VisualTreeHelper.GetChild(node, i)!) is { } focused) return focused;
+                    return null;
+                }
                 Console.WriteLine("WORKS_NOTES_DESKTOP_OK");
             }
 

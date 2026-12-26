@@ -104,6 +104,9 @@ internal static class WorksGlyphPaths
         ['\uE8E4'] = Outline("M4 5 H20 M4 9.5 H14 M4 14 H20 M4 18.5 H14"), // Align left
         ['\uE8E5'] = Outline("M4 13 V5 Q4 3 6 3 H13 L18 8 V12 M13 3 V8 H18 M4 15 H20 M16 11 L20 15 L16 19 M4 18 V20 H13"), // Open file
         ['\uE8FD'] = Outline("M4 6 H5 M4 12 H5 M4 18 H5 M9 6 H20 M9 12 H20 M9 18 H20"), // List
+        ['\uE8FA'] = Outline("M3 5 L5 4 V10 M3 10 H7 M3 15 C3 12 8 12 7 15 L3 20 H7 M11 7 H21 M11 17 H21"), // Numbered list
+        ['\uE8A1'] = Outline("M5 4 V20 M5 12 H16 M16 4 V20 M3 4 H7 M3 20 H7 M14 4 H18 M14 20 H18"), // Heading
+        ['\uE943'] = Outline("M7 7 L2 12 L7 17 M17 7 L22 12 L17 17 M14 4 L10 20"), // Code
         ['\uE90A'] = Outline("M5 4 H19 Q21 4 21 6 V15 Q21 17 19 17 H10 L5 21 V17 Q3 17 3 15 V6 Q3 4 5 4 Z M7 8 H17 M7 12 H15"), // Comment
         ['\uE921'] = Outline("M5 15 H19"), // Minimize
         ['\uE922'] = Outline("M6 6 H18 V18 H6 Z"), // Maximize

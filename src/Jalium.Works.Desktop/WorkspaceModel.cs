@@ -198,7 +198,17 @@ internal sealed partial class WorkspaceModel : Bindable, IDisposable
     public WorksCommand ToggleRecoveryCommand { get; }
     public WorksCommand StorageCommand { get; }
     public WorksCommand DetachTabCommand { get; }
-    private NotesWorkspace NotesPane => _notes ??= new NotesWorkspace { StoragePath = Path.Combine(Storage.Folder, "Notes", "notebooks.jnotes") };
+    private NotesWorkspace NotesPane
+    {
+        get
+        {
+            if (_notes is not null) return _notes;
+            _notes = new NotesWorkspace { StoragePath = Path.Combine(Storage.Folder, "Notes", "notebooks.jnotes") };
+            _notes.ExternalLinkRequested += (sender, uri) =>
+                _ = Run(() => ConfirmExternalLinkAsync(uri, () => ReferenceEquals(CurrentContent, sender)));
+            return _notes;
+        }
+    }
     private ProjectWorkspace ProjectPane => _project ??= new ProjectWorkspace { StoragePath = Path.Combine(Storage.Folder, "Project", "schedule.jplan") };
     private VisioWorkspace VisioPane => _visio ??= new VisioWorkspace { StoragePath = Path.Combine(Storage.Folder, "Diagrams", "workspace.jdiagram") };
     private MailWorkspace MailPane => _mail ??= new MailWorkspace { StoragePath = CalendarStoragePath, OpenTaskCommand = OpenTaskCommand };
@@ -1180,12 +1190,15 @@ internal sealed partial class WorkspaceModel : Bindable, IDisposable
         return answer == ContentDialogResult.Secondary || answer == ContentDialogResult.Primary && await SaveAsync(tab, confirmExit: confirmExit);
     }
 
-    internal async Task OpenPdfLinkAsync(DocumentTab tab, Uri address)
+    internal Task OpenPdfLinkAsync(DocumentTab tab, Uri address) =>
+        ConfirmExternalLinkAsync(address, () => ReferenceEquals(ActiveTab, tab));
+
+    private async Task ConfirmExternalLinkAsync(Uri address, Func<bool> isCurrent)
     {
-        if (!ReferenceEquals(ActiveTab, tab) || !TextNavigation.IsBrowserAddress(address)) return;
+        if (!isCurrent() || !TextNavigation.IsBrowserAddress(address)) return;
         var answer = await Prompt("打开外部链接", "此链接将交给系统浏览器或邮件应用。", "打开链接", null, "取消",
             address.AbsoluteUri, ContentDialogButton.Close);
-        if (answer == ContentDialogResult.Primary && !_window.IsClosingWorkspace && ReferenceEquals(ActiveTab, tab))
+        if (answer == ContentDialogResult.Primary && !_window.IsClosingWorkspace && isCurrent())
             Process.Start(new ProcessStartInfo(address.AbsoluteUri) { UseShellExecute = true });
     }
 

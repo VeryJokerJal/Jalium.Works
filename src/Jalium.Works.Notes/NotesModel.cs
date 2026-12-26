@@ -38,7 +38,7 @@ public readonly record struct NotesBounds(double X, double Y, double Width, doub
 [JsonDerivedType(typeof(NotesInk), "ink")]
 public abstract record NotesContent;
 
-public sealed record NotesText(ImmutableArray<NotesBlock> Blocks) : NotesContent
+public sealed partial record NotesText(ImmutableArray<NotesBlock> Blocks) : NotesContent
 {
     public static NotesText FromText(string text) => new([new(text)]);
 }

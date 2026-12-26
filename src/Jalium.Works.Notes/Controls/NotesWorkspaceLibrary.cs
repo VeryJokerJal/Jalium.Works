@@ -37,7 +37,11 @@ public sealed partial class NotesWorkspace
             {
                 switch (e.Key)
                 {
-                    case Key.F: _state.Browse(true); FocusLibrary("PART_SearchNotes"); break;
+                    case Key.F:
+                        _state.Expand(null, refocus: false);
+                        _state.Browse(true);
+                        FocusLibrary("PART_SearchNotes");
+                        break;
                     case Key.N: _state.OnLibraryAction("New"); break;
                     case Key.H when _state.HasPage: _state.OnLibraryAction("History"); break;
                     case Key.S: _state.Commit.Execute(null); break;
@@ -50,6 +54,7 @@ public sealed partial class NotesWorkspace
                 if (e.Key == Key.Enter) _state.AddTag.Execute(null);
                 else _state.Tag = "";
             }
+            else if (e.Key == Key.Escape && _state.ExpandedCard is not null) _state.Expand(null);
             else if (e.Key == Key.Escape && _state.Query.Length > 0) _state.Query = "";
             else if (e.Key == Key.Escape && _state.Browsing) _state.Browse(false);
             else return;
@@ -93,7 +98,8 @@ public sealed partial class NotesWorkspace
 
         private void LayoutChanged()
         {
-            foreach (var name in new[] { nameof(RailWidth), nameof(ShowRail), nameof(ShowToggle), nameof(PageVisibility),
+            foreach (var name in new[] { nameof(TitleColumns), nameof(TitleRows), nameof(TitleSize), nameof(TitlePadding), nameof(AttachmentLabel),
+                nameof(RailWidth), nameof(ShowRail), nameof(ShowToggle), nameof(PageVisibility),
                 nameof(BlankPage), nameof(ShowIcons), nameof(ShowCaptions), nameof(PanelWidth), nameof(TimelineWidth),
                 nameof(TimelineRow), nameof(DetailColumn), nameof(DetailMargin), nameof(TimelineHeight), nameof(ListHeight) }) Notify(name);
         }
@@ -105,6 +111,11 @@ public sealed partial class NotesWorkspace
         public Visibility ShowToggle => Visible(Narrow);
         public Visibility ShowIcons => Visible(Compact);
         public Visibility ShowCaptions => Visible(!Compact);
+        public int TitleColumns => TimelineRow == 1 ? 3 : 1;
+        public int TitleRows => TimelineRow == 1 ? 1 : 2;
+        public double TitleSize => TimelineRow == 1 ? 20 : 24;
+        public Thickness TitlePadding => TimelineRow == 1 ? new(12, 8, 12, 7) : new(23, 12, 18, 9);
+        public string AttachmentLabel => _width < 435 ? "附件" : "图片或附件";
         public int TimelineRow => _width < 562 ? 1 : 0;
         public int DetailColumn => 1 - TimelineRow;
         public Thickness DetailMargin => TimelineRow == 0 ? new(14, 0, 0, 0) : new(0, 10, 0, 0);
@@ -156,7 +167,8 @@ public sealed partial class NotesWorkspace
         public bool Idle => !Working;
         public Visibility WorkHint => Visible(Working);
         public bool PanelOpen => _panel.Length > 0;
-        public bool CanNavigate => !PanelOpen;
+        public bool CanNavigate => !PanelOpen && _expandedCard is null;
+        public bool CanWriteExpanded => !PanelOpen;
         public Visibility Panel => Visible(PanelOpen);
         public Visibility NewPanel => Visible(_panel == "New");
         public Visibility ManagePanel => Visible(_panel == "Manage");
@@ -183,7 +195,7 @@ public sealed partial class NotesWorkspace
         public string RemoveLabel => _panel == "History" ? "删除版本" : "永久删除";
         public string PanelTitle => _panel switch
         {
-            "Voice" => VoiceHeading, "Sync" => "核对笔记版本", "New" => "新建笔记", "Copy" => "分享与导出", "Manage" => "管理所选项目", "History" => "历史版本",
+            "ParagraphLink" => "段落链接", "Voice" => VoiceHeading, "Sync" => "核对笔记版本", "New" => "新建笔记", "Copy" => "分享与导出", "Manage" => "管理所选项目", "History" => "历史版本",
             "Transfer" => _import is null ? "导出确认" : "导入报告",
             "Bin" => "回收站", "Protect" => "保护分区", "Unlock" => "解锁分区", "Remove" => "移除分区密码",
             "Lock" => "锁定分区", "Trash" => "移入回收站", "Purge" => "永久删除页面",
@@ -223,8 +235,8 @@ public sealed partial class NotesWorkspace
             if (origin is not null) _origin = origin;
             _panel = panel;
             PanelError = "";
-            foreach (var name in new[] { nameof(CanNavigate), nameof(Panel), nameof(PanelWidth), nameof(TimelineWidth), nameof(PanelTitle), nameof(NewPanel),
-                nameof(VoicePanel), nameof(FileSyncPanel), nameof(TransferPanel), nameof(CanTransfer), nameof(TransferInfo), nameof(TransferTitle), nameof(TransferCommand),
+            foreach (var name in new[] { nameof(CanNavigate), nameof(CanWriteExpanded), nameof(Panel), nameof(PanelWidth), nameof(TimelineWidth), nameof(PanelTitle), nameof(NewPanel),
+                nameof(LinkPanel), nameof(RemovableLink), nameof(VoicePanel), nameof(FileSyncPanel), nameof(TransferPanel), nameof(CanTransfer), nameof(TransferInfo), nameof(TransferTitle), nameof(TransferCommand),
                 nameof(TransferMessage), nameof(PrivateCopy), nameof(ManagePanel), nameof(CopyPanel), nameof(SecurityPanel), nameof(NeedsPassword), nameof(NeedsRepeat),
                 nameof(MayRemove), nameof(SecurityMessage), nameof(PrimaryLabel), nameof(Confirmation), nameof(ConfirmationMessage),
                 nameof(TimelinePanel), nameof(SaveVersionPanel), nameof(EmptyTitle), nameof(EmptyHelp), nameof(RestoreLabel),
@@ -232,6 +244,7 @@ public sealed partial class NotesWorkspace
             if (!PanelOpen) return;
             _owner.FocusLibrary(panel switch
             {
+                "ParagraphLink" => "PART_LinkAddress",
                 "Voice" => _voiceClip is null ? "PART_VoiceBegin" : "PART_VoiceToggle",
                 "New" => "PART_NewTitle", "Manage" => "PART_Rename", "History" => "PART_VersionName",
                 "Protect" or "Unlock" or "Remove" => "PART_SectionPassword", "Lock" => "PART_SectionApply",
@@ -245,6 +258,7 @@ public sealed partial class NotesWorkspace
             ClearTransfer();
             ResetSync();
             if (_panel == "Voice") ResetVoice();
+            if (_panel == "ParagraphLink") ResetParagraphLink();
             DetailTitle = Details = Entry = "";
             Timeline = MoveTargets = NewTypes = [];
             Notify(nameof(Timeline));
@@ -256,16 +270,19 @@ public sealed partial class NotesWorkspace
         {
             if (!PanelOpen || Working || !CloseVoice()) return;
             var target = _origin;
+            var paragraph = _linkCard;
             bool resumeSave = _panel == "Sync" && !NeedsReview && Session is { HasPendingChanges: true };
             ResetLibrary();
             if (resumeSave) _owner.QueueSave();
-            if (target.Length > 0) _owner.FocusLibrary(target);
+            if (paragraph is not null) paragraph.FocusText(0);
+            else if (target.Length > 0) _owner.FocusLibrary(target);
         }
 
         internal void OnLibraryAction(string action)
         {
             if (action == "Dismiss" && _recognitionRequest is not null) _recognitionRequest.Cancel();
             if (Working || _owner._disposed) return;
+            if (action == "CollapseText") { Expand(null); return; }
             if (action == "Browse") { Browse(!Browsing); return; }
             if (Session is null) { if (action == "Blank") _ = _owner.LoadAsync(); return; }
             try
@@ -277,7 +294,7 @@ public sealed partial class NotesWorkspace
                 if (action == "Submit")
                     action = _panel switch { "New" => "Create", "Manage" => "Rename", "History" => "SaveVersion",
                         "Protect" or "Unlock" or "Lock" or "Remove" => "Secure",
-                        "Voice" when NewClip && !_discard => "VoiceInsert", _ => "" };
+                        "ParagraphLink" => "ApplyLink", "Voice" when NewClip && !_discard => "VoiceInsert", _ => "" };
                 switch (action)
                 {
                     case "New":
@@ -317,6 +334,8 @@ public sealed partial class NotesWorkspace
                     case "CreateChanges" when _panel == "Sync": _ = ChooseSourceAsync(true); break;
                     case "PrevChanges" when _panel == "Sync": ShowRows(-6); break;
                     case "NextChanges" when _panel == "Sync": ShowRows(6); break;
+                    case "ApplyLink": ApplyLink(false); break;
+                    case "Unlink": ApplyLink(true); break;
                     case "Voice": OpenVoicePanel(); break;
                     case string voice when voice.StartsWith("Voice", StringComparison.Ordinal): VoiceCommand(voice); break;
                     case "Import": _ = PickImportAsync(); break;

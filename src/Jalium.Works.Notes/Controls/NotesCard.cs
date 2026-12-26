@@ -1,5 +1,3 @@
-using System.Collections.Immutable;
-using System.Globalization;
 using Jalium.UI;
 using Jalium.UI.Automation;
 using Jalium.UI.Automation.Peers;
@@ -70,14 +68,15 @@ public sealed partial class NotesWorkspace
         private readonly NotesAsset? _attachment;
         private BitmapImage? _image;
         private NotesBounds? _drag;
-        private string _draft;
         private bool _selected;
 
         internal CardState(WorkspaceState workspace, NotesSnapshot snapshot, NotesObject model)
         {
             _workspace = workspace;
             Model = model;
-            _draft = EncodeText(model);
+            TextAction = new(action => RunTextAction(action as string ?? ""));
+            CopyContent = new(CopyRichContent, () => Model.Content is NotesText or NotesTable);
+            SetParagraphs();
             ResizeTable = new(action => ChangeTable(action as string ?? ""));
             SetTable();
             if (model.Content is NotesAttachment link) _attachment = snapshot.Assets.First(asset => asset.Id == link.AssetId);
@@ -92,12 +91,6 @@ public sealed partial class NotesWorkspace
                     _workspace.Status = "已复制对象链接";
                 }
             });
-            FollowLink = new(() =>
-            {
-                if (_workspace.Session?.Snapshot is { } current && LinkTarget is { } link &&
-                    NotesSdk.ResolveTarget(current, link) is { } target && _workspace.CommitPending())
-                    _workspace.NavigateTo(target);
-            }, () => LinkTarget is not null);
             Export = new(() => _ = _workspace.ExportAssetAsync(_attachment!), () => _attachment is not null);
         }
 
@@ -112,7 +105,6 @@ public sealed partial class NotesWorkspace
         public ScaleTransform? CardScale => _workspace.Zoom == 1 ? null : new(_workspace.Zoom, _workspace.Zoom);
         public Visibility Writable => UiState.Visible(Model.Content is NotesText);
         public Visibility PreviewVisibility => UiState.Visible(_image is not null);
-        public Visibility LinkVisibility => UiState.Visible(LinkTarget is not null);
         public Visibility ExportVisibility => UiState.Visible(_attachment is not null);
         public Visibility CaptionVisibility => UiState.Visible(Caption.Length != 0);
         public BitmapImage? Image => _image;
@@ -126,25 +118,19 @@ public sealed partial class NotesWorkspace
         };
         public string Caption => Model.Content is NotesAttachment { Caption.Length: > 0 } file && (HasAudio || file.PreviewAssetId.HasValue)
             ? file.Caption : _attachment?.FileName ?? (Model.Content as NotesImage)?.Caption ?? "";
-        public string Hint => "输入笔记";
         public WorksCommand CopyObjectLink { get; }
-        public WorksCommand FollowLink { get; }
         public WorksCommand Export { get; }
-        private NotesTarget? LinkTarget => Model.Content is NotesText text ? text.Blocks.FirstOrDefault(block => block.Target is not null)?.Target : null;
         public bool IsSelected
         {
             get => _selected;
             set { if (Set(ref _selected, value)) Notify(nameof(AccessoryVisibility)); }
         }
-        public Visibility AccessoryVisibility => UiState.Visible(IsSelected && Model.Content is not NotesTable);
-        public string Draft { get => _draft; set { if (Set(ref _draft, value ?? "")) _workspace.DraftChanged(); } }
-
-        internal NotesEdit? MakeEdit(NotesSnapshot snapshot)
+        public Visibility AccessoryVisibility => UiState.Visible(IsSelected && Model.Content is not (NotesTable or NotesText));
+        internal NotesEdit? MakeEdit()
         {
             if (Model.Content is NotesTable table) return EditCells(table);
-            if (Model.Content is not NotesText text || Draft == EncodeText(Model)) return null;
-            NotesContent next = new NotesText(ParseBlocks(Draft, snapshot, text.Blocks));
-            return new SetNotesObject(Model with { Content = next });
+            if (Model.Content is not NotesText text || _content is null || _content.Blocks.SequenceEqual(text.Blocks)) return null;
+            return new SetNotesObject(Model with { Content = _content });
         }
 
         internal void Update(NotesObject next)
@@ -155,10 +141,8 @@ public sealed partial class NotesWorkspace
             if (HasAudio && before.SourceText != next.SourceText) Notify(nameof(VoiceSummary));
             if (before.Content != next.Content)
             {
-                Set(ref _draft, EncodeText(next), nameof(Draft));
+                SetParagraphs();
                 SetTable();
-                FollowLink.Requery();
-                Notify(nameof(LinkVisibility));
             }
             NotifyPosition();
         }
@@ -210,66 +194,10 @@ public sealed partial class NotesWorkspace
         {
             _image?.Dispose();
             _image = null;
-        }
-
-        private static string EncodeText(NotesObject item)
-        {
-            if (item.Content is not NotesText text) return "";
-            return string.Join("\n", text.Blocks.Select(block =>
-            {
-                string body = block.Target is not null || block.Url is not null ? $"[{block.Text}]" : block.Text;
-                return block.Kind switch
-                {
-                    NotesBlockKind.Heading => "# " + body, NotesBlockKind.Bullet => "- " + body,
-                    NotesBlockKind.Numbered => "1. " + body, NotesBlockKind.Task => (block.Checked ? "- [x] " : "- [ ] ") + body,
-                    NotesBlockKind.Code => "```\n" + body + "\n```", _ => body
-                };
-            }));
-        }
-
-        private static ImmutableArray<NotesBlock> ParseBlocks(string text, NotesSnapshot snapshot, ImmutableArray<NotesBlock> previous)
-        {
-            var output = ImmutableArray.CreateBuilder<NotesBlock>();
-            string[] lines = text.ReplaceLineEndings("\n").Split('\n');
-            for (int index = 0; index < lines.Length; index++)
-            {
-                string line = lines[index];
-                if (line == "```")
-                {
-                    int close = Array.IndexOf(lines, "```", index + 1);
-                    if (close >= 0)
-                    {
-                        output.Add(new(string.Join("\n", lines[(index + 1)..close]), NotesBlockKind.Code));
-                        index = close;
-                        continue;
-                    }
-                }
-                var (kind, skip, check) = line switch
-                {
-                    _ when line.StartsWith("# ", StringComparison.Ordinal) => (NotesBlockKind.Heading, 2, false),
-                    _ when line.StartsWith("- [x] ", StringComparison.OrdinalIgnoreCase) => (NotesBlockKind.Task, 6, true),
-                    _ when line.StartsWith("- [ ] ", StringComparison.Ordinal) => (NotesBlockKind.Task, 6, false),
-                    _ when line.StartsWith("- ", StringComparison.Ordinal) => (NotesBlockKind.Bullet, 2, false),
-                    _ when line.StartsWith("1. ", StringComparison.Ordinal) => (NotesBlockKind.Numbered, 3, false),
-                    _ => (NotesBlockKind.Paragraph, 0, false)
-                };
-                line = line[skip..];
-                int split = line.StartsWith('[') && line.EndsWith(')') ? line.LastIndexOf("](", StringComparison.Ordinal) : -1;
-                if (split > 1)
-                {
-                    string link = line[(split + 2)..^1];
-                    if (NotesSdk.ResolveLink(snapshot, link) is { } target)
-                    { output.Add(new(line[1..split], kind, check, target)); continue; }
-                    if (Uri.TryCreate(link, UriKind.Absolute, out var uri) && uri.Scheme is "https" or "http" or "mailto")
-                    { output.Add(new(line[1..split], kind, check, Url: link)); continue; }
-                }
-                if (line.Length > 2 && line.StartsWith('[') && line.EndsWith(']') &&
-                    previous.FirstOrDefault(item => (item.Target is not null || item.Url is not null) &&
-                        line.AsSpan(1, line.Length - 2).SequenceEqual(item.Text)) is { } linked)
-                    output.Add(linked with { Kind = kind, Checked = check });
-                else output.Add(new(line, kind, check));
-            }
-            return output.ToImmutable();
+            _undoText.Clear();
+            _redoText.Clear();
+            Paragraphs = [];
+            _content = null;
         }
 
         private static BitmapImage? DecodePreview(NotesSnapshot snapshot, NotesObject item)

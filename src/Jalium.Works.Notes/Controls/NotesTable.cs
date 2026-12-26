@@ -18,13 +18,20 @@ public sealed partial class NotesCard
     {
         base.OnPreviewGotKeyboardFocus(e);
         if (e.NewFocus is TextBox { DataContext: INotesTableInput cell }) cell.Enter();
+        else if (e.NewFocus is TextBox { DataContext: INotesParagraphInput paragraph }) paragraph.Enter();
         else if (e.NewFocus is TextBox) (DataContext as INotesCardInput)?.Select();
     }
 
     protected override void OnPreviewKeyDown(KeyEventArgs e)
     {
         base.OnPreviewKeyDown(e);
-        if (e.Handled || e.Key != Key.V || e.KeyboardModifiers != ModifierKeys.Control || InputMethod.IsComposing ||
+        if (e.Handled || InputMethod.IsComposing) return;
+        if (e.OriginalSource is TextBox { DataContext: INotesParagraphInput paragraph } field)
+        {
+            e.Handled = paragraph.HandleKey(field, e.Key, e.KeyboardModifiers);
+            return;
+        }
+        if (e.Key != Key.V || e.KeyboardModifiers != ModifierKeys.Control ||
             e.OriginalSource is not TextBox { DataContext: INotesTableInput cell }) return;
         if (Clipboard.GetText() is not { } text || !text.Contains('\t') && !text.Contains('\n')) return;
         e.Handled = true;
@@ -57,6 +64,7 @@ public sealed partial class NotesWorkspace
 
         private void ToolbarChanged()
         {
+            Notify(nameof(SelectedText)); Notify(nameof(SelectedTextVisibility));
             Notify(nameof(SelectedTable));
             Notify(nameof(SelectedTableVisibility));
         }

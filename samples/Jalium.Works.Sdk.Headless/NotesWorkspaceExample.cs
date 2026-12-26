@@ -44,6 +44,13 @@ internal static class NotesWorkspaceExample
             restored.Assets.Single().Sha256 != original.Sha256 ||
             !NotesSdk.ExportPageText(restored, page.Id).Contains("- [x] 前台已收到清单", StringComparison.Ordinal))
             throw new InvalidDataException("The reopened workspace did not retain its layout, links, and search positions.");
+        var fragment = NotesSdk.ExportTextFragment(restored, text.Id);
+        var rows = NotesSdk.ExportTextFragment(restored, table.Id);
+        var list = NotesSdk.ParseTextFragment(restored, "1. 点收\n2. 交接").FormatBlock(0, NotesBlockKind.Task).ToggleTask(0);
+        if (!fragment.Html.Contains("<h2>北岸工坊</h2>", StringComparison.Ordinal) ||
+            !rows.Text.Contains("工具柜\t待复核", StringComparison.Ordinal) || !list.Blocks[0].Checked)
+            throw new InvalidDataException("Editable text and table representations changed.");
+        Console.WriteLine("WORKS_NOTES_TEXT_OK");
         using (var share = reopened.SharePage(restored.Revision, page.Id, NotesShareRights.All))
         {
             var package = await share.ExportAsync(NotesFormat.PagePackage, token: token);

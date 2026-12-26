@@ -401,6 +401,36 @@ Console.WriteLine(report.Projects.Single(p => p.ProjectId == b.Id).Start);
 
 Windows 宿主使用 `TasksSdk.CreateTheme()` 加载待办工作区和提醒模板。`TasksWorkspace.OpenMailCommand` 接收原邮件标识，`MailWorkspace.OpenTaskCommand` 接收待办 ID。将 `TaskReminderCenter` 放在窗口覆盖层并绑定同一存储目录即可显示提示，其 `OpenTaskCommand` 接收 `TaskOccurrenceKey`。直接定位可调用 `TasksWorkspace.OpenTaskAsync` 或 `MailWorkspace.OpenMessageAsync`。
 
+### 笔记段落与剪贴板
+
+在画布上点击文字卡，底部工具栏会切换到当前段落。点击卡头的展开按钮可在大视图中编辑，同一份正文、待办和撤销记录在两个视图间共用。窄窗中新建文字卡或定位长卡片里的搜索结果时，会自动展开。按 Esc 回到画布。
+
+| 操作 | 结果 |
+| --- | --- |
+| Ctrl+Alt+0 至 Ctrl+Alt+5 | 按顺序设置正文、标题、项目符号、编号、待办或代码块 |
+| Enter | 拆分段落、继续清单。在空清单项中结束清单 |
+| Shift+Enter | 在同一段内换行 |
+| Ctrl+Enter | 勾选当前待办，或在代码块末尾新建正文段落 |
+| Ctrl+K | 为当前段落设置、修改或移除链接 |
+| Ctrl+Z / Ctrl+Y | 撤销或恢复当前文字卡的编辑，最多 64 步 |
+| Ctrl+Shift+C | 复制整张文字卡的富文本和纯文本 |
+| Ctrl+Shift+E | 切换展开编辑与画布 |
+
+点击某一段右侧的链接图标可定位到笔记页面或对象。网页和邮件地址交给 `NotesWorkspace.ExternalLinkRequested`，桌面版打开前会显示地址并要求确认。链接保存在各自的段落中，显示文字相同也可指向不同位置。
+
+```csharp
+var before = session.Snapshot;
+var card = before.Objects.Single(o => o.Id == cardId);
+var text = (NotesText)card.Content;
+var updated = text.FormatBlock(0, NotesBlockKind.Task).ToggleTask(0);
+var after = session.Apply(before.Revision, new SetNotesObject(card with { Content = updated }));
+var copy = NotesSdk.ExportTextFragment(after, card.Id);
+```
+
+`NotesText.SplitBlock` 和 `PasteBlocks` 使用从 0 开始的 UTF-16 偏移。选择不能拆开组合字符，`JoinBlocks` 会拒绝合并含不同链接的非空段落。`NotesSdk.ParseTextFragment` 可识别常见纯文本清单、标题、整段链接和围栏代码。每张文字卡最多 1024 段，每段最多 60,000 个 UTF-16 代码单元。
+
+`ExportTextFragment` 仅导出指定的文字卡或表格，返回 `Text` 和 `Html`。表格的纯文本以制表符分列，单元格中的引号、换行和制表符按带引号字段处理，可交给 `PasteNotesTable`。接收程序决定保留的样式。剪贴板上的内容不再受分区密码保护。
+
 ### 录音、时间标记与片段转录
 
 在笔记工具栏选择「录音」。点击「开始录音」才会使用系统默认麦克风。输入第一个字时记下当前时间，按 Enter 添加标记。停止后可回听、改名，选择「插入此页」才将录音和标记写入工作区。关闭未插入的预览需要确认，按 Esc 可以返回编辑。
