@@ -41,10 +41,9 @@ public sealed record DuplicatePresentationSlide(Guid SourceSlideId, Guid CopyId)
             throw new ArgumentException("复制页的标识无效。", nameof(CopyId));
         var slide = deck.Slides[source];
         var path = new PresentationCopyPath(slide.Id, [CopyId]);
-        var copy = path.CopySlide(slide, out var ids);
+        var copy = path.CopySlide(slide, out _);
         var updated = (PresentationDocument)new SetSlides(deck.Slides.Insert(source + 1, copy)).Apply(deck);
-        var comments = deck.CommentThreads.Where(thread => thread.Anchor.SlideId == slide.Id).Select(thread => path.CopyThread(thread,
-            thread.Anchor.ObjectId is { } anchor && ids.TryGetValue(anchor, out Guid replacement) ? replacement : null));
+        var comments = deck.CommentThreads.Where(thread => thread.Anchor.SlideId == slide.Id).Select(path.CopyThread);
         var threads = updated.CommentThreads.AddRange(comments);
         return threads == updated.CommentThreads ? updated : SlideComments.With(updated, threads);
     }
@@ -81,10 +80,14 @@ internal sealed record PresentationCopyPath(Guid Source, ImmutableArray<Guid> De
         return id;
     }
 
-    internal SlideCommentThread CopyThread(SlideCommentThread thread, Guid? target) => thread with
+    internal SlideCommentThread CopyThread(SlideCommentThread thread) => thread with
     {
         Id = ThreadId(thread.Id),
-        Anchor = thread.Anchor with { SlideId = Destinations[^1], ObjectId = target },
+        // A missing object stays detached in the copy, with an independent ID and the original quote.
+        Anchor = thread.Anchor with
+        {
+            SlideId = Destinations[^1], ObjectId = thread.Anchor.ObjectId is { } target ? ObjectId(target) : null
+        },
         Messages = [.. thread.Messages.Select(message => message with
         {
             Id = Map("message", message.Id), ReplyTo = message.ReplyTo is { } reply ? Map("message", reply) : null

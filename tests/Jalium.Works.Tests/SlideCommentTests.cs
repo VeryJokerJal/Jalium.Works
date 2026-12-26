@@ -31,8 +31,9 @@ public sealed class SlideCommentTests
         Assert.Throws<ArgumentOutOfRangeException>(() => PowerPointSdk.AddTextComment(session, page.Id, box.Id, 1, 0, "Lin", "Empty"));
         Assert.Same(initial, session.GetSnapshot());
         var threadId = PowerPointSdk.AddTextComment(session, page.Id, box.Id, start, quote.Length, "Lin", "这里", When, initial.Revision);
-        Assert.Throws<EditConflictException>(() => PowerPointSdk.AddTextComment(session, page.Id, box.Id, 0, 2, "Lin", "Old",
+        var stale = Assert.Throws<WorksSdkException>(() => PowerPointSdk.AddTextComment(session, page.Id, box.Id, 0, 2, "Lin", "Old",
             expectedRevision: initial.Revision));
+        Assert.Equal("REVISION_CONFLICT", stale.Diagnostic.Code);
         var expected = new SlideCommentTextRange(start, quote);
         Assert.Equal(expected, PowerPointSdk.LocateComment(session, threadId).TextRange);
         Assert.True(session.Undo());
@@ -52,6 +53,17 @@ public sealed class SlideCommentTests
         Assert.Equal(expected, Assert.Single(PowerPointSdk.GetCommentThreads(session)).Anchor.TextRange);
         Assert.True(session.Undo());
         Assert.Equal(expected, PowerPointSdk.LocateComment(session, threadId).TextRange);
+        Apply(session, [page with { Objects = [] }]);
+        var missing = Assert.Throws<WorksSdkException>(() => PowerPointSdk.AddTextComment(session, page.Id, box.Id, 0, 1, "Lin", "Gone"));
+        Assert.Equal("REVISION_CONFLICT", missing.Diagnostic.Code);
+        var copy = Guid.NewGuid();
+        PowerPointSdk.DuplicateSlide(session, page.Id, copy);
+        var detached = Assert.Single(PowerPointSdk.GetCommentThreads(session, copy));
+        Assert.Equal(expected, detached.Anchor.TextRange);
+        Assert.NotEqual(box.Id, detached.Anchor.ObjectId);
+        var location = PowerPointSdk.LocateComment(session, detached.Id);
+        Assert.Equal(SlideCommentAnchorState.ObjectRemoved, location.State);
+        Assert.Null(location.TextRange);
     }
 
     [Fact]

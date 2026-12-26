@@ -28,7 +28,7 @@ internal sealed record PresentationModernInsertedPage(
             if (path is not null && copied!.TryGetValue(thread.Id, out var original))
             {
                 if (source is null || !source.Threads.TryGetValue(original.Id, out var binding)) continue;
-                var expected = path.CopyThread(original, original.Anchor.ObjectId is { } id ? path.ObjectId(id) : null);
+                var expected = path.CopyThread(original);
                 if (source.Part is null || !binding.CanUpdate || expected.Anchor != thread.Anchor ||
                     !thread.Messages.AsSpan().StartsWith(expected.Messages.AsSpan()))
                 {

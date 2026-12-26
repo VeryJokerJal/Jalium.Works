@@ -64,9 +64,9 @@ public static partial class PowerPointSdk
         ArgumentNullException.ThrowIfNull(session);
         var snapshot = session.GetSnapshot(expectedRevision);
         var deck = SlideComments.Presentation(snapshot.Document);
-        var slide = deck.Slides.FirstOrDefault(item => item.Id == slideId) ?? throw new EditConflictException("批注所在的幻灯片已变更。");
-        var shape = SlideObjectTree.All(slide.Objects).FirstOrDefault(item => item.Id == objectId)
-            ?? throw new EditConflictException("批注目标对象已变更。");
+        var slide = deck.Slides.FirstOrDefault(item => item.Id == slideId);
+        if (slide is null || SlideObjectTree.All(slide.Objects).FirstOrDefault(item => item.Id == objectId) is not { } shape)
+            throw WorksSdk.Error("REVISION_CONFLICT", "powerpoint.comments", "批注所在的幻灯片或目标对象已变更。", "请重新选择文字。", true);
         if (start < 0 || start >= shape.Text.Length || char.IsLowSurrogate(shape.Text[start]))
             throw new ArgumentOutOfRangeException(nameof(start));
         if (length <= 0 || SlideCommentTextRange.Capture(shape, start, length) is not { } range)
