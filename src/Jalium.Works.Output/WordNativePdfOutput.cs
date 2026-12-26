@@ -311,6 +311,8 @@ public static partial class DocumentOutput
                         .LineTo(clip.Right, clip.Bottom).LineTo(clip.Left, clip.Bottom).Close());
                     foreach (var mark in WordHighlights(line, origin, baseline, expansion))
                         page.FillRectangle(new(mark.Bounds.Left, mark.Bounds.Top, mark.Bounds.Width, mark.Bounds.Height), FixedPageColor.Pdf(mark.Color));
+                    foreach (var mark in WordEmphasis(line, origin, baseline, expansion))
+                        page.Fill(NativePdfPath.FromSegments(mark.Path), FixedPageColor.Pdf(mark.Color));
                     bool includeSpaces = hasVisibleInk || baseline >= clip.Top && baseline <= clip.Bottom;
                     foreach (var span in spans)
                     {

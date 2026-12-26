@@ -2250,7 +2250,8 @@ public static partial class DocumentOutput
                         FixedPageColor.Parse(format.Color, 0xff1b2823), format.Bold, format.Italic, format.Underline, image,
                         offset + range.Offset, SnapToGrid: format.SnapToGrid, Equation: run.Equation, ContentControl: run.ContentControl,
                         Link: link, Highlight: FixedPageColor.Parse(TextCharacterEffects.Color(format.Highlight), 0),
-                        CharacterSpacing: (float?)format.CharacterSpacing ?? 0, BaselineShift: shift);
+                        CharacterSpacing: (float?)format.CharacterSpacing ?? 0, BaselineShift: shift,
+                        Emphasis: format.Emphasis ?? TextEmphasisMark.None);
             }
         }
 
@@ -2276,6 +2277,7 @@ public static partial class DocumentOutput
         {
             (x, float baseline, float expansion) = LineOrigin(line, x, y, width, alignment);
             foreach (var mark in WordHighlights(line, x, baseline, expansion)) Fill(canvas, mark.Bounds, mark.Color);
+            foreach (var mark in WordEmphasis(line, x, baseline, expansion)) canvas.DrawPath(mark.Path, mark.Color, null);
             if (line.Complex is { } complex)
             {
                 DrawComplexLine(canvas, complex, x, baseline, expansion, beginSpan);
@@ -2380,7 +2382,7 @@ public static partial class DocumentOutput
                     var next = ApplyCharacterGrid(new GlyphPiece(element, font.MeasureText(element), font, piece.Color, piece.Underline,
                         SourceEnd: sourceEnd, NoteId: piece.NoteId, SnapToGrid: piece.SnapToGrid, SourceStart: sourceStart, Link: piece.Link,
                         RevisionMark: piece.RevisionMark, PrintAnnotation: piece.AnnotationAt >= 0, WorksheetFormat: piece.WorksheetFormat,
-                        Highlight: piece.Highlight, CharacterSpacing: piece.CharacterSpacing, BaselineShift: piece.BaselineShift,
+                        Highlight: piece.Highlight, CharacterSpacing: piece.CharacterSpacing, BaselineShift: piece.BaselineShift, Emphasis: piece.Emphasis,
                         SourceDiscontinuity: piece.SourceDiscontinuity && sourceStart == piece.SourceStart), characterGrid);
                     next = ApplyCharacterSpacing(next, 1);
                     while (width + next.Advance(0) > limit && line.Count > 0)
@@ -2448,6 +2450,7 @@ public static partial class DocumentOutput
                     !ReferenceEquals(old.Link, glyph.Link) || !ReferenceEquals(old.RevisionMark, glyph.RevisionMark) ||
                     old.PrintAnnotation != glyph.PrintAnnotation || old.WorksheetFormat != glyph.WorksheetFormat ||
                     old.Highlight != glyph.Highlight || old.BaselineShift != glyph.BaselineShift ||
+                    old.Emphasis != TextEmphasisMark.None || glyph.Emphasis != TextEmphasisMark.None ||
                     glyph.SourceDiscontinuity || old.SourceEnd >= 0 && glyph.SourceStart >= 0 && old.SourceEnd != glyph.SourceStart ||
                     old.GapAfter != 0 || old.JustifyAfter || !wordTypography && glyph.Text == " "))
                     Flush();
@@ -2467,9 +2470,7 @@ public static partial class DocumentOutput
                 float measured = font.MeasureText(text);
                 spans.Add(span with { Text = text, Width = measured, SourceStart = spanStart });
                 width += measured + span.GapAfter;
-                var metrics = font.Metrics;
-                ascent = Math.Max(ascent, -metrics.Ascent - span.BaselineShift);
-                descent = Math.Max(descent, metrics.Descent + Math.Max(0, metrics.Leading) + span.BaselineShift);
+                IncludeTextMetrics(span, font, ref ascent, ref descent);
                 buffer.Clear();
             }
         }
@@ -2483,12 +2484,13 @@ public static partial class DocumentOutput
             InlinePicture? Picture = null, int SourceStart = -1, Guid? NoteId = null, bool? SnapToGrid = null, TextEquation? Equation = null,
             TextContentControl? ContentControl = null, ParagraphLink? Link = null, WordRevisionMark? RevisionMark = null, int AnnotationAt = -1,
             CellStyle? WorksheetFormat = null, uint Highlight = 0, float CharacterSpacing = 0, float BaselineShift = 0,
-            bool SourceDiscontinuity = false);
+            bool SourceDiscontinuity = false, TextEmphasisMark Emphasis = TextEmphasisMark.None);
         private record GlyphPiece(string Text, float Width, PageTextFont? Font, uint Color, bool Underline, InlinePicture? Picture = null,
             float GapAfter = 0, bool JustifyAfter = false, int SourceEnd = -1, Guid? NoteId = null, bool? SnapToGrid = null,
             InlineEquation? Equation = null, TextTabLeader TabLeader = TextTabLeader.None, int SourceStart = -1, ParagraphLink? Link = null,
             WordRevisionMark? RevisionMark = null, bool PrintAnnotation = false, CellStyle? WorksheetFormat = null,
-            uint Highlight = 0, float CharacterSpacing = 0, float BaselineShift = 0, bool SourceDiscontinuity = false)
+            uint Highlight = 0, float CharacterSpacing = 0, float BaselineShift = 0, bool SourceDiscontinuity = false,
+            TextEmphasisMark Emphasis = TextEmphasisMark.None)
         {
             public float Advance(float expansion) => Width + GapAfter + (JustifyAfter ? expansion : 0);
         }

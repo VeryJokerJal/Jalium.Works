@@ -21,8 +21,8 @@ internal static partial class RichTextFormat
             paragraph.Layout?.Tabs.Any(tab => tab.Alignment == TextTabAlignment.Clear) == true ||
             paragraph.Parts.Any(part => part.Format is { } format &&
                 (format.Fonts is not null || format.SnapToGrid is not null || format.Highlight is not null ||
-                    format.CharacterSpacing is not null || format.Baseline is not null))))
-            Loss("EXPORT-RTF-BAND-FORMAT", "页眉页脚", "RTF 副本会简化清除制表位、分文字系统字体、字符间距、突出显示、基线偏移与网格对齐。");
+                    format.CharacterSpacing is not null || format.Emphasis is not null || format.Baseline is not null))))
+            Loss("EXPORT-RTF-BAND-FORMAT", "页眉页脚", "RTF 副本会简化清除制表位、分文字系统字体、字符间距、突出显示、着重号、基线偏移与网格对齐。");
         if (document.EditingProtection is { IsActive: true } || !document.EditableRanges.IsEmpty || document.TrackTextRevisions ||
             !document.Revisions.IsEmpty || !document.StructureRevisions.IsEmpty || !document.CommentThreads.IsEmpty)
             Loss("EXPORT-RTF-REVIEW", "审阅", "RTF 副本写入可编辑文字。修订记录、批注与编辑权限随源文件保留。");
@@ -40,8 +40,15 @@ internal static partial class RichTextFormat
                 styles.Defaults?.Fonts is not null || styles.ParagraphStyles.Any(style => style.Properties?.Fonts is not null) ||
                 styles.CharacterStyles.Any(style => style.Properties?.Fonts is not null)))
             Loss("EXPORT-RTF-STYLES", "样式", "RTF 保留基本命名样式和直接格式。主题、分文字系统字体及默认字符样式会简化。");
+        bool emphasis = TextCharacterEffects.UsesEmphasis(document.Styles);
+        if (emphasis) Loss("EXPORT-RTF-EMPHASIS", "样式", "RTF 副本不保留样式中的文字着重号。");
         foreach (var paragraph in TextNavigation.Story(document))
         {
+            if (!emphasis && paragraph.Runs.Any(run => run.Format.Emphasis is not null and not TextEmphasisMark.None))
+            {
+                emphasis = true;
+                Loss("EXPORT-RTF-EMPHASIS", "正文", "RTF 副本保留正文，省略文字着重号。");
+            }
             if (paragraph.Fields.Any(field => !CanWriteField(field, paragraph.Links)) ||
                 paragraph.Runs.Any(run => run.Equation is not null || run.ContentControl is not null))
                 Loss("EXPORT-RTF-INLINE", "正文", "无法映射的域、公式和内容控件写入可读内容。完整对象保存在源文件。");

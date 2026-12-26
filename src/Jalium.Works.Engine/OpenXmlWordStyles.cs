@@ -107,7 +107,7 @@ internal static partial class OpenXmlFormat
     private static TextStyleProperties? ReadWordStyleProperties(XElement? run, XElement? paragraph, ref bool unsupported, bool allowNumbering = false)
     {
         if (UnsupportedWordRunFormat(run) || run?.Elements().Any(child => child.Name.LocalName is not
-                ("rFonts" or "sz" or "color" or "b" or "i" or "u" or "lang" or "noProof" or "highlight" or "spacing" or "vertAlign" or "vanish")) == true ||
+                ("rFonts" or "sz" or "color" or "b" or "i" or "u" or "lang" or "noProof" or "highlight" or "spacing" or "vertAlign" or "em" or "vanish")) == true ||
             paragraph?.Elements().Any(child => child.Name.LocalName is not ("jc" or "outlineLvl") &&
                 !IsWordPaginationProperty(child.Name.LocalName) && !IsWordParagraphLayout(child.Name.LocalName) &&
                 !(allowNumbering && child.Name.LocalName == "numPr")) == true)
@@ -121,7 +121,8 @@ internal static partial class OpenXmlFormat
             layout?.SpaceBefore, layout?.SpaceAfter, ReadWordOutline(Attr(Child(paragraph, "outlineLvl"), "val")))
         {
             Fonts = format.Fonts, ThemeColor = format.ThemeColor, Pagination = ReadWordPagination(paragraph),
-            Highlight = format.Highlight, CharacterSpacing = format.CharacterSpacing, Baseline = format.Baseline, Hidden = format.Hidden,
+            Highlight = format.Highlight, CharacterSpacing = format.CharacterSpacing, Baseline = format.Baseline,
+            Emphasis = format.Emphasis, Hidden = format.Hidden,
             ParagraphLayout = geometry == TextParagraphLayout.Empty ? null : geometry
         };
         return properties == new TextStyleProperties() ? null : properties;
@@ -166,7 +167,8 @@ internal static partial class OpenXmlFormat
             properties.Italic == true, properties.Underline == true)
         {
             ExplicitOverrides = overrides, Fonts = properties.Fonts, ThemeColor = properties.ThemeColor,
-            Highlight = properties.Highlight, CharacterSpacing = properties.CharacterSpacing, Baseline = properties.Baseline, Hidden = properties.Hidden
+            Highlight = properties.Highlight, CharacterSpacing = properties.CharacterSpacing, Baseline = properties.Baseline,
+            Emphasis = properties.Emphasis, Hidden = properties.Hidden
         });
     }
 

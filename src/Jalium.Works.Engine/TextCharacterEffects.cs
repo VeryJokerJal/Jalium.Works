@@ -3,6 +3,9 @@ namespace Jalium.Works.Engine;
 /// <summary>Positions text relative to the run's base font size.</summary>
 public enum TextBaseline { Normal, Superscript, Subscript }
 
+/// <summary>Marks above non-space text elements, or below them for UnderDot. None clears an inherited mark.</summary>
+public enum TextEmphasisMark { None, Dot, Comma, Circle, UnderDot }
+
 /// <summary>The Word text highlight colors. None clears inherited highlighting.</summary>
 public enum TextHighlightColor
 {
@@ -12,10 +15,15 @@ public enum TextHighlightColor
 
 internal static class TextCharacterEffects
 {
-    internal static bool Valid(TextHighlightColor? highlight, double? spacing, TextBaseline? baseline) =>
+    internal static bool Valid(TextHighlightColor? highlight, double? spacing, TextBaseline? baseline, TextEmphasisMark? emphasis) =>
         (highlight is null || Enum.IsDefined(highlight.Value)) &&
         (spacing is null || double.IsFinite(spacing.Value) && spacing.Value is >= int.MinValue / 20d and <= int.MaxValue / 20d) &&
-        (baseline is null || Enum.IsDefined(baseline.Value));
+        (baseline is null || Enum.IsDefined(baseline.Value)) &&
+        (emphasis is null || Enum.IsDefined(emphasis.Value));
+
+    internal static bool UsesEmphasis(TextStyleSheet? styles) => styles is not null &&
+        (styles.Defaults?.Emphasis is not null || styles.ParagraphStyles.Any(style => style.Properties?.Emphasis is not null) ||
+            styles.CharacterStyles.Any(style => style.Properties?.Emphasis is not null));
 
     internal static string? Color(TextHighlightColor? highlight) => highlight switch
     {

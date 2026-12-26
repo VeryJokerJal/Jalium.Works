@@ -10,6 +10,9 @@ public sealed record WordCharacterFormatChange(string? Font = null, double? Poin
     bool? Bold = null, bool? Italic = null, bool? Underline = null, TextHighlightColor? Highlight = null,
     double? CharacterSpacing = null, TextBaseline? Baseline = null, bool? Hidden = null)
 {
+    /// <summary>Null keeps the current emphasis. None explicitly clears a style or direct mark.</summary>
+    public TextEmphasisMark? Emphasis { get; init; }
+
     internal WordCharacterFormatChange Normalize()
     {
         if (Font is { } font && (string.IsNullOrWhiteSpace(font) || font.Length > 255 || font.Any(char.IsControl)))
@@ -19,8 +22,8 @@ public sealed record WordCharacterFormatChange(string? Font = null, double? Poin
             throw new ArgumentException("请使用 #RRGGBB 格式的文字颜色。", nameof(Color));
         if (PointSize is { } size && (!double.IsFinite(size) || size is < 1 or > 400))
             throw new ArgumentOutOfRangeException(nameof(PointSize), "字号必须在 1 至 400 磅之间。");
-        if (!TextCharacterEffects.Valid(Highlight, CharacterSpacing, Baseline))
-            throw new ArgumentException("字距、高亮或上下标值无效。");
+        if (!TextCharacterEffects.Valid(Highlight, CharacterSpacing, Baseline, Emphasis))
+            throw new ArgumentException("字距、高亮、上下标或着重号值无效。");
         return this with
         {
             Font = Font?.Trim(),
@@ -33,7 +36,8 @@ public sealed record WordCharacterFormatChange(string? Font = null, double? Poin
     internal WordCharacterFormatChange Overlay(WordCharacterFormatChange change) =>
         new(change.Font ?? Font, change.PointSize ?? PointSize, change.Color ?? Color, change.Bold ?? Bold,
             change.Italic ?? Italic, change.Underline ?? Underline, change.Highlight ?? Highlight,
-            change.CharacterSpacing ?? CharacterSpacing, change.Baseline ?? Baseline, change.Hidden ?? Hidden);
+            change.CharacterSpacing ?? CharacterSpacing, change.Baseline ?? Baseline, change.Hidden ?? Hidden)
+            { Emphasis = change.Emphasis ?? Emphasis };
 
     internal TextFormat Apply(TextFormat source)
     {
@@ -55,6 +59,7 @@ public sealed record WordCharacterFormatChange(string? Font = null, double? Poin
             Highlight = Highlight ?? source.Highlight,
             CharacterSpacing = CharacterSpacing ?? source.CharacterSpacing,
             Baseline = Baseline ?? source.Baseline,
+            Emphasis = Emphasis ?? source.Emphasis,
             Hidden = Hidden ?? source.Hidden
         };
 
@@ -196,7 +201,8 @@ internal static class WordCharacterFormatting
         {
             var next = new WordCharacterFormatChange(format.Font, format.PointSize ?? 11.5, format.Color ?? "#1B2823",
                 format.Bold, format.Italic, format.Underline, format.Highlight ?? TextHighlightColor.None,
-                format.CharacterSpacing ?? 0, format.Baseline ?? TextBaseline.Normal, format.Hidden ?? false);
+                format.CharacterSpacing ?? 0, format.Baseline ?? TextBaseline.Normal, format.Hidden ?? false)
+                { Emphasis = format.Emphasis ?? TextEmphasisMark.None };
             common = common is not { } before ? next : new(
                 before.Font == next.Font ? next.Font : null,
                 before.PointSize == next.PointSize ? next.PointSize : null,
@@ -207,7 +213,8 @@ internal static class WordCharacterFormatting
                 before.Highlight == next.Highlight ? next.Highlight : null,
                 before.CharacterSpacing == next.CharacterSpacing ? next.CharacterSpacing : null,
                 before.Baseline == next.Baseline ? next.Baseline : null,
-                before.Hidden == next.Hidden ? next.Hidden : null);
+                before.Hidden == next.Hidden ? next.Hidden : null)
+                { Emphasis = before.Emphasis == next.Emphasis ? next.Emphasis : null };
         }
     }
 

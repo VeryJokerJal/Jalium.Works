@@ -412,7 +412,7 @@ internal static class TextRevisions
     private static bool IsTextRun(TextRun? run) => run is { Picture: null, Equation: null, ContentControl: null, Text: not null, Format: not null } &&
         XmlString(run.Text.Replace(TextColumnLayout.Break, '\n').Replace(TextParagraphPagination.PageBreak, '\n')) &&
         (run.Format.PointSize is null || run.Format.PointSize is >= 1 and <= 400) &&
-        TextCharacterEffects.Valid(run.Format.Highlight, run.Format.CharacterSpacing, run.Format.Baseline);
+        TextCharacterEffects.Valid(run.Format.Highlight, run.Format.CharacterSpacing, run.Format.Baseline, run.Format.Emphasis);
 
     private static bool XmlString(string text)
     {

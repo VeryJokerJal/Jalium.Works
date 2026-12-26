@@ -1183,7 +1183,7 @@ internal static class DocumentValidation
     internal static bool ValidTextRunFormat(TextFormat? format) => format is not null && (format.ExplicitOverrides &
         ~(TextFormatOverride.Bold | TextFormatOverride.Italic | TextFormatOverride.Underline)) == 0 &&
         format.Fonts?.IsValid != false && format.ThemeColor?.IsValid != false &&
-        TextCharacterEffects.Valid(format.Highlight, format.CharacterSpacing, format.Baseline) &&
+        TextCharacterEffects.Valid(format.Highlight, format.CharacterSpacing, format.Baseline, format.Emphasis) &&
         (format.PointSize is null || format.PointSize is >= 1 and <= 400);
 
     internal static void Sheets(ImmutableArray<Worksheet> sheets)

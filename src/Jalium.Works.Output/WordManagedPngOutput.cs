@@ -179,6 +179,12 @@ public static partial class DocumentOutput
                         Failed = true;
                         return;
                     }
+                foreach (var mark in WordEmphasis(line, left, baseline, expansion))
+                    if (!RecordPath(mark.Path, Matrix3x2.Identity, mark.Color, clip, marks))
+                    {
+                        Failed = true;
+                        return;
+                    }
                 for (int index = 0; index < line.Spans.Count; index++)
                 {
                     var span = line.Spans[index];

@@ -29,8 +29,8 @@ internal static partial class OpenDocumentText
             paragraph.Layout?.Tabs.Any(tab => tab.Alignment is TextTabAlignment.Clear or TextTabAlignment.Number or TextTabAlignment.Bar) == true ||
             paragraph.Parts.Any(part => part.Format is { } format &&
                 (format.SnapToGrid is not null || format.Highlight is not null || format.CharacterSpacing is not null ||
-                    format.Baseline is not null || format.Hidden is not null))))
-            Loss("EXPORT-ODT-BAND-FORMAT", "页眉页脚", "ODT 副本会简化部分制表位、字符间距、突出显示、基线偏移、隐藏和网格对齐。");
+                    format.Emphasis is not null || format.Baseline is not null || format.Hidden is not null))))
+            Loss("EXPORT-ODT-BAND-FORMAT", "页眉页脚", "ODT 副本会简化部分制表位、字符间距、突出显示、着重号、基线偏移、隐藏和网格对齐。");
         if (document.EditingProtection is { IsActive: true } || !document.EditableRanges.IsEmpty || document.TrackTextRevisions ||
             !document.Revisions.IsEmpty || !document.StructureRevisions.IsEmpty || !document.CommentThreads.IsEmpty)
             Loss("EXPORT-ODT-REVIEW", "审阅", "修订、批注和编辑权限会随源文件保留，ODT 副本写入可编辑文字。");
@@ -60,8 +60,15 @@ internal static partial class OpenDocumentText
         if (TextNumbering.Pictures(document).Any(picture => !string.IsNullOrEmpty(picture.AlternateText)))
             Loss("EXPORT-ODT-BULLET-ALT", "编号", "ODT 保留列表图片。图片项目符号的替代文字随源文件保留。");
 
+        bool emphasis = TextCharacterEffects.UsesEmphasis(document.Styles);
+        if (emphasis) Loss("EXPORT-ODT-EMPHASIS", "样式", "ODT 副本不保留样式中的文字着重号。");
         foreach (var paragraph in TextNavigation.Story(document))
         {
+            if (!emphasis && paragraph.Runs.Any(run => run.Format.Emphasis is not null and not TextEmphasisMark.None))
+            {
+                emphasis = true;
+                Loss("EXPORT-ODT-EMPHASIS", "正文", "ODT 副本保留正文，省略文字着重号。");
+            }
             if (paragraph.Runs.Any(run => run.Picture is { Svg: null, AssetId: var asset, Crop: not null } && asset == Guid.Empty))
                 Loss("EXPORT-ODT-PICTURE-CROP", "图片", "缺少原图尺寸，百分比裁剪无法写入 ODT。更新图片预览后可保留裁剪。");
             if (!paragraph.Fields.IsEmpty || paragraph.Runs.Any(run => run.Equation is not null || run.ContentControl is not null) ||

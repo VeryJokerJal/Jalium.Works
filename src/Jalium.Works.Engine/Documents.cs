@@ -49,6 +49,8 @@ public sealed record TextFormat(
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public TextBaseline? Baseline { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public TextEmphasisMark? Emphasis { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public bool? Hidden { get; init; }
 }
 

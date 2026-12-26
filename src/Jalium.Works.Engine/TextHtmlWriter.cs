@@ -224,6 +224,18 @@ internal static partial class TextHtmlFormat
                 css.Append("font-family:'").Append(family).Append("';");
             SetLength(css, "font-size", font.PointSize);
             SetLength(css, "letter-spacing", font.CharacterSpacing);
+            if (font.Emphasis is { } mark)
+            {
+                css.Append("text-emphasis-style:").Append(mark switch
+                {
+                    TextEmphasisMark.Dot or TextEmphasisMark.UnderDot => "filled dot",
+                    TextEmphasisMark.Comma => "filled sesame",
+                    TextEmphasisMark.Circle => "open circle",
+                    _ => "none"
+                }).Append(';');
+                if (mark != TextEmphasisMark.None)
+                    css.Append("text-emphasis-position:").Append(mark == TextEmphasisMark.UnderDot ? "under right;" : "over right;");
+            }
             if (font.Color is { } color) css.Append("color:").Append(color).Append(';');
             if (TextCharacterEffects.Color(font.Highlight) is { } highlight)
                 css.Append("background-color:").Append(highlight).Append(';');

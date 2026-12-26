@@ -886,7 +886,7 @@ public partial class WordEditor : DocumentPane
         else if (effective is not null || format.ExplicitOverrides.HasFlag(TextFormatOverride.Underline)) run.TextDecorations = new TextDecorationCollection();
         if (format.SnapToGrid is { } snap) run.SetValue(RunSnapToGridProperty, snap);
         if (effective is not null || model.Format is { Highlight: not null } or { Baseline: not null } or
-            { CharacterSpacing: not null } or { Hidden: not null })
+            { CharacterSpacing: not null } or { Emphasis: not null } or { Hidden: not null })
             run.SetValue(RunStyleProjectionProperty, new RunStyleProjection(model.Format, ReadLocalRunFormat(run)));
         return run;
     }

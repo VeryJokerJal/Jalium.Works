@@ -26,6 +26,7 @@ internal static partial class OpenXmlFormat
             Highlight = ReadWordHighlight(Attr(Child(properties, "highlight"), "val")),
             CharacterSpacing = OptionalInt(Attr(Child(properties, "spacing"), "val")) / 20d,
             Baseline = ReadWordBaseline(Attr(Child(properties, "vertAlign"), "val")),
+            Emphasis = ReadWordEmphasis(Attr(Child(properties, "em"), "val")),
             Hidden = StyleFlag(properties, "vanish"),
             SnapToGrid = StyleFlag(properties, "snapToGrid"),
             ExplicitOverrides = (bold == false ? TextFormatOverride.Bold : TextFormatOverride.None) |
@@ -41,12 +42,23 @@ internal static partial class OpenXmlFormat
         "highlight" => ReadWordHighlight(Attr(item, "val")) is null,
         "spacing" => OptionalInt(Attr(item, "val")) is null,
         "vertAlign" => ReadWordBaseline(Attr(item, "val")) is null,
+        "em" => ReadWordEmphasis(Attr(item, "val")) is null,
         _ => true
     }) == true;
 
     private static TextHighlightColor? ReadWordHighlight(string? value) =>
         value is { Length: > 0 } && char.IsAsciiLetter(value[0]) &&
         Enum.TryParse<TextHighlightColor>(value, ignoreCase: true, out var color) && Enum.IsDefined(color) ? color : null;
+
+    private static TextEmphasisMark? ReadWordEmphasis(string? value) => value switch
+    {
+        "none" => TextEmphasisMark.None,
+        "dot" => TextEmphasisMark.Dot,
+        "comma" => TextEmphasisMark.Comma,
+        "circle" => TextEmphasisMark.Circle,
+        "underDot" => TextEmphasisMark.UnderDot,
+        _ => null
+    };
 
     private static TextBaseline? ReadWordBaseline(string? value) => value switch
     {
@@ -80,6 +92,14 @@ internal static partial class OpenXmlFormat
             TextBaseline.Superscript => "superscript",
             TextBaseline.Subscript => "subscript",
             _ => "baseline"
+        }) : null,
+        format.Emphasis is { } emphasis ? StyleProperty("em", emphasis switch
+        {
+            TextEmphasisMark.Dot => "dot",
+            TextEmphasisMark.Comma => "comma",
+            TextEmphasisMark.Circle => "circle",
+            TextEmphasisMark.UnderDot => "underDot",
+            _ => "none"
         }) : null);
 
     private sealed class WordRevisionReader(PackageReader package, string part, ImmutableArray<CompatibilityNotice>.Builder notices)

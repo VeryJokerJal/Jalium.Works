@@ -25,6 +25,8 @@ public sealed record TextStyleProperties(string? Font = null, double? PointSize 
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public TextBaseline? Baseline { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public TextEmphasisMark? Emphasis { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public bool? Hidden { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public TextParagraphPagination? Pagination { get; init; }
@@ -231,6 +233,7 @@ internal sealed class TextStyleResolver(TextStyleSheet? sheet)
             Highlight = properties.Highlight ?? parent.Highlight,
             CharacterSpacing = properties.CharacterSpacing ?? parent.CharacterSpacing,
             Baseline = properties.Baseline ?? parent.Baseline,
+            Emphasis = properties.Emphasis ?? parent.Emphasis,
             Hidden = Flag(parent.Hidden, properties.Hidden),
             Fonts = properties.Font is not null ? properties.Fonts : properties.Fonts?.Overlay(parent.Fonts) ?? parent.Fonts,
             Pagination = properties.Pagination?.Overlay(parent.Pagination) ?? parent.Pagination,
@@ -293,6 +296,7 @@ internal sealed class TextStyleResolver(TextStyleSheet? sheet)
             Highlight = direct.Highlight ?? inherited.Highlight,
             CharacterSpacing = direct.CharacterSpacing ?? inherited.CharacterSpacing,
             Baseline = direct.Baseline ?? inherited.Baseline,
+            Emphasis = direct.Emphasis ?? inherited.Emphasis,
             Hidden = direct.Hidden ?? inherited.Hidden,
             Bold = Flag(direct.Bold, direct, TextFormatOverride.Bold, inherited.Bold == true),
             Italic = Flag(direct.Italic, direct, TextFormatOverride.Italic, inherited.Italic == true),
@@ -417,7 +421,7 @@ internal sealed class TextStyleResolver(TextStyleSheet? sheet)
     internal static bool ValidProperties(TextStyleProperties? format) => format is null ||
         (format.Font is null || ValidName(format.Font)) &&
         (format.PointSize is not { } size || double.IsFinite(size) && size is >= 1 and <= 400) &&
-        TextCharacterEffects.Valid(format.Highlight, format.CharacterSpacing, format.Baseline) &&
+        TextCharacterEffects.Valid(format.Highlight, format.CharacterSpacing, format.Baseline, format.Emphasis) &&
         (format.Color is null || ValidColor(format.Color)) && format.Fonts?.IsValid != false && format.ThemeColor?.IsValid != false &&
         (format.Alignment is not { } alignment || Enum.IsDefined(alignment)) &&
         Spacing(format.SpaceBefore) && Spacing(format.SpaceAfter) && format.ParagraphLayout?.IsValid != false &&

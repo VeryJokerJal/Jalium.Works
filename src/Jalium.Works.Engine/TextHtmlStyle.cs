@@ -8,6 +8,7 @@ internal readonly record struct TextHtmlStyle(TextFormat Text, ParagraphAlignmen
     bool? BreakBefore = null, string? ListStyle = null)
 {
     internal static readonly TextHtmlStyle Default = new(new());
+    private bool EmphasisBelow { get; init; }
 
     internal TextHtmlStyle Apply(HtmlNode node, ref bool incomplete, TextHtmlCss? documentCss = null)
     {
@@ -149,6 +150,23 @@ internal readonly record struct TextHtmlStyle(TextFormat Text, ParagraphAlignmen
                     style = style with { BreakBefore = lower is "page" or "always" };
                     incomplete |= lower is not ("page" or "always" or "auto");
                     break;
+                case "text-emphasis-style" when documentCss is not null:
+                    TextEmphasisMark? mark = lower switch
+                    {
+                        "none" => TextEmphasisMark.None,
+                        "dot" or "filled dot" or "dot filled" => TextEmphasisMark.Dot,
+                        "sesame" or "filled sesame" or "sesame filled" => TextEmphasisMark.Comma,
+                        "open circle" or "circle open" => TextEmphasisMark.Circle,
+                        _ => null
+                    };
+                    if (mark is null) incomplete = true;
+                    else style = style with { Text = style.Text with { Emphasis = mark } };
+                    break;
+                case "text-emphasis-position" when documentCss is not null:
+                    if (lower is "under" or "under right" or "over" or "over right")
+                        style = style with { EmphasisBelow = lower.StartsWith("under", StringComparison.Ordinal) };
+                    else incomplete = true;
+                    break;
                 case "letter-spacing" when documentCss is not null:
                     if (lower == "normal" || Size(lower, baseSize, signed: true) is { })
                         style = style with { Text = style.Text with { CharacterSpacing = lower == "normal" ? null : Size(lower, baseSize, signed: true) } };
@@ -168,6 +186,9 @@ internal readonly record struct TextHtmlStyle(TextFormat Text, ParagraphAlignmen
                     break;
             }
         }
+        if (style.Text.Emphasis is TextEmphasisMark.Dot or TextEmphasisMark.UnderDot)
+            style = style with { Text = style.Text with { Emphasis = style.EmphasisBelow ? TextEmphasisMark.UnderDot : TextEmphasisMark.Dot } };
+        else if (style.EmphasisBelow && style.Text.Emphasis is TextEmphasisMark.Circle or TextEmphasisMark.Comma) incomplete = true;
         // CSS margins are physical. Resolve them once after the winning direction,
         // including declarations that follow a margin shorthand.
         if (style.Layout is { RightToLeft: true } layout)
