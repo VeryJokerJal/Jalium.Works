@@ -233,49 +233,46 @@ exec python3 "$@"
                     throw "The native Linux Word tab ruler and page caret check failed at $dpi DPI."
                 }
             }
-            $lifetimeProfile = Join-Path $work 'editor-lifetime'
-            [void][IO.Directory]::CreateDirectory($lifetimeProfile)
-            '{"initialized":true,"recoveryEnabled":false}' | Set-Content -LiteralPath (Join-Path $lifetimeProfile 'workspace.json') -Encoding utf8
             $pdfFixture = Join-Path $root 'eng/compatibility/fixtures/pdf-searchable.pdf'
-            Copy-Item -LiteralPath $pdfFixture -Destination (Join-Path $lifetimeProfile 'lifetime.pdf')
             $lifetimeProbe = '
 set -eu
 ulimit -c 0
 unset WAYLAND_DISPLAY WAYLAND_SOCKET DBUS_SESSION_BUS_ADDRESS
 export NO_AT_BRIDGE=1 XDG_SESSION_TYPE=x11 JALIUM_WINDOW_SYSTEM=x11
-export JALIUM_WORKS_DATA="$2" JALIUM_WORKS_VERIFY_EDITOR_LIFETIME=1
+export JALIUM_WORKS_DATA="$2" JALIUM_WORKS_VERIFY_EDITOR_LIFETIME="$3"
 exec "$1"
 '
-            # One process exercises the editor lifetimes and the clipboard transfer across three editors.
-            & timeout --kill-after=8s 150s xvfb-run --auto-servernum '--server-args=-screen 0 1920x1080x24 -dpi 96' bash -c $lifetimeProbe editor-lifetime $desktop $lifetimeProfile |
-                Tee-Object -Variable lifetimeEvidence | Out-Host
-            $lifetimeExitCode = $LASTEXITCODE
-            if ($lifetimeExitCode -ne 0 -or $lifetimeEvidence -notcontains 'WORKS_SDK_EDITOR_LIFETIME_DESKTOP_OK' -or
-                $lifetimeEvidence -notcontains 'WORKS_EXCEL_CUSTOM_PANEL_OK' -or
-                $lifetimeEvidence -notcontains 'WORKS_EXCEL_CHART_BUBBLE_OK' -or
-                $lifetimeEvidence -notcontains 'WORKS_EXCEL_CHART_RADAR_OK' -or
-                $lifetimeEvidence -notcontains 'WORKS_EXCEL_COMBO_PANEL_OK' -or
-                $lifetimeEvidence -notcontains 'WORKS_EXCEL_TEMPLATE_PANEL_OK' -or
-                $lifetimeEvidence -notcontains 'WORKS_FILE_SOURCE_DESKTOP_OK' -or
-                $lifetimeEvidence -notcontains 'WORKS_COMPATIBILITY_REVIEW_DESKTOP_OK' -or
-                $lifetimeEvidence -notcontains 'WORKS_LINKED_CHART_WORKBOOK_DESKTOP_OK' -or
-                $lifetimeEvidence -notcontains 'WORKS_WORD_LINKED_CHART_DESKTOP_OK' -or
-                $lifetimeEvidence -notcontains 'WORKS_CHART_CLIPBOARD_DESKTOP_OK' -or
-                $lifetimeEvidence -notcontains 'WORKS_SHAPE_CLIPBOARD_DESKTOP_OK' -or
-                $lifetimeEvidence -notcontains 'WORKS_NATIVE_OBJECT_APPEND_DESKTOP_OK' -or
-                $lifetimeEvidence -notcontains 'WORKS_EMBEDDED_CHART_EDIT_DESKTOP_OK' -or
-                $lifetimeEvidence -notcontains 'WORKS_NATIVE_SLIDE_ORDER_DESKTOP_OK' -or
-                $lifetimeEvidence -notcontains 'WORKS_NATIVE_SLIDE_REMOVAL_DESKTOP_OK' -or
-                $lifetimeEvidence -notcontains 'WORKS_NATIVE_SLIDE_INSERTION_DESKTOP_OK' -or
-                $lifetimeEvidence -notcontains 'WORKS_NATIVE_SLIDE_COPY_DESKTOP_OK' -or
-                $lifetimeEvidence -notcontains 'WORKS_NATIVE_PRESENTATION_REVIEW_DESKTOP_OK' -or
-                $lifetimeEvidence -notcontains 'WORKS_NATIVE_MODERN_PRESENTATION_REVIEW_DESKTOP_OK' -or
-                $lifetimeEvidence -notcontains 'WORKS_TEMPLATE_GALLERY_OK' -or
-                $lifetimeEvidence -notcontains 'WORKS_EXCEL_STACK_PANEL_OK' -or
-                $lifetimeEvidence -notcontains 'WORKS_EMBEDDED_STACK_PANEL_OK' -or
-                $lifetimeEvidence -notcontains 'WORKS_EXCEL_CUSTOM_CANCEL_OK' -or
-                $lifetimeEvidence -notcontains 'WORKS_OBJECT_EDITOR_EVENTS_OK') {
-                throw "The native Linux SDK editor lifetime check failed (process exit code $lifetimeExitCode)."
+            # Each clipboard journey keeps its editors in one process. Independent journeys get a fresh profile and deadline.
+            $editorSuites = [ordered]@{
+                editors = @(
+                    'WORKS_SDK_EDITOR_LIFETIME_DESKTOP_OK', 'WORKS_OBJECT_EDITOR_EVENTS_OK', 'WORKS_EDITOR_COMMAND_SDK_OK',
+                    'WORKS_EXCEL_CUSTOM_PANEL_OK', 'WORKS_EXCEL_CUSTOM_CANCEL_OK', 'WORKS_EXCEL_CHART_BUBBLE_OK',
+                    'WORKS_EXCEL_CHART_RADAR_OK', 'WORKS_EXCEL_COMBO_PANEL_OK', 'WORKS_EXCEL_TEMPLATE_PANEL_OK',
+                    'WORKS_EXCEL_STACK_PANEL_OK', 'WORKS_EMBEDDED_STACK_PANEL_OK'
+                )
+                workspace = @(
+                    'WORKS_TEMPLATE_GALLERY_OK', 'WORKS_FILE_SOURCE_DESKTOP_OK', 'WORKS_COMPATIBILITY_REVIEW_DESKTOP_OK',
+                    'WORKS_LINKED_CHART_WORKBOOK_DESKTOP_OK', 'WORKS_WORD_LINKED_CHART_DESKTOP_OK'
+                )
+                charts = @('WORKS_CHART_CLIPBOARD_DESKTOP_OK', 'WORKS_EMBEDDED_CHART_EDIT_DESKTOP_OK')
+                shapes = @(
+                    'WORKS_SHAPE_CLIPBOARD_DESKTOP_OK', 'WORKS_NATIVE_OBJECT_APPEND_DESKTOP_OK', 'WORKS_NATIVE_SLIDE_ORDER_DESKTOP_OK',
+                    'WORKS_NATIVE_SLIDE_REMOVAL_DESKTOP_OK', 'WORKS_NATIVE_SLIDE_INSERTION_DESKTOP_OK', 'WORKS_NATIVE_SLIDE_COPY_DESKTOP_OK',
+                    'WORKS_NATIVE_PRESENTATION_REVIEW_DESKTOP_OK', 'WORKS_NATIVE_MODERN_PRESENTATION_REVIEW_DESKTOP_OK'
+                )
+            }
+            foreach ($suite in $editorSuites.Keys) {
+                $lifetimeProfile = Join-Path $work "editor-$suite"
+                [void][IO.Directory]::CreateDirectory($lifetimeProfile)
+                '{"initialized":true,"recoveryEnabled":false}' | Set-Content -LiteralPath (Join-Path $lifetimeProfile 'workspace.json') -Encoding utf8
+                if ($suite -eq 'editors') { Copy-Item -LiteralPath $pdfFixture -Destination (Join-Path $lifetimeProfile 'lifetime.pdf') }
+                & timeout --kill-after=8s 150s xvfb-run --auto-servernum '--server-args=-screen 0 1920x1080x24 -dpi 96' bash -c $lifetimeProbe editor-lifetime $desktop $lifetimeProfile $suite |
+                    Tee-Object -Variable lifetimeEvidence | Out-Host
+                $lifetimeExitCode = $LASTEXITCODE
+                $missing = @($editorSuites[$suite] | Where-Object { $lifetimeEvidence -notcontains $_ })
+                if ($lifetimeExitCode -ne 0 -or $missing.Count -gt 0) {
+                    throw "Linux desktop suite '$suite' exited with $lifetimeExitCode. Missing evidence: $($missing -join ', ')."
+                }
             }
             $commandProfile = Join-Path $work 'command-profile'
             [void][IO.Directory]::CreateDirectory($commandProfile)

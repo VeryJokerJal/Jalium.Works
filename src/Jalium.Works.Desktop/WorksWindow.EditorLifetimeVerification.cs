@@ -18,40 +18,46 @@ namespace Jalium.Works.Desktop;
 
 public partial class WorksWindow
 {
-    private async Task VerifySdkEditorLifetimeAsync()
+    private async Task VerifySdkEditorLifetimeAsync(string suite)
     {
         int exitCode = 1;
         var workspace = Content;
         try
         {
-            await VerifyWordBindingAsync();
-            await VerifyCustomFunctionsAsync();
-            await VerifyWorksheetChartsAsync();
-            await VerifyEmbeddedChartGroupingAsync();
-            await VerifyClosedViewerAsync(new ExcelEditor(), ExcelSdk.Create(),
-                editor => LifetimePart<CellGrid>(editor, "PART_Grid")?.Sheet is not null);
-            await VerifyClosedViewerAsync(new PowerPointEditor(), PowerPointSdk.Create(),
-                editor => LifetimePart<SlideStage>(editor, "PART_Stage") is { } stage &&
-                    LifetimePart<SlideArtwork>(stage, "PART_SlideArtwork")?.Scene is not null);
             string profile = Environment.GetEnvironmentVariable("JALIUM_WORKS_DATA")
                 ?? throw new InvalidOperationException("Missing isolated workspace profile.");
-            await VerifyClosedViewerAsync(new PdfReader(), await PdfSdk.OpenAsync(Path.Combine(profile, "lifetime.pdf")),
-                editor => LifetimePart<Image>(editor, "PART_PdfImage")?.Source is not null);
-            Content = workspace;
-            await LifetimeIdleAsync();
-            await VerifyTemplateGalleryAsync(profile);
-            await VerifyFileSourcesAsync(profile);
-            await VerifyCompatibilityReviewAsync(profile);
-            await VerifyLinkedChartWorkbookAsync(profile);
-            await VerifyWordLinkedChartAsync(profile);
-            await VerifyChartClipboardAsync(profile);
-            await VerifyShapeClipboardAsync(profile);
-            Console.WriteLine("WORKS_SDK_EDITOR_LIFETIME_DESKTOP_OK");
+            if (suite is "1" or "editors")
+            {
+                await VerifyWordBindingAsync();
+                await VerifyCustomFunctionsAsync();
+                await VerifyWorksheetChartsAsync();
+                await VerifyEmbeddedChartGroupingAsync();
+                await VerifyClosedViewerAsync(new ExcelEditor(), ExcelSdk.Create(),
+                    editor => LifetimePart<CellGrid>(editor, "PART_Grid")?.Sheet is not null);
+                await VerifyClosedViewerAsync(new PowerPointEditor(), PowerPointSdk.Create(),
+                    editor => LifetimePart<SlideStage>(editor, "PART_Stage") is { } stage &&
+                        LifetimePart<SlideArtwork>(stage, "PART_SlideArtwork")?.Scene is not null);
+                await VerifyClosedViewerAsync(new PdfReader(), await PdfSdk.OpenAsync(Path.Combine(profile, "lifetime.pdf")),
+                    editor => LifetimePart<Image>(editor, "PART_PdfImage")?.Source is not null);
+                Content = workspace;
+                await LifetimeIdleAsync();
+                Console.WriteLine("WORKS_SDK_EDITOR_LIFETIME_DESKTOP_OK");
+            }
+            if (suite is "1" or "workspace")
+            {
+                await VerifyTemplateGalleryAsync(profile);
+                await VerifyFileSourcesAsync(profile);
+                await VerifyCompatibilityReviewAsync(profile);
+                await VerifyLinkedChartWorkbookAsync(profile);
+                await VerifyWordLinkedChartAsync(profile);
+            }
+            if (suite is "1" or "charts") await VerifyChartClipboardAsync(profile);
+            if (suite is "1" or "shapes") await VerifyShapeClipboardAsync(profile);
             exitCode = 0;
         }
         catch (Exception error)
         {
-            Console.Error.WriteLine($"SDK editor lifetime verification failed: {error}");
+            Console.Error.WriteLine($"Native editor verification failed ({suite}): {error}");
         }
         finally
         {
