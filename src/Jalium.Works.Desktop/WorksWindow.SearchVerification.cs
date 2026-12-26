@@ -457,7 +457,52 @@ public partial class WorksWindow
                 "restore manual mode");
             if (service.Attempts.Length != 6) throw new InvalidOperationException("Manual mode started an upload.");
             Console.WriteLine("WORKS_SHARED_OFFLINE_OK");
+            await VerifyDiagramAsync();
             exit = 0;
+
+            async Task VerifyDiagramAsync()
+            {
+                _model.VisioCommand.Execute(null);
+                await Until(() => _model.CurrentContent is Jalium.Works.Visio.VisioWorkspace { Session: not null }, "load diagram");
+                var drawing = (Jalium.Works.Visio.VisioWorkspace)_model.CurrentContent;
+                var session = drawing.Session!;
+                var starter = session.Current.Pages[0];
+                var basis = starter.Shapes.Single(item => item.Label == "核对预算");
+                await Until(() => Part<FrameworkElement>(drawing, "PART_DrawingPage") is { ActualWidth: > 200 } &&
+                    Find(drawing, basis.Label) is { ActualHeight: > 15 }, "diagram geometry");
+                Find(drawing, basis.Label)!.PerformClick();
+                await Until(() => drawing.SelectionId == basis.Id, "select shape");
+                var labelBox = Part<TextBox>(drawing, "PART_Label")!;
+                if (labelBox.Text != basis.Label) throw new InvalidOperationException("Invalid diagram inspector value.");
+                labelBox.Text = "核对项目预算";
+                await Until(() => drawing.HasUnappliedChanges && Part<WorkButton>(drawing, "PART_Apply")!.IsEnabled, "diagram draft");
+                Part<WorkButton>(drawing, "PART_Apply")!.PerformClick();
+                await Until(() => session.Current.Revision == 1 && !drawing.IsSaving && !drawing.HasUnappliedChanges, "apply label");
+                if (session.Current.Pages[0].Shapes.Single(s => s.Id == basis.Id).Label != "核对项目预算")
+                    throw new InvalidOperationException("Diagram label not committed.");
+                Part<WorkButton>(drawing, "PART_Connect")!.PerformClick();
+                await Until(() => Find(drawing, "部门审批") is not null, "diagram target");
+                Find(drawing, "部门审批")!.PerformClick();
+                await Until(() => session.Current.Revision == 2 && !drawing.IsSaving, "connect two shapes");
+                if (session.Current.Pages[0].Connectors[^1].From.ShapeId != basis.Id ||
+                    session.Current.Pages[0].Connectors.Length != starter.Connectors.Length + 1)
+                    throw new InvalidOperationException("Diagram connector lost its source.");
+                (Width, Height) = (1010, 676);
+                await Until(() => Part<FrameworkElement>(drawing, "PART_DrawingPage")!.ActualWidth is > 200 and < 930, "compact diagram");
+                Part<WorkButton>(drawing, "PART_NewPage")!.PerformClick();
+                await Until(() => Find(drawing, "跨职能泳道") is not null, "diagram templates");
+                Find(drawing, "跨职能泳道")!.PerformClick();
+                await Until(() => session.Current.Pages.Length == 2 && !drawing.IsSaving, "new diagram page");
+                if (drawing.CurrentPageId != session.Current.Pages[1].Id) throw new InvalidOperationException("Incorrect active diagram page.");
+                Part<WorkButton>(drawing, "PART_Undo")!.PerformClick();
+                await Until(() => session.Current.Pages.Length == 1 && !drawing.IsSaving, "undo diagram page");
+                Part<WorkButton>(drawing, "PART_Redo")!.PerformClick();
+                await Until(() => session.Current.Pages.Length == 2 && !drawing.IsSaving, "redo diagram page");
+                var reopened = await Jalium.Works.Visio.VisioSdk.OpenAsync(session.StoragePath!);
+                if (!Jalium.Works.Visio.VisioSdk.Serialize(reopened.Current).SequenceEqual(Jalium.Works.Visio.VisioSdk.Serialize(session.Current)))
+                    throw new InvalidOperationException("Diagram storage differs from the visible revision.");
+                Console.WriteLine("WORKS_VISIO_DESKTOP_OK");
+            }
 
             async Task ScrollTabs(WorkButton button, bool forward)
             {

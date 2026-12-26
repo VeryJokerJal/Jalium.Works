@@ -4,6 +4,13 @@ namespace Jalium.Works.Visio;
 
 public static partial class VisioSdk
 {
+    public const string ThemeUri = "/Jalium.Works.Visio;component/Themes/Visio.jalxaml";
+
+#if WORKS_JALIUM_UI
+    public static Jalium.UI.ResourceDictionary CreateTheme() =>
+        Jalium.Works.Sdk.UI.WorksTheme.Load(typeof(VisioWorkspace), ThemeUri);
+#endif
+
     public static DiagramDocument Create(string name, DiagramTemplate template = DiagramTemplate.Blank)
     {
         var masters = Stencils();
