@@ -17,7 +17,7 @@ public partial class WordEditor
     protected override void OnPreviewKeyDown(KeyEventArgs e)
     {
         base.OnPreviewKeyDown(e);
-        if (e.Handled) return;
+        if (e.Handled || _tools.Speech.HandleKey(e)) return;
         if (_tools.Fonts.IsOpen)
         {
             if (e.Key == Key.Escape && !HasInputComposition)

@@ -1419,6 +1419,32 @@ WordSdk.ApplyCharacterFormat(word, range, change);
 
 DOCX 使用 [w:em 字符属性](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.wordprocessing.emphasis?view=openxml-3.0.1) 和[原生取值](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.wordprocessing.emphasismarkvalues?view=openxml-3.0.1)。JWORK 保留模型。HTML 使用 `text-emphasis-style` 和 [`text-emphasis-position`](https://developer.mozilla.org/en-US/docs/Web/CSS/Reference/Properties/text-emphasis-position) 的支持子集。ODT 将圆点、空心圈和逗号形标记分别写为 [ODF 的 `style:text-emphasize`](https://docs.oasis-open.org/office/OpenDocument/v1.3/os/part3-schema/OpenDocument-v1.3-os-part3-schema.pdf#page=745) 中的 `disc`、`circle` 和 `accent`。导入其他形状或不支持的位置时会提示 `ODT-EMPHASIS`。RTF 导出会提示着重号丢失。 [完整无窗口示例](../samples/Jalium.Works.Sdk.Headless/WordEmphasisExample.cs)
 
+### Word 听写与转录
+
+在正文选定插入点后打开「审阅 → 听写与转录」。连续听写会合并片段，访谈转录按片段生成段落。可手动修改讲者、正文和起止时间，试听所选区间，再预览时间戳和讲者对成稿的影响。面板内的 Esc 停止录音或播放，预览时返回校对，关闭草稿时可选「暂存」。暂存只在当前编辑器会话中保留，关闭文件前请另存 WAV 和 WebVTT。
+
+无界面宿主也可以直接导入已有字幕。以下示例在当前 Word 会话的第一段末尾追加一条经校对的访谈记录。
+
+```csharp
+var first = WordSdk.GetDocument(session).Paragraphs[0];
+var caret = new TextRangePoint(first.Id, first.Text.Length);
+var track = TimedTextTrack.Parse("WEBVTT\n\n00:01.250 --> 00:04.000\n<v 林>周一交付。</v>");
+var draft = WordSdk.BeginSpeech(session, caret, caret, WordSpeechMode.Transcript)
+    .WithTranscript(track)
+    .Correct(0, "周三交付。", "林月");
+string review = draft.Preview();
+byte[] subtitles = draft.Transcript!.ToWebVtt();
+// 完成校对并取得用户确认后
+var result = WordSdk.InsertSpeech(session, draft);
+```
+
+`BeginSpeech` 记录文档、修订和正文或单一表格单元格中的范围。`InsertSpeech` 复用 Word 文字编辑路径，检查修订、选区边界和编辑保护。选区或目标已过期时请确认新的范围，用 `BeginSpeech` 创建新目标，然后将旧稿的 `Audio` 和 `Transcript` 交给新稿。插入操作只写入文字，支持一次撤销。录音和服务配置不会嵌入 DOCX。
+
+`WordEditor.SpeechProvider` 接受宿主实现的 `IWordSpeechProvider`。识别请求只含重新封装的 PCM 音频、语言和模式，移除原 WAV 的附加数据块。默认没有服务。点击识别前请确认宿主服务对音频的处理方式。无界面调用 `await draft.WithRecording(wave).RecognizeAsync(provider, token)` 会返回新稿，取消、失败或超出录音时长的结果保留原稿。[无设备示例](../samples/Jalium.Works.Sdk.Headless/WordSpeechExample.cs) 使用合成静音验证这条路径。
+
+- `IWorksAudioDevice` 可以替换 `WordEditor.AudioDevice`。内置设备适配 Windows 和安装了 ALSA 的 Linux，录音为 16 kHz 单声道 PCM16，最长 4 分钟。导入接受不超过 8 MiB、8 至 48 kHz、单声道或双声道的 PCM16 WAV。
+- `TimedTextTrack.Read` 读取不超过 1 MiB 的 UTF-8 [SRT](https://www.loc.gov/preservation/digital/formats/fdd/fdd000569.shtml) 和 [WebVTT](https://www.w3.org/TR/webvtt1/) 常用文本格式。支持多行、WebVTT 片段开头的讲者标签和重叠发言，忽略位置和样式。最多 4096 条，按起点排列。查询 `At(position)` 包含开始时间，排除结束时间。`ToWebVtt` 输出带讲者的 UTF-8 字幕。
+
 ### Word 拼音指南
 
 在「页面视图 → 编辑页面 → 字符格式 → 拼音指南」中手动填写读音。输入时可以预览原文和读音。Enter 应用，Esc 放弃草稿。选中完整原文或把光标放入已有注音范围，可以修改或清除。当前支持横排中文拼音和日文假名，连续编辑视图保留注音，在页面视图中显示。

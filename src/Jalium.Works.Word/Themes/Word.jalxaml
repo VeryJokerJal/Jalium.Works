@@ -1308,8 +1308,9 @@
           </Grid.RowDefinitions>
           <Border Grid.ColumnSpan="3" Background="{DynamicResource Works.Paper}" BorderBrush="{DynamicResource Works.Line}"
                   BorderThickness="0,0,0,1" Padding="14,5" Visibility="{Binding EditingVisibility}">
-            <DockPanel LastChildFill="True">
-              <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+            <Grid>
+              <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /></Grid.RowDefinitions>
+              <StackPanel Grid.Row="{Binding RibbonActionRow}" HorizontalAlignment="Right" Orientation="Horizontal">
                 <sdk:WorkButton x:Name="WordRibbonSearch" Content="查找" Icon="&#xE721;" IsCurrent="{Binding Search.IsOpen}" Command="{Binding SearchCommand}"
                                 Height="32" Padding="10,0" AccessibleName="查找（Ctrl+F）" ToolTip="查找（Ctrl+F）" />
                 <sdk:WorkButton Style="{StaticResource Works.IconButton}" Icon="&#xE8FD;" Command="{Binding ToggleOutlineCommand}"
@@ -1332,105 +1333,87 @@
                 <sdk:WorkButton Content="审阅" Command="{Binding ToolbarTabCommand}" CommandParameter="Review"
                                 IsCurrent="{Binding ReviewCurrent}" Width="60" Height="32" Margin="0,0,4,0" Padding="0" />
               </WrapPanel>
-            </DockPanel>
+            </Grid>
           </Border>
           <Border x:Name="WordRibbonTools" Grid.Row="1" Grid.ColumnSpan="3" Background="{DynamicResource Works.Surface}" BorderBrush="{DynamicResource Works.Line}"
                   BorderThickness="0,0,0,1" Padding="14,5" Visibility="{Binding EditingVisibility}">
             <DockPanel LastChildFill="True">
-              <TextBlock DockPanel.Dock="Right" Style="{StaticResource Works.SecondaryText}" Text="{Binding PaperLabel}"
+              <TextBlock DockPanel.Dock="Right" Style="{StaticResource Works.SecondaryText}" Text="{Binding PaperLabel}" Visibility="{Binding PaperLabelVisibility}"
                          VerticalAlignment="Center" Margin="14,0,3,0" />
               <Grid>
                 <WrapPanel ItemHeight="34" Visibility="{Binding HomeTools}">
-                  <StackPanel Style="{StaticResource Works.ToolbarGroup}">
-                    <sdk:WorkButton Content="B" FontWeight="Bold" Command="{Binding FormatCommand}" CommandParameter="Bold" Height="30" Width="31"
-                                    Padding="0" automation:AutomationProperties.Name="加粗" ToolTip="加粗（Ctrl+B）" />
-                    <sdk:WorkButton Content="I" FontStyle="Italic" Command="{Binding FormatCommand}" CommandParameter="Italic" Height="30" Width="31"
-                                    Padding="0" automation:AutomationProperties.Name="斜体" ToolTip="斜体（Ctrl+I）" />
-                    <sdk:WorkButton Content="U" Command="{Binding FormatCommand}" CommandParameter="Underline" Height="30" Width="31"
-                                    Padding="0" automation:AutomationProperties.Name="下划线" ToolTip="下划线（Ctrl+U）" />
-                    <sdk:WorkButton Style="{StaticResource Works.IconButton}" Icon="&#xE8D3;" Command="{Binding FormatCommand}" CommandParameter="Ink"
-                                    Accent="{DynamicResource Works.Accent}" automation:AutomationProperties.Name="绿色文字" ToolTip="绿色文字" />
-                  </StackPanel>
-                  <StackPanel Style="{StaticResource Works.ToolbarGroup}">
-                    <sdk:WorkButton Content="正文" Command="{Binding FormatCommand}" CommandParameter="Body" Height="30" Padding="8,0" />
-                    <sdk:WorkButton Content="文档标题" Command="{Binding FormatCommand}" CommandParameter="Title" Height="30" Padding="8,0" />
-                    <sdk:WorkButton Content="一级标题" Command="{Binding FormatCommand}" CommandParameter="Heading" Height="30" Padding="8,0" />
-                    <sdk:WorkButton Content="二级标题" Command="{Binding FormatCommand}" CommandParameter="Subheading" Height="30" Padding="8,0" />
-                    <sdk:WorkButton Content="样式" Command="{Binding ToggleStylesCommand}" Height="30" Padding="8,0" AccessibleName="打开样式检查器" />
-                  </StackPanel>
-                  <StackPanel Style="{StaticResource Works.ToolbarGroup}">
-                    <sdk:WorkButton Style="{StaticResource Works.IconButton}" Icon="&#xE8E4;" Command="{Binding FormatCommand}" CommandParameter="Left"
-                                    automation:AutomationProperties.Name="左对齐" ToolTip="左对齐" />
-                    <sdk:WorkButton Style="{StaticResource Works.IconButton}" Icon="&#xE8E3;" Command="{Binding FormatCommand}" CommandParameter="Center"
-                                    automation:AutomationProperties.Name="居中对齐" ToolTip="居中对齐" />
-                    <sdk:WorkButton Style="{StaticResource Works.IconButton}" Icon="&#xE8E2;" Command="{Binding FormatCommand}" CommandParameter="Right"
-                                    automation:AutomationProperties.Name="右对齐" ToolTip="右对齐" />
-                  </StackPanel>
-                  <StackPanel Style="{StaticResource Works.ToolbarGroup}">
-                    <sdk:WorkButton Content="列表" Command="{Binding ToggleListToolsCommand}" IsCurrent="{Binding ListToolsVisible}"
-                                    Height="30" Padding="8,0" AccessibleName="列表工具" />
-                    <sdk:WorkButton x:Name="PART_ParagraphFormat" Content="段落格式" Command="{Binding Sections.ToggleParagraphLayout}" IsCurrent="{Binding Sections.ParagraphLayoutOpen}"
-                                    Height="30" Padding="8,0" AccessibleName="段落格式" />
-                  </StackPanel>
+                  <sdk:WorkButton Content="B" FontWeight="Bold" Command="{Binding FormatCommand}" CommandParameter="Bold" Height="30" Width="31"
+                                  Padding="0" automation:AutomationProperties.Name="加粗" ToolTip="加粗（Ctrl+B）" />
+                  <sdk:WorkButton Content="I" FontStyle="Italic" Command="{Binding FormatCommand}" CommandParameter="Italic" Height="30" Width="31"
+                                  Padding="0" automation:AutomationProperties.Name="斜体" ToolTip="斜体（Ctrl+I）" />
+                  <sdk:WorkButton Content="U" Command="{Binding FormatCommand}" CommandParameter="Underline" Height="30" Width="31"
+                                  Padding="0" automation:AutomationProperties.Name="下划线" ToolTip="下划线（Ctrl+U）" />
+                  <sdk:WorkButton Style="{StaticResource Works.IconButton}" Icon="&#xE8D3;" Command="{Binding FormatCommand}" CommandParameter="Ink"
+                                  Accent="{DynamicResource Works.Accent}" automation:AutomationProperties.Name="绿色文字" ToolTip="绿色文字" Margin="0,0,10,0" />
+                  <sdk:WorkButton Content="正文" Command="{Binding FormatCommand}" CommandParameter="Body" Height="30" Padding="8,0" />
+                  <sdk:WorkButton Content="文档标题" Command="{Binding FormatCommand}" CommandParameter="Title" Height="30" Padding="8,0" />
+                  <sdk:WorkButton Content="一级标题" Command="{Binding FormatCommand}" CommandParameter="Heading" Height="30" Padding="8,0" />
+                  <sdk:WorkButton Content="二级标题" Command="{Binding FormatCommand}" CommandParameter="Subheading" Height="30" Padding="8,0" />
+                  <sdk:WorkButton Content="样式" Command="{Binding ToggleStylesCommand}" Height="30" Padding="8,0" AccessibleName="打开样式检查器" Margin="0,0,10,0" />
+                  <sdk:WorkButton Style="{StaticResource Works.IconButton}" Icon="&#xE8E4;" Command="{Binding FormatCommand}" CommandParameter="Left"
+                                  automation:AutomationProperties.Name="左对齐" ToolTip="左对齐" />
+                  <sdk:WorkButton Style="{StaticResource Works.IconButton}" Icon="&#xE8E3;" Command="{Binding FormatCommand}" CommandParameter="Center"
+                                  automation:AutomationProperties.Name="居中对齐" ToolTip="居中对齐" />
+                  <sdk:WorkButton Style="{StaticResource Works.IconButton}" Icon="&#xE8E2;" Command="{Binding FormatCommand}" CommandParameter="Right"
+                                  automation:AutomationProperties.Name="右对齐" ToolTip="右对齐" Margin="0,0,10,0" />
+                  <sdk:WorkButton Content="列表" Command="{Binding ToggleListToolsCommand}" IsCurrent="{Binding ListToolsVisible}"
+                                  Height="30" Padding="8,0" AccessibleName="列表工具" />
+                  <sdk:WorkButton x:Name="PART_ParagraphFormat" Content="段落格式" Command="{Binding Sections.ToggleParagraphLayout}" IsCurrent="{Binding Sections.ParagraphLayoutOpen}"
+                                  Height="30" Padding="8,0" AccessibleName="段落格式" Margin="0,0,10,0" />
                 </WrapPanel>
                 <WrapPanel ItemHeight="34" Visibility="{Binding InsertTools}">
-                  <StackPanel Style="{StaticResource Works.ToolbarGroup}">
-                    <sdk:WorkButton Content="插入表格" Command="{Binding InsertTableCommand}" Height="30" Padding="8,0" />
-                    <sdk:WorkButton Content="插入图片" Command="{Binding Pictures.Insert}" Height="30" Padding="8,0" />
-                    <sdk:WorkButton Content="链接图片" Command="{Binding Pictures.InsertLinked}" Height="30" Padding="8,0"
-                                    AccessibleName="插入链接图片" />
-                    <sdk:WorkButton Content="图形" Command="{Binding Figures.Toggle}" IsCurrent="{Binding Figures.IsOpen}"
-                                    Height="30" Padding="8,0" AccessibleName="图形" />
-                    <sdk:WorkButton Content="图片属性" Command="{Binding Pictures.Toggle}" IsCurrent="{Binding Pictures.IsOpen}" Height="30" Padding="8,0"
-                                    AccessibleName="图片属性" automation:AutomationProperties.Name="图片属性" />
-                    <sdk:WorkButton Content="公式" Command="{Binding Equations.Toggle}" IsCurrent="{Binding Equations.IsOpen}"
-                                    Height="30" Padding="8,0" AccessibleName="公式编辑" />
-                  </StackPanel>
-                  <StackPanel Style="{StaticResource Works.ToolbarGroup}">
-                    <sdk:WorkButton Content="链接与书签" Command="{Binding Navigation.Toggle}" IsCurrent="{Binding Navigation.IsOpen}" Height="30" Padding="8,0" />
-                    <sdk:WorkButton Content="插入目录" Command="{Binding InsertContentsCommand}" Height="30" Padding="8,0" />
-                    <sdk:WorkButton Content="引用" Command="{Binding ToggleReferencesCommand}" Height="30" Padding="8,0" />
-                    <sdk:WorkButton Content="脚注和尾注" Command="{Binding ToggleNotesCommand}" Height="30" Padding="8,0" />
-                    <sdk:WorkButton Content="内容控件" Command="{Binding ContentControls.Toggle}" IsCurrent="{Binding ContentControls.IsOpen}"
-                                    Height="30" Padding="8,0" AccessibleName="内容控件管理" />
-                  </StackPanel>
+                  <sdk:WorkButton Content="插入表格" Command="{Binding InsertTableCommand}" Height="30" Padding="8,0" />
+                  <sdk:WorkButton Content="插入图片" Command="{Binding Pictures.Insert}" Height="30" Padding="8,0" />
+                  <sdk:WorkButton Content="链接图片" Command="{Binding Pictures.InsertLinked}" Height="30" Padding="8,0"
+                                  AccessibleName="插入链接图片" />
+                  <sdk:WorkButton Content="图形" Command="{Binding Figures.Toggle}" IsCurrent="{Binding Figures.IsOpen}"
+                                  Height="30" Padding="8,0" AccessibleName="图形" />
+                  <sdk:WorkButton Content="图片属性" Command="{Binding Pictures.Toggle}" IsCurrent="{Binding Pictures.IsOpen}" Height="30" Padding="8,0"
+                                  AccessibleName="图片属性" automation:AutomationProperties.Name="图片属性" />
+                  <sdk:WorkButton Content="公式" Command="{Binding Equations.Toggle}" IsCurrent="{Binding Equations.IsOpen}"
+                                  Height="30" Padding="8,0" AccessibleName="公式编辑" Margin="0,0,10,0" />
+                  <sdk:WorkButton Content="链接与书签" Command="{Binding Navigation.Toggle}" IsCurrent="{Binding Navigation.IsOpen}" Height="30" Padding="8,0" />
+                  <sdk:WorkButton Content="插入目录" Command="{Binding InsertContentsCommand}" Height="30" Padding="8,0" />
+                  <sdk:WorkButton Content="引用" Command="{Binding ToggleReferencesCommand}" Height="30" Padding="8,0" />
+                  <sdk:WorkButton Content="脚注和尾注" Command="{Binding ToggleNotesCommand}" Height="30" Padding="8,0" />
+                  <sdk:WorkButton Content="内容控件" Command="{Binding ContentControls.Toggle}" IsCurrent="{Binding ContentControls.IsOpen}"
+                                  Height="30" Padding="8,0" AccessibleName="内容控件管理" Margin="0,0,10,0" />
                 </WrapPanel>
                 <WrapPanel ItemHeight="34" Visibility="{Binding LayoutTools}">
-                  <StackPanel Style="{StaticResource Works.ToolbarGroup}">
-                    <sdk:WorkButton Content="A4" Command="{Binding PaperCommand}" CommandParameter="A4" Height="30" Padding="8,0" />
-                    <sdk:WorkButton Content="Letter" Command="{Binding PaperCommand}" CommandParameter="Letter" Height="30" Padding="8,0" />
-                    <sdk:WorkButton Content="切换方向" Command="{Binding PaperCommand}" CommandParameter="Rotate" Height="30" Padding="8,0" />
-                    <sdk:WorkButton Content="页面设置" Command="{Binding Sections.TogglePageSetup}" IsCurrent="{Binding Sections.PageSetupOpen}"
-                                    Height="30" Padding="8,0" AccessibleName="页面设置" />
-                    <sdk:WorkButton Content="分节与分栏" Command="{Binding Sections.Toggle}" IsCurrent="{Binding Sections.SectionLayoutOpen}"
-                                    Height="30" Padding="8,0" AccessibleName="分节与分栏设置" />
-                  </StackPanel>
-                  <StackPanel Style="{StaticResource Works.ToolbarGroup}">
-                    <sdk:WorkButton Content="页眉页脚" Command="{Binding PageBands.ToggleCommand}" IsCurrent="{Binding PageBands.IsOpen}" Height="30" Padding="8,0" />
-                    <sdk:WorkButton Content="页面装饰" Command="{Binding ToggleDecorationsCommand}" Height="30" Padding="8,0" />
-                    <sdk:WorkButton x:Name="PART_FontOpen" Content="文档字体" Icon="&#xE8D2;" Command="{Binding Fonts.Open}"
-                                    IsCurrent="{Binding Fonts.IsOpen}" Height="30" Padding="8,0" AccessibleName="文档字体" />
-                    <sdk:WorkButton Content="表格窗格" Command="{Binding ToggleTablesCommand}" IsCurrent="{Binding TablesVisible}" Height="30" Padding="8,0" />
-                  </StackPanel>
+                  <sdk:WorkButton Content="A4" Command="{Binding PaperCommand}" CommandParameter="A4" Height="30" Padding="8,0" />
+                  <sdk:WorkButton Content="Letter" Command="{Binding PaperCommand}" CommandParameter="Letter" Height="30" Padding="8,0" />
+                  <sdk:WorkButton Content="切换方向" Command="{Binding PaperCommand}" CommandParameter="Rotate" Height="30" Padding="8,0" />
+                  <sdk:WorkButton Content="页面设置" Command="{Binding Sections.TogglePageSetup}" IsCurrent="{Binding Sections.PageSetupOpen}"
+                                  Height="30" Padding="8,0" AccessibleName="页面设置" />
+                  <sdk:WorkButton Content="分节与分栏" Command="{Binding Sections.Toggle}" IsCurrent="{Binding Sections.SectionLayoutOpen}"
+                                  Height="30" Padding="8,0" AccessibleName="分节与分栏设置" Margin="0,0,10,0" />
+                  <sdk:WorkButton Content="页眉页脚" Command="{Binding PageBands.ToggleCommand}" IsCurrent="{Binding PageBands.IsOpen}" Height="30" Padding="8,0" />
+                  <sdk:WorkButton Content="页面装饰" Command="{Binding ToggleDecorationsCommand}" Height="30" Padding="8,0" />
+                  <sdk:WorkButton x:Name="PART_FontOpen" Content="文档字体" Icon="&#xE8D2;" Command="{Binding Fonts.Open}"
+                                  IsCurrent="{Binding Fonts.IsOpen}" Height="30" Padding="8,0" AccessibleName="文档字体" />
+                  <sdk:WorkButton Content="表格窗格" Command="{Binding ToggleTablesCommand}" IsCurrent="{Binding TablesVisible}" Height="30" Padding="8,0" Margin="0,0,10,0" />
                 </WrapPanel>
                 <WrapPanel ItemHeight="34" Visibility="{Binding ReviewTools}">
-                  <StackPanel Style="{StaticResource Works.ToolbarGroup}">
-                    <sdk:WorkButton Content="批注" Command="{Binding ToggleCommentsCommand}" Height="30" Padding="8,0" />
-                    <sdk:WorkButton Content="校对" Command="{Binding ToggleProofingCommand}" Height="30" Padding="8,0" AccessibleName="校对" />
-                    <sdk:WorkButton Content="字数统计" Command="{Binding Statistics.ToggleCommand}" IsCurrent="{Binding Statistics.IsOpen}"
-                                    Height="30" Padding="8,0" AccessibleName="字数统计" ToolTip="字数统计（Ctrl+Shift+G）" />
-                    <sdk:WorkButton Content="修订" Command="{Binding ToggleRevisionsCommand}" Height="30" Padding="8,0" />
-                    <sdk:WorkButton Content="比较与合并" Command="{Binding ToggleVersionReviewCommand}" Height="30" Padding="8,0" />
-                    <sdk:WorkButton Content="编辑限制" Icon="&#xE72E;" Command="{Binding Protection.Toggle}" IsCurrent="{Binding Protection.IsOpen}"
-                                    Height="30" Padding="8,0" AccessibleName="编辑限制" />
-                  </StackPanel>
-                  <StackPanel Style="{StaticResource Works.ToolbarGroup}">
-                    <sdk:WorkButton Content="更新域" Command="{Binding UpdateFieldsCommand}" Height="30" Padding="8,0" />
-                    <sdk:WorkButton Content="邮件合并" Icon="&#xE715;" Command="{Binding MailMerge.Toggle}" IsCurrent="{Binding MailMerge.IsOpen}"
-                                    Height="30" Padding="8,0" AccessibleName="邮件合并" />
-                    <sdk:WorkButton x:Name="PART_MailingOpen" Content="标签与信封" Icon="&#xE8EC;" Command="{Binding Mailing.Toggle}"
-                                    IsCurrent="{Binding Mailing.IsOpen}" Height="30" Padding="8,0" AccessibleName="标签与信封" />
-                  </StackPanel>
+                  <sdk:WorkButton Content="批注" Command="{Binding ToggleCommentsCommand}" Height="30" Padding="8,0" />
+                  <sdk:WorkButton Content="校对" Command="{Binding ToggleProofingCommand}" Height="30" Padding="8,0" AccessibleName="校对" />
+                  <sdk:WorkButton x:Name="PART_SpeechOpen" Content="听写与转录" Icon="&#xE720;" Command="{Binding Speech.Open}"
+                                  IsCurrent="{Binding Speech.IsOpen}" Height="30" Padding="8,0" AccessibleName="听写与转录" />
+                  <sdk:WorkButton Content="字数统计" Command="{Binding Statistics.ToggleCommand}" IsCurrent="{Binding Statistics.IsOpen}"
+                                  Height="30" Padding="8,0" AccessibleName="字数统计" ToolTip="字数统计（Ctrl+Shift+G）" />
+                  <sdk:WorkButton Content="修订" Command="{Binding ToggleRevisionsCommand}" Height="30" Padding="8,0" />
+                  <sdk:WorkButton Content="比较与合并" Command="{Binding ToggleVersionReviewCommand}" Height="30" Padding="8,0" />
+                  <sdk:WorkButton Content="编辑限制" Icon="&#xE72E;" Command="{Binding Protection.Toggle}" IsCurrent="{Binding Protection.IsOpen}"
+                                  Height="30" Padding="8,0" AccessibleName="编辑限制" Margin="0,0,10,0" />
+                  <sdk:WorkButton Content="更新域" Command="{Binding UpdateFieldsCommand}" Height="30" Padding="8,0" />
+                  <sdk:WorkButton Content="邮件合并" Icon="&#xE715;" Command="{Binding MailMerge.Toggle}" IsCurrent="{Binding MailMerge.IsOpen}"
+                                  Height="30" Padding="8,0" AccessibleName="邮件合并" />
+                  <sdk:WorkButton x:Name="PART_MailingOpen" Content="标签与信封" Icon="&#xE8EC;" Command="{Binding Mailing.Toggle}"
+                                  IsCurrent="{Binding Mailing.IsOpen}" Height="30" Padding="8,0" AccessibleName="标签与信封" Margin="0,0,10,0" />
                 </WrapPanel>
               </Grid>
             </DockPanel>
@@ -3357,6 +3340,168 @@
                     <TextBlock Style="{StaticResource Works.SecondaryText}" Text="页面视图、打印和固定页面导出使用文档字体。"
                                TextWrapping="Wrap" VerticalAlignment="Center" />
                   </DockPanel>
+                </Border>
+              </Grid>
+            </Border>
+          </Border>
+          <Border x:Name="PART_SpeechPanel" Grid.RowSpan="4" Grid.ColumnSpan="3" Background="#73192E25"
+                  Visibility="{Binding Speech.Panel}">
+            <Border MaxWidth="686" MaxHeight="664" Margin="10" VerticalAlignment="Center"
+                    Background="{DynamicResource Works.Surface}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="1"
+                    CornerRadius="16" KeyboardNavigation.TabNavigation="Cycle" automation:AutomationProperties.Name="听写与转录">
+              <Grid>
+                <Grid.RowDefinitions>
+                  <RowDefinition Height="Auto" /><RowDefinition Height="*" /><RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
+                <Border CornerRadius="15,15,0,0" Padding="18,13" Background="{DynamicResource Works.Paper}"
+                        BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,0,0,1">
+                  <DockPanel>
+                    <sdk:WorkButton DockPanel.Dock="Right" Style="{StaticResource Works.IconButton}" Icon="&#xE711;"
+                                    Width="34" Height="34" AccessibleName="关闭听写与转录" ToolTip="关闭（Esc）"
+                                    Command="{Binding Speech.Act}" CommandParameter="Close" IsEnabled="{Binding Speech.Idle}" />
+                    <Border DockPanel.Dock="Left" Width="38" Height="38" CornerRadius="12" Background="{DynamicResource Works.Selection}"
+                            VerticalAlignment="Center" Margin="0,0,12,0">
+                      <sdk:WorkGlyph Text="&#xE720;" FontSize="19" Foreground="{DynamicResource Works.Accent}"
+                                     HorizontalAlignment="Center" VerticalAlignment="Center" />
+                    </Border>
+                    <StackPanel VerticalAlignment="Center">
+                      <TextBlock Style="{StaticResource Works.SectionTitle}" Text="听写与转录" />
+                      <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Speech.Target}" Margin="0,2,0,0" />
+                    </StackPanel>
+                  </DockPanel>
+                </Border>
+                <ScrollViewer Grid.Row="1" x:Name="PART_SpeechScroll" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
+                  <StackPanel Margin="18,14,18,12">
+                    <WrapPanel Visibility="{Binding Speech.Compose}" IsEnabled="{Binding Speech.CanEdit}" ItemHeight="42">
+                      <Border CornerRadius="10" Padding="3" Height="38" Background="{DynamicResource Works.Rail}" Margin="0,0,12,0">
+                        <StackPanel Orientation="Horizontal">
+                          <sdk:WorkButton Content="连续听写" IsCurrent="{Binding Speech.Dictation}" Height="32" Padding="11,0"
+                                          Command="{Binding Speech.Act}" CommandParameter="Dictate" AccessibleName="连续听写" />
+                          <sdk:WorkButton x:Name="PART_SpeechTranscript" Content="访谈转录" IsCurrent="{Binding Speech.Transcript}" Height="32"
+                                          Padding="11,0" Command="{Binding Speech.Act}" CommandParameter="Transcribe" AccessibleName="访谈转录" />
+                        </StackPanel>
+                      </Border>
+                      <sdk:WorkButton x:Name="PART_SpeechLanguage" Style="{StaticResource Works.Outline}" Height="34"
+                                      Content="{Binding Speech.Language.Caption}" AccessibleName="{Binding Speech.Language.Caption}"
+                                      IsCurrent="{Binding Speech.Language.IsExpanded}" Command="{Binding Speech.Language.Toggle}" />
+                    </WrapPanel>
+                    <sdk:WorkItemsControl Visibility="{Binding Speech.Language.Expanded}" ItemsSource="{Binding Speech.Language.Options}"
+                                          ItemTemplate="{StaticResource Works.SpeechLocale}" ItemsPanel="{StaticResource Works.SpeechLanguagesPanel}" />
+                    <Border Background="{DynamicResource Works.Paper}" BorderBrush="{DynamicResource Works.Line}"
+                            CornerRadius="12" BorderThickness="1" Margin="0,8,0,10" Padding="13,10,8,9">
+                      <StackPanel>
+                        <DockPanel Visibility="{Binding Speech.Waveform}" Margin="0,0,5,5">
+                          <StackPanel DockPanel.Dock="Left" Margin="0,0,12,0">
+                            <TextBlock Text="{Binding Speech.Clock}" Style="{StaticResource Works.SectionTitle}" FontSize="16"
+                                       Foreground="{DynamicResource Works.Accent}" />
+                            <TextBlock Text="{Binding Speech.Length}" Style="{StaticResource Works.SecondaryText}" FontSize="12" />
+                          </StackPanel>
+                          <sdk:WorkItemsControl ItemsSource="{Binding Speech.Wave}" ItemTemplate="{StaticResource Works.WaveBar}"
+                                                Height="36" IsHitTestVisible="False">
+                            <ItemsControl.ItemsPanel>
+                              <ItemsPanelTemplate><UniformGrid Columns="52" Rows="1" /></ItemsPanelTemplate>
+                            </ItemsControl.ItemsPanel>
+                          </sdk:WorkItemsControl>
+                        </DockPanel>
+                        <WrapPanel Visibility="{Binding Speech.AudioActions}" IsEnabled="{Binding Speech.Idle}" ItemHeight="37">
+                          <sdk:WorkButton x:Name="PART_SpeechRecord" Content="开始录音" Style="{StaticResource Works.Primary}" Command="{Binding Speech.Act}" CommandParameter="Record"
+                                          Visibility="{Binding Speech.Capture}" Height="33" Margin="0,0,5,0" Padding="10,0" AccessibleName="开始录音" />
+                          <sdk:WorkButton Content="导入 WAV" Style="{StaticResource Works.Outline}" Command="{Binding Speech.Act}" CommandParameter="ImportAudio"
+                                          Visibility="{Binding Speech.ChooseAudio}" Height="33" Margin="0,0,5,0" Padding="9,0" AccessibleName="导入 WAV 录音" />
+                          <sdk:WorkButton Content="导入字幕" Style="{StaticResource Works.Outline}" Command="{Binding Speech.Act}" CommandParameter="ImportText"
+                                          Visibility="{Binding Speech.Load}" Height="33" Margin="0,0,5,0" Padding="9,0" AccessibleName="导入 SRT 或 WebVTT 字幕" />
+                          <sdk:WorkButton Content="播放录音" Style="{StaticResource Works.Primary}" Command="{Binding Speech.Act}" CommandParameter="Play"
+                                          Visibility="{Binding Speech.Recording}" Height="33" Margin="0,0,5,0" Padding="9,0" AccessibleName="播放原始录音" />
+                          <sdk:WorkButton x:Name="PART_SpeechRecognize" Content="识别录音" Command="{Binding Speech.Act}" CommandParameter="Recognize"
+                                          Visibility="{Binding Speech.Recognize}" Height="33" Style="{StaticResource Works.Primary}" Margin="0,0,5,0" Padding="12,0" />
+                          <sdk:WorkButton Content="另存 WAV" Style="{StaticResource Works.Outline}" Command="{Binding Speech.Act}" CommandParameter="SaveAudio"
+                                          Visibility="{Binding Speech.Recording}" Height="33" Margin="0,0,5,0" Padding="9,0" AccessibleName="另存原始 WAV" />
+                          <sdk:WorkButton Content="另存字幕" Style="{StaticResource Works.Outline}" Command="{Binding Speech.Act}" CommandParameter="SaveText"
+                                          Visibility="{Binding Speech.Save}" Height="33" Margin="0,0,5,0" Padding="9,0" AccessibleName="另存 WebVTT 字幕" />
+                        </WrapPanel>
+                        <TextBlock Text="{Binding Speech.ServiceHint}" Visibility="{Binding Speech.Correction}" Margin="3,5,5,1"
+                                   Style="{StaticResource Works.SecondaryText}" TextWrapping="Wrap" />
+                      </StackPanel>
+                    </Border>
+                    <StackPanel Visibility="{Binding Speech.RecordingStatus}" Margin="2,12,0,42">
+                      <TextBlock Style="{StaticResource Works.SectionTitle}" Text="正在录音" Foreground="{DynamicResource Works.Accent}" />
+                      <TextBlock Style="{StaticResource Works.SecondaryText}" TextWrapping="Wrap" Text="录音会暂存在本地。结束后可以回听、校对或单独保存音频。" Margin="0,6,0,0" />
+                    </StackPanel>
+                    <StackPanel IsEnabled="{Binding Speech.CanEdit}" Visibility="{Binding Speech.Correction}">
+                      <WrapPanel ItemHeight="36">
+                        <TextBlock Text="{Binding Speech.Position}" Style="{StaticResource Works.GroupLabel}" VerticalAlignment="Center" Margin="0,0,10,0" />
+                        <StackPanel Orientation="Horizontal" Visibility="{Binding Speech.Sequence}">
+                          <sdk:WorkButton Content="上一段" Command="{Binding Speech.Act}" CommandParameter="Previous" IsEnabled="{Binding Speech.CanPrevious}"
+                                          Height="30" Padding="8,0" Margin="0,0,4,0" />
+                          <sdk:WorkButton Content="下一段" Command="{Binding Speech.Act}" CommandParameter="Next" IsEnabled="{Binding Speech.CanNext}"
+                                          Height="30" Padding="8,0" Margin="0,0,4,0" />
+                        </StackPanel>
+                        <sdk:WorkButton Content="试听本段" Command="{Binding Speech.Act}" CommandParameter="PlayCue" Visibility="{Binding Speech.Recording}"
+                                        Height="30" Padding="8,0" Margin="0,0,4,0" />
+                        <sdk:WorkButton Content="添加一段" Icon="&#xE710;" Command="{Binding Speech.Act}" CommandParameter="Add"
+                                        Height="30" Padding="8,0" Margin="0,0,4,0" AccessibleName="确认当前内容并添加一段" />
+                        <sdk:WorkButton Content="删除" Command="{Binding Speech.Act}" CommandParameter="Remove" Visibility="{Binding Speech.Sequence}"
+                                        IsEnabled="{Binding Speech.CanRemove}" Height="30" Padding="8,0" AccessibleName="删除本段转录" />
+                      </WrapPanel>
+                      <WrapPanel ItemHeight="64" Margin="0,5,0,6">
+                        <StackPanel Width="130" Margin="0,0,7,0">
+                          <TextBlock Style="{StaticResource Works.SecondaryText}" Text="开始时间" Margin="1,0,0,4" />
+                          <TextBox Style="{StaticResource Works.Field}" Height="34" MaxLength="12" Padding="8,4"
+                                   Text="{Binding Speech.Start, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" automation:AutomationProperties.Name="本段开始时间" />
+                        </StackPanel>
+                        <StackPanel Width="130" Margin="0,0,7,0">
+                          <TextBlock Style="{StaticResource Works.SecondaryText}" Text="结束时间" Margin="1,0,0,4" />
+                          <TextBox Style="{StaticResource Works.Field}" Height="34" MaxLength="12" Padding="8,4"
+                                   Text="{Binding Speech.End, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" automation:AutomationProperties.Name="本段结束时间" />
+                        </StackPanel>
+                        <StackPanel Width="163" Visibility="{Binding Speech.Labels}">
+                          <TextBlock Style="{StaticResource Works.SecondaryText}" Text="讲者" Margin="1,0,0,4" />
+                          <TextBox x:Name="PART_SpeechSpeaker" Style="{StaticResource Works.Field}" Height="34" MaxLength="128" PlaceholderText="可选填"
+                                   Text="{Binding Speech.Speaker, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" automation:AutomationProperties.Name="讲者姓名" />
+                        </StackPanel>
+                      </WrapPanel>
+                      <TextBox x:Name="PART_SpeechText" Style="{StaticResource Works.Field}" Height="108" AcceptsReturn="True" TextWrapping="Wrap"
+                               VerticalContentAlignment="Top" Padding="12,10" MaxLength="16000" FontSize="15"
+                               Text="{Binding Speech.Text, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" automation:AutomationProperties.Name="校对本段文字"
+                               PlaceholderText="输入本段内容，或在这里校对识别结果…" />
+                    </StackPanel>
+                    <StackPanel Visibility="{Binding Speech.Review}" IsEnabled="{Binding Speech.Idle}">
+                      <TextBlock Style="{StaticResource Works.GroupLabel}" Text="正文预览" Margin="0,2,0,7" />
+                      <WrapPanel Visibility="{Binding Speech.Labels}" ItemHeight="36" Margin="0,0,0,7">
+                        <sdk:WorkButton x:Name="PART_SpeechTimes" Content="{Binding Speech.TimestampLabel}" IsCurrent="{Binding Speech.Timestamps}"
+                                        AccessibleName="{Binding Speech.TimestampLabel}" Command="{Binding Speech.Act}" CommandParameter="Timestamps"
+                                        Style="{StaticResource Works.Outline}" Height="32" Margin="0,0,7,0" />
+                        <sdk:WorkButton x:Name="PART_SpeechNames" Content="{Binding Speech.SpeakerLabel}" IsCurrent="{Binding Speech.Speakers}"
+                                        AccessibleName="{Binding Speech.SpeakerLabel}" Command="{Binding Speech.Act}" CommandParameter="Speakers"
+                                        Style="{StaticResource Works.Outline}" Height="32" />
+                      </WrapPanel>
+                      <TextBox Style="{StaticResource Works.Field}" Height="184" TextWrapping="Wrap" IsReadOnly="True" AcceptsReturn="True"
+                               VerticalContentAlignment="Top" Padding="12,10" Text="{Binding Speech.PreviewText, Mode=OneWay}"
+                               FontSize="15" automation:AutomationProperties.Name="将插入的正文" />
+                    </StackPanel>
+                  </StackPanel>
+                </ScrollViewer>
+                <Border Grid.Row="2" BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,1,0,0" Padding="16,10,16,12">
+                  <StackPanel>
+                    <TextBlock Style="{StaticResource Works.SecondaryText}" Foreground="{DynamicResource Works.Ink}" TextWrapping="Wrap"
+                               Text="{Binding Speech.Message}" Visibility="{Binding Speech.HasMessage}" Margin="0,0,0,8" />
+                    <WrapPanel HorizontalAlignment="Right" Visibility="{Binding Speech.Footer}" ItemHeight="39">
+                      <sdk:WorkButton x:Name="PART_SpeechClose" Command="{Binding Speech.Act}" CommandParameter="Close" Content="{Binding Speech.CloseText}" Padding="11,0" />
+                      <sdk:WorkButton Content="继续校对" Command="{Binding Speech.Act}" CommandParameter="Back" Visibility="{Binding Speech.Back}"
+                                      Margin="6,0,0,0" Padding="10,0" />
+                      <sdk:WorkButton x:Name="PART_SpeechDeliver" Style="{StaticResource Works.Primary}" Content="{Binding Speech.DeliveryText}"
+                                      Visibility="{Binding Speech.Delivery}" Command="{Binding Speech.Act}" CommandParameter="Deliver" Margin="8,0,0,0" Padding="15,0" />
+                    </WrapPanel>
+                    <WrapPanel HorizontalAlignment="Right" Visibility="{Binding Speech.Confirmation}" ItemHeight="39">
+                      <sdk:WorkButton Content="{Binding Speech.ConfirmText}" Foreground="{DynamicResource Works.Warn}" Command="{Binding Speech.Act}"
+                                      CommandParameter="Confirm" Padding="9,0" />
+                      <sdk:WorkButton Content="暂存" Command="{Binding Speech.Act}" CommandParameter="Stash" Visibility="{Binding Speech.Stash}" Margin="5,0,0,0" Padding="10,0" />
+                      <sdk:WorkButton x:Name="PART_SpeechCancel" Style="{StaticResource Works.Primary}" Content="返回" Command="{Binding Speech.Act}"
+                                      CommandParameter="Cancel" Margin="5,0,0,0" Padding="14,0" />
+                    </WrapPanel>
+                    <sdk:WorkButton x:Name="PART_SpeechStop" HorizontalAlignment="Right" Style="{StaticResource Works.Primary}"
+                                    Content="{Binding Speech.StopText}" Command="{Binding Speech.Act}" CommandParameter="Stop" Visibility="{Binding Speech.Working}" />
+                  </StackPanel>
                 </Border>
               </Grid>
             </Border>

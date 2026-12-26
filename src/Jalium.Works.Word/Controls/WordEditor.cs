@@ -63,9 +63,18 @@ public partial class WordEditor : DocumentPane
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(DocumentFontTools))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(StatisticsTools))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(StatisticsMetric))]
+    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(SpeechTools))]
+    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(WaveBar))]
     public WordEditor() : base(DocumentKind.Text)
     {
         _tools = new TextTools(this);
+        Unloaded += StopSpeechOnUnload;
+        SizeChanged += (_, e) =>
+        {
+            if (e.WidthChanged) _tools.ArrangeRibbon(ActualWidth);
+            if (_tools.Speech.IsOpen && GetTemplateChild("PART_SpeechText") is TextBox { IsKeyboardFocused: true })
+                _tools.Speech.RevealText();
+        };
         TemplateState = _tools;
     }
 
@@ -205,6 +214,7 @@ public partial class WordEditor : DocumentPane
     {
         _restoredView = null;
         _pendingBookmark = null;
+        _tools.Speech.Reset();
         _tools.Search.Close(restoreFocus: false);
         _tools.Statistics.Reset();
         _tools.Fonts.Close();
@@ -420,6 +430,7 @@ public partial class WordEditor : DocumentPane
 
     public override void Activate()
     {
+        if (_tools.Speech.IsOpen) { _tools.Speech.Focus(); return; }
         if (IsPageViewOpen) _pageView?.ActivatePage();
         else if (_inlineCellDraft is not null) _inlineCellEditor?.Focus();
         else if (!_tools.Search.IsOpen)
@@ -447,7 +458,9 @@ public partial class WordEditor : DocumentPane
 
     public override void CommitPendingInput() => TryCommitPendingInput();
 
-    public override bool TryCommitPendingInput()
+    public override bool TryCommitPendingInput() => _tools.Speech.AllowCommit() && CommitWordInput();
+
+    private bool CommitWordInput()
     {
         if (HasInputComposition)
         {
@@ -1069,6 +1082,8 @@ public partial class WordEditor : DocumentPane
         _tools.Mailing.Dispose();
         _tools.Figures.Dispose();
         _tools.Search.Dispose();
+        Unloaded -= StopSpeechOnUnload;
+        _tools.Speech.Reset();
         _searchLocation.Dispose();
         _tools.Statistics.Dispose();
         _tools.Fonts.Dispose();
@@ -1096,6 +1111,7 @@ public partial class WordEditor : DocumentPane
         {
             _owner = owner;
             Search = new(owner);
+            Speech = new(owner);
             Statistics = new(owner);
             Fonts = new(owner);
             SearchCommand = new(owner.Find, () => owner.Session is not null);
@@ -1174,6 +1190,15 @@ public partial class WordEditor : DocumentPane
             Notify(nameof(ListToolsVisibility));
         }
         public Visibility EditingVisibility => UiState.Visible(!_owner.IsPageViewOpen);
+        public int RibbonActionRow { get; private set; }
+        public Visibility PaperLabelVisibility { get; private set; } = Visibility.Visible;
+        internal void ArrangeRibbon(double width)
+        {
+            int row = width < 532 ? 1 : 0;
+            var paper = UiState.Visible(width >= 785);
+            if (RibbonActionRow != row) { RibbonActionRow = row; Notify(nameof(RibbonActionRow)); }
+            if (PaperLabelVisibility != paper) { PaperLabelVisibility = paper; Notify(nameof(PaperLabelVisibility)); }
+        }
         public bool ListToolsVisible
         {
             get => _listToolsVisible;
@@ -1181,6 +1206,7 @@ public partial class WordEditor : DocumentPane
         }
         public Visibility ListToolsVisibility => UiState.Visible(ListToolsVisible && HomeCurrent && !_owner.IsPageViewOpen);
         public SearchTools Search { get; }
+        public SpeechTools Speech { get; }
         public StatisticsTools Statistics { get; }
         public DocumentFontTools Fonts { get; }
         public WorksCommand SearchCommand { get; }
@@ -1246,6 +1272,7 @@ public partial class WordEditor : DocumentPane
             Statistics.ToggleCommand.Requery();
             Fonts.Requery();
             OpenPageViewCommand.Requery();
+            Speech.Open.Requery();
             ToggleOutlineCommand.Requery();
             ToggleCommentsCommand.Requery();
             ToggleProofingCommand.Requery();

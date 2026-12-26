@@ -380,6 +380,29 @@
     </Setter>
   </Style>
 
+  <DataTemplate x:Key="Works.SpeechLocale">
+    <works:WorkButton Content="{Binding Name}" AccessibleName="{Binding AccessibleName}" Command="{Binding Choose}"
+                      IsCurrent="{Binding Current}" Height="32" Margin="0,3,5,3" Padding="10,0" />
+  </DataTemplate>
+  <ItemsPanelTemplate x:Key="Works.SpeechLanguagesPanel"><WrapPanel /></ItemsPanelTemplate>
+
+  <DataTemplate x:Key="Works.WaveBar">
+    <Border Margin="1,0" CornerRadius="2" Height="{Binding Height}" VerticalAlignment="Center">
+      <Border.Style>
+        <Style TargetType="{x:Type Border}">
+          <Setter Property="Background" Value="{DynamicResource Works.Muted}" />
+          <Setter Property="Opacity" Value="0.44" />
+          <Style.Triggers>
+            <DataTrigger Binding="{Binding Played}" Value="True">
+              <Setter Property="Background" Value="{DynamicResource Works.Accent}" />
+              <Setter Property="Opacity" Value="1" />
+            </DataTrigger>
+          </Style.Triggers>
+        </Style>
+      </Border.Style>
+    </Border>
+  </DataTemplate>
+
   <Style x:Key="Works.Field" TargetType="TextBox">
     <Setter Property="FontFamily" Value="Segoe UI" />
     <Setter Property="FontSize" Value="13" />

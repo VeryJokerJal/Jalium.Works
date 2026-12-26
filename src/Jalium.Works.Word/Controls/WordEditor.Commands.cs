@@ -7,6 +7,7 @@ public partial class WordEditor
 {
     internal override IReadOnlyList<EditorCommand> CreateEditorCommands()
     {
+        if (_tools.Speech.IsOpen) return [];
         if (IsPageViewOpen)
             return !_showingMergePreview && _pageView is { } page ? page.PageCommands(this) : [];
 
@@ -27,6 +28,7 @@ public partial class WordEditor
             Action("outline", "文档大纲", "导航 outline", _tools.ToggleOutlineCommand),
             Action("comments", "批注", "审阅 comments", _tools.ToggleCommentsCommand),
             Action("proofing", "拼写与校对", "检查 spelling proofing", _tools.ToggleProofingCommand),
+            new(this, "word.speech", "听写与转录", "语音 录音 字幕 访谈 speech dictate transcript", _tools.Speech.Open, available: Body),
             Action("revisions", "修订", "审阅 track changes", _tools.ToggleRevisionsCommand),
             Action("styles", "样式检查器", "格式 styles", _tools.ToggleStylesCommand),
             new(this, "word.insert-table", "插入表格", "insert table", _tools.InsertTableCommand, available: Body),

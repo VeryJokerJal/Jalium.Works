@@ -134,23 +134,6 @@
     </Style.Triggers>
   </Style>
 
-  <DataTemplate x:Key="Notes.WaveBar">
-    <Border Margin="1,0" CornerRadius="2" Height="{Binding Height}" VerticalAlignment="Center">
-      <Border.Style>
-        <Style TargetType="{x:Type Border}">
-          <Setter Property="Background" Value="{DynamicResource Works.Muted}" />
-          <Setter Property="Opacity" Value="0.44" />
-          <Style.Triggers>
-            <DataTrigger Binding="{Binding Played}" Value="True">
-              <Setter Property="Background" Value="{DynamicResource Works.Accent}" />
-              <Setter Property="Opacity" Value="1" />
-            </DataTrigger>
-          </Style.Triggers>
-        </Style>
-      </Border.Style>
-    </Border>
-  </DataTemplate>
-
   <DataTemplate x:Key="Notes.VoiceRow">
     <Border BorderThickness="0,0,0,1" BorderBrush="{DynamicResource Works.Line}" Padding="0,6">
       <DockPanel>
@@ -354,7 +337,7 @@
                     <sdk:WorkGlyph Text="&#xE768;" Width="21" Height="21" Foreground="{DynamicResource Works.Accent}" />
                   </Border>
                   <StackPanel VerticalAlignment="Center">
-                    <sdk:WorkItemsControl ItemsSource="{Binding MiniWave}" ItemTemplate="{StaticResource Notes.WaveBar}" Height="34" IsHitTestVisible="False">
+                    <sdk:WorkItemsControl ItemsSource="{Binding MiniWave}" ItemTemplate="{StaticResource Works.WaveBar}" Height="34" IsHitTestVisible="False">
                       <ItemsControl.ItemsPanel>
                         <ItemsPanelTemplate><UniformGrid Rows="1" Columns="34" /></ItemsPanelTemplate>
                       </ItemsControl.ItemsPanel>
@@ -795,7 +778,7 @@
                                          VerticalAlignment="Center" Margin="0,0,8,0" />
                               <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding VoiceTotal}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
                             </DockPanel>
-                            <sdk:WorkItemsControl ItemsSource="{Binding AudioWave}" ItemTemplate="{StaticResource Notes.WaveBar}"
+                            <sdk:WorkItemsControl ItemsSource="{Binding AudioWave}" ItemTemplate="{StaticResource Works.WaveBar}"
                                                   Height="38" Margin="0,8,0,3" IsHitTestVisible="False">
                               <ItemsControl.ItemsPanel>
                                 <ItemsPanelTemplate><UniformGrid Columns="52" Rows="1" /></ItemsPanelTemplate>

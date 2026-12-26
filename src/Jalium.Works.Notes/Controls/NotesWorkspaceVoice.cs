@@ -30,16 +30,6 @@ public sealed partial class NotesWorkspace
     public bool IsRecording => _state.IsRecording;
     public bool HasPendingRecording => _state.HasPendingRecording;
 
-    private sealed class WaveBar(float level) : Bindable
-    {
-        private double _height = Amplitude(level);
-        private bool _played;
-        public double Height { get => _height; private set => Set(ref _height, value); }
-        public bool Played { get => _played; set => Set(ref _played, value); }
-        public void SetLevel(float value) => Height = Amplitude(value);
-        private static double Amplitude(float value) => 3 + Math.Round(31 * Math.Sqrt(Math.Clamp(value, 0, 1)));
-    }
-
     private sealed record VoiceRow(string At, string Text, string Label, bool Current, WorksCommand Choose,
         WorksCommand Listen, WorksCommand Remove)
     {

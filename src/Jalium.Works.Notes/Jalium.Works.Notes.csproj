@@ -1,7 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <Import Project="../Works.JaliumSdk.props" />
   <PropertyGroup>
-    <AllowUnsafeBlocks Condition="'$(WorksJaliumUi)' == 'true'">true</AllowUnsafeBlocks>
     <Description>Revisioned local notebooks, spatial note pages, search and a themeable Jalium NotesWorkspace.</Description>
     <JaliumAotCatalogExcludedTypes>Jalium.Works.Notes.NotesConflictException</JaliumAotCatalogExcludedTypes>
   </PropertyGroup>

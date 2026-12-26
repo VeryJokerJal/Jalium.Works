@@ -5,7 +5,7 @@ namespace Jalium.Works.Word;
 public partial class WordEditor
 {
     public override bool HasPendingInput => HasInputComposition || _inlineCellDraft is not null || _tools.PageBands.Changed ||
-        _tools.Pictures.HasPendingChange || _tables?.HasPendingInput == true;
+        _tools.Speech.Pending || _tools.Pictures.HasPendingChange || _tables?.HasPendingInput == true;
 
     private static SavedTextPosition? MapSharedTextPosition(SavedTextPosition? position, TextDocument before,
         TextDocument after, bool stickToFollowingText)

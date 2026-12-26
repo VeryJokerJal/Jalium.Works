@@ -126,6 +126,14 @@ public partial class WordEditor
         if (start.Paragraph is null && editor.Selection.IsEmpty && start.DocumentOffset == 0 &&
             editor.Document.Blocks.OfType<Paragraph>().FirstOrDefault() is { } paragraph)
             start = end = paragraph.ContentStart;
+        // Undoing the last insertion may leave a flow boundary instead of a paragraph pointer.
+        if (editor.Selection.IsEmpty && document.Paragraphs is [{ Text.Length: 0 } empty] &&
+            editor.Document.Blocks.OfType<Paragraph>().FirstOrDefault() is { } only &&
+            _paragraphMap.TryGetValue(only, out var mapped) && mapped.Id == empty.Id)
+        {
+            var caret = new TextRangePoint(empty.Id, 0);
+            return (caret, caret);
+        }
         return BodyTextPosition(document, start) is { } from && BodyTextPosition(document, end) is { } to ? (from, to) : null;
     }
 

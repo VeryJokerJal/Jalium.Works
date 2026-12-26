@@ -251,6 +251,7 @@ await WordEditingProtectionExample.VerifyPasswordRoundTripAsync(token);
 await WordPageTypographyExample.VerifyEastAsianTypographyAsync(token);
 await WordEmphasisExample.RunAsync(token);
 await WordPhoneticGuideExample.RunAsync(token);
+await WordSpeechExample.RunAsync(token);
 await WordWatermarkExample.VerifyAsync(token);
 await WordPageBandExample.VerifyAsync(token);
 await WordNotesExample.VerifyAsync(token);
