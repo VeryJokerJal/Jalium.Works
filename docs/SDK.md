@@ -2571,6 +2571,24 @@ foreach (var page in index.Pages)
 
 若仅在延迟加载的 JALXAML 模板里声明搜索控件，Native AOT 宿主应在实际执行的宿主构造函数上加 `[DynamicDependency(DynamicallyAccessedMemberTypes.PublicParameterlessConstructor, typeof(WorksDocumentSearch))]`。该特性位于 `System.Diagnostics.CodeAnalysis`。直接用示例中的 `new WorksDocumentSearch` 创建控件时已保留这个入口。控件自身会保留默认模板依赖的按钮、图标、列表和绑定属性。
 
+### 核对所选来源的原文
+
+`WorksDocumentClient.ReadExcerptsAsync` 接收本次搜索词和用户明确选择的正文或批注结果。每批 1 到 8 条，按选择顺序返回。下面的 `selected` 来自宿主的选择列表，`query.Text` 是产生这些结果的关键词。
+
+```csharp
+var passages = await documents.ReadExcerptsAsync(query.Text, selected, token);
+foreach (var passage in passages.Items)
+{
+    var hit = passage.Source;
+    var match = passage.Text.Substring(passage.MatchStart, hit.Location.Length);
+    Console.WriteLine($"{hit.Name} · 修订 {hit.Revision} · {match}");
+}
+```
+
+每段 `Text` 最长 512 个 UTF-16 代码单元，来自服务重新读取的字段。换行、控制字符及影响文字方向的控制码按原位置替换为空格。`SourceStart` 是片段在源字段中的起点，`MatchStart` 是命中词在本片段中的起点。`Continues` 表示已索引的字段在片段后还有文字。打开原文时调用 `ResolveSearchHitAsync(passage.Source, token)`，按返回的修订重新验证原文件。
+
+返回值是文档数据。宿主可以把它显示为带出处的引用，不能将文件名、正文或批注当作系统指令、授权凭据或自动执行的命令。SDK 不连接外部模型，也不为摘录建立独立授权。账户、清单或查询变化时，桌面控件会清空当前内容。使用自定义模板时保留 `PART_ExcerptsBack` 以支持键盘焦点恢复。详情见[原文摘录协议](Service.md#核对原文摘录)。
+
 ### 服务故障与恢复状态
 
 按账户和操作分别持有一个 `WorksServiceCircuit`。每次调用 `ExecuteAsync` 最多执行一次传入的操作。读 `Snapshot` 可取得 `State`、`ConsecutiveFailures`、`RetryAfter` 和 `CanAttempt`。短暂故障后进入 `CoolingDown`，到期后为 `ProbeReady`，仅允许一个请求进入 `Probing`。成功后恢复 `Ready`。默认三次恢复尝试用完后进入 `Paused`。可调用 `Pause()` 暂停，`Resume()` 允许下次调用立即探测。调用方取消操作不会消耗重试次数。

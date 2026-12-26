@@ -47,8 +47,9 @@ public partial class WorksWindow
             var root = Environment.GetEnvironmentVariable("JALIUM_WORKS_DATA") ?? throw new InvalidOperationException();
             const string content = "管理会议记录 · 本周完成年度预算复核。采购组将在周五前更新交付计划，财务组据此确认下季度的资金安排。";
             var source = DocumentSession.Create(DocumentKind.Text);
-            source.Execute(new ReplaceParagraphs([TextParagraph.Create(content)]));
-            var paragraph = ((TextDocument)source.Snapshot.Document).Paragraphs[0];
+            const string purchase = "采购预算已按批次分配。供应商报价在周五汇总，超过上限的项目单独列明。";
+            source.Execute(new ReplaceParagraphs([TextParagraph.Create(content), TextParagraph.Create(purchase)]));
+            var paragraphs = ((TextDocument)source.Snapshot.Document).Paragraphs;
             using var payload = new MemoryStream();
             await DocumentStore.WriteCopyAsync(source, payload, DocumentFormat.Works);
             var bytes = payload.ToArray();
@@ -58,9 +59,11 @@ public partial class WorksWindow
             var version = new RemoteDocumentVersion(3, name, source.Snapshot.Document.Id, DateTimeOffset.UtcNow,
                 me, Convert.ToHexString(SHA256.HashData(bytes)), bytes.Length, DocumentFormat.Works);
             var doc = new RemoteDocument(id, name, DocumentKind.Text, RemoteDocumentRole.Editor, version, []);
-            var location = new RemoteSearchLocation(RemoteSearchLocationKind.Paragraph, paragraph.Id,
+            var location = new RemoteSearchLocation(RemoteSearchLocationKind.Paragraph, paragraphs[0].Id,
                 Start: content.IndexOf("预算", StringComparison.Ordinal), Length: 2);
-            var service = new TestStorage(doc, location, bytes, me, content);
+            var second = new RemoteSearchLocation(RemoteSearchLocationKind.Paragraph, paragraphs[1].Id,
+                Start: purchase.IndexOf("预算", StringComparison.Ordinal), Length: 2);
+            var service = new TestStorage(doc, location, bytes, me, content, second, purchase);
             var endpoint = new Uri("http://127.0.0.1:5184/");
             using var http = new HttpClient(service, false) { BaseAddress = endpoint };
             _model.RemoteFilesCommand.Execute(null);
@@ -119,7 +122,7 @@ public partial class WorksWindow
             if (service.Searches != 0) throw new InvalidOperationException("Typing sent a search without an explicit action.");
             run.Command!.Execute(null);
             await Until(() => Find(panel, "打开只读快照 " + name) is not null, "visible match");
-            if (Find(panel, "打开只读快照 hidden") is not null || !status.Text.StartsWith("1 条结果", StringComparison.Ordinal))
+            if (Find(panel, "打开只读快照 hidden") is not null || !status.Text.StartsWith("2 条结果", StringComparison.Ordinal))
                 throw new InvalidOperationException("A hidden result or count leaked into the view.");
             Console.WriteLine("WORKS_SEARCH_FILTER_OK");
             var fullSize = (Width, Height);
@@ -131,15 +134,23 @@ public partial class WorksWindow
             await Until(() => Find(panel, "移出摘录 " + name) is not null && Find(panel, "查看摘录 · 1") is not null, "mark a visible result");
             if (service.Excerpts != 0 || Find(panel, "加入摘录 hidden") is not null)
                 throw new InvalidOperationException("Marking an excerpt read content or exposed a hidden document.");
-            Find(panel, "清空摘录选择")!.PerformClick();
-            await Until(() => !firstToggle.IsCurrent && Find(panel, "查看摘录") is null, "clear the selected sources");
+            var otherToggle = Find(panel, "加入摘录 " + name + " 采购预算")!;
+            otherToggle.PerformClick();
+            await Until(() => Find(panel, "查看摘录 · 2") is not null, "select a second passage from the same document");
             firstToggle.PerformClick();
-            await Until(() => Find(panel, "查看摘录 · 1") is not null, "restore selection");
-            Find(panel, "查看摘录 · 1")!.PerformClick();
+            await Until(() => otherToggle.Content as string == "已选 1" && !firstToggle.IsCurrent, "renumber remaining excerpts");
+            Find(panel, "清空摘录选择")!.PerformClick();
+            await Until(() => !otherToggle.IsCurrent && Find(panel, "查看摘录") is null, "clear the selected sources");
+            otherToggle.PerformClick();
+            firstToggle.PerformClick();
+            await Until(() => otherToggle.Content as string == "已选 1" && firstToggle.Content as string == "已选 2" &&
+                Find(panel, "查看摘录 · 2") is not null, "choose in reverse document order");
+            Find(panel, "查看摘录 · 2")!.PerformClick();
             var excerpts = Part<ScrollViewer>(panel, "PART_ExcerptList")!;
             var back = Part<WorkButton>(panel, "PART_ExcerptsBack")!;
-            await Until(() => back.IsKeyboardFocused && VisibleText(excerpts, content) && service.Excerpts == 1,
-                "read the selected original passage and focus its back action");
+            await Until(() => back.IsKeyboardFocused && VisibleText(excerpts, purchase) && VisibleText(excerpts, content) &&
+                Find(excerpts, "打开只读快照 " + name)?.AccessibleName?.Contains("采购预算", StringComparison.Ordinal) == true &&
+                service.Excerpts == 1, "read the selected passages in click order and focus the back action");
             firstToggle.Command!.Execute(null);
             if (service.Searches != 1 || firstToggle.Command.CanExecute(null))
                 throw new InvalidOperationException("An expired result retained an active excerpt action.");
@@ -295,6 +306,7 @@ public partial class WorksWindow
             Console.WriteLine("WORKS_SEARCH_PDF_ANNOTATION_OK");
             var compactReader = (Pdf.PdfReader)_model.ActiveTab!.Editor;
             await Until(() => Part<WorkButton>(compactReader, "PART_AnnotationToggle") is { IsCurrent: true } &&
+                Part<ComboBox>(compactReader, "PART_PdfReadingTheme") is { IsVisible: true, ActualWidth: >= 100 } &&
                 Part<WorkButton>(compactReader, "PART_CopyPageText") is { IsVisible: true, AccessibleName: "复制本页文本" } copy &&
                 Part<TextBox>(compactReader, "PART_PdfPage") is { IsVisible: true } number &&
                 Math.Abs(copy.TranslatePoint(default, number).Y) < 2, "keep PDF tools together at the minimum window width");
@@ -495,7 +507,8 @@ public partial class WorksWindow
 
     // This handler never opens a socket. It deliberately returns one inaccessible hit and an
     // ambiguous write failure so the real client, templates and on-disk draft protocol run together.
-    private sealed class TestStorage(RemoteDocument document, RemoteSearchLocation location, byte[] content, Guid owner, string excerpt) : HttpMessageHandler
+    private sealed class TestStorage(RemoteDocument document, RemoteSearchLocation location, byte[] content, Guid owner,
+        string excerpt, RemoteSearchLocation second, string purchase) : HttpMessageHandler
     {
         internal Guid Organization { get; } = Guid.NewGuid();
         private readonly Guid _current = Guid.NewGuid(), _meetingRoom = Guid.NewGuid();
@@ -534,19 +547,22 @@ public partial class WorksWindow
                 if (SearchUnavailable) return new(HttpStatusCode.ServiceUnavailable);
                 var hit = new RemoteDocumentSearchHit(document.Id, Head.Revision, document.Name, document.Kind,
                     RemoteSearchField.Content, location, "管理会议记录 · 本周完成年度预算复核");
-                return Reply(new RemoteDocumentSearchResult([hit, hit with { DocumentId = Guid.NewGuid(),
+                var next = hit with { Location = second, Snippet = "采购预算已按批次分配" };
+                return Reply(new RemoteDocumentSearchResult([hit, next, hit with { DocumentId = Guid.NewGuid(),
                     Name = "hidden.jwork", Snippet = "private" }], false, false), json.RemoteDocumentSearchResult);
             }
             if (path.EndsWith("/search/excerpts", StringComparison.Ordinal))
             {
-                Interlocked.Increment(ref Excerpts);
+                int visit = Interlocked.Increment(ref Excerpts);
                 var selection = await request.Content!.ReadFromJsonAsync(json.RemoteExcerptRequest, token);
-                if (selection is not { Text: "预算", Sources: [var selected] } || selected.DocumentId != document.Id ||
-                    selected.Revision != Head.Revision || selected.Location != location)
-                    throw new InvalidOperationException("The excerpt request did not match the selected source.");
-                var source = new RemoteDocumentSearchHit(document.Id, Head.Revision, document.Name, document.Kind,
-                    RemoteSearchField.Content, location, excerpt);
-                return Reply(new RemoteDocumentExcerpts([new(source, 0, false)]), json.RemoteDocumentExcerpts);
+                RemoteSearchLocation[] expected = visit == 1 ? [second, location] : [location];
+                if (selection is not { Text: "预算" } || selection.Sources.IsDefault ||
+                    !selection.Sources.Select(item => item.Location).SequenceEqual(expected) ||
+                    selection.Sources.Any(item => item.DocumentId != document.Id || item.Revision != Head.Revision))
+                    throw new InvalidOperationException("The excerpt request did not match the selected sources in order.");
+                var rows = expected.Select(place => new RemoteDocumentExcerpt(new(document.Id, Head.Revision,
+                    document.Name, document.Kind, RemoteSearchField.Content, place, place == location ? excerpt : purchase), 0, false));
+                return Reply(new RemoteDocumentExcerpts([.. rows]), json.RemoteDocumentExcerpts);
             }
             if (path.EndsWith("/search/resolve", StringComparison.Ordinal))
                 return Reply(new RemoteSearchNavigation(document.Id, Head.Revision, Head.ModelId, location), json.RemoteSearchNavigation);

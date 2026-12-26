@@ -867,7 +867,7 @@
                                 Command="{Binding FitPageCommand}" IsCurrent="{Binding FitsPage}" AccessibleName="适合整页"
                                 ToolTip="缩放到可见的整页" automation:AutomationProperties.HelpText="{Binding ZoomValue}" />
               </WrapPanel>
-              <ComboBox Width="90" MinWidth="90" Height="32" MinHeight="32" Padding="7,0"
+              <ComboBox x:Name="PART_PdfReadingTheme" Width="100" MinWidth="100" Height="32" MinHeight="32" Padding="7,0"
                         VerticalAlignment="Center" Margin="0,0,4,0"
                         ItemsSource="{Binding ReadingThemeChoices}" SelectedIndex="{Binding ReadingThemeIndex, Mode=TwoWay}"
                         Visibility="{Binding ReadingThemeVisibility}" ToolTip="阅读主题"

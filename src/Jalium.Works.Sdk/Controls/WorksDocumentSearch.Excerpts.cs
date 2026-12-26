@@ -45,7 +45,8 @@ public sealed partial class WorksDocumentSearch
         public Visibility ToggleVisibility => UiState.Visible(Hit.Field is RemoteSearchField.Content or RemoteSearchField.Comment);
         public bool Included => _order > 0;
         public string ToggleCaption => Included ? $"已选 {_order}" : "摘录";
-        public string ToggleLabel => (Included ? "移出摘录 " : "加入摘录 ") + Name + " " + Detail;
+        public string ToggleLabel => (Included ? "移出摘录 " : "加入摘录 ") + $"{Name} {Hit.Snippet} {Detail}" +
+            (Included ? $"，当前排在第 {_order} 条" : "");
 
         internal void SelectionChanged(int order)
         {

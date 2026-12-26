@@ -44,7 +44,7 @@ Windows 和 Linux 的独立 NuGet 消费者运行 `--verify-custom-functions`。
 
 `WORKS_TAB_OVERFLOW_OK` 检查标签栏能从右端逐项查看左侧文档，再返回原处，保持当前文档和顺序。Linux X11 通过 `WORKS_ACTIVE_TAB_RESIZE_OK` 和 `WORKS_TAB_EDGE_DRAG_OK` 检查缩放窗口、键盘浏览、拖到边缘自动滚动和按 Esc 取消。
 
-`WORKS_SEARCH_OUTAGE_OK` 验证检索失败时仍可编辑、保存并重开本地 DOCX。`WORKS_SHARED_CHECKPOINT_OK` 和 `WORKS_SHARED_OFFLINE_OK` 验证离线草稿重开、待确认载荷重放与后续修订确认。
+`WORKS_SEARCH_EXCERPTS_SERVICE_OK` 验证授权、撤回、跨租户、混合权限和修订变更。`WORKS_SEARCH_EXCERPTS_OK` 检查勾选、清空、核对来源、返回刷新和打开原文。`WORKS_SEARCH_OUTAGE_OK` 验证检索失败时仍可编辑、保存并重开本地 DOCX。`WORKS_SHARED_CHECKPOINT_OK` 和 `WORKS_SHARED_OFFLINE_OK` 验证离线草稿重开、待确认载荷重放与后续修订确认。
 
 `eng/Verify-Service.ps1` 另行启动真实服务。它暂时独占一份测试快照，验证索引失败时的名称检索、等待和恢复，再检查撤权后摘要、计数及旧定位请求。对应日志为 `WORKS_INDEX_RECOVERY_OK` 和 `WORKS_INDEX_REVOKED_OK`。
 
