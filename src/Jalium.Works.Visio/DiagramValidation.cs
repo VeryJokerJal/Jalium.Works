@@ -29,7 +29,7 @@ public static partial class VisioSdk
             masters.Add(master.Id, master);
         }
         names.Clear();
-        long total = 0, text = 0, cells = 0, formulas = 0;
+        long total = 0, text = 0, cells = 0, formulas = 0, comments = 0;
         foreach (var page in document.Pages)
         {
             token.ThrowIfCancellationRequested();
@@ -112,6 +112,26 @@ public static partial class VisioSdk
                 Check(!edge.Waypoints.IsDefault && edge.Waypoints.Length <= 32 &&
                     edge.Waypoints.All(point => point.X >= 0 && point.X <= page.Width && point.Y >= 0 && point.Y <= page.Height),
                     "连线控制点无效。");
+            }
+            Check(page.Comments.Length <= 2048 && (comments += page.Comments.Length) <= 10000, "评审批注过多。");
+            if (!page.Comments.IsEmpty)
+            {
+                var targets = page.Connectors.Select(edge => edge.Id).Concat(shapes).Append(page.Id).ToHashSet();
+                var roots = new Dictionary<Guid, Guid>();
+                foreach (var item in page.Comments)
+                {
+                    Check(item is not null && targets.Contains(item.TargetId), "批注的定位对象不存在。");
+                    Id(item.Id);
+                    Name(item.Author);
+                    Check(!string.IsNullOrWhiteSpace(item.Text) && item.CreatedUtc.Offset == TimeSpan.Zero &&
+                        item.CreatedUtc > DateTimeOffset.MinValue, "批注内容或时间无效。");
+                    Value(item.Text, 4096);
+                    if (item.ReplyTo is null) roots.Add(item.Id, item.TargetId);
+                }
+                foreach (var reply in page.Comments)
+                    if (reply.ReplyTo is { } parent)
+                        Check(!reply.Resolved && roots.TryGetValue(parent, out var target) && target == reply.TargetId,
+                            "回复需要指向同一对象上的主批注。");
             }
             bool Endpoint(DiagramEndpoint? end) => end is not null && shapes.Contains(end.ShapeId) && Enum.IsDefined(end.Port);
         }

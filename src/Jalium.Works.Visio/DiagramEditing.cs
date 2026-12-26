@@ -86,7 +86,12 @@ public static partial class VisioSdk
             item.From.ShapeId == elementId || item.To.ShapeId == elementId);
         if (shapes.Length == page.Shapes.Length && edges.Length == page.Connectors.Length)
             throw new ArgumentException("待删除的形状或连线不存在。", nameof(elementId));
-        return WithPage(document, page with { Shapes = shapes, Connectors = edges });
+        // Keep discussions recoverable when the annotated shape or one of its connectors is removed.
+        var retained = shapes.Select(s => s.Id).Concat(edges.Select(e => e.Id)).Append(page.Id).ToHashSet();
+        var comments = page.Comments;
+        if (comments.Any(c => !retained.Contains(c.TargetId)))
+            comments = [.. comments.Select(c => retained.Contains(c.TargetId) ? c : c with { TargetId = page.Id })];
+        return WithPage(document, page with { Shapes = shapes, Connectors = edges, Comments = comments });
     }
 
     public static DiagramDocument Move(DiagramDocument document, Guid pageId, Guid shapeId, DiagramPoint position,
