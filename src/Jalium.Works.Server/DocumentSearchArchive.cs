@@ -29,11 +29,25 @@ internal sealed partial class DocumentArchive
         {
             token.ThrowIfCancellationRequested();
             bool titleOnly = query.Field == RemoteSearchField.Metadata && record.Kind != DocumentKind.Workbook;
-            bool metadataOnly = titleOnly || record.Kind == DocumentKind.Pdf && !query.IncludePdfText;
+            bool pdf = record.Kind == DocumentKind.Pdf;
+            bool readComments = pdf && query.IncludePdfAnnotations && query.Field is null or RemoteSearchField.Comment;
+            bool metadataOnly = titleOnly || pdf && (!query.IncludePdfText || query.Field == RemoteSearchField.Comment);
             var index = metadataOnly || budget.IsCancellationRequested
                 ? DocumentSearchIndex.Build(record, null, token) : await SearchIndexAsync(record, token);
             var hits = index.Find(term, query.Field, query.Limit + 1, query.IncludeWorksheetComments, token);
-            bool incomplete = index.Incomplete && !titleOnly;
+            bool incomplete = index.Incomplete && !titleOnly && !(readComments && query.Field == RemoteSearchField.Comment);
+            // A scanned page may have accessible discussion even when it has no selectable text.
+            // Keep the two cache entries and recovery budgets independent, including for legacy requests.
+            if (readComments)
+            {
+                if (budget.IsCancellationRequested) incomplete = true;
+                else
+                {
+                    var comments = await SearchIndexAsync(record, token, pdfAnnotations: true);
+                    hits = hits.AddRange(comments.Find(term, RemoteSearchField.Comment, query.Limit + 1, false, token));
+                    incomplete |= comments.Incomplete;
+                }
+            }
             pending.Add(new(record, hits, incomplete));
         }
 
@@ -74,7 +88,7 @@ internal sealed partial class DocumentArchive
             location.Length is < 1 or > 128 || location.ContainerId == Guid.Empty || location.Row is < 0 || location.Column is < 0)
             throw Invalid("搜索定位参数无效。");
         var index = location.Kind == RemoteSearchLocationKind.DocumentName ? DocumentSearchIndex.Build(record, null, token)
-            : await SearchIndexAsync(record, token);
+            : await SearchIndexAsync(record, token, record.Kind == DocumentKind.Pdf && location.Kind == RemoteSearchLocationKind.PdfAnnotation);
         bool valid = index.HasLocation(location);
         return await Locked(async () =>
         {
@@ -114,9 +128,9 @@ internal sealed partial class DocumentArchive
         return visible.OrderBy(record => record.Name, StringComparer.OrdinalIgnoreCase).ThenBy(record => record.Id).ToImmutableArray();
     }, token);
 
-    private async Task<DocumentSearchIndex> SearchIndexAsync(ArchiveDocument record, CancellationToken token)
+    private async Task<DocumentSearchIndex> SearchIndexAsync(ArchiveDocument record, CancellationToken token, bool pdfAnnotations = false)
     {
-        var key = Key(record);
+        var key = Key(record) with { PdfAnnotations = pdfAnnotations };
         WorksServiceCircuit recovery;
         lock (_searchCacheLock)
         {
@@ -138,7 +152,10 @@ internal sealed partial class DocumentArchive
                     attempt.CancelAfter(TimeSpan.FromSeconds(3));
                     await using var session = await OpenAsync(Blob(record, record.Current.Sha256), record.Current.Name,
                         readOnly: true, attempt.Token);
-                    return DocumentSearchIndex.Build(record, session.GetSnapshot().Document, attempt.Token);
+                    var model = session.GetSnapshot().Document;
+                    return pdfAnnotations && model is PdfDocument pdf
+                        ? DocumentSearchIndex.BuildAnnotations(record, pdf, attempt.Token)
+                        : DocumentSearchIndex.Build(record, model, attempt.Token);
                 }, IndexFailure, token);
             }
             catch (Exception error) when (IndexFailure(error) && !token.IsCancellationRequested)
@@ -156,7 +173,8 @@ internal sealed partial class DocumentArchive
             lock (_searchCacheLock)
             {
                 _indexRecovery.Remove(key);
-                foreach (var older in _searchCache.Keys.Where(value => value.Tenant == key.Tenant && value.Document == key.Document).ToArray())
+                foreach (var older in _searchCache.Keys.Where(value => value.Tenant == key.Tenant && value.Document == key.Document &&
+                             (value.Revision != key.Revision || value.Sha256 != key.Sha256 || value.Name != key.Name)).ToArray())
                     _searchCache.Remove(older);
                 if (_searchCache.Count >= MaximumSearchIndexes) _searchCache.Remove(_searchCache.First().Key);
                 return _searchCache[key] = created;
@@ -173,6 +191,6 @@ internal sealed partial class DocumentArchive
     }
 
     private static SearchKey Key(ArchiveDocument record) => new(record.Tenant, record.Id, record.Current.Revision, record.Current.Sha256, record.Name);
-    private readonly record struct SearchKey(Guid Tenant, Guid Document, long Revision, string Sha256, string Name);
+    private readonly record struct SearchKey(Guid Tenant, Guid Document, long Revision, string Sha256, string Name, bool PdfAnnotations = false);
     private sealed record SearchMatches(ArchiveDocument Record, ImmutableArray<DocumentSearchIndex.Match> Matches, bool Incomplete);
 }

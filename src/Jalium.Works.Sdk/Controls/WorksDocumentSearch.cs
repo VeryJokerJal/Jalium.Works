@@ -212,7 +212,7 @@ public sealed class WorksDocumentSearch : Control
             if (_busy || _owner.Client is not { } client) return;
             var query = new RemoteDocumentSearchQuery(Text.Trim(), _kind, _field, Limit: 40)
             {
-                IncludeWorksheetComments = true, IncludePdfText = true
+                IncludeWorksheetComments = true, IncludePdfText = true, IncludePdfAnnotations = true
             };
             using var request = _requests.Begin();
             if (request is null) return;
@@ -278,6 +278,7 @@ public sealed class WorksDocumentSearch : Control
                 RemoteSearchLocationKind.WorksheetNote => "备注",
                 RemoteSearchLocationKind.SlideNotes => "演讲备注",
                 RemoteSearchLocationKind.PdfPageText => $"第 {hit.Location.PageNumber} 页",
+                RemoteSearchLocationKind.PdfAnnotation => $"第 {hit.Location.PageNumber} 页 · 批注",
                 RemoteSearchLocationKind.TextNote => "脚注或尾注",
                 _ when hit.Field == RemoteSearchField.Comment => "批注",
                 _ when hit.Field == RemoteSearchField.Content => "正文",

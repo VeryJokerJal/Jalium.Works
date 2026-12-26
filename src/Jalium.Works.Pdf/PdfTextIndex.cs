@@ -12,6 +12,7 @@ public sealed record PdfIndexedPage(int PageNumber, string Text);
 /// <summary>Only pages whose selectable text was verified are included. A missing page is not proof of an empty page.</summary>
 public sealed record PdfTextIndex(Guid DocumentId, long Revision, int PageCount, ImmutableArray<PdfIndexedPage> Pages)
 {
+    internal const int MaximumPages = 256;
     public bool Incomplete => Pages.Length != PageCount;
 }
 
@@ -28,11 +29,11 @@ public static partial class PdfSdk
 
     internal static PdfTextIndex CreateTextIndex(PdfDocument document, long revision, CancellationToken token)
     {
-        const int maximumPages = 256, maximumGlyphs = 250_000, maximumCharacters = 1_000_000;
+        const int maximumGlyphs = 250_000, maximumCharacters = 1_000_000;
         var (pageCount, pages) = NativePdfStructure.ReadSelectablePages(document.Bytes.AsMemory(), token);
         var result = ImmutableArray.CreateBuilder<PdfIndexedPage>();
         int number = 0, glyphs = 0, characters = 0;
-        foreach (var page in pages.Take(maximumPages))
+        foreach (var page in pages.Take(PdfTextIndex.MaximumPages))
         {
             number++;
             if (page is null) continue;

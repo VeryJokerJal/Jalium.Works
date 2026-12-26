@@ -69,6 +69,29 @@ internal sealed class DocumentSearchIndex
         return new(entries.ToImmutable(), incomplete, token);
     }
 
+    internal static DocumentSearchIndex BuildAnnotations(DocumentArchive.ArchiveDocument archive, PdfDocument document,
+        CancellationToken token)
+    {
+        var entries = ImmutableArray.CreateBuilder<Entry>();
+        int size = 0;
+        bool incomplete = false;
+        foreach (var (page, total) in PdfAnnotationFile.SearchPages(document, token))
+        {
+            incomplete |= total > PdfTextIndex.MaximumPages;
+            foreach (var (message, _, id, thread) in PdfReviewMessages.Project(archive.Id, page, token))
+            {
+                if (string.IsNullOrWhiteSpace(message.Contents)) continue;
+                incomplete |= message.ContentsTruncated;
+                if (entries.Count >= MaximumFields || message.Contents.Length > MaximumCharacters - size)
+                    return new(entries.ToImmutable(), true, token);
+                size += message.Contents.Length;
+                entries.Add(new(RemoteSearchField.Comment, new(RemoteSearchLocationKind.PdfAnnotation, id, thread)
+                    { PageNumber = page.PageNumber }, message.Contents));
+            }
+        }
+        return new(entries.ToImmutable(), incomplete, token);
+    }
+
     internal ImmutableArray<Match> Find(string text, RemoteSearchField? field, int limit, bool includeWorksheetComments, CancellationToken token)
     {
         var found = ImmutableArray.CreateBuilder<Match>();

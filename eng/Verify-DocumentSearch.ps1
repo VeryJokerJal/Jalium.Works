@@ -64,18 +64,25 @@ function New-SearchPdf {
     $objects = @(
         '<< /Type /Catalog /Pages 2 0 R >>',
         '<< /Type /Pages /Count 2 /Kids [3 0 R 4 0 R] /MediaBox [0 0 420 240] >>',
-        '<< /Type /Page /Parent 2 0 R /Resources << >> >>',
+        '<< /Type /Page /Parent 2 0 R /Resources << >> /Annots [7 0 R 8 0 R 9 0 R 10 0 R 11 0 R 12 0 R] >>',
         '<< /Type /Page /Parent 2 0 R /Resources << /Font << /F1 5 0 R >> >> /Contents 6 0 R >>',
         '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>',
-        "<< /Length $($content.Length) >>`nstream`n$content`nendstream"
+        "<< /Length $($content.Length) >>`nstream`n$content`nendstream",
+        '<< /Type /Annot /Subtype /Text /Rect [20 120 42 142] /Contents (PageReview root) /T (Lee) >>',
+        '<< /Type /Annot /Subtype /Text /Rect [20 120 42 142] /Contents (Yes PageReview reply) /T (Yan) /IRT 7 0 R >>',
+        '<< /Type /Annot /Subtype /Text /Rect [22 100 44 122] /Contents (HiddenThread root) /F 2 >>',
+        '<< /Type /Annot /Subtype /Text /Rect [22 100 44 122] /Contents (HiddenThread reply) /IRT 9 0 R >>',
+        '<< /Type /Annot /Subtype /Text /Rect [22 100 44 122] /Contents (HiddenThread cycle) /IRT 12 0 R >>',
+        '<< /Type /Annot /Subtype /Text /Rect [22 100 44 122] /Contents (HiddenThread cycle) /IRT 11 0 R >>'
     )
     $pdf = "%PDF-1.7`n"
-    $table = "xref`n0 7`n0000000000 65535 f `n"
+    $size = $objects.Count + 1
+    $table = "xref`n0 $size`n0000000000 65535 f `n"
     for ($i = 0; $i -lt $objects.Count; $i++) {
         $table += $pdf.Length.ToString('D10', [Globalization.CultureInfo]::InvariantCulture) + " 00000 n `n"
         $pdf += "$($i + 1) 0 obj`n$($objects[$i])`nendobj`n"
     }
-    $pdf + $table + "trailer`n<< /Size 7 /Root 1 0 R >>`nstartxref`n$($pdf.Length)`n%%EOF`n"
+    $pdf + $table + "trailer`n<< /Size $size /Root 1 0 R >>`nstartxref`n$($pdf.Length)`n%%EOF`n"
 }
 
 try {
@@ -169,6 +176,32 @@ try {
     Expect @{ Uri = "$pdfUrl/search/resolve"; Method = 'Post'; Headers = $readerKey.Headers; ContentType = 'application/json'
         Body = ($pageTarget | ConvertTo-Json -Depth 6) } 404 'DOCUMENT_NOT_FOUND'
     Write-Output 'WORKS_SEARCH_PDF_SERVICE_OK'
+
+    $notes = @{ documentId = $report.id; field = 'Comment'; includePdfAnnotations = $true }
+    $discussion = Search $ownerKey.Headers 'PageReview' $notes
+    if ($discussion.hits.Count -ne 2 -or $discussion.incomplete -or $discussion.hasMore -or
+        $discussion.hits[0].location.kind -ne 'PdfAnnotation' -or $discussion.hits[1].location.pageNumber -ne 1 -or
+        $discussion.hits[0].location.targetId -ne $discussion.hits[1].location.containerId -or
+        $discussion.hits[1].location.targetId -eq $discussion.hits[1].location.containerId -or
+        $discussion.hits[1].location.start -ne 4) { throw 'The PDF thread was not resolved on the textless cover.' }
+    $noteTarget = @{ revision = 0; location = $discussion.hits[1].location }
+    $resolvedNote = Post "$pdfUrl/search/resolve" $ownerKey.Headers $noteTarget
+    if ($resolvedNote.location.targetId -ne $noteTarget.location.targetId) { throw 'The PDF reply changed during resolution.' }
+    if ((Search $ownerKey.Headers 'HiddenThread' $notes).hits.Count -ne 0 -or
+        (Search $ownerKey.Headers 'PageReview' @{ documentId = $report.id; includePdfText = $true }).hits.Count -ne 0 -or
+        (Search $ownerKey.Headers 'LedgerProof' $pdfFilter).hits.Count -ne 1) {
+        throw 'PDF annotation visibility or the text-only search projection changed.'
+    }
+    foreach ($key in @($readerKey, $foreignKey)) {
+        $hidden = Search $key.Headers 'PageReview' $notes
+        if ($hidden.hits.Count -ne 0 -or $hidden.incomplete -or $hidden.hasMore) { throw 'A private PDF discussion leaked.' }
+        Expect @{ Uri = "$pdfUrl/search/resolve"; Method = 'Post'; Headers = $key.Headers; ContentType = 'application/json'
+            Body = ($noteTarget | ConvertTo-Json -Depth 6) } 404 'DOCUMENT_NOT_FOUND'
+    }
+    $noteTarget.location.pageNumber = 2
+    Expect @{ Uri = "$pdfUrl/search/resolve"; Method = 'Post'; Headers = $ownerKey.Headers; ContentType = 'application/json'
+        Body = ($noteTarget | ConvertTo-Json -Depth 6) } 404 'SEARCH_LOCATION_NOT_FOUND'
+    Write-Output 'WORKS_SEARCH_PDF_ANNOTATION_SERVICE_OK'
 
     $comment = @{ type = 'addTextComment'; threadId = [guid]::NewGuid(); paragraphId = $original[0].location.targetId;
         start = 0; length = 15; message = @{ id = [guid]::NewGuid(); author = 'Synthetic Reviewer'; body = 'PermissionComment confidential to this document'; mentions = @() } }

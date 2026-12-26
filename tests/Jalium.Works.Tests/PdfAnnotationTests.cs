@@ -1,5 +1,6 @@
 using System.Collections.Immutable;
 using Jalium.Works.Pdf;
+using Jalium.Works.Sdk;
 using PdfSharp.Drawing;
 using PdfSharp.Pdf;
 using PdfSharp.Pdf.IO;
@@ -95,6 +96,42 @@ public sealed class PdfAnnotationTests
         Assert.False((await Read(certified)).CanEdit);
         await Assert.ThrowsAsync<NotSupportedException>(() => Edit(certified,
             new PdfAnnotationEdit.Add(1, new(PdfAnnotationKind.Note, new(.2, .2, .4, .4)))));
+    }
+
+    [Fact]
+    public async Task RemoteAnnotationSearchResolvesTheReplyOnTheOriginalRotatedPage()
+    {
+        var source = await Edit(PdfFixture(270), new PdfAnnotationEdit.Add(1,
+            new(PdfAnnotationKind.Highlight, new(.25, .48, .52, .53), "核对预算", "审阅人")));
+        var root = Assert.Single((await Read(source)).Annotations);
+        var pdf = await Edit(source, new PdfAnnotationEdit.Reply(root.Address, "👩‍💻预算已确认", "林锐"));
+        await using var session = PdfSdk.FromDocument(pdf);
+        var documentId = Guid.NewGuid();
+        var notes = await PdfSdk.ReadAnnotationsAsync(session, 1);
+        var reply = PdfReviewMessages.Project(documentId, notes).Single(row => row.Annotation.ReplyTo.HasValue);
+        var location = new RemoteSearchLocation(RemoteSearchLocationKind.PdfAnnotation, reply.MessageId,
+            reply.ThreadId, Start: "👩‍💻".Length, Length: 2) { PageNumber = 1 };
+        var navigation = new RemoteSearchNavigation(documentId, 3, pdf.Id, location);
+        var match = Assert.IsType<PdfAnnotationMatch>(await PdfSdk.ResolveAnnotationSearchResultAsync(session, navigation));
+        Assert.Equal("预算", match.MatchedText);
+        Assert.Equal("林锐", match.Annotation.Author);
+        Assert.Equal(root.Address, match.Root.Address);
+        Assert.Equal(reply.Annotation.Bounds, match.Annotation.Bounds);
+        foreach (var invalid in new[] { location with { ContainerId = Guid.NewGuid() }, location with { PageNumber = 2 },
+            location with { PageNumber = 9 }, location with { Start = 0 }, location with { TargetId = Guid.NewGuid() } })
+            Assert.Null(await PdfSdk.ResolveAnnotationSearchResultAsync(session, navigation with { Location = invalid }));
+        Assert.Null(await PdfSdk.ResolveAnnotationSearchResultAsync(session, navigation with { DocumentId = Guid.NewGuid() }));
+        Assert.Null(await PdfSdk.ResolveAnnotationSearchResultAsync(session, navigation with { ModelId = Guid.NewGuid() }));
+        var missing = notes with { Annotations = [reply.Annotation] };
+        Assert.Empty(PdfReviewMessages.Project(documentId, missing));
+        var hidden = notes with { Annotations = [root with { IsVisible = false }, reply.Annotation] };
+        Assert.Empty(PdfReviewMessages.Project(documentId, hidden));
+        Assert.Null(PdfReviewMessages.Resolve(pdf.Id, navigation, hidden));
+        var cycle = notes with { Annotations = [root with { ReplyTo = reply.Annotation.Address }, reply.Annotation] };
+        Assert.Empty(PdfReviewMessages.Project(documentId, cycle));
+        using var canceled = new CancellationTokenSource();
+        canceled.Cancel();
+        Assert.Throws<OperationCanceledException>(() => PdfAnnotationFile.SearchPages(pdf, canceled.Token).ToArray());
     }
 
     private static async Task<PdfPageAnnotations> Read(ModelPdf document, int page = 1)

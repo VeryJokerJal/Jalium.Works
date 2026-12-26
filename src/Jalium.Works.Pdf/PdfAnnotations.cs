@@ -1,5 +1,6 @@
 using System.Collections.Immutable;
 using Jalium.Works.Output;
+using Jalium.Works.Sdk;
 using PdfSharp.Drawing;
 using PdfSharp.Pdf;
 using PdfSharp.Pdf.Advanced;
@@ -27,6 +28,7 @@ public sealed record PdfAnnotation(PdfAnnotationAddress Address, PdfAnnotationKi
     public DateTimeOffset? CreatedAt { get; init; }
     public bool IsVisible { get; init; } = true;
     public bool CanReply { get; init; }
+    internal bool ContentsTruncated { get; init; }
 }
 
 public sealed record PdfPageAnnotations(int PageNumber, bool CanEdit, ImmutableArray<PdfAnnotation> Annotations);
@@ -56,32 +58,54 @@ internal static partial class PdfAnnotationFile
             using var file = PdfEditableFile.Open(input, PdfDocumentOpenMode.Import);
             var page = Page(file, pageNumber);
             bool canEdit = !PdfEditableFile.ContainsSignatures(file, token);
-            var annotations = PageAnnotations(page);
-            if (annotations is null) return new PdfPageAnnotations(pageNumber, canEdit, []);
-            var geometry = new PdfAnnotationGeometry(page);
-            var seen = new Dictionary<PdfDictionary, int>(ReferenceEqualityComparer.Instance);
-            for (int i = 0; i < annotations.Elements.Count; i++)
-                if (Direct(annotations.Elements[i]) is PdfDictionary dictionary && Kind(dictionary).HasValue)
-                    seen.TryAdd(dictionary, i);
-            var result = ImmutableArray.CreateBuilder<PdfAnnotation>(seen.Count);
-            foreach (var (dictionary, index) in seen.OrderBy(pair => pair.Value))
-            {
-                token.ThrowIfCancellationRequested();
-                if (ReadBox(dictionary) is not { } rect) continue;
-                var bounds = geometry.FromPdf(rect);
-                PdfAnnotationAddress? reply = Direct(dictionary.Elements["/IRT"]) is PdfDictionary parent &&
-                    seen.TryGetValue(parent, out int parentIndex) && parentIndex != index
-                    ? new(pageNumber, parentIndex) : null;
-                result.Add(new(new(pageNumber, index), Kind(dictionary)!.Value, bounds, ReadString(dictionary, "/Contents", MaximumContents),
-                    ReadString(dictionary, "/T", MaximumAuthor), reply, canEdit && IsWritable(dictionary))
-                {
-                    CreatedAt = ReadCreationDate(dictionary),
-                    IsVisible = (AnnotationFlags(dictionary) & (Hidden | NoView | Invisible)) == 0,
-                    CanReply = canEdit && IsWritable(dictionary) && dictionary.Reference is not null
-                });
-            }
-            return new PdfPageAnnotations(pageNumber, canEdit, result.ToImmutable());
+            return ReadPage(page, pageNumber, canEdit, token);
         }, token);
+
+    // Keep the import open for the whole scan. Disposing the iterator also closes the file on early budget exits.
+    internal static IEnumerable<(PdfPageAnnotations Page, int PageCount)> SearchPages(ModelPdf source, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        using var input = PdfEditableFile.Input(source);
+        using var file = PdfEditableFile.Open(input, PdfDocumentOpenMode.Import);
+        int count = file.PageCount;
+        if (count < 1) throw new InvalidDataException("PDF 缺少可读取的页面。");
+        for (int number = 1; number <= Math.Min(count, PdfTextIndex.MaximumPages); number++)
+        {
+            token.ThrowIfCancellationRequested();
+            yield return (ReadPage(Page(file, number), number, false, token), count);
+        }
+    }
+
+    private static PdfPageAnnotations ReadPage(PdfPage page, int pageNumber, bool canEdit, CancellationToken token)
+    {
+        var annotations = PageAnnotations(page);
+        if (annotations is null) return new PdfPageAnnotations(pageNumber, canEdit, []);
+        var geometry = new PdfAnnotationGeometry(page);
+        var seen = new Dictionary<PdfDictionary, int>(ReferenceEqualityComparer.Instance);
+        for (int i = 0; i < annotations.Elements.Count; i++)
+            if (Direct(annotations.Elements[i]) is PdfDictionary dictionary && Kind(dictionary).HasValue)
+                seen.TryAdd(dictionary, i);
+        var result = ImmutableArray.CreateBuilder<PdfAnnotation>(seen.Count);
+        foreach (var (dictionary, index) in seen.OrderBy(pair => pair.Value))
+        {
+            token.ThrowIfCancellationRequested();
+            if (ReadBox(dictionary) is not { } rect) continue;
+            var bounds = geometry.FromPdf(rect);
+            PdfAnnotationAddress? reply = Direct(dictionary.Elements["/IRT"]) is PdfDictionary parent &&
+                seen.TryGetValue(parent, out int parentIndex) && parentIndex != index
+                ? new(pageNumber, parentIndex) : null;
+            result.Add(new(new(pageNumber, index), Kind(dictionary)!.Value, bounds, ReadString(dictionary, "/Contents", MaximumContents),
+                ReadString(dictionary, "/T", MaximumAuthor), reply, canEdit && IsWritable(dictionary))
+            {
+                CreatedAt = ReadCreationDate(dictionary),
+                ContentsTruncated = Direct(dictionary.Elements["/Contents"]) is PdfString { Value.Length: > MaximumContents },
+                IsVisible = (AnnotationFlags(dictionary) & (Hidden | NoView | Invisible)) == 0 &&
+                    (!dictionary.Elements.ContainsKey("/IRT") || reply.HasValue),
+                CanReply = canEdit && IsWritable(dictionary) && dictionary.Reference is not null
+            });
+        }
+        return new PdfPageAnnotations(pageNumber, canEdit, result.ToImmutable());
+    }
 
     internal static Task<ModelPdf> EditAsync(ModelPdf source, PdfAnnotationEdit edit, CancellationToken token) =>
         Task.Run(() =>
@@ -236,7 +260,7 @@ internal static partial class PdfAnnotationFile
     }
 
     private static string ReadString(PdfDictionary dictionary, string key, int limit) =>
-        Direct(dictionary.Elements[key]) is PdfString text ? text.Value[..Math.Min(text.Value.Length, limit)] : "";
+        Direct(dictionary.Elements[key]) is PdfString text ? text.Value[..RemoteSearchText.PrefixLength(text.Value, limit)] : "";
 
     private static PdfItem? Direct(PdfItem? item) => item is PdfReference reference ? reference.Value : item;
 }

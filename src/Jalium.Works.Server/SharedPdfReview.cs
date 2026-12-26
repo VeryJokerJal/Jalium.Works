@@ -1,10 +1,9 @@
-using System.Buffers.Binary;
 using System.Collections.Immutable;
-using System.Security.Cryptography;
 using Jalium.Works.Engine;
 using Jalium.Works.Output;
 using Jalium.Works.Pdf;
 using Jalium.Works.Sdk;
+using static Jalium.Works.Pdf.PdfReviewMessages;
 
 namespace Jalium.Works.Server;
 
@@ -23,13 +22,10 @@ internal static class SharedPdfReview
         {
             PdfPageNumber = page
         };
-        var visible = Visible(data);
-        var messages = new List<RemoteReviewMessage>(visible.Count);
-        foreach (var annotation in data.Annotations)
+        var messages = new List<RemoteReviewMessage>(data.Annotations.Length);
+        foreach (var (annotation, root, id, thread) in PdfReviewMessages.Project(documentId, data, token))
         {
-            token.ThrowIfCancellationRequested();
-            if (!visible.ContainsKey(annotation.Address.Index) || FindRoot(visible, annotation) is not { } root) continue;
-            messages.Add(new(Id(target.Id, root.Address.Index), Id(target.Id, annotation.Address.Index),
+            messages.Add(new(thread, id,
                 string.IsNullOrWhiteSpace(annotation.Author) ? "未知作者" : annotation.Author, annotation.Contents,
                 annotation.CreatedAt, annotation.ReplyTo.HasValue, IsResolved: false)
             {
@@ -125,36 +121,12 @@ internal static class SharedPdfReview
 
     private static bool WithinPage(double value) => value is >= 0 and <= 1;
 
-    private static Dictionary<int, PdfAnnotation> Visible(PdfPageAnnotations page) =>
-        page.Annotations.Where(item => item.IsVisible &&
-            item.Bounds.Left < item.Bounds.Right && item.Bounds.Top < item.Bounds.Bottom).ToDictionary(item => item.Address.Index);
-
-    private static PdfAnnotation? FindRoot(Dictionary<int, PdfAnnotation> visible, PdfAnnotation annotation)
-    {
-        for (int depth = 0; annotation.ReplyTo is { } parent; depth++)
-        {
-            if (depth == 64 || !visible.TryGetValue(parent.Index, out var next)) return null;
-            annotation = next;
-        }
-        return annotation;
-    }
-
     private static RemotePdfReviewBox NotePosition(PdfPageAnnotations page)
     {
         int slot = page.Annotations.Count(item => item.IsVisible && item.ReplyTo is null) % 42;
         double left = .935 - slot / 14 * .046;
         double top = .04 + slot % 14 * .062;
         return new(left, top, left + .034, top + .032);
-    }
-
-    private static Guid Id(Guid parent, int component)
-    {
-        Span<byte> input = stackalloc byte[20];
-        parent.TryWriteBytes(input);
-        BinaryPrimitives.WriteInt32LittleEndian(input[16..], component);
-        Span<byte> digest = stackalloc byte[32];
-        SHA256.HashData(input, digest);
-        return new(digest[..16]);
     }
 
     private static JobFailure ReviewFailure(int status, string code, string message, string action, bool retryable = false) =>

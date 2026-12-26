@@ -169,6 +169,27 @@ public sealed class RemoteDocumentSearchTests
             Assert.Null((result with { Location = invalid }).ToEditorLocation());
     }
 
+    [Fact]
+    public async Task PdfAnnotationsAreIndependentOfThePageTextProjection()
+    {
+        var location = new RemoteSearchLocation(RemoteSearchLocationKind.PdfAnnotation, Guid.NewGuid(), Guid.NewGuid(),
+            Start: 0, Length: 2) { PageNumber = 5 };
+        var result = new RemoteSearchNavigation(Guid.NewGuid(), 9, Guid.NewGuid(), location);
+        var query = new RemoteDocumentSearchQuery("预算", DocumentKind.Pdf, RemoteSearchField.Comment) { IncludePdfAnnotations = true };
+        using var http = new HttpClient(new SearchHandler(async (request, token) =>
+        {
+            Assert.Equal(query, await request.Content!.ReadFromJsonAsync<RemoteDocumentSearchQuery>(cancellationToken: token));
+            return Reply(new RemoteDocumentSearchResult([new(result.DocumentId, 9, "核对.pdf", DocumentKind.Pdf,
+                RemoteSearchField.Comment, location, "预算已确认")], false, false));
+        })) { BaseAddress = new Uri("http://127.0.0.1:5184/") };
+        Assert.Equal(location, Assert.Single((await new WorksDocumentClient(http).SearchAsync(query)).Hits).Location);
+        Assert.Equal(new RemotePagePresence(5), result.ToEditorLocation());
+        foreach (var invalid in new[] { location with { PageNumber = 0 }, location with { ContainerId = null },
+            location with { ContainerId = Guid.Empty }, location with { Row = 1 }, location with { Column = 1 },
+            location with { Length = 129 }, location with { Start = int.MaxValue } })
+            Assert.Null((result with { Location = invalid }).ToEditorLocation());
+    }
+
     private static HttpResponseMessage Reply<T>(T value) => new(HttpStatusCode.OK) { Content = JsonContent.Create(value) };
 
     private sealed class SearchHandler(Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> respond) : HttpMessageHandler

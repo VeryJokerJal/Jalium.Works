@@ -11,14 +11,14 @@ public enum RemoteSearchField { Metadata, Content, Comment }
 public enum RemoteSearchLocationKind
 {
     DocumentName, Paragraph, TableParagraph, TextNote, TextComment, WorksheetName, WorksheetCell, WorksheetNote,
-    SlideObject, SlideNotes, SlideComment, WorksheetComment, PdfPageText
+    SlideObject, SlideNotes, SlideComment, WorksheetComment, PdfPageText, PdfAnnotation
 }
 
 /// <summary>A location in a particular document revision. Start and Length are UTF-16 offsets in the selected field.</summary>
 public sealed record RemoteSearchLocation(RemoteSearchLocationKind Kind, Guid TargetId, Guid? ContainerId = null,
     int? Row = null, int? Column = null, int Start = 0, int Length = 0)
 {
-    /// <summary>One-based page number for selectable PDF text.</summary>
+    /// <summary>One-based physical page number for selectable PDF text or a visible annotation.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public int? PageNumber { get; init; }
 }
@@ -33,6 +33,10 @@ public sealed record RemoteDocumentSearchQuery(string Text, DocumentKind? Kind =
     /// <summary>Include selectable page text from unprotected PDF files. No OCR is requested.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public bool IncludePdfText { get; init; }
+
+    /// <summary>Include visible PDF discussions with a complete reply chain. Independent of the page text option.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool IncludePdfAnnotations { get; init; }
 }
 
 public sealed record RemoteDocumentSearchHit(Guid DocumentId, long Revision, string Name,
@@ -92,7 +96,8 @@ public sealed record RemoteSearchNavigation(Guid DocumentId, long Revision, Guid
     public RemotePresenceLocation? ToEditorLocation()
     {
         if (Location is not { TargetId: var id, Start: >= 0, Length: > 0 } loc || id == Guid.Empty ||
-            loc.Length > int.MaxValue - loc.Start || loc.PageNumber.HasValue && loc.Kind != RemoteSearchLocationKind.PdfPageText)
+            loc.Length > int.MaxValue - loc.Start || loc.PageNumber.HasValue &&
+                loc.Kind is not (RemoteSearchLocationKind.PdfPageText or RemoteSearchLocationKind.PdfAnnotation))
             return null;
         switch (loc.Kind)
         {
@@ -115,6 +120,8 @@ public sealed record RemoteSearchNavigation(Guid DocumentId, long Revision, Guid
                 return new RemoteSlidePresence(slide, [id]);
             case RemoteSearchLocationKind.PdfPageText when id == ModelId && loc is
                 { ContainerId: null, Row: null, Column: null, PageNumber: > 0, Length: <= 128 }:
+            case RemoteSearchLocationKind.PdfAnnotation when loc.ContainerId is { } thread && thread != Guid.Empty &&
+                loc is { Row: null, Column: null, PageNumber: > 0, Length: <= 128 }:
                 return new RemotePagePresence(loc.PageNumber.Value);
             default:
                 return null;
