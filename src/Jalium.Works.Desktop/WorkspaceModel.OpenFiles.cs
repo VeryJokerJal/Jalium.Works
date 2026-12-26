@@ -26,7 +26,7 @@ internal sealed partial class WorkspaceModel
     {
         Title = pdfOnly ? "打开 PDF" : "浏览本机文件",
         Filter = pdfOnly ? "PDF 文档 (*.pdf)|*.pdf|所有文件 (*.*)|*.*" :
-            $"支持的文件|{WordFilePatterns};{WorkbookPackageFormat.OpenWorkbookPatterns};{PresentationPatterns};*.pdf;*.jwork;*.csv;*.tsv;*.jnotes;*.jplan;*.eml;*.ics;*.vcf|文字文档和模板|{WordFilePatterns}|工作簿与分隔文本|{WorkbookPackageFormat.OpenWorkbookPatterns};*.csv;*.tsv|演示文稿|{PresentationPatterns}|项目计划 (*.jplan)|*.jplan|笔记 (*.jnotes)|*.jnotes|邮件 (*.eml)|*.eml|日历 (*.ics)|*.ics|联系人 (*.vcf)|*.vcf|所有文件 (*.*)|*.*",
+            $"支持的文件|{WordFilePatterns};{WorkbookPackageFormat.OpenWorkbookPatterns};{PresentationPatterns};*.pdf;*.jwork;*.csv;*.tsv;*.jnotes;*.jplan;*.jdiagram;*.eml;*.ics;*.vcf|文字文档和模板|{WordFilePatterns}|工作簿与分隔文本|{WorkbookPackageFormat.OpenWorkbookPatterns};*.csv;*.tsv|演示文稿|{PresentationPatterns}|项目计划 (*.jplan)|*.jplan|图示 (*.jdiagram)|*.jdiagram|笔记 (*.jnotes)|*.jnotes|邮件 (*.eml)|*.eml|日历 (*.ics)|*.ics|联系人 (*.vcf)|*.vcf|所有文件 (*.*)|*.*",
         Multiselect = multiselect
     };
 
@@ -85,6 +85,7 @@ internal sealed partial class WorkspaceModel
     {
         ".eml" => WorkspacePage.Mail,
         ".jplan" => WorkspacePage.Project,
+        ".jdiagram" => WorkspacePage.Visio,
         ".jnotes" => WorkspacePage.Notes,
         ".ics" => WorkspacePage.Calendar,
         ".vcf" => WorkspacePage.Contacts,
@@ -99,6 +100,7 @@ internal sealed partial class WorkspaceModel
         {
             case WorkspacePage.Mail: await MailPane.ImportFileAsync(path, _lifetime.Token); break;
             case WorkspacePage.Project: await ProjectPane.OpenAsync(path, _lifetime.Token); break;
+            case WorkspacePage.Visio: await VisioPane.OpenAsync(path, _lifetime.Token); break;
             case WorkspacePage.Notes: NotesPane.StoragePath = path; break;
             case WorkspacePage.Calendar: await CalendarPane.ImportFileAsync(path, _lifetime.Token); break;
             case WorkspacePage.Contacts: await ContactsPane.ImportFileAsync(path, _lifetime.Token); break;

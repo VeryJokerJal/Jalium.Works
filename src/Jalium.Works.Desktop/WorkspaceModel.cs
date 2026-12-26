@@ -13,12 +13,13 @@ using Jalium.Works.Project;
 using Jalium.Works.Pdf;
 using Jalium.Works.Output;
 using Jalium.Works.Sdk.UI;
+using Jalium.Works.Visio;
 using Jalium.Works.Word;
 using Microsoft.Win32;
 
 namespace Jalium.Works.Desktop;
 
-internal enum WorkspacePage { Home, Files, Open, Templates, Settings, Editor, Notes, Mail, Calendar, Contacts, Tasks, RemoteFiles, Project }
+internal enum WorkspacePage { Home, Files, Open, Templates, Settings, Editor, Notes, Mail, Calendar, Contacts, Tasks, RemoteFiles, Project, Visio }
 
 internal sealed partial class WorkspaceModel : Bindable, IDisposable
 {
@@ -38,6 +39,7 @@ internal sealed partial class WorkspaceModel : Bindable, IDisposable
     private ContactsWorkspace? _contacts;
     private TasksWorkspace? _tasks;
     private ProjectWorkspace? _project;
+    private VisioWorkspace? _visio;
     private RemoteFilesWorkspace? _remoteFiles;
     internal static StringComparer PathComparer { get; } = OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
     private readonly HashSet<DocumentTab> _closingTabs = [];
@@ -88,6 +90,7 @@ internal sealed partial class WorkspaceModel : Bindable, IDisposable
         ContactsCommand = new(() => OpenPersonalWorkspace(WorkspacePage.Contacts));
         TasksCommand = new(() => OpenPersonalWorkspace(WorkspacePage.Tasks));
         ProjectCommand = new(() => OpenPersonalWorkspace(WorkspacePage.Project));
+        VisioCommand = new(() => OpenPersonalWorkspace(WorkspacePage.Visio));
         ProjectBoardCommand = new(() =>
         {
             OpenPersonalWorkspace(WorkspacePage.Project);
@@ -169,6 +172,7 @@ internal sealed partial class WorkspaceModel : Bindable, IDisposable
     public WorksCommand ContactsCommand { get; }
     public WorksCommand TasksCommand { get; }
     public WorksCommand ProjectCommand { get; }
+    public WorksCommand VisioCommand { get; }
     public WorksCommand ProjectBoardCommand { get; }
     public WorksCommand RemoteFilesCommand { get; }
     public WorksCommand OpenTaskCommand { get; }
@@ -196,6 +200,7 @@ internal sealed partial class WorkspaceModel : Bindable, IDisposable
     public WorksCommand DetachTabCommand { get; }
     private NotesWorkspace NotesPane => _notes ??= new NotesWorkspace { StoragePath = Path.Combine(Storage.Folder, "Notes", "notebooks.jnotes") };
     private ProjectWorkspace ProjectPane => _project ??= new ProjectWorkspace { StoragePath = Path.Combine(Storage.Folder, "Project", "schedule.jplan") };
+    private VisioWorkspace VisioPane => _visio ??= new VisioWorkspace { StoragePath = Path.Combine(Storage.Folder, "Diagrams", "workspace.jdiagram") };
     private MailWorkspace MailPane => _mail ??= new MailWorkspace { StoragePath = CalendarStoragePath, OpenTaskCommand = OpenTaskCommand };
     private CalendarWorkspace CalendarPane => _calendar ??= new CalendarWorkspace { StoragePath = CalendarStoragePath };
     private ContactsWorkspace ContactsPane => _contacts ??= new ContactsWorkspace { StoragePath = CalendarStoragePath };
@@ -243,6 +248,7 @@ internal sealed partial class WorkspaceModel : Bindable, IDisposable
         WorkspacePage.Contacts => ContactsPane,
         WorkspacePage.Tasks => TasksPane,
         WorkspacePage.Project => ProjectPane,
+        WorkspacePage.Visio => VisioPane,
         WorkspacePage.RemoteFiles => RemoteFilesPane,
         _ => _library
     };
@@ -254,10 +260,11 @@ internal sealed partial class WorkspaceModel : Bindable, IDisposable
         WorkspacePage.Contacts => "通讯录",
         WorkspacePage.Tasks => "待办",
         WorkspacePage.Project => "项目计划",
+        WorkspacePage.Visio => "图示",
         WorkspacePage.RemoteFiles => "文件空间",
         _ => ActiveTab?.ViewTitle ?? "Jalium Works"
     };
-    internal bool InProductWorkspace => _page is WorkspacePage.Notes or WorkspacePage.Mail or WorkspacePage.Calendar or WorkspacePage.Contacts or WorkspacePage.Tasks or WorkspacePage.RemoteFiles or WorkspacePage.Project;
+    internal bool InProductWorkspace => _page is WorkspacePage.Notes or WorkspacePage.Mail or WorkspacePage.Calendar or WorkspacePage.Contacts or WorkspacePage.Tasks or WorkspacePage.RemoteFiles or WorkspacePage.Project or WorkspacePage.Visio;
     public Visibility LibraryVisibility => Visible(_page != WorkspacePage.Editor && !InProductWorkspace);
     public Visibility ProductNavigationVisibility => Visible(InProductWorkspace);
     public Visibility TabVisibility => Visible(Tabs.Count != 0 && !_window.IsReadingFullScreen);
@@ -281,6 +288,7 @@ internal sealed partial class WorkspaceModel : Bindable, IDisposable
     public bool ContactsCurrent => _page == WorkspacePage.Contacts;
     public bool TasksCurrent => _page == WorkspacePage.Tasks;
     public bool ProjectCurrent => _page == WorkspacePage.Project;
+    public bool VisioCurrent => _page == WorkspacePage.Visio;
     public bool RemoteFilesCurrent => _page == WorkspacePage.RemoteFiles;
     public bool TextCurrent => FilterCurrent(DocumentKind.Text);
     public bool SheetCurrent => FilterCurrent(DocumentKind.Workbook);
@@ -517,7 +525,7 @@ internal sealed partial class WorkspaceModel : Bindable, IDisposable
             nameof(WelcomeVisibility), nameof(CreateVisibility), nameof(HomeCurrent),
             nameof(FilesCurrent), nameof(OpenCenterCurrent), nameof(TemplatesCurrent), nameof(SearchHint), nameof(SettingsCurrent), nameof(TextCurrent),
             nameof(SheetCurrent), nameof(DeckCurrent), nameof(PdfCurrent), nameof(NotesCurrent), nameof(MailCurrent),
-            nameof(CalendarCurrent), nameof(ContactsCurrent), nameof(TasksCurrent), nameof(ProjectCurrent), nameof(RemoteFilesCurrent), nameof(LibraryHeading)
+            nameof(CalendarCurrent), nameof(ContactsCurrent), nameof(TasksCurrent), nameof(ProjectCurrent), nameof(VisioCurrent), nameof(RemoteFilesCurrent), nameof(LibraryHeading)
         }) Notify(name);
         RefreshWindowTitle();
         DetachTabCommand.Requery();
@@ -1350,6 +1358,7 @@ internal sealed partial class WorkspaceModel : Bindable, IDisposable
         _contacts?.Dispose();
         _tasks?.Dispose();
         _project?.Dispose();
+        _visio?.Dispose();
         _remoteFiles?.Dispose();
         foreach (var tab in Tabs)
             tab.Dispose();

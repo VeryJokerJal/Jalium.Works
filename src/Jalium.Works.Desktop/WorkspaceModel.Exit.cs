@@ -72,6 +72,11 @@ internal sealed partial class WorkspaceModel
             Navigate(WorkspacePage.Project);
             throw new InvalidOperationException("项目计划正在保存或有未应用的编辑，请先完成或取消编辑。");
         }
+        if (_visio is { HasUnappliedChanges: true } or { IsSaving: true })
+        {
+            Navigate(WorkspacePage.Visio);
+            throw new InvalidOperationException("图示正在保存或有未应用的编辑，请先完成或取消编辑。");
+        }
         if (_notes is not null) await _notes.FlushAsync(_lifetime.Token);
         if (_mail is not null) await _mail.FlushAsync(_lifetime.Token);
     }

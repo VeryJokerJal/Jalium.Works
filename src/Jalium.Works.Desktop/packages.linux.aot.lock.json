@@ -545,6 +545,13 @@
           "Jalium.Works.Sdk": "[0.39.0, )"
         }
       },
+      "jalium.works.visio": {
+        "type": "Project",
+        "dependencies": {
+          "Jalium.UI": "[26.11.1, 26.11.1]",
+          "Jalium.Works.Sdk": "[0.39.0, )"
+        }
+      },
       "jalium.works.output": {
         "type": "Project",
         "dependencies": {
