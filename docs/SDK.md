@@ -1456,6 +1456,22 @@ if (preview.ChangeCount > 0)
 
 `SlideSearchFormat` 可按粗体、斜体和下划线筛选。查询留空时返回匹配格式的文字范围。替换文字按字面应用，命中公式时保留公式结构并在预览显示原因。预览绑定到原会话和修订，宿主确认后可一次提交和撤销。桌面选项可重新捕获当前选区。直接保存旧 PPTX 中的修改遵循源包保留规则，超出原部件编辑范围时可保存副本。 [PowerPoint 原包保存](#powerpoint-原包保存)
 
+`MatchWholeWord` 会排除紧邻 Unicode 字母、数字、组合标记或下划线的命中。中文连续字串默认可做子串查询，需要按分隔符匹配时再开启全字选项。
+
+`SlideSearchContent.All` 包括批注正文和回复。仅查讨论时可用 `SlideSearchContent.Comments`，只查演示内容时可用 `SlideSearchContent.All & ~SlideSearchContent.Comments`。结果的 `Location.Comment` 包含线程、消息、上级回复、作者、解决状态和锚点状态。已删除页面的讨论在整份文稿查询中返回原页标识和页码 0。选择组合会包含成员上的批注，单元格选区不包含整张表格的批注。按格式搜索会跳过没有可用字符格式的审阅消息。
+
+```csharp
+var query = new SlideSearchOptions("FY26", Content: SlideSearchContent.Comments) { MatchWholeWord = true };
+var reviews = PowerPointSdk.Find(deck, query);
+foreach (var match in reviews.Matches)
+{
+    var message = match.Location.Comment!;
+    Console.WriteLine($"{message.Author}  {message.ThreadId}  {message.MessageId}  {match.Text}");
+}
+```
+
+当替换会改写批注或回复原文时，预览中的 `BlockedReason` 会说明原因。可调用 [批注接口](#演示文稿批注) 追加回复。
+
 ### 演示文稿对象组合
 
 在桌面的「布局」中使用对象列表多选，再选择「组合对象」。单击组合里的形状或图片可选中整组。选区支持拖动、对齐、翻转及层级操作。关闭布局窗格后，属性面板可编辑组合的名称、位置、尺寸和旋转。「取消组合」释放当前层的成员，保留各成员在幻灯片上的位置、旋转及显示方向。
