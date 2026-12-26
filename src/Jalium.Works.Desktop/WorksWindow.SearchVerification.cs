@@ -408,6 +408,8 @@ public partial class WorksWindow
                 "closing a pending review");
             Console.WriteLine("WORKS_SOURCE_REVIEW_OK");
 
+            await VerifyTabMenuAsync();
+
             service.WritesUnavailable = true;
             var sharedHttp = new HttpClient(service, false) { BaseAddress = endpoint };
             var shared = new WorksSharedDocumentSession(new(sharedHttp, "shared-document"),
@@ -484,6 +486,68 @@ public partial class WorksWindow
                 data.Position = 0;
                 await _model.OpenSearchSnapshotAsync(files, data, snapshot,
                     new(snapshot.Id, revision.Revision, revision.ModelId, target), CancellationToken.None);
+            }
+
+            async Task VerifyTabMenuAsync()
+            {
+                var before = _model.Tabs.ToArray();
+                var snapshot = local.Session.Snapshot;
+                var launcher = Part<WorkButton>(WorkspaceView, "PART_MoreTabsButton")!;
+                var filter = Part<TextBox>(WorkspaceView, "PART_TabMenuFilter")!;
+                var viewport = Part<ScrollViewer>(WorkspaceView, "PART_TabMenuScroll")!;
+                var items = Part<WorkItemsControl>(WorkspaceView, "PART_TabMenuItems")!;
+                var exitButton = Part<WorkButton>(WorkspaceView, "PART_TabExit")!;
+                launcher.PerformClick();
+                await Until(() => filter.IsKeyboardFocused && viewport.IsVisible && viewport.ScrollableHeight > 0 &&
+                    _model.MenuTabs.SequenceEqual(before) && VisibleText(viewport, local.ViewTitle) &&
+                    VisibleText(viewport, local.TabSaveState), "reveal the active document and its storage state");
+                filter.Text = "没有这个文档";
+                await Until(() => _model.MenuTabs.Count == 0 && VisibleText(WorkspaceView, "没有匹配的标签"),
+                    "explain an empty document filter");
+                (Width, Height) = (1010, 676);
+                filter.Text = "2027 docx 未保存";
+                await Until(() => ActualWidth <= 1030 && _model.MenuTabs is [var match] && match == local &&
+                    Find(items, local.TabDescription) is { ActualWidth: > 260 } && VisibleText(viewport, local.TabDetail) &&
+                    exitButton.TranslatePoint(default, WorkspaceView).Y + exitButton.ActualHeight <= WorkspaceView.ActualHeight + 1,
+                    "match the title, format and pending state at compact width");
+                filter.Text = Path.GetFileName(Path.GetDirectoryName(path))!;
+                await Until(() => _model.MenuTabs.Contains(local), "find the document by its containing folder");
+                filter.Text = "pdf";
+                await Until(() => _model.MenuTabs.Count >= 2 && _model.MenuTabs.All(item => item.Kind == DocumentKind.Pdf) &&
+                    Find(items, _model.MenuTabs[0].TabDescription) is not null, "filter the tab list without switching documents");
+                var target = _model.MenuTabs[0];
+                if (OperatingSystem.IsLinux())
+                {
+                    await SendVerificationKeysAsync("Down");
+                    await Until(() => Find(items, target.TabDescription)?.IsKeyboardFocused == true,
+                        "focus the first matching document with the down arrow");
+                    await SendVerificationKeysAsync("Return");
+                }
+                else Find(items, target.TabDescription)!.PerformClick();
+                await Until(() => _model.ActiveTab == target && !_model.MoreTabMenuOpen && !filter.IsVisible,
+                    "activate the selected read-only document");
+                launcher.PerformClick();
+                await Until(() => filter.IsKeyboardFocused && filter.Text.Length == 0 && _model.MenuTabs.SequenceEqual(before) &&
+                    exitButton.TranslatePoint(default, WorkspaceView).Y + exitButton.ActualHeight <= WorkspaceView.ActualHeight + 1,
+                    "clear the filter and expose actions after reopening");
+                if (OperatingSystem.IsLinux())
+                {
+                    await SendVerificationKeysAsync("Escape");
+                    await Until(() => launcher.IsKeyboardFocused && !_model.MoreTabMenuOpen, "return focus to the menu launcher");
+                    await SendVerificationKeysAsync("ctrl+Tab");
+                    var neighbor = before[(Array.IndexOf(before, target) + 1) % before.Length];
+                    await Until(() => _model.ActiveTab == neighbor, "cycle to the next open tab");
+                    await SendVerificationKeysAsync("ctrl+shift+Tab");
+                    await Until(() => _model.ActiveTab == target, "cycle back to the prior tab");
+                }
+                else launcher.PerformClick();
+                _model.SelectTab(local);
+                (Width, Height) = originalSize;
+                await Until(() => _model.ActiveTab == local && EntireHeaderVisible(), "return to the local document");
+                if (!before.SequenceEqual(_model.Tabs) || snapshot.Revision != local.Session.Snapshot.Revision ||
+                    service.Searches != 4 || !local.IsModifiedFile)
+                    throw new InvalidOperationException("Tab browsing modified document state, reordered tabs or invoked the remote service.");
+                Console.WriteLine("WORKS_TAB_MENU_OK");
             }
 
             async Task Until(Func<bool> condition, string phase, int seconds = 12)

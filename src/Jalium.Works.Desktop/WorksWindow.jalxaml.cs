@@ -153,6 +153,7 @@ public partial class WorksWindow : Window
         if (e.Handled)
             return;
         if (_model.CommandSearch.Route(e)) return;
+        if (Workspace?.RouteTabKeys(_model, e) == true) return;
         if (e.Key == Key.Escape && (Workspace?.CancelTabDrag() == true || _model.DismissTabMenu()))
         {
             e.Handled = true;

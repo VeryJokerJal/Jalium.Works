@@ -114,16 +114,71 @@
         <ColumnDefinition Width="23" />
       </Grid.ColumnDefinitions>
       <widgets:WorkButton x:Name="TabHeader" Grid.ColumnSpan="3" Style="{StaticResource Works.DocumentTabButton}" Icon="{Binding Icon}" IsCurrent="{Binding IsCurrent}"
-                          Content="{Binding ViewTitle}" AccessibleName="{Binding TabName}" ToolTip="{Binding TabName}" Command="{Binding SelectCommand}" />
+                          Content="{Binding ViewTitle}" AccessibleName="{Binding TabName}" ToolTip="{Binding TabDescription}" Command="{Binding SelectCommand}" />
       <widgets:WorkButton Grid.Column="1" Style="{StaticResource Works.DocumentTabClose}" Height="32"
                           VerticalAlignment="Center" IsCurrent="{Binding IsCurrent}" Command="{Binding CloseCommand}"
                           AccessibleName="{Binding CloseTabName}" ToolTip="{Binding CloseTabName}" />
     </Grid>
   </DataTemplate>
+  <Style x:Key="Works.TabMenuEntry" TargetType="{x:Type widgets:WorkButton}" BasedOn="{StaticResource Works.ButtonBase}">
+    <Setter Property="Height" Value="58" />
+    <Setter Property="Padding" Value="0" />
+    <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+    <Setter Property="Template">
+      <ControlTemplate TargetType="{x:Type widgets:WorkButton}">
+        <Border x:Name="Entry" CornerRadius="8" BorderBrush="Transparent" BorderThickness="1.5"
+                Background="Transparent" Padding="9,0,11,0">
+          <ContentPresenter Content="{TemplateBinding Content}" VerticalAlignment="Center" IsHitTestVisible="False" />
+        </Border>
+        <ControlTemplate.Triggers>
+          <Trigger Property="IsMouseOver" Value="True">
+            <Setter TargetName="Entry" Property="Background" Value="{DynamicResource Works.TabRail}" />
+          </Trigger>
+          <Trigger Property="IsCurrent" Value="True">
+            <Setter TargetName="Entry" Property="Background" Value="{DynamicResource Works.TabHover}" />
+          </Trigger>
+          <Trigger Property="IsKeyboardFocused" Value="True">
+            <Setter TargetName="Entry" Property="BorderBrush" Value="{DynamicResource Works.TabActive}" />
+          </Trigger>
+          <Trigger Property="IsPressed" Value="True">
+            <Setter TargetName="Entry" Property="Background" Value="{DynamicResource Works.TabActiveEdge}" />
+          </Trigger>
+        </ControlTemplate.Triggers>
+      </ControlTemplate>
+    </Setter>
+  </Style>
   <DataTemplate x:Key="Works.OpenDocumentMenuRow">
-    <widgets:WorkButton Style="{StaticResource Works.Nav}" Command="{Binding SelectCommand}" Icon="{Binding Icon}"
-                        Accent="{Binding Accent}" IsCurrent="{Binding IsCurrent}" AccessibleName="{Binding TabName}" ToolTip="{Binding TabName}">
-      <TextBlock Text="{Binding ViewTitle}" TextTrimming="CharacterEllipsis" />
+    <widgets:WorkButton x:Name="TabMenuRow" Style="{StaticResource Works.TabMenuEntry}" Command="{Binding SelectCommand}"
+                        IsCurrent="{Binding IsCurrent}" AccessibleName="{Binding TabDescription}" ToolTip="{Binding TabDescription}">
+      <DockPanel LastChildFill="True">
+        <Border DockPanel.Dock="Left" Background="{Binding Tint}" Width="34" Height="36" CornerRadius="8" Margin="0,0,11,0"
+                VerticalAlignment="Center">
+          <widgets:WorkGlyph Text="{Binding Icon}" Foreground="{Binding Accent}" FontSize="18" />
+        </Border>
+        <StackPanel VerticalAlignment="Center">
+          <DockPanel LastChildFill="True">
+            <widgets:WorkGlyph DockPanel.Dock="Right" Text="&#xE73E;" FontSize="13" Foreground="{DynamicResource Works.TabActive}"
+                               Visibility="{Binding CurrentTabMark}" Margin="9,0,0,0" />
+            <TextBlock Style="{StaticResource Works.BodyText}" Text="{Binding ViewTitle}" FontSize="14"
+                       FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+          </DockPanel>
+          <DockPanel LastChildFill="True" Margin="0,3,0,0">
+            <TextBlock DockPanel.Dock="Right" Text="{Binding TabSaveState}" Margin="10,0,0,0" FontSize="12"
+                       MaxWidth="112" TextTrimming="CharacterEllipsis">
+              <TextBlock.Style>
+                <Style TargetType="{x:Type TextBlock}" BasedOn="{StaticResource Works.SecondaryText}">
+                  <Style.Triggers>
+                    <DataTrigger Binding="{Binding HasPendingStorage}" Value="True">
+                      <Setter Property="Foreground" Value="{DynamicResource Works.Warn}" />
+                    </DataTrigger>
+                  </Style.Triggers>
+                </Style>
+              </TextBlock.Style>
+            </TextBlock>
+            <TextBlock Text="{Binding TabDetail}" Style="{StaticResource Works.SecondaryText}" FontSize="12" TextTrimming="CharacterEllipsis" />
+          </DockPanel>
+        </StackPanel>
+      </DockPanel>
     </widgets:WorkButton>
   </DataTemplate>
   <DataTemplate x:Key="Works.TabDragFace">
@@ -300,9 +355,9 @@
               <Border DockPanel.Dock="Left" Width="1" Height="25" Margin="6,0,10,0" Background="{DynamicResource Works.TabEdge}" />
               <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
                 <Border Width="1" Height="25" Margin="7,0,6,0" Background="{DynamicResource Works.TabEdge}" />
-                <widgets:WorkButton Style="{StaticResource Works.TabAction}" Icon="&#xE710;" Command="{Binding TabMenuCommand}" CommandParameter="New"
+                <widgets:WorkButton x:Name="PART_NewTabButton" Style="{StaticResource Works.TabAction}" Icon="&#xE710;" Command="{Binding TabMenuCommand}" CommandParameter="New"
                                     IsCurrent="{Binding NewTabMenuOpen}" AccessibleName="新建文档" ToolTip="新建文档" />
-                <widgets:WorkButton Style="{StaticResource Works.TabAction}" Icon="&#xE712;" Command="{Binding TabMenuCommand}" CommandParameter="More"
+                <widgets:WorkButton x:Name="PART_MoreTabsButton" Style="{StaticResource Works.TabAction}" Icon="&#xE712;" Command="{Binding TabMenuCommand}" CommandParameter="More"
                                     IsCurrent="{Binding MoreTabMenuOpen}" AccessibleName="更多文档操作" ToolTip="更多文档操作" />
               </StackPanel>
               <DockPanel x:Name="PART_TabViewport" LastChildFill="True">
@@ -431,30 +486,66 @@
                 <ControlTemplate TargetType="{x:Type widgets:WorkButton}"><Border Background="Transparent" /></ControlTemplate>
               </widgets:WorkButton.Template>
             </widgets:WorkButton>
-            <Border MaxWidth="258" Width="258" Padding="8" Background="{DynamicResource Works.Surface}" BorderBrush="{DynamicResource Works.TabEdge}"
+            <Border Width="{Binding TabMenuWidth}" Padding="8" Background="{DynamicResource Works.Surface}" BorderBrush="{DynamicResource Works.TabEdge}"
                     BorderThickness="1" CornerRadius="11" Margin="0,0,13,0" HorizontalAlignment="Right" VerticalAlignment="Top">
               <Grid>
                 <StackPanel Visibility="{Binding NewTabMenuVisibility}">
-                  <widgets:WorkButton Style="{StaticResource Works.Nav}" Icon="&#xE8A5;" Content="文字文档" Command="{Binding NewTextCommand}" />
-                  <widgets:WorkButton Style="{StaticResource Works.Nav}" Icon="&#xE80A;" Content="电子表格" Command="{Binding NewSheetCommand}" />
-                  <widgets:WorkButton Style="{StaticResource Works.Nav}" Icon="&#xE7F8;" Content="演示文稿" Command="{Binding NewDeckCommand}" />
-                  <widgets:WorkButton Style="{StaticResource Works.Nav}" Icon="&#xE8A9;" Content="从模板新建" Command="{Binding TemplatesCommand}" />
+                  <widgets:WorkButton x:Name="PART_TabNewText" Style="{StaticResource Works.Nav}" Icon="&#xE8A5;" Content="文字文档" Command="{Binding NewTextCommand}" />
+                  <widgets:WorkButton x:Name="PART_TabNewSheet" Style="{StaticResource Works.Nav}" Icon="&#xE80A;" Content="电子表格" Command="{Binding NewSheetCommand}" />
+                  <widgets:WorkButton x:Name="PART_TabNewDeck" Style="{StaticResource Works.Nav}" Icon="&#xE7F8;" Content="演示文稿" Command="{Binding NewDeckCommand}" />
+                  <widgets:WorkButton x:Name="PART_TabTemplates" Style="{StaticResource Works.Nav}" Icon="&#xE8A9;" Content="从模板新建" Command="{Binding TemplatesCommand}" />
                 </StackPanel>
-                <StackPanel Visibility="{Binding MoreTabMenuVisibility}">
-                  <widgets:WorkButton Style="{StaticResource Works.Nav}" Icon="&#xE765;" Content="搜索命令" Command="{Binding CommandSearch.Open}"
-                                      ToolTip="搜索命令（Ctrl+Shift+P）" AccessibleName="搜索命令" />
-                  <widgets:WorkButton Style="{StaticResource Works.Nav}" Icon="&#xE838;" Content="打开文件" Command="{Binding OpenCommand}" />
-                  <widgets:WorkButton Style="{StaticResource Works.Nav}" Icon="&#xE8A9;" Content="存为个人模板" Command="{Binding SaveTemplateCommand}" />
-                  <widgets:WorkButton Style="{StaticResource Works.Nav}" Icon="&#xE8A7;" Content="将当前标签移到新窗口"
-                                      Command="{Binding DetachTabCommand}" />
-                  <Border Height="1" Background="{DynamicResource Works.TabEdge}" Margin="4,5" />
-                  <ScrollViewer MaxHeight="250" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-                    <widgets:WorkItemsControl ItemsSource="{Binding Tabs}" ItemTemplate="{StaticResource Works.OpenDocumentMenuRow}" />
-                  </ScrollViewer>
-                  <Border Height="1" Background="{DynamicResource Works.TabEdge}" Margin="4,5" />
-                  <widgets:WorkButton Style="{StaticResource Works.Nav}" Icon="&#xE8BB;" Content="退出工作区"
-                                      Command="{Binding ExitWorkspaceCommand}" />
-                </StackPanel>
+                <DockPanel Visibility="{Binding MoreTabMenuVisibility}" LastChildFill="True" Margin="3,2,3,1">
+                  <StackPanel DockPanel.Dock="Top" Margin="5,4,5,9">
+                    <DockPanel LastChildFill="True" Margin="2,0,2,9">
+                      <TextBlock DockPanel.Dock="Right" Style="{StaticResource Works.SecondaryText}" FontSize="12"
+                                 Text="Ctrl + Tab 切换" VerticalAlignment="Center" />
+                      <StackPanel Orientation="Horizontal">
+                        <TextBlock Text="当前窗口" FontSize="16" FontWeight="SemiBold" Foreground="{DynamicResource Works.Ink}" />
+                        <TextBlock x:Name="PART_TabMenuCount" Text="{Binding TabMenuCount}" Style="{StaticResource Works.SecondaryText}"
+                                   FontSize="13" Margin="10,1,0,0" VerticalAlignment="Center" />
+                      </StackPanel>
+                    </DockPanel>
+                    <TextBox x:Name="PART_TabMenuFilter" Style="{StaticResource Works.Field}" Height="36" MaxLength="128"
+                             Text="{Binding TabFilter, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                             PlaceholderText="筛选标题、文件夹或保存状态" automation:AutomationProperties.Name="筛选打开的文档"
+                             ToolTip="输入名称、文件夹、格式或保存状态，按方向键选择，Enter 切换" />
+                  </StackPanel>
+                  <StackPanel DockPanel.Dock="Bottom">
+                    <Border Height="1" Background="{DynamicResource Works.TabEdge}" Margin="5,8,5,6" />
+                    <Grid>
+                      <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                      <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /></Grid.RowDefinitions>
+                      <widgets:WorkButton x:Name="PART_TabOpenFile" Style="{StaticResource Works.Nav}" Icon="&#xE838;" Content="打开文件"
+                                          Command="{Binding OpenCommand}" ToolTip="打开文件（Ctrl+O）" />
+                      <widgets:WorkButton x:Name="PART_TabCommands" Grid.Column="1" Style="{StaticResource Works.Nav}" Icon="&#xE765;"
+                                          Content="搜索命令" Command="{Binding CommandSearch.Open}" ToolTip="搜索命令（Ctrl+Shift+P）" />
+                      <widgets:WorkButton x:Name="PART_TabDetach" Grid.Row="1" Style="{StaticResource Works.Nav}" Icon="&#xE8A7;"
+                                          Content="移到新窗口" Command="{Binding DetachTabCommand}" AccessibleName="将当前标签移到新窗口" />
+                      <widgets:WorkButton x:Name="PART_TabSaveTemplate" Grid.Row="1" Grid.Column="1" Style="{StaticResource Works.Nav}"
+                                          Icon="&#xE8A9;" Content="存为个人模板" Command="{Binding SaveTemplateCommand}" />
+                    </Grid>
+                    <Border Height="1" Background="{DynamicResource Works.TabEdge}" Margin="5,5,5,4" />
+                    <widgets:WorkButton x:Name="PART_TabExit" Style="{StaticResource Works.Nav}" Icon="&#xE8BB;"
+                                        AccessibleName="退出工作区" Command="{Binding ExitWorkspaceCommand}">
+                      <DockPanel LastChildFill="True">
+                        <TextBlock DockPanel.Dock="Right" Text="Ctrl + Shift + Q" FontSize="12" Style="{StaticResource Works.SecondaryText}" />
+                        <TextBlock Text="退出工作区" Style="{StaticResource Works.BodyText}" />
+                      </DockPanel>
+                    </widgets:WorkButton>
+                  </StackPanel>
+                  <Grid>
+                    <ScrollViewer x:Name="PART_TabMenuScroll" MaxHeight="232" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
+                                  ClipToBounds="True" VerticalAlignment="Top">
+                      <widgets:WorkItemsControl x:Name="PART_TabMenuItems" ItemsSource="{Binding MenuTabs}" ItemTemplate="{StaticResource Works.OpenDocumentMenuRow}"
+                                                automation:AutomationProperties.Name="当前窗口中的文档" />
+                    </ScrollViewer>
+                    <StackPanel Visibility="{Binding TabMenuEmpty}" Margin="12,18" HorizontalAlignment="Center">
+                      <TextBlock Text="没有匹配的标签" Style="{StaticResource Works.BodyText}" FontWeight="SemiBold" HorizontalAlignment="Center" />
+                      <TextBlock Text="换个关键词，或清空筛选查看全部文档" Style="{StaticResource Works.SecondaryText}" FontSize="12" Margin="0,6,0,0" />
+                    </StackPanel>
+                  </Grid>
+                </DockPanel>
               </Grid>
             </Border>
           </Grid>

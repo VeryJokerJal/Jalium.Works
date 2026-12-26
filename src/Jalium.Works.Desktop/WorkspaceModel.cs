@@ -144,6 +144,7 @@ internal sealed partial class WorkspaceModel : Bindable, IDisposable
         {
             for (int index = 0; index < Tabs.Count; index++) Tabs[index].IsLeading = index == 0;
             if (Tabs.Count == 0) DismissTabMenu();
+            else RefreshTabMenu();
         };
         _group.Register(this);
     }
@@ -541,6 +542,16 @@ internal sealed partial class WorkspaceModel : Bindable, IDisposable
         if (!Set(ref _tabMenu, menu)) return;
         Notify(nameof(TabMenuVisibility)); Notify(nameof(NewTabMenuVisibility)); Notify(nameof(MoreTabMenuVisibility));
         Notify(nameof(NewTabMenuOpen)); Notify(nameof(MoreTabMenuOpen));
+        Notify(nameof(TabMenuWidth));
+        Set(ref _tabFilter, "", nameof(TabFilter));
+        if (MoreTabMenuOpen) RefreshTabMenu();
+        else if (_menuTabs.Length > 0)
+        {
+            _menuTabs = [];
+            Notify(nameof(MenuTabs));
+            Notify(nameof(TabMenuEmpty));
+        }
+        if (menu is not null) _window.WorkspaceView.FocusTabMenu(this, menu);
     }
 
     private void FilterPins(bool pinned)

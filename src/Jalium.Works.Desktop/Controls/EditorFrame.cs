@@ -222,7 +222,11 @@ internal sealed partial class DocumentTab : Bindable, IDisposable
     public Visibility PdfValidationVisibility => WorkspaceModel.Visible(Kind == DocumentKind.Pdf);
     public Visibility NoticeVisibility => WorkspaceModel.Visible(!Session.Notices.IsDefaultOrEmpty);
     public string NoticeHeading => $"兼容性提示 · {Session.Notices.Length}";
-    public bool IsCurrent { get => _current; set => Set(ref _current, value); }
+    public bool IsCurrent
+    {
+        get => _current;
+        set { if (Set(ref _current, value)) Notify(nameof(CurrentTabMark)); }
+    }
     public bool IsReadingView => Editor.IsReadingView;
 
     internal void SetReadingView(bool reading)
@@ -279,6 +283,7 @@ internal sealed partial class DocumentTab : Bindable, IDisposable
     {
         Notify(nameof(Busy));
         Notify(nameof(FileStatus)); Notify(nameof(DocumentStatus));
+        RefreshTabDescription();
         Notify(nameof(StorageNeedsAttention));
         Requery();
         RequeryWorkbookWindows();
@@ -322,6 +327,7 @@ internal sealed partial class DocumentTab : Bindable, IDisposable
     private void NotifyStorageState()
     {
         Notify(nameof(FileStatus)); Notify(nameof(DocumentStatus)); Notify(nameof(TabName));
+        RefreshTabDescription();
         Notify(nameof(PasswordActionLabel));
         Notify(nameof(IsUncreated)); Notify(nameof(IsModifiedFile)); Notify(nameof(HasPendingStorage));
     }
