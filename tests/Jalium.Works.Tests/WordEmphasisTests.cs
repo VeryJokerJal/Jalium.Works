@@ -194,7 +194,7 @@ public sealed class WordEmphasisTests
             Assert.Single(xml.Descendants(style + "text-properties").Attributes(style + "text-emphasize")).Value = native;
             stream.Position = 0;
             stream.SetLength(0);
-            xml.Save(stream, SaveOptions.DisableFormatting);
+            xml.Save(stream, System.Xml.Linq.SaveOptions.DisableFormatting);
         }
         data.Position = 0;
         await using var copy = await WordSdk.OpenAsync(data, new WorksOpenOptions("approximation.odt"));
