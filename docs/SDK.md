@@ -1198,6 +1198,34 @@ WordSdk.ApplyCharacterFormat(word, range, change);
 
 DOCX 使用 [w:em 字符属性](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.wordprocessing.emphasis?view=openxml-3.0.1) 和[原生取值](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.wordprocessing.emphasismarkvalues?view=openxml-3.0.1)。JWORK 保留模型。HTML 使用 `text-emphasis-style` 和 [`text-emphasis-position`](https://developer.mozilla.org/en-US/docs/Web/CSS/Reference/Properties/text-emphasis-position) 的支持子集。ODT 将圆点、空心圈和逗号形标记分别写为 [ODF 的 `style:text-emphasize`](https://docs.oasis-open.org/office/OpenDocument/v1.3/os/part3-schema/OpenDocument-v1.3-os-part3-schema.pdf#page=745) 中的 `disc`、`circle` 和 `accent`。导入其他形状或不支持的位置时会提示 `ODT-EMPHASIS`。RTF 导出会提示着重号丢失。 [完整无窗口示例](../samples/Jalium.Works.Sdk.Headless/WordEmphasisExample.cs)
 
+### Word 拼音指南
+
+在「页面视图 → 编辑页面 → 字符格式 → 拼音指南」中手动填写读音。输入时可以预览原文和读音。Enter 应用，Esc 放弃草稿。选中完整原文或把光标放入已有注音范围，可以修改或清除。当前支持横排中文拼音和日文假名，连续编辑视图保留注音，在页面视图中显示。
+
+```csharp
+var paragraph = TextParagraph.Create("到重庆看长江");
+await using var word = WordSdk.FromDocument(new(Guid.NewGuid(), [paragraph], new()));
+var guide = new TextPhoneticGuide(1, 2, "chóng qìng", "zh-CN", 7.5, TextPhoneticAlignment.DistributeSpace);
+WordSdk.SetPhoneticGuide(word, paragraph.Id, guide, word.GetSnapshot().Revision);
+var readings = WordSdk.GetPhoneticGuides(word, paragraph.Id);
+var page = await WordSdk.GetPageTextLayoutAsync(word, 1);
+var source = page.GetSelectionText(new(paragraph.Id, 1), new(paragraph.Id, 3)); // 重庆
+WordSdk.ClearPhoneticGuide(word, paragraph.Id, 1, 2);
+word.Undo();
+```
+
+偏移和长度按 UTF-16 计算。每一组原文须在同一段落内、包含完整字素且不超过 128 个代码单元，读音最长 256 个代码单元。每段最多 2048 组。字号范围为 1 到 200 磅，步长为半磅。支持居中、左对齐、右对齐、分散对齐和两端留白。修改前面的文字会移动后续注音。替换一组原文中的字会移除该组读音，以免误读。不同组不能重叠，也不能覆盖域或跨越链接边界。跟踪修订时不能添加或删除注音。
+
+| 格式 | 读写和显示 |
+| --- | --- |
+| DOCX、JWORK | 保留原文、读音、语言、字号、对齐方式和字形分段。DOCX 使用 [WordprocessingML 注音](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.wordprocessing.ruby?view=openxml-3.0.1) 与[注音属性](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.wordprocessing.rubyproperties?view=openxml-3.0.1)。 |
+| ODT | 使用 [ODF 1.3 的 text:ruby](https://docs.oasis-open.org/office/OpenDocument/v1.3/os/part3-schema/OpenDocument-v1.3-os-part3-schema.pdf#page=128) 保存读音、语言、字号和对齐。目标编辑器自行计算高度。下方注音会提示并按上方显示。 |
+| HTML | 使用 [ruby 和 rt](https://developer.mozilla.org/en-US/docs/Web/HTML/Reference/Elements/ruby)，导入时忽略回退括号。已隐藏部分原文的组不输出读音。右对齐设置在 Works 中可恢复，浏览器显示可能不同。 |
+| RTF | 保留原文，保存前提示读音将丢失。 |
+| PNG、PDF 和打印 | 读音作为页面图形呈现。选择、复制和检索使用原文。 |
+
+[可运行的无窗口示例](../samples/Jalium.Works.Sdk.Headless/WordPhoneticGuideExample.cs) 演示在原文前插入文字、跨四种格式重开、输出页面和撤销。
+
 ### Word 打印版式
 
 `WordSdk.OpenPrintJobAsync(session, options, revision)` 准备一份冻结的打印任务。已有 `WordPagePreview` 可调用 `CreatePrintJob(options)` 复用原文页幅和页数。`WordPrintOptions.Ranges` 使用从 1 开始的版式物理页码，支持多个闭区间。重叠的范围会合并，所选页保持文档顺序。`SourcePageCount` 返回应用选区和拼版前的页数。
