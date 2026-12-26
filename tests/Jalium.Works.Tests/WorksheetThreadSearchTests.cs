@@ -55,6 +55,33 @@ public sealed class WorksheetThreadSearchTests
     }
 
     [Fact]
+    public async Task WholeWordRegexUpdatesOneReplyAndKeepsMentionPositionsAfterVariableLengthMatches()
+    {
+        var root = Message("FY2");
+        const string text = "FY2 / FY2026 @Nora FY2A";
+        var mention = new WorksheetCommentMention(Guid.NewGuid(), Owner.Id, text.IndexOf("@Nora", StringComparison.Ordinal), 5);
+        var reply = Message(text, root.Id) with { Mentions = [mention] };
+        var plan = Sheet("Plan", First, new(root) { Replies = [reply] });
+        await using var session = ExcelSdk.FromDocument(Book(plan));
+        var options = new ExcelSearchOptions(@"FY\d+", ExcelSearchTarget.ThreadedComments)
+        {
+            UseRegularExpression = true, MatchWholeWord = true, CommentMessageId = reply.Id
+        };
+        var preview = await ExcelSdk.PreviewReplaceAsync(session, options, "年度");
+        Assert.Equal(2, preview.OccurrenceCount);
+        Assert.Equal(0, preview.RemovedMentionCount);
+        Assert.Equal(reply.Id, Assert.Single(preview.Replacements).Match.Comment!.MessageId);
+        Assert.True(ExcelSdk.ApplyReplace(session, preview).Changed);
+        var changed = ExcelSdk.GetCommentThreads(session, plan.Id)[First];
+        Assert.Equal(root.Text, changed.Root.Text);
+        var updated = Assert.Single(changed.Replies);
+        Assert.Equal("年度 / 年度 @Nora FY2A", updated.Text);
+        Assert.Equal(mention with { StartIndex = updated.Text.IndexOf("@Nora", StringComparison.Ordinal) }, Assert.Single(updated.Mentions));
+        Assert.True(session.Undo());
+        Assert.Equal(text, ExcelSdk.GetCommentThreads(session, plan.Id)[First].Replies[0].Text);
+    }
+
+    [Fact]
     public async Task CrossSheetReplacementKeepsThreadIdentityAndMovesMentionRangesWithUndoAndNativeFiles()
     {
         const string text = "🗂 Q1 @Nora / Q1 @Tao";

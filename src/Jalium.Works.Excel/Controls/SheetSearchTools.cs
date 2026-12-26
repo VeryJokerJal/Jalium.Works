@@ -88,8 +88,8 @@ public partial class ExcelEditor
         private readonly ExcelEditor _owner;
         private readonly LatestUiRequest _latest = new();
         private string _query = "", _replacement = "", _status = "", _formatLabel = "全部格式";
-        private int _target, _scope, _pendingStep, _page;
-        private bool _open, _replace, _options, _matchCase, _wholeCell, _wildcards, _visibleOnly = true, _busy, _updating, _applying;
+        private int _target, _scope, _pattern, _pendingStep, _page;
+        private bool _open, _replace, _options, _matchCase, _wholeCell, _wholeWord, _visibleOnly = true, _busy, _updating, _applying;
         private (Guid Sheet, CellRange Range)? _selection;
         private CellStyle? _format;
         private long _revision = -1;
@@ -143,6 +143,25 @@ public partial class ExcelEditor
 
         public IReadOnlyList<string> Targets { get; } = ["单元格内容", "显示值", "公式", "备注", "线程批注"];
         public IReadOnlyList<string> Scopes { get; } = ["当前工作表", "整个工作簿", "所选区域"];
+        public IReadOnlyList<string> Patterns { get; } = ["普通文字", "通配符", "正则表达式"];
+        public int PatternIndex
+        {
+            get => _pattern;
+            set
+            {
+                if (value < 0 || value >= Patterns.Count || !Set(ref _pattern, value)) return;
+                Notify(nameof(PatternHint));
+                Notify(nameof(PatternHintVisibility));
+                Invalidate();
+            }
+        }
+        public string PatternHint => PatternIndex switch
+        {
+            1 => "用 * 匹配任意长度，? 匹配单个字符，~ 转义。",
+            2 => @"例如 FY\d{2} 匹配 FY26。替换文字按原样写入，$1 保持不变。",
+            _ => ""
+        };
+        public Visibility PatternHintVisibility => UiState.Visible(PatternIndex != 0);
         public int TargetIndex
         {
             get => _target;
@@ -166,7 +185,7 @@ public partial class ExcelEditor
         }
         public bool MatchCase { get => _matchCase; set { if (Set(ref _matchCase, value)) Invalidate(); } }
         public bool MatchWholeCell { get => _wholeCell; set { if (Set(ref _wholeCell, value)) Invalidate(); } }
-        public bool Wildcards { get => _wildcards; set { if (Set(ref _wildcards, value)) Invalidate(); } }
+        public bool MatchWholeWord { get => _wholeWord; set { if (Set(ref _wholeWord, value)) Invalidate(); } }
         public bool VisibleOnly { get => _visibleOnly; set { if (Set(ref _visibleOnly, value)) Invalidate(); } }
         public string Query { get => _query; set { if (Set(ref _query, value ?? "")) Invalidate(); } }
         public string Replacement { get => _replacement; set { if (Set(ref _replacement, value ?? "") && (_preview is not null || _busy)) Invalidate(); } }
@@ -318,8 +337,11 @@ public partial class ExcelEditor
             var snapshot = session.Snapshot;
             _revision = snapshot.Revision;
             var options = new ExcelSearchOptions(Query, (ExcelSearchTarget)_target, _scope switch { 1 => null, 2 => _selection?.Sheet, _ => sheet.Id },
-                _scope == 2 ? _selection?.Range : null, MatchCase, MatchWholeCell, Wildcards, VisibleOnly, _format,
-                _owner.FormulaLocale, CultureInfo.CurrentCulture.Name);
+                _scope == 2 ? _selection?.Range : null, MatchCase, MatchWholeCell, PatternIndex == 1, VisibleOnly, _format,
+                _owner.FormulaLocale, CultureInfo.CurrentCulture.Name)
+            {
+                UseRegularExpression = PatternIndex == 2, MatchWholeWord = MatchWholeWord
+            };
             if (only is { } selected)
                 options = options with { SheetId = selected.SheetId, Selection = new CellRange(selected.Address, selected.Address),
                     CommentMessageId = selected.Comment?.MessageId };

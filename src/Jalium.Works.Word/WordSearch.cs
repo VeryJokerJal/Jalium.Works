@@ -286,8 +286,10 @@ public static partial class WordSdk
                 // Keep whole-word checks relative to the original text when a selection cuts through a word.
                 if (options.MatchWholeWord)
                 {
-                    while (lower > 0 && lower < upper && WordCharacter(scan[lower - 1]) && WordCharacter(scan[lower])) lower++;
-                    while (upper < scan.Length && upper > lower && WordCharacter(scan[upper - 1]) && WordCharacter(scan[upper])) upper--;
+                    while (lower < upper && TextSearchBoundary.InsideWord(scan, lower))
+                        lower += char.IsSurrogatePair(scan, lower) ? 2 : 1;
+                    while (upper > lower && TextSearchBoundary.InsideWord(scan, upper))
+                        upper -= upper >= 2 && char.IsSurrogatePair(scan, upper - 2) ? 2 : 1;
                 }
                 if (lower >= upper) return;
 
@@ -297,7 +299,7 @@ public static partial class WordSdk
                     {
                         token.ThrowIfCancellationRequested();
                         CheckDuration();
-                        if (match.Length == 0) continue;
+                        if (match.Length == 0 || options.MatchWholeWord && !TextSearchBoundary.IsWholeWord(scan, match.Index, match.Length)) continue;
                         int first = map is null ? match.Index : map[match.Index];
                         int last = map is null ? match.Index + match.Length : map[match.Index + match.Length];
                         if (first < span.Start || last > span.End || last <= first || !region.IsBoundary(first, ref elements) ||
@@ -342,10 +344,6 @@ public static partial class WordSdk
                 throw new InvalidOperationException("查找用时过长，请缩小查找范围或简化表达式。");
         }
 
-        static bool WordCharacter(char value) => char.GetUnicodeCategory(value) is UnicodeCategory.UppercaseLetter or
-            UnicodeCategory.LowercaseLetter or UnicodeCategory.TitlecaseLetter or UnicodeCategory.ModifierLetter or UnicodeCategory.OtherLetter or
-            UnicodeCategory.DecimalDigitNumber or UnicodeCategory.LetterNumber or UnicodeCategory.OtherNumber or
-            UnicodeCategory.NonSpacingMark or UnicodeCategory.SpacingCombiningMark or UnicodeCategory.EnclosingMark || value == '_';
     }
 
     private static string Context(string text, int start, int end, bool leading)

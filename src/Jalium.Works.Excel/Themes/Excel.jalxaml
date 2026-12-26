@@ -2484,10 +2484,20 @@
                         </Grid>
                         <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Search.SelectionLabel}"
                                    Visibility="{Binding Search.SelectionVisibility}" />
+                        <Grid Margin="0,0,0,7">
+                          <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                          <TextBlock Style="{StaticResource Works.GroupLabel}" Text="匹配方式" VerticalAlignment="Center" Margin="2,0,0,0" />
+                          <ComboBox x:Name="PART_SheetSearchPattern" Grid.Column="1" Margin="4,0,0,0" Height="32"
+                                    ItemsSource="{Binding Search.Patterns}" SelectedIndex="{Binding Search.PatternIndex, Mode=TwoWay}"
+                                    automation:AutomationProperties.Name="查找匹配方式" />
+                        </Grid>
+                        <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Search.PatternHint}" TextWrapping="Wrap"
+                                   Visibility="{Binding Search.PatternHintVisibility}" Margin="2,0,2,8" />
                         <UniformGrid Columns="2">
                           <CheckBox Content="区分大小写" IsChecked="{Binding Search.MatchCase, Mode=TwoWay}" Margin="2,2" />
                           <CheckBox Content="{Binding Search.WholeMatchLabel}" IsChecked="{Binding Search.MatchWholeCell, Mode=TwoWay}" Margin="2,2" />
-                          <CheckBox Content="使用通配符" IsChecked="{Binding Search.Wildcards, Mode=TwoWay}" ToolTip="* 匹配任意长度，? 匹配单个字符，~ 转义" Margin="2,2" />
+                          <CheckBox x:Name="PART_SheetSearchWholeWord" Content="全字匹配" IsChecked="{Binding Search.MatchWholeWord, Mode=TwoWay}"
+                                    ToolTip="排除紧邻文字、数字、组合标记或下划线的结果" Margin="2,2" />
                           <CheckBox Content="仅可见单元格" IsChecked="{Binding Search.VisibleOnly, Mode=TwoWay}" Margin="2,2" />
                         </UniformGrid>
                         <DockPanel LastChildFill="True" Margin="0,8,0,0">

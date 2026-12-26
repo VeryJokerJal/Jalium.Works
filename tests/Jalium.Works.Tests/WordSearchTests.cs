@@ -25,6 +25,18 @@ public sealed class WordSearchTests
     }
 
     [Fact]
+    public async Task WholeWordsRespectSupplementaryLettersAndSelectionEdges()
+    {
+        var paragraph = TextParagraph.Create("𐐀FY26 FY26𐐀 𐐀FY26𐐀 FY26 🌐FY26");
+        await using var session = Open(paragraph);
+        var query = new WordSearchOptions("FY26", MatchWholeWord: true);
+        Assert.Equal(2, WordSdk.Find(session, query).Matches.Length);
+        Assert.Equal(2, WordSdk.Find(session, query with { Query = @"FY\d+", Pattern = WordSearchPattern.RegularExpression }).Matches.Length);
+        Assert.Empty(WordSdk.Find(session, query with { Selection = new(new(paragraph.Id, 2), new(paragraph.Id, 6)) }).Matches);
+        Assert.Equal(5, WordSdk.Find(session, query with { MatchWholeWord = false }).Matches.Length);
+    }
+
+    [Fact]
     public async Task WildcardsAndRegexReplaceLiteralTextAndHandleEscapedQuestionMarks()
     {
         await using var session = Open(TextParagraph.Create("ref-A? ref-😀! / ref-22! / end"));

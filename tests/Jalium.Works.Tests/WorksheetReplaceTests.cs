@@ -11,6 +11,60 @@ namespace Jalium.Works.Tests;
 public sealed class WorksheetReplaceTests
 {
     [Fact]
+    public async Task RegularExpressionsAndUnicodeWordBoundariesKeepCellAndSelectionOffsets()
+    {
+        const string label = "𐐀FY26 FY26Ⅵ _FY26 FY26A FY26预算 FY26\u0301 · FY26 / fy27 👩‍💻";
+        var sheet = Worksheet.Create("预算") with
+        {
+            Cells = Cells(("A1", new(label)), ("A2", new("FY27")), ("B1", new("FY28")))
+        };
+        var next = Worksheet.Create("汇总") with { Cells = Cells(("C1", new("FY29"))) };
+        await using var session = Open(sheet, next);
+        var options = new ExcelSearchOptions(@"FY(2\d)") { UseRegularExpression = true, MatchWholeWord = true };
+        var matches = await ExcelSdk.FindMatchesAsync(session, options);
+        Assert.Equal(4, matches.Matches.Length);
+        Assert.Equal(label.LastIndexOf("FY26", StringComparison.Ordinal), matches.Matches[0].FirstMatch);
+        Assert.Equal(2, matches.Matches[0].Occurrences);
+        Assert.Equal(3, (await ExcelSdk.FindMatchesAsync(session, options with { MatchWholeCell = true })).Matches.Length);
+        Assert.Equal(2, (await ExcelSdk.FindMatchesAsync(session, options with { Query = "FY27|FY29", MatchWholeCell = true })).Matches.Length);
+        var scope = options with { SheetId = sheet.Id, Selection = new(Address("A1"), Address("A2")) };
+        var literal = scope with { Query = "FY26", UseRegularExpression = false };
+        Assert.Equal(1, Assert.Single((await ExcelSdk.FindMatchesAsync(session, literal)).Matches).Occurrences);
+        Assert.Equal(1, (await ExcelSdk.FindMatchesAsync(session, scope with { MatchCase = true })).Matches[0].Occurrences);
+        Assert.Empty((await ExcelSdk.FindMatchesAsync(session, scope with { Query = "👩", MatchWholeWord = false })).Matches);
+        Assert.Single((await ExcelSdk.FindMatchesAsync(session, scope with { Query = "👩‍💻" })).Matches);
+        var preview = await ExcelSdk.PreviewReplaceAsync(session, scope, "$1");
+        Assert.Equal(2, preview.ChangeCount);
+        Assert.Equal(3, preview.OccurrenceCount);
+        Assert.Equal(label.Replace("FY26 / fy27", "$1 / $1", StringComparison.Ordinal), preview.Replacements[0].After);
+        Assert.True(ExcelSdk.ApplyReplace(session, preview).Changed);
+        var changed = ExcelSdk.GetDocument(session);
+        Assert.Equal("$1", changed.Sheets[0].Cells[Address("A2")].Input);
+        Assert.Equal("FY28", changed.Sheets[0].Cells[Address("B1")].Input);
+        Assert.Equal("FY29", changed.Sheets[1].Cells[Address("C1")].Input);
+        Assert.True(session.Undo());
+        Assert.Equal(label, ExcelSdk.GetDocument(session).Sheets[0].Cells[Address("A1")].Input);
+        Assert.Throws<WorksSdkException>(() => ExcelSdk.ApplyReplace(session, preview));
+    }
+
+    [Fact]
+    public async Task InvalidOrZeroLengthRegexNeverChangesWorkbookContentOrHistory()
+    {
+        await using var session = Open(Worksheet.Create("Input") with { Cells = Cells(("A1", new("Sum 1"))) });
+        var snapshot = session.GetSnapshot();
+        var options = new ExcelSearchOptions("^|$") { UseRegularExpression = true };
+        Assert.Empty((await ExcelSdk.FindMatchesAsync(session, options)).Matches);
+        var preview = await ExcelSdk.PreviewReplaceAsync(session, options, "$1");
+        Assert.False(ExcelSdk.ApplyReplace(session, preview).Changed);
+        foreach (var query in new[] { "(", "(?<=S)um", @"(S)\1" })
+            await Assert.ThrowsAsync<ArgumentException>(() => ExcelSdk.FindMatchesAsync(session, options with { Query = query }));
+        await Assert.ThrowsAsync<ArgumentException>(() => ExcelSdk.PreviewReplaceAsync(session, options with { Wildcards = true }, "ignored"));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => ExcelSdk.FindMatchesAsync(session, options,
+            cancellationToken: new CancellationToken(true)));
+        Assert.Same(snapshot, session.GetSnapshot());
+    }
+
+    [Fact]
     public async Task MatchesRespectWorkbookOrderFormatCaseWildcardsSelectionAndVisibility()
     {
         var format = new CellStyle(Bold: true, Fill: "#DDECEE");

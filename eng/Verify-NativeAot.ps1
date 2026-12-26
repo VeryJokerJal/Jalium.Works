@@ -440,6 +440,7 @@ JALIUM_WORKS_VERIFY_COMMANDS=restart "$1"
         $sampleEvidence -notcontains 'WORKS_WORD_EAST_ASIAN_TYPOGRAPHY_OK' -or
         $sampleEvidence -notcontains 'WORKS_WORD_PARAGRAPH_TABS_OK' -or
         $sampleEvidence -notcontains 'WORKS_EXCEL_TEXT_FORMULAS_OK' -or
+        $sampleEvidence -notcontains 'WORKS_EXCEL_REGEX_SEARCH_SDK_OK' -or
         $sampleEvidence -notcontains 'WORKS_PDF_TEXT_SELECTION_OK' -or
         $sampleEvidence -notcontains 'WORKS_PRESENTATION_TABLE_CLIPBOARD_OK' -or
         $sampleEvidence -notcontains 'WORKS_SHEET_TO_SLIDE_TABLE_OK' -or

@@ -18,6 +18,10 @@ public sealed record ExcelSearchOptions(string Query = "", ExcelSearchTarget Tar
     public Guid? CommentMessageId { get; init; }
     /// <summary>Overrides the workbook's reference style for formula search and replacement.</summary>
     public WorkbookReferenceStyle? ReferenceStyle { get; init; }
+    /// <summary>Uses a bounded, non-backtracking regular expression. Replacement text is literal.</summary>
+    public bool UseRegularExpression { get; init; }
+    /// <summary>Requires a boundary on both sides of each match, including within a longer cell or comment.</summary>
+    public bool MatchWholeWord { get; init; }
 }
 
 public sealed record ExcelCommentSearchLocation(Guid ThreadId, Guid MessageId, string Author)
@@ -222,6 +226,8 @@ public static partial class ExcelSdk
     {
         ArgumentNullException.ThrowIfNull(options);
         if (snapshot.Document is not WorkbookDocument book) throw new ArgumentException("当前文档不是工作簿。", nameof(snapshot));
+        if (options.Wildcards && options.UseRegularExpression)
+            throw new ArgumentException("通配符与正则表达式只能选择一种。", nameof(options));
         if (options.Query is null || options.Query.Length > 1_024 || !Enum.IsDefined(options.Target) || !Enum.IsDefined(options.FormulaLocale) ||
             options.ReferenceStyle is { } style && !Enum.IsDefined(style) ||
             options.SheetId is { } sheetId && !book.Sheets.Any(sheet => sheet.Id == sheetId) ||

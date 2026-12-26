@@ -267,7 +267,7 @@ public static partial class PowerPointSdk
                 token.ThrowIfCancellationRequested();
                 CheckDuration();
                 if (length == 0 || !OnBoundary(start) || !OnBoundary(start + length)) continue;
-                if (options.MatchWholeWord && options.Query.Length != 0 && !WholeSlideWord(source.Text, start, length)) continue;
+                if (options.MatchWholeWord && options.Query.Length != 0 && !TextSearchBoundary.IsWholeWord(source.Text, start, length)) continue;
                 if (format is not null && options.Query.Length != 0 && !source.MatchesFormat(start, length, format)) continue;
                 if (found.Count >= ReplaceTextRanges.MaximumRanges)
                     throw new InvalidOperationException("匹配超过 20,000 处，请缩小查找范围。");
@@ -287,18 +287,6 @@ public static partial class PowerPointSdk
             if (pattern is not null && watch.Elapsed > TimeSpan.FromSeconds(4))
                 throw new InvalidOperationException("正则查找超时，请简化表达式或缩小幻灯片范围。");
         }
-    }
-
-    private static bool WholeSlideWord(string text, int start, int length)
-    {
-        int end = start + length;
-        Rune.DecodeLastFromUtf16(text.AsSpan(0, start), out var before, out _);
-        Rune.DecodeFromUtf16(text.AsSpan(end), out var after, out _);
-        return !IsWord(before) && !IsWord(after);
-
-        static bool IsWord(Rune value) => value.Value == '_' || Rune.IsLetterOrDigit(value) || Rune.GetUnicodeCategory(value) is
-            UnicodeCategory.NonSpacingMark or UnicodeCategory.SpacingCombiningMark or UnicodeCategory.EnclosingMark or
-            UnicodeCategory.LetterNumber or UnicodeCategory.OtherNumber;
     }
 
     private static Regex? CreatePattern(SlideSearchOptions options)
