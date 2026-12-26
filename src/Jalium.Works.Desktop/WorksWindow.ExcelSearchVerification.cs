@@ -24,7 +24,7 @@ public partial class WorksWindow
         var grid = Part<CellGrid>("PART_Grid");
         var before = active.Session.Snapshot;
         grid.Focus();
-        await SendClipboardShortcutAsync("ctrl+h");
+        await SendVerificationKeysAsync("ctrl+h");
         await WaitAsync(() => Part<TextBox>("PART_SheetSearch").IsKeyboardFocusWithin &&
             Part<TextBox>("PART_SheetReplacement").IsVisible, "focus workbook search in replacement mode");
         var query = Part<TextBox>("PART_SheetSearch");
@@ -66,9 +66,9 @@ public partial class WorksWindow
             book.Sheets[1].Cells[new(2, 0)].Input == "𐐀FY26" &&
             book.Sheets[1].Cells[new(3, 0)].Input == "FY29华南", "apply only whole-word replacements");
         query.Focus();
-        await SendClipboardShortcutAsync("Escape");
+        await SendVerificationKeysAsync("Escape");
         await WaitAsync(() => !query.IsVisible && grid.IsKeyboardFocusWithin, "return focus to the worksheet");
-        await SendClipboardShortcutAsync("ctrl+z");
+        await SendVerificationKeysAsync("ctrl+z");
         await WaitAsync(() => ReferenceEquals(active.Session.Snapshot.Document, before.Document), "undo all workbook replacements together");
         Console.WriteLine("WORKS_EXCEL_REGEX_SEARCH_DESKTOP_OK");
 

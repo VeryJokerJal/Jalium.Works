@@ -67,6 +67,8 @@ public partial class WorksWindow
                 throw new InvalidOperationException("The Word typography fixture did not save in place.");
             VerifyWordTypographyXml(path);
             Console.WriteLine("WORKS_WORD_TYPOGRAPHY_DESKTOP_OK");
+            await VerifyWordEmphasisAsync(tab, editor);
+            Console.WriteLine("WORKS_WORD_EMPHASIS_DESKTOP_OK");
             exitCode = 0;
         }
         catch (Exception error)
@@ -74,6 +76,84 @@ public partial class WorksWindow
             Console.Error.WriteLine($"Word typography desktop verification failed: {error}");
         }
         Application.Current!.Shutdown(exitCode);
+    }
+
+    private async Task VerifyWordEmphasisAsync(DocumentTab tab, WordEditor editor)
+    {
+        var heading = new TextParagraph(Guid.NewGuid(), [new("季度经营复盘", new TextFormat(PointSize: 26, Color: "#194F43", Bold: true))]);
+        var detail = new TextParagraph(Guid.NewGuid(), [new("客户留存　项目交付　预算执行", new TextFormat(PointSize: 19, Color: "#293D52"))]);
+        tab.Session.Execute(new ReplaceParagraphs([heading, detail]));
+        await Jalium.UI.Threading.Dispatcher.Yield(DispatcherPriority.ContextIdle);
+        UpdateLayout();
+        ExecuteWordTypographyCommand(editor, "PART_OpenPageView");
+        await Until(() => Part<WordPageView>(editor, "PART_PageView") is { IsVisible: true } view &&
+            Part<WorkButton>(view, "PART_TogglePageEditing") is { IsVisible: true, IsEnabled: true }, "open the editable page");
+        var page = WordTypographyPart<WordPageView>(editor, "PART_PageView");
+        Part<WorkButton>(page, "PART_TogglePageEditing")!.PerformClick();
+        await Until(() => page.ChartPastePosition?.ParagraphId == heading.Id &&
+            Part<WorkButton>(page, "PART_CharacterToggle") is { IsVisible: true, IsEnabled: true }, "start editing the first paragraph");
+        Part<WorkButton>(page, "PART_CharacterToggle")!.PerformClick();
+        var input = Part<TextBox>(page, "PART_PageTextInput")!;
+        var marks = Enum.GetValues<TextEmphasisMark>().ToDictionary(mark => mark, mark =>
+            Part<WorkButton>(page, $"PART_Emphasis{mark}") ?? throw new InvalidOperationException($"Missing emphasis control for {mark}."));
+        await Until(() => Ready() && marks[TextEmphasisMark.None].IsCurrent, "open all emphasis choices");
+
+        Width = 1010;
+        Height = 676;
+        await Until(() => ActualWidth <= 1030 && Ready(), "lay out the compact character toolbar");
+        await SelectStoryAsync();
+        await ApplyAsync(TextEmphasisMark.UnderDot);
+        await SendVerificationKeysAsync("Right");
+        await Until(() => Ready() && marks[TextEmphasisMark.UnderDot].IsCurrent, "collapse the emphasized selection");
+
+        Width = 1392;
+        Height = 920;
+        await Until(() => ActualWidth >= 1360 && Ready(), "lay out the full character toolbar");
+        await SelectStoryAsync();
+        await ApplyAsync(TextEmphasisMark.Circle);
+        await ApplyAsync(TextEmphasisMark.Dot);
+        await ApplyAsync(TextEmphasisMark.Comma);
+        await ApplyAsync(TextEmphasisMark.None);
+        await SendVerificationKeysAsync("ctrl+z");
+        await Until(() => HasMark(TextEmphasisMark.Comma) && Ready(), "undo clearing the emphasis");
+        await SendVerificationKeysAsync("ctrl+y");
+        await Until(() => HasMark(TextEmphasisMark.None) && Ready(), "redo clearing the emphasis");
+
+        async Task SelectStoryAsync()
+        {
+            await SendVerificationKeysAsync("ctrl+Home");
+            await Until(() => page.ChartPastePosition == new TextRangePoint(heading.Id, 0), "go to the first character");
+            await SendVerificationKeysAsync("ctrl+a");
+            await Until(() => page.ChartPastePosition == new TextRangePoint(detail.Id, detail.Text.Length), "select both paragraphs");
+        }
+
+        async Task ApplyAsync(TextEmphasisMark mark)
+        {
+            var revision = tab.Session.Snapshot.Revision;
+            marks[mark].PerformClick();
+            await Until(() => Ready() && marks[mark].IsCurrent && marks.Count(pair => pair.Value.IsCurrent) == 1 &&
+                tab.Session.Snapshot.Revision == revision + 1 && HasMark(mark), $"apply {mark} once and return focus to the page");
+        }
+
+        bool HasMark(TextEmphasisMark mark) =>
+            tab.Session.Snapshot.Document is TextDocument { Paragraphs: [var first, var second] } &&
+            first.Text == heading.Text && second.Text == detail.Text && first.Runs.Concat(second.Runs).All(run => run.Format.Emphasis == mark);
+
+        bool Ready() => input.IsKeyboardFocused && marks.Values.All(button =>
+            button is { IsEnabled: true, IsVisible: true, ActualWidth: >= 24, ActualHeight: >= 24 });
+
+        static T? Part<T>(Control root, string name) where T : class => root.Template?.FindName(name, root) as T;
+
+        static async Task Until(Func<bool> condition, string action)
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            while (!condition())
+            {
+                if (timeout.IsCancellationRequested) throw new TimeoutException($"Could not {action}.");
+                await Task.Delay(30);
+            }
+            await Jalium.UI.Threading.Dispatcher.Yield(DispatcherPriority.ContextIdle);
+        }
     }
 
     private static T WordTypographyPart<T>(WordEditor editor, string name) where T : FrameworkElement =>

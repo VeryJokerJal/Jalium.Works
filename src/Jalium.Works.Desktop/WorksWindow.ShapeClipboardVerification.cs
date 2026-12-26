@@ -56,7 +56,7 @@ public partial class WorksWindow
         var stage = LifetimePart<SlideStage>(presentation, "PART_Stage")!;
         stage.Focus();
         await WaitAsync(() => stage.IsKeyboardFocused, "focus the slide stage");
-        await SendClipboardShortcutAsync("ctrl+c");
+        await SendVerificationKeysAsync("ctrl+c");
         await WaitAsync(() => Clipboard.GetDataObject() is { } data && WorksClipboardHost.ReadShape(data) is
             { Root.Text: label, Root.Kind: TextFigureKind.Ellipse, Root.AlternateText: description }, "copy the editable slide shape");
 
@@ -118,7 +118,7 @@ public partial class WorksWindow
         stage = LifetimePart<SlideStage>(presentation, "PART_Stage")!;
         stage.Focus();
         await WaitAsync(() => stage.IsKeyboardFocused, "focus the presentation paste destination");
-        await SendClipboardShortcutAsync("ctrl+v");
+        await SendVerificationKeysAsync("ctrl+v");
         LifetimePart<Button>(await ReviewAsync(), "PART_PrimaryButton")!.PerformClick();
         await WaitAsync(() => slideTab.Session.Snapshot.Document is PresentationDocument { Slides: [{ Objects.Length: 2 }, _] },
             "insert a second editable shape in PowerPoint");
@@ -244,7 +244,7 @@ public partial class WorksWindow
         composer.SetCurrentValue(TextBox.TextProperty, modernReply);
         await WaitAsync(() => LifetimePart<WorkButton>(modernPane, "PART_SendComment") is { IsEnabled: true, Content: "发送回复" },
             "enter the modern reply");
-        await SendClipboardShortcutAsync("Escape");
+        await SendVerificationKeysAsync("Escape");
         await WaitAsync(() => composer.Text == modernReply && composer.IsKeyboardFocusWithin &&
             LifetimePart<WorkButton>(modernPane, "PART_SendComment") is { Content: "添加批注" },
             "leave reply mode without losing the review draft");
@@ -254,7 +254,7 @@ public partial class WorksWindow
         await WaitAsync(() => composer.IsKeyboardFocusWithin && composer.Text == modernReply &&
             LifetimePart<WorkButton>(modernPane, "PART_SendComment") is { IsEnabled: true, Content: "发送回复" },
             "target the imported reply");
-        await SendClipboardShortcutAsync("ctrl+Return");
+        await SendVerificationKeysAsync("ctrl+Return");
         await WaitAsync(() => modernTab.Session.Snapshot.Document is PresentationDocument deck &&
             deck.CommentThreads is [{ Resolved: false, Messages.Length: 3 } review] &&
             review.Messages[2].ReplyTo == review.Messages[1].Id && composer.Text == "", "commit the nested modern reply");
@@ -302,18 +302,18 @@ public partial class WorksWindow
         Console.WriteLine("WORKS_NATIVE_MODERN_REVIEW_COPY_DESKTOP_OK");
 
         LifetimePart<SlideStage>(modernEditor, "PART_Stage")!.Focus();
-        await SendClipboardShortcutAsync("ctrl+f");
+        await SendVerificationKeysAsync("ctrl+f");
         await WaitAsync(() => LifetimePart<TextBox>(modernEditor, "PART_DeckSearch") is { IsVisible: true, IsKeyboardFocusWithin: true },
             "open presentation search with focus");
         var search = LifetimePart<TextBox>(modernEditor, "PART_DeckSearch")!;
         search.SetCurrentValue(TextBox.TextProperty, modernReply);
         await WaitAsync(() => LifetimePart<ListBox>(modernEditor, "PART_DeckSearchResults") is { Items.Count: 2 },
             "find both copied replies");
-        await SendClipboardShortcutAsync("Return");
+        await SendVerificationKeysAsync("Return");
         await WaitAsync(() => ReviewVisible(1), "highlight the original message in the visible review area");
-        await SendClipboardShortcutAsync("Return");
+        await SendVerificationKeysAsync("Return");
         await WaitAsync(() => ReviewVisible(2), "highlight the copied message in the visible review area");
-        await SendClipboardShortcutAsync("Escape");
+        await SendVerificationKeysAsync("Escape");
         await WaitAsync(() => !search.IsVisible && Find<Border>(modernPane, item => item.Name == "PART_ReviewMatch") is null,
             "clear the review highlight when search closes");
         if (modernTab.Session.IsDirty) throw new InvalidOperationException("Review search changed the saved presentation.");
@@ -331,14 +331,14 @@ public partial class WorksWindow
         reviewField.Focus();
         reviewField.Select(1, 2);
         await WaitAsync(() => reviewField.IsKeyboardFocusWithin && reviewField.SelectedText == "数据", "select the source word");
-        await SendClipboardShortcutAsync("ctrl+alt+m");
+        await SendVerificationKeysAsync("ctrl+alt+m");
         await WaitAsync(() => composer.IsKeyboardFocusWithin &&
             Find<TextBlock>(modernPane, label => label.Text == "批注 「数据」") is not null, "quote the selected word");
         const string question = "确认这两个字的口径。";
         composer.SetCurrentValue(TextBox.TextProperty, question);
         await WaitAsync(() => LifetimePart<WorkButton>(modernPane, "PART_SendComment") is { IsEnabled: true },
             "write a review for the selected text");
-        await SendClipboardShortcutAsync("ctrl+Return");
+        await SendVerificationKeysAsync("ctrl+Return");
         await WaitAsync(() => modernTab.Session.Snapshot.Document is PresentationDocument { CommentThreads.Length: 3 } deck &&
             deck.CommentThreads.Any(item => item.Anchor.SlideId == deck.Slides[1].Id &&
                 item.Anchor.TextRange is { Start: 1, Quote: "数据" } && item.Messages[0].Body == question), "create a text review on the copy");
@@ -382,7 +382,7 @@ public partial class WorksWindow
             grid.Select(cell, cell, scroll: true);
             grid.Focus();
             await WaitAsync(() => grid.IsKeyboardFocused, "focus the destination cell");
-            await SendClipboardShortcutAsync("ctrl+v");
+            await SendVerificationKeysAsync("ctrl+v");
         }
 
         async Task<ContentDialog> ReviewAsync()

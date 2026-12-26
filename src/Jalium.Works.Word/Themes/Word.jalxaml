@@ -1314,7 +1314,7 @@
                                 Height="32" Padding="10,0" AccessibleName="查找（Ctrl+F）" ToolTip="查找（Ctrl+F）" />
                 <sdk:WorkButton Style="{StaticResource Works.IconButton}" Icon="&#xE8FD;" Command="{Binding ToggleOutlineCommand}"
                                 Height="32" AccessibleName="目录导航" ToolTip="目录导航" />
-                <sdk:WorkButton Style="{StaticResource Works.IconButton}" Icon="&#xE8A5;" Command="{Binding OpenPageViewCommand}"
+                <sdk:WorkButton x:Name="PART_OpenPageView" Style="{StaticResource Works.IconButton}" Icon="&#xE8A5;" Command="{Binding OpenPageViewCommand}"
                                 Height="32" AccessibleName="页面视图" ToolTip="页面视图" />
                 <ComboBox Style="{StaticResource Works.DocumentReadingThemePicker}" Margin="6,0,0,0"
                           SelectedIndex="{Binding ReadingTheme, RelativeSource={RelativeSource TemplatedParent}, Converter={StaticResource Works.DocumentReadingThemeIndex}, Mode=TwoWay}"
@@ -3688,6 +3688,13 @@
     </Style.Triggers>
   </Style>
 
+  <Style x:Key="Works.WordEmphasis" TargetType="{x:Type sdk:WorkButton}" BasedOn="{StaticResource Works.ButtonBase}">
+    <Setter Property="Height" Value="27" />
+    <Setter Property="Width" Value="32" />
+    <Setter Property="Padding" Value="0" />
+    <Setter Property="CornerRadius" Value="6" />
+  </Style>
+
   <Style TargetType="{x:Type works:WordPageView}">
     <Setter Property="Focusable" Value="True" />
     <Setter Property="Template">
@@ -3742,10 +3749,10 @@
                                 AccessibleName="复制页面选区" ToolTip="{Binding CopyHint}" Height="32" Padding="9,0" />
               </WrapPanel>
               <WrapPanel HorizontalSpacing="6" VerticalSpacing="5">
-                <sdk:WorkButton Style="{StaticResource Works.Outline}" Icon="&#xE70F;" Content="{Binding EditLabel}"
+                <sdk:WorkButton x:Name="PART_TogglePageEditing" Style="{StaticResource Works.Outline}" Icon="&#xE70F;" Content="{Binding EditLabel}"
                                 AccessibleName="{Binding EditLabel}" Command="{Binding ToggleEdit}" IsCurrent="{Binding Editing}"
                                 Visibility="{Binding EditVisibility}" Height="32" Padding="9,0" />
-                <sdk:WorkButton Style="{StaticResource Works.Outline}" Content="字符格式" Command="{Binding Character.TogglePanel}"
+                <sdk:WorkButton x:Name="PART_CharacterToggle" Style="{StaticResource Works.Outline}" Content="字符格式" Command="{Binding Character.TogglePanel}"
                                 IsCurrent="{Binding Character.PanelOpen}" Visibility="{Binding Character.ButtonVisibility}"
                                 AccessibleName="字符格式" Height="32" Padding="9,0" />
                 <sdk:WorkButton x:Name="PART_PreviewCacheToggle" Style="{StaticResource Works.Outline}" Height="32" Padding="9,0"
@@ -3813,6 +3820,52 @@
                 <sdk:WorkButton Style="{StaticResource Works.Outline}" Width="33" Height="31" Padding="4,0" Content="x₂"
                                 IsCurrent="{Binding Character.IsSubscript}" Command="{Binding Character.Subscript}"
                                 AccessibleName="下标" ToolTip="下标" Margin="0,0,9,0" />
+                <StackPanel Orientation="Horizontal" Margin="2,0,8,0">
+                  <TextBlock Text="着重号" Style="{StaticResource Works.SecondaryText}" VerticalAlignment="Center" Margin="0,0,6,0" />
+                  <Border Background="{DynamicResource Works.Surface}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="1" CornerRadius="8">
+                    <StackPanel Orientation="Horizontal" Margin="1" automation:AutomationProperties.Name="文字着重号">
+                      <sdk:WorkButton x:Name="PART_EmphasisNone" Style="{StaticResource Works.WordEmphasis}"
+                                      Command="{Binding Character.SetEmphasis}" CommandParameter="None" IsCurrent="{Binding Character.HasNoEmphasis}"
+                                      AccessibleName="清除着重号" ToolTip="清除着重号" Content="无" />
+                      <sdk:WorkButton x:Name="PART_EmphasisUnderDot" Style="{StaticResource Works.WordEmphasis}"
+                                      Command="{Binding Character.SetEmphasis}" CommandParameter="UnderDot" IsCurrent="{Binding Character.HasUnderDot}"
+                                      AccessibleName="下方着重号" ToolTip="下方着重号">
+                        <Grid Width="20" Height="25" IsHitTestVisible="False">
+                          <TextBlock Text="文" FontSize="14" Foreground="{DynamicResource Works.Ink}" HorizontalAlignment="Center"
+                                     VerticalAlignment="Center" Margin="0,0,0,3" />
+                          <Ellipse Width="3.2" Height="3.2" Fill="{DynamicResource Works.Accent}" HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="0,1" />
+                        </Grid>
+                      </sdk:WorkButton>
+                      <sdk:WorkButton x:Name="PART_EmphasisDot" Style="{StaticResource Works.WordEmphasis}"
+                                      Command="{Binding Character.SetEmphasis}" CommandParameter="Dot" IsCurrent="{Binding Character.HasDot}"
+                                      AccessibleName="上方着重号" ToolTip="上方着重号">
+                        <Grid Width="20" Height="25" IsHitTestVisible="False">
+                          <TextBlock Text="文" FontSize="14" Foreground="{DynamicResource Works.Ink}" HorizontalAlignment="Center"
+                                     VerticalAlignment="Center" Margin="0,3,0,0" />
+                          <Ellipse Width="3.2" Height="3.2" Fill="{DynamicResource Works.Accent}" HorizontalAlignment="Center" VerticalAlignment="Top" Margin="0,1" />
+                        </Grid>
+                      </sdk:WorkButton>
+                      <sdk:WorkButton x:Name="PART_EmphasisCircle" Style="{StaticResource Works.WordEmphasis}"
+                                      Command="{Binding Character.SetEmphasis}" CommandParameter="Circle" IsCurrent="{Binding Character.HasCircle}"
+                                      AccessibleName="上方空心圈" ToolTip="上方空心圈">
+                        <Grid Width="20" Height="25" IsHitTestVisible="False">
+                          <TextBlock Text="文" FontSize="14" Foreground="{DynamicResource Works.Ink}" HorizontalAlignment="Center"
+                                     VerticalAlignment="Center" Margin="0,3,0,0" />
+                          <Ellipse Width="4.6" Height="4.6" StrokeThickness="1.15" Stroke="{DynamicResource Works.Accent}" HorizontalAlignment="Center" VerticalAlignment="Top" Margin="0,1" />
+                        </Grid>
+                      </sdk:WorkButton>
+                      <sdk:WorkButton x:Name="PART_EmphasisComma" Style="{StaticResource Works.WordEmphasis}"
+                                      Command="{Binding Character.SetEmphasis}" CommandParameter="Comma" IsCurrent="{Binding Character.HasComma}"
+                                      AccessibleName="上方撇号" ToolTip="上方撇号">
+                        <Grid Width="20" Height="25" IsHitTestVisible="False">
+                          <TextBlock Text="文" FontSize="14" Foreground="{DynamicResource Works.Ink}" HorizontalAlignment="Center"
+                                     VerticalAlignment="Center" Margin="0,3,0,0" />
+                          <Path Width="4.2" Height="5" Stretch="Fill" Data="M 5,0 C 0,1 0,5 2,5 C 5,5 5,2 3,2 C 3,1 4,1 5,0 Z" Fill="{DynamicResource Works.Accent}" HorizontalAlignment="Center" VerticalAlignment="Top" Margin="0,1" />
+                        </Grid>
+                      </sdk:WorkButton>
+                    </StackPanel>
+                  </Border>
+                </StackPanel>
                 <sdk:WorkButton Style="{StaticResource Works.Outline}" Height="31" Content="隐藏"
                                 IsCurrent="{Binding Character.IsHidden}" Command="{Binding Character.Hide}"
                                 AccessibleName="隐藏文字" ToolTip="设置选区的隐藏属性" Margin="0,0,5,0" />

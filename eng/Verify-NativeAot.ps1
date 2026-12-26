@@ -213,7 +213,8 @@ exec "$1" "$3"
             $wordEvidence = & timeout --kill-after=8s 90s xvfb-run --auto-servernum '--server-args=-screen 0 1920x1080x24 -dpi 96' bash -c $wordProbe word-typography $desktop $wordProfile $wordDocument
             $wordExitCode = $LASTEXITCODE
             $wordEvidence | Out-Host
-            if ($wordExitCode -ne 0 -or $wordEvidence -notcontains 'WORKS_WORD_TYPOGRAPHY_DESKTOP_OK') {
+            if ($wordExitCode -ne 0 -or $wordEvidence -notcontains 'WORKS_WORD_TYPOGRAPHY_DESKTOP_OK' -or
+                $wordEvidence -notcontains 'WORKS_WORD_EMPHASIS_DESKTOP_OK') {
                 throw 'The native Linux Word typography template check failed.'
             }
             $wordTabsProbe = Join-Path $PSScriptRoot 'Verify-LinuxWordParagraphTabs.py'

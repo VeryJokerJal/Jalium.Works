@@ -170,6 +170,11 @@ public sealed partial class WordPageView
             Underline = new(() => Apply(new(Underline: owner.CurrentCharacterFormat()?.Underline != true)));
             Superscript = new(() => Apply(new(Baseline: IsSuperscript ? TextBaseline.Normal : TextBaseline.Superscript)));
             Subscript = new(() => Apply(new(Baseline: IsSubscript ? TextBaseline.Normal : TextBaseline.Subscript)));
+            SetEmphasis = new(parameter =>
+            {
+                if (parameter is string name && Enum.TryParse<TextEmphasisMark>(name, out var mark) && Enum.IsDefined(mark))
+                    Apply(new() { Emphasis = mark });
+            });
             Hide = new(() => Apply(new(Hidden: !IsHidden)));
             Reveal = new(owner.ToggleHiddenText);
         }
@@ -180,6 +185,7 @@ public sealed partial class WordPageView
         public WorksCommand Underline { get; }
         public WorksCommand Superscript { get; }
         public WorksCommand Subscript { get; }
+        public WorksCommand SetEmphasis { get; }
         public WorksCommand Hide { get; }
         public WorksCommand Reveal { get; }
 
@@ -196,6 +202,11 @@ public sealed partial class WordPageView
         public bool IsSuperscript => _current?.Baseline == TextBaseline.Superscript;
         public bool IsSubscript => _current?.Baseline == TextBaseline.Subscript;
         public bool IsHidden => _current?.Hidden == true;
+        public bool HasNoEmphasis => _current?.Emphasis == TextEmphasisMark.None;
+        public bool HasUnderDot => _current?.Emphasis == TextEmphasisMark.UnderDot;
+        public bool HasDot => _current?.Emphasis == TextEmphasisMark.Dot;
+        public bool HasCircle => _current?.Emphasis == TextEmphasisMark.Circle;
+        public bool HasComma => _current?.Emphasis == TextEmphasisMark.Comma;
         public bool ShowingHiddenText => _owner._showHiddenText;
         public IReadOnlyList<HighlightOption> Highlights => Options;
         public HighlightOption? Highlight
@@ -211,6 +222,8 @@ public sealed partial class WordPageView
             NotifyFields();
             Notify(nameof(IsBold)); Notify(nameof(IsItalic)); Notify(nameof(IsUnderlined));
             Notify(nameof(IsSuperscript)); Notify(nameof(IsSubscript)); Notify(nameof(IsHidden)); Notify(nameof(Highlight));
+            Notify(nameof(HasNoEmphasis)); Notify(nameof(HasUnderDot)); Notify(nameof(HasDot));
+            Notify(nameof(HasCircle)); Notify(nameof(HasComma));
         }
 
         internal void NotifyFields()

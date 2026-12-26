@@ -1,7 +1,5 @@
 #if WORKS_VERIFY_EDITOR_LIFETIME
 using System.Collections.Immutable;
-using System.Diagnostics;
-using System.Globalization;
 using Jalium.UI;
 using Jalium.UI.Controls;
 using Jalium.Works.Engine;
@@ -151,7 +149,7 @@ public partial class WorksWindow
         pasteGrid.Focus();
         await WaitAsync(() => pasteGrid.IsKeyboardFocused, "focus the Excel destination grid");
         var workbookBefore = excelTab.Session.Snapshot;
-        await SendClipboardShortcutAsync("ctrl+v");
+        await SendVerificationKeysAsync("ctrl+v");
         var worksheetReview = await ReviewAsync();
         if (worksheetReview.Content is not WorksPasteReview { Summary: var summary } ||
             !summary.Contains("图表数据 1", StringComparison.Ordinal) || !summary.Contains(target.ToString(), StringComparison.Ordinal))
@@ -238,20 +236,6 @@ public partial class WorksWindow
 
         ContentDialog? FindReview() => Find<ContentDialog>(this, dialog => dialog.Content is WorksPasteReview);
         WorksChartClipboard? ClipboardChart() => Clipboard.GetDataObject() is { } data ? WorksClipboardHost.ReadChart(data) : null;
-    }
-
-    private async Task SendClipboardShortcutAsync(string key)
-    {
-        var shortcut = new ProcessStartInfo("xdotool") { UseShellExecute = false };
-        shortcut.ArgumentList.Add("windowfocus");
-        shortcut.ArgumentList.Add("--sync");
-        shortcut.ArgumentList.Add(((nuint)Handle).ToString(CultureInfo.InvariantCulture));
-        shortcut.ArgumentList.Add("key");
-        shortcut.ArgumentList.Add("--clearmodifiers");
-        shortcut.ArgumentList.Add(key);
-        using var input = Process.Start(shortcut) ?? throw new InvalidOperationException($"Could not send {key} to the editor.");
-        await input.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(6));
-        if (input.ExitCode != 0) throw new InvalidOperationException($"{key} did not reach the editor.");
     }
 }
 #endif
