@@ -17,7 +17,7 @@ dotnet run --project src/Jalium.Works.Server --no-build -- --urls http://127.0.0
 
 数据目录由单个服务实例独占，包括上传、任务记录和制品。复制部署时一并携带 CLI 发布目录，`JALIUM_WORKS_WORKER` 可指向该目录的 DLL 或自包含可执行文件。公网入口需要 HTTPS，环回地址用于本地开发。通过 ASP.NET Core 配置证书和监听地址。[Native AOT 服务与工作进程](Aot.md)
 
-`WorksDocumentClient.SearchAsync` 搜索当前有权读取的文档名称、正文和批注，可按产品类型、字段或文档筛选。结果包含当前修订和类型化 UTF-16 锚点。`ResolveSearchHitAsync` 重新验证文档权限和修订。服务在发出摘要和定位结果前分别校验权限，撤权和过期授权会阻止暖缓存继续提供文本。PDF 当前索引文件名，OCR 和跨进程索引待实施。
+`WorksDocumentClient.SearchAsync` 搜索当前有权读取的文档名称、正文和批注，可按产品类型、字段或文档筛选。结果包含当前修订和类型化 UTF-16 锚点。`ResolveSearchHitAsync` 重新验证文档权限和修订。服务在发出摘要和定位结果前分别校验权限，撤权和过期授权会阻止暖缓存继续提供文本。PDF 默认仅检索文件名。按请求可分别启用可选择的正文和可见批注。搜索服务尚不执行 OCR，也不跨进程共享索引。
 
 ## Linux 无窗口部署
 
@@ -220,7 +220,15 @@ PDF 到 DOCX 的任务使用 `format=Docx&allowLoss=true`，从文字层生成�
 
 ## 全文搜索与索引恢复
 
-`POST /v1/documents/search` 接受 `RemoteDocumentSearchQuery`。关键词去掉首尾空格后长度须为 1 到 128 个 UTF-16 代码单元，不能含控制字符。`limit` 为 1 到 100，默认 25。可以指定 `documentId`、`kind` 和 `field`。名称字段还包括工作表名称，正文包括单元格输入、幻灯片文字和讲者备注。
+`POST /v1/documents/search` 接受 `RemoteDocumentSearchQuery`。关键词去掉首尾空格后长度须为 1 到 128 个 UTF-16 代码单元，不能含控制字符。`limit` 为 1 到 100，默认 25。可以指定 `documentId`、`kind` 和 `field`。名称字段还包括工作表名称，正文包括可见的单元格输入、幻灯片文字和讲者备注。
+
+文件空间按该修订中的显示设置建立索引。摘要、预览摘录、命中数和定位使用相同的字段。隐藏内容不会占用结果名额。
+
+- Word 段落含隐藏文字时会整段跳过，避免拼接剩余文字造成位置偏移。相关脚注、尾注和跨过这些段落的批注也不参与检索。无法定位的批注不返回。
+- Excel 跳过隐藏工作表及其名称、隐藏或折叠的行列、筛选排除的行和这些位置上的备注与批注。受保护的工作表按单元格的隐藏公式设置决定是否索引公式输入。筛选结果不完整时，服务跳过该表的单元格、备注和批注，并返回 `incomplete: true`。
+- PowerPoint 跳过隐藏的幻灯片、隐藏对象及相关讨论。可见幻灯片的讲者备注仍属于正文。
+
+这些规则只控制文件空间的搜索结果。有权下载原件的用户仍可按照原文件权限打开和查看内容。
 
 `field` 取 `Comment` 时会查 Word、PowerPoint 的批注和回复及 Excel 的传统备注。需要工作表线程批注时，另传 `"includeWorksheetComments": true`。批注与回复逐条返回。每个字段只返回首处完整匹配，起点和长度均按 UTF-16 计算。索引截断、摘要和定位都保留完整的 Unicode 文本元素。
 

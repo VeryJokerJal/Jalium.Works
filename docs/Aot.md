@@ -40,11 +40,11 @@ Windows 和 Linux 的独立 NuGet 消费者运行 `--verify-custom-functions`。
 
 桌面验证借助独立配置里的合成图片检查来源读取。打开图片属性时不应产生记录。选择「更新预览」后，`WORKS_SOURCE_PROMPT_OK` 表示模板已显示解析后的来源。`WORKS_SOURCE_REVIEW_OK` 表示已验证拒绝、单次批准、历史切换和关闭面板取消。`WORKS_SOURCE_POLICY_SDK_OK` 来自独立 NuGet 消费者的 `--excel-external-link-sample`，检查宿主批准的本地来源和读取记录。随后验证 XLSX、JWORK 缓存和撤销操作。常规回归测试还用环回服务统计网络请求，检查图片重定向、来源策略和依赖查询。
 
-桌面验收构建使用 `WorksVerifyServiceRecovery=true`。脚本 `eng/Invoke-DesktopProbe.ps1` 在独立配置中启动验证进程。进程内的模拟服务使用合成文档，不读取用户账户或发出网络请求。日志中的 `WORKS_SEARCH_FILTER_OK`、`WORKS_SEARCH_ACCESS_OK`、`WORKS_SEARCH_TARGETS_OK` 分别验证可见计数、只读文字选区和表格及幻灯片定位。三个编辑器的回复检查会核对命中消息在侧栏中完整可见。`WORKS_SEARCH_PDF_PAGE_OK` 和 `WORKS_SEARCH_PDF_ANNOTATION_OK` 分别检查第二页正文高亮、批注标记和回复中的选区。
+桌面验收构建使用 `WorksVerifyServiceRecovery=true`。脚本 `eng/Invoke-DesktopProbe.ps1` 在独立配置中启动验证进程。进程内的模拟服务使用合成文档，不读取用户账户或发出网络请求。日志中的 `WORKS_SEARCH_FILTER_OK`、`WORKS_SEARCH_ACCESS_OK`、`WORKS_SEARCH_TARGETS_OK` 分别验证可见计数、只读文字选区和表格及幻灯片定位。三个编辑器的回复检查会核对命中消息在侧栏中完整可见。`WORKS_SEARCH_PDF_PAGE_OK` 和 `WORKS_SEARCH_PDF_ANNOTATION_OK` 分别检查第二页正文高亮、批注标记和回复中的选区。`WORKS_PDF_COMPACT_TOOLS_OK` 检查最小窗口下的工具栏和阅读主题控件。
 
 `WORKS_TAB_OVERFLOW_OK` 检查标签栏能从右端逐项查看左侧文档，再返回原处，保持当前文档和顺序。Linux X11 通过 `WORKS_ACTIVE_TAB_RESIZE_OK` 和 `WORKS_TAB_EDGE_DRAG_OK` 检查缩放窗口、键盘浏览、拖到边缘自动滚动和按 Esc 取消。
 
-`WORKS_SEARCH_EXCERPTS_SERVICE_OK` 验证授权、撤回、跨租户、混合权限和修订变更。`WORKS_SEARCH_EXCERPTS_OK` 检查勾选、清空、核对来源、返回刷新和打开原文。`WORKS_SEARCH_OUTAGE_OK` 验证检索失败时仍可编辑、保存并重开本地 DOCX。`WORKS_SHARED_CHECKPOINT_OK` 和 `WORKS_SHARED_OFFLINE_OK` 验证离线草稿重开、待确认载荷重放与后续修订确认。
+`WORKS_SEARCH_EXCERPTS_SERVICE_OK` 验证授权、撤回、跨租户、混合权限和修订变更。`WORKS_SEARCH_VISIBILITY_SERVICE_OK` 在真实 XLSX 上核对可见公式与隐藏公式、行列、定位和摘录。`WORKS_SEARCH_EXCERPTS_OK` 检查同文档两处命中的反向选择、移除后重新编号、清空、返回刷新和打开原文。`WORKS_SEARCH_OUTAGE_OK` 验证检索失败时仍可编辑、保存并重开本地 DOCX。`WORKS_SHARED_CHECKPOINT_OK` 和 `WORKS_SHARED_OFFLINE_OK` 验证离线草稿重开、待确认载荷重放与后续修订确认。
 
 `eng/Verify-Service.ps1` 另行启动真实服务。它暂时独占一份测试快照，验证索引失败时的名称检索、等待和恢复，再检查撤权后摘要、计数及旧定位请求。对应日志为 `WORKS_INDEX_RECOVERY_OK` 和 `WORKS_INDEX_REVOKED_OK`。
 
