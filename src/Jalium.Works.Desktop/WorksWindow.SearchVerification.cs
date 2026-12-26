@@ -589,7 +589,13 @@ public partial class WorksWindow
                         await Until(() => Part<FrameworkElement>(drawing, "PART_Ghost")!.IsVisible, "shape drag preview");
                         await Pointer("mousemove", "--window", id, Px(grab.X), Px(grab.Y - 54));
                         await Task.Delay(100);
-                        if (cancel) await SendVerificationKeysAsync("Escape");
+                        if (cancel)
+                        {
+                            // xdotool --clearmodifiers releases a held X11 button before the key arrives.
+                            await Pointer("key", "Escape");
+                            await Until(() => !drawing.IsMouseCaptured && !Part<FrameworkElement>(drawing, "PART_Ghost")!.IsVisible,
+                                "cancel the diagram preview while the pointer is still down");
+                        }
                     }
                     finally { await Pointer("mouseup", "1"); }
 
