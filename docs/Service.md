@@ -222,6 +222,14 @@ PDF 到 DOCX 的任务使用 `format=Docx&allowLoss=true`，从文字层生成�
 
 `POST /v1/documents/search` 接受 `RemoteDocumentSearchQuery`。关键词去掉首尾空格后长度须为 1 到 128 个 UTF-16 代码单元，不能含控制字符。`limit` 为 1 到 100，默认 25。可以指定 `documentId`、`kind` 和 `field`。名称字段还包括工作表名称，正文包括单元格输入、幻灯片文字和讲者备注。
 
+`field` 取 `Comment` 时会查 Word、PowerPoint 的批注和回复及 Excel 的传统备注。需要工作表线程批注时，另传 `"includeWorksheetComments": true`。批注与回复逐条返回。每个字段只返回首处完整匹配，起点和长度均按 UTF-16 计算。索引截断、摘要和定位都保留完整的 Unicode 文本元素。
+
+| 位置类型 | `targetId` | `containerId` | 坐标 |
+| --- | --- | --- | --- |
+| `TextComment`、`SlideComment` | 消息 ID | 线程 ID | 无 |
+| `WorksheetComment` | 消息 ID | 工作表 ID | `row` 和 `column` 从 0 开始 |
+| `WorksheetNote` | 备注 ID | 工作表 ID | `row` 和 `column` 从 0 开始 |
+
 服务先按租户、访问权和回收站状态筛选候选文档，再建立索引。生成响应前重新核对权限、版本和名称。只有仍然可见的结果才影响摘要、`hasMore` 和 `incomplete`。修订在查询期间变化时，服务跳过旧版本。客户端打开结果前须调用 `POST /v1/documents/{id}/search/resolve` 并提交该结果的 `revision` 和 `location`。失去读取权后，旧定位请求返回 404。定位响应本身不授予下载权限。
 
 索引单独使用两个并发名额。同一修订已有解析任务、名额用完、正文读取失败或超出预算时，服务可继续匹配文件名。一次查询给新索引分配约 12 秒，单份冷启动解析在 3 秒后请求取消。读取失败的修订先等待 5 秒，再由后续查询尝试恢复。等待时间逐次翻倍，最长 1 分钟。新修订有独立的恢复状态。

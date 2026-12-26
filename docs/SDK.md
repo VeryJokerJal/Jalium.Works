@@ -2519,8 +2519,8 @@ var search = new WorksDocumentSearch
 };
 search.OpenRequested += (_, e) =>
 {
-    var target = e.Navigation.ToEditorLocation();
-    Console.WriteLine($"已核对修订 {e.Navigation.Revision}，可定位 {target is not null}");
+    var location = e.Navigation.Location;
+    Console.WriteLine($"已核对修订 {e.Navigation.Revision}，位置类型为 {location.Kind}");
 };
 ```
 
@@ -2528,7 +2528,21 @@ search.OpenRequested += (_, e) =>
 
 `OpenRequested` 在服务确认位置后发出。`Hit` 包含摘要，`Navigation` 给出文档编号、修订、模型编号和位置。宿主打开时还应使用同一账户读取文档，核对这三个标识，按该修订下载并校验字节数和 SHA-256。桌面只接受不超过 96 MiB 的快照，以只读方式打开。不要用旧定位信息打开刚更新的修订。
 
-无窗口应用可直接调用 `WorksDocumentClient.SearchAsync`，在用户选择后调用 `ResolveSearchHitAsync`。位置的起点和长度以 UTF-16 代码单元计。`ToEditorLocation()` 可转为 `RemoteTextPresence`、`RemoteCellPresence` 或 `RemoteSlidePresence`。相应的 Word、Excel、PowerPoint 编辑器用 `SelectSearchResult` 选中段落文字、单元格或幻灯片对象。名称和部分批注没有可选中的范围，宿主可打开文档并提示用户手动查找。 [字段和部分结果](Service.md#全文搜索与索引恢复)
+无窗口应用可直接调用 `WorksDocumentClient.SearchAsync`，在用户选择后调用 `ResolveSearchHitAsync`。位置的起点和长度以 UTF-16 代码单元计。`ToEditorLocation()` 可转为 `RemoteTextPresence`、`RemoteCellPresence` 或 `RemoteSlidePresence`。相应的 Word、Excel、PowerPoint 编辑器用 `SelectSearchResult` 选中段落文字、单元格或幻灯片对象。文件名称命中只打开文档。 [字段和部分结果](Service.md#全文搜索与索引恢复)
+
+要搜索工作表的线程批注和回复，在请求中设置 `IncludeWorksheetComments = true`。旧版请求仍可查传统备注。桌面搜索控件默认启用线程批注。
+
+```csharp
+var query = new RemoteDocumentSearchQuery("预算", Field: RemoteSearchField.Comment)
+{
+    IncludeWorksheetComments = true
+};
+var page = await documents.SearchAsync(query, token);
+```
+
+用户选中结果后，先用 `ResolveSearchHitAsync` 获取 `navigation`。核对下载的修订后，调用 `navigation.ResolveComment(snapshot.Document)` 可以得到线程 ID、消息 ID、回复目标、作者、解决状态及命中的原文。传入的 `snapshot` 是该修订对应的本地快照。服务修订号与本地编辑会话的计数相互独立。模型、消息或文字边界不匹配时会返回 `null`。
+
+三个编辑器都提供 `SelectCommentSearchResult(navigation)`。它会定位到具体消息，保留当前权限，无法安全切换时返回 `false`。工作表批注还可用 `ToEditorLocation()` 取得单元格坐标。自定义 Word 模板应保留 `PART_CommentThreads` 和 `PART_CommentMessages`，便于滚动到匹配的回复。
 
 若仅在延迟加载的 JALXAML 模板里声明搜索控件，Native AOT 宿主应在实际执行的宿主构造函数上加 `[DynamicDependency(DynamicallyAccessedMemberTypes.PublicParameterlessConstructor, typeof(WorksDocumentSearch))]`。该特性位于 `System.Diagnostics.CodeAnalysis`。直接用示例中的 `new WorksDocumentSearch` 创建控件时已保留这个入口。控件自身会保留默认模板依赖的按钮、图标、列表和绑定属性。
 
