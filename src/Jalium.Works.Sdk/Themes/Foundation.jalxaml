@@ -652,29 +652,59 @@
   </DataTemplate>
 
   <DataTemplate x:Key="Works.SearchResult">
-    <works:WorkButton Command="{Binding Open}" AccessibleName="{Binding Label}" HorizontalContentAlignment="Stretch"
-                      Height="94" Padding="13,10" Margin="0,0,0,8" CornerRadius="10"
-                      Background="{DynamicResource Works.Surface}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="1">
-      <Grid>
-        <Grid.ColumnDefinitions>
-          <ColumnDefinition Width="35" /><ColumnDefinition Width="*" /><ColumnDefinition Width="22" />
-        </Grid.ColumnDefinitions>
-        <Border Background="{DynamicResource Works.GreenTint}" Height="35" Width="35" CornerRadius="9" VerticalAlignment="Top">
-          <works:WorkGlyph Text="{Binding Icon}" Foreground="{DynamicResource Works.Accent}"
-                           HorizontalAlignment="Center" VerticalAlignment="Center" FontSize="17" />
+    <DockPanel LastChildFill="True" Margin="0,0,0,8">
+      <works:WorkButton DockPanel.Dock="Right" Width="65" Height="34" VerticalAlignment="Center" Margin="8,0,0,0"
+                        Style="{StaticResource Works.Outline}" IsCurrent="{Binding Included}" Content="{Binding ToggleCaption}"
+                        Visibility="{Binding ToggleVisibility}" Command="{Binding Toggle}" Padding="5,0"
+                        ToolTip="{Binding ToggleLabel}" AccessibleName="{Binding ToggleLabel}" />
+      <works:WorkButton Command="{Binding Open}" AccessibleName="{Binding Label}" HorizontalContentAlignment="Stretch"
+                        Height="94" Padding="12,10" CornerRadius="10"
+                        Background="{DynamicResource Works.Surface}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="1">
+        <Grid>
+          <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="35" /><ColumnDefinition Width="*" /><ColumnDefinition Width="22" />
+          </Grid.ColumnDefinitions>
+          <Border Background="{DynamicResource Works.GreenTint}" Height="35" Width="35" CornerRadius="9" VerticalAlignment="Top">
+            <works:WorkGlyph Text="{Binding Icon}" Foreground="{DynamicResource Works.Accent}"
+                             HorizontalAlignment="Center" VerticalAlignment="Center" FontSize="17" />
+          </Border>
+          <StackPanel Grid.Column="1" Margin="12,0,6,0" VerticalAlignment="Center">
+            <TextBlock Style="{StaticResource Works.BodyText}" FontSize="15" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"
+                       Text="{Binding Name}" />
+            <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Detail}" Foreground="{DynamicResource Works.Accent}"
+                       Margin="0,4,0,8" TextTrimming="CharacterEllipsis" />
+            <TextBlock Style="{StaticResource Works.BodyText}" TextTrimming="CharacterEllipsis" Text="{Binding Summary}"
+                       ToolTip="{Binding Summary}" />
+          </StackPanel>
+          <works:WorkGlyph Grid.Column="2" Text="&#xE76C;" FontSize="12" Foreground="{DynamicResource Works.Muted}"
+                           HorizontalAlignment="Center" VerticalAlignment="Center" />
+        </Grid>
+      </works:WorkButton>
+    </DockPanel>
+  </DataTemplate>
+
+  <DataTemplate x:Key="Works.SearchExcerpt">
+    <Border BorderBrush="{DynamicResource Works.Line}" BorderThickness="1" CornerRadius="11"
+            Background="{DynamicResource Works.Surface}" Padding="15,13,15,15" Margin="0,0,0,12">
+      <StackPanel>
+        <DockPanel LastChildFill="True">
+          <Border DockPanel.Dock="Left" Width="33" Height="33" Background="{DynamicResource Works.GreenTint}" CornerRadius="9" Margin="0,0,10,0">
+            <TextBlock Text="{Binding Number}" FontWeight="SemiBold" FontSize="14" Foreground="{DynamicResource Works.Accent}"
+                       HorizontalAlignment="Center" VerticalAlignment="Center" />
+          </Border>
+          <works:WorkButton DockPanel.Dock="Right" Style="{StaticResource Works.Outline}" Content="查看原文" Padding="10,0"
+                            Margin="8,0,0,0" Height="32" Command="{Binding Open}" AccessibleName="{Binding Label}" />
+          <StackPanel VerticalAlignment="Center">
+            <TextBlock Style="{StaticResource Works.BodyText}" FontWeight="SemiBold" Text="{Binding Name}"
+                       ToolTip="{Binding Name}" TextTrimming="CharacterEllipsis" />
+            <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Detail}" Margin="0,3,0,0" TextTrimming="CharacterEllipsis" />
+          </StackPanel>
+        </DockPanel>
+        <Border BorderBrush="{DynamicResource Works.Selection}" BorderThickness="3,0,0,0" Padding="13,0,0,0" Margin="1,15,1,0">
+          <TextBlock Style="{StaticResource Works.BodyText}" FontSize="15" TextWrapping="Wrap" Text="{Binding Summary}" />
         </Border>
-        <StackPanel Grid.Column="1" Margin="12,0,6,0" VerticalAlignment="Center">
-          <TextBlock Style="{StaticResource Works.BodyText}" FontSize="15" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"
-                     Text="{Binding Name}" />
-          <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Detail}" Foreground="{DynamicResource Works.Accent}"
-                     Margin="0,4,0,8" TextTrimming="CharacterEllipsis" />
-          <TextBlock Style="{StaticResource Works.BodyText}" TextTrimming="CharacterEllipsis" Text="{Binding Summary}"
-                     ToolTip="{Binding Summary}" />
-        </StackPanel>
-        <works:WorkGlyph Grid.Column="2" Text="&#xE76C;" FontSize="12" Foreground="{DynamicResource Works.Muted}"
-                         HorizontalAlignment="Center" VerticalAlignment="Center" />
-      </Grid>
-    </works:WorkButton>
+      </StackPanel>
+    </Border>
   </DataTemplate>
 
   <Style TargetType="{x:Type works:WorksDocumentSearch}">
@@ -682,7 +712,7 @@
       <ControlTemplate TargetType="{x:Type works:WorksDocumentSearch}">
         <Grid x:Name="PART_SearchSurface" MaxWidth="820">
           <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="*" /></Grid.RowDefinitions>
-          <StackPanel>
+          <StackPanel Visibility="{Binding ResultsVisibility}">
             <TextBlock Style="{StaticResource Works.SectionTitle}" Text="全文搜索" FontSize="23" />
             <TextBlock Style="{StaticResource Works.SecondaryText}" Text="搜索此账户可查看的文档，打开结果时会再次核对权限。"
                        TextWrapping="Wrap" Margin="0,5,0,17" />
@@ -712,10 +742,28 @@
               </works:WorkItemsControl>
             </DockPanel>
             <Border Height="1" Margin="0,10,0,0" Background="{DynamicResource Works.Line}" />
-            <TextBlock x:Name="PART_SearchStatus" Style="{StaticResource Works.SecondaryText}" Text="{Binding Message}"
-                       TextWrapping="Wrap" Margin="0,11,0,11" automation:AutomationProperties.LiveSetting="Polite" />
+            <DockPanel Margin="0,7,0,8" MinHeight="28">
+              <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Visibility="{Binding SelectionVisibility}">
+                <works:WorkButton Height="32" Content="清空" Command="{Binding ClearSelection}" AccessibleName="清空摘录选择" Padding="8,0" Margin="6,0,5,0" />
+                <works:WorkButton x:Name="PART_ReviewExcerpts" Style="{StaticResource Works.Primary}" Command="{Binding Review}"
+                                  Height="32" Content="{Binding ReviewLabel}" AccessibleName="{Binding ReviewLabel}" Padding="11,0" />
+              </StackPanel>
+              <TextBlock x:Name="PART_SearchStatus" Style="{StaticResource Works.SecondaryText}" Text="{Binding Message}"
+                         TextWrapping="Wrap" VerticalAlignment="Center" automation:AutomationProperties.LiveSetting="Polite" />
+            </DockPanel>
           </StackPanel>
-          <Grid Grid.Row="1">
+          <StackPanel Visibility="{Binding ExcerptVisibility}" Margin="0,0,0,16">
+            <DockPanel>
+              <works:WorkButton x:Name="PART_ExcerptsBack" DockPanel.Dock="Right" Style="{StaticResource Works.Outline}"
+                                Content="返回结果" AccessibleName="返回搜索结果" Command="{Binding Back}" Height="34"
+                                Margin="12,0,0,0" ToolTip="返回并刷新结果（Esc）" />
+              <TextBlock Text="{Binding ExcerptTitle}" Style="{StaticResource Works.SectionTitle}" FontSize="21"
+                         VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+            </DockPanel>
+            <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Message}" Margin="0,8,0,0"
+                       TextWrapping="Wrap" automation:AutomationProperties.LiveSetting="Polite" />
+          </StackPanel>
+          <Grid Grid.Row="1" Visibility="{Binding ResultsVisibility}">
             <StackPanel Visibility="{Binding EmptyVisible}" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="8,0,8,32">
               <Border Width="49" Height="49" CornerRadius="15" Background="{DynamicResource Works.Selection}" HorizontalAlignment="Center">
                 <works:WorkGlyph Text="&#xE721;" FontSize="21" Foreground="{DynamicResource Works.Accent}"
@@ -730,6 +778,11 @@
                                       automation:AutomationProperties.Name="可打开的搜索结果" />
             </ScrollViewer>
           </Grid>
+          <ScrollViewer x:Name="PART_ExcerptList" Grid.Row="1" Visibility="{Binding ExcerptVisibility}"
+                        VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+            <works:WorkItemsControl ItemsSource="{Binding Excerpts}" ItemTemplate="{StaticResource Works.SearchExcerpt}"
+                                    automation:AutomationProperties.Name="所选资料的原文摘录" />
+          </ScrollViewer>
         </Grid>
       </ControlTemplate>
     </Setter>

@@ -16,7 +16,8 @@ public sealed class WorksSearchOpenEventArgs(RemoteDocumentSearchHit hit, Remote
 /// <summary>Lookless full-text search. Only explicit searches send the entered text to the service.</summary>
 [TemplatePart(Name = "PART_SearchSurface", Type = typeof(FrameworkElement))]
 [TemplatePart(Name = "PART_SearchText", Type = typeof(TextBox))]
-public sealed class WorksDocumentSearch : Control
+[TemplatePart(Name = "PART_ExcerptsBack", Type = typeof(WorkButton))]
+public sealed partial class WorksDocumentSearch : Control
 {
     private readonly SearchState _state;
     private FrameworkElement? _surface;
@@ -84,9 +85,8 @@ public sealed class WorksDocumentSearch : Control
     }
 
     private sealed record Filter(string Name, bool Selected, WorksCommand Choose);
-    private sealed record Result(string Name, string Icon, string Detail, string Summary, string Label, WorksCommand Open);
 
-    private sealed class SearchState : Bindable
+    private sealed partial class SearchState : Bindable
     {
         private readonly WorksDocumentSearch _owner;
         private readonly LatestUiRequest _requests = new();
@@ -106,6 +106,9 @@ public sealed class WorksDocumentSearch : Control
             Search = new(() => _ = RequestAsync(null), () => !_busy && !_retry.IsEnabled &&
                 _owner.Client is not null && Text.Trim().Length is > 0 and <= 128);
             Cancel = new(() => Invalidate("搜索已取消。"));
+            Review = new(() => _ = ReviewAsync(), () => !_busy && _selection.Count > 0);
+            Back = new(BackToResults, () => !_busy && Excerpts.Length > 0);
+            ClearSelection = new(Unselect, () => !_busy && _selection.Count > 0);
             BuildFilters();
         }
 
@@ -122,7 +125,7 @@ public sealed class WorksDocumentSearch : Control
         public string Message { get; private set; } = "";
         public Visibility SearchVisible => UiState.Visible(!_busy);
         public Visibility CancelVisible => UiState.Visible(_busy);
-        public Visibility EmptyVisible => UiState.Visible(!_busy && Results.Length == 0);
+        public Visibility EmptyVisible => UiState.Visible(!_busy && Results.Length == 0 && Excerpts.Length == 0);
         public string EmptyTitle => _unavailable ? "本地文件仍可编辑和保存" :
             Message.Length != 0 ? "试试其他关键词或筛选条件" : "查找文件中的内容";
         public string EmptyDetail => _unavailable ? "可按文件名筛选，或打开已保存在此设备的离线文件。" :
@@ -187,14 +190,16 @@ public sealed class WorksDocumentSearch : Control
             Notify(nameof(Message));
         }
 
-        private void Publish(bool busy, string message, Result[] rows, bool unavailable = false)
+        private void Publish(bool busy, string message, Result[] rows, bool unavailable = false, Result[]? excerpts = null)
         {
             _expiry.Stop();
             _retry.Stop();
             _unavailable = unavailable;
             _busy = busy;
+            _selection.Clear();
+            Excerpts = excerpts ?? [];
             Results = rows;
-            if (rows.Length == 0) _generation++;
+            if (rows.Length == 0 && Excerpts.Length == 0) _generation++;
             else _expiry.Start();
             Message = message;
             if (unavailable && _owner.Client?.SearchCircuit.Snapshot.State == WorksCircuitState.CoolingDown)
@@ -204,6 +209,12 @@ public sealed class WorksDocumentSearch : Control
             }
             foreach (var property in new[] { nameof(Results), nameof(Message), nameof(EmptyVisible), nameof(EmptyTitle),
                 nameof(EmptyDetail), nameof(SearchVisible), nameof(CancelVisible) }) Notify(property);
+            NotifySelection();
+            Notify(nameof(Excerpts));
+            Notify(nameof(ExcerptTitle));
+            Notify(nameof(ExcerptVisibility));
+            Notify(nameof(ResultsVisibility));
+            Back.Requery();
             Search.Requery();
         }
 
@@ -264,7 +275,7 @@ public sealed class WorksDocumentSearch : Control
             (_owner.FileSpace is not { } space || !space.Files.IsDefault && space.Files.Any(file =>
                 file.DocumentId == hit.DocumentId && file.DocumentRevision == hit.Revision && file.Kind == hit.Kind && file.TrashedAt is null));
 
-        private Result Row(RemoteDocumentSearchHit hit, long generation)
+        private Result Row(RemoteDocumentSearchHit hit, long generation, string? number = null, string? summary = null)
         {
             var (type, glyph) = hit.Kind switch
             {
@@ -288,7 +299,7 @@ public sealed class WorksDocumentSearch : Control
                 (uint)row < CellAddress.RowCount && (uint)column < CellAddress.ColumnCount)
                 field += $" · {new CellAddress(row, column)}";
             string detail = $"{type}  ·  {field}  ·  修订 {hit.Revision}";
-            return new(hit.Name, glyph, detail, hit.Snippet, $"打开只读快照 {hit.Name} {detail} {hit.Snippet}",
+            return new(this, hit, glyph, detail, number, summary,
                 new(() => { if (generation == _generation) _ = RequestAsync(hit); }));
         }
     }

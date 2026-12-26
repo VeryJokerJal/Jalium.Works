@@ -45,7 +45,7 @@ public partial class WorksWindow
         try
         {
             var root = Environment.GetEnvironmentVariable("JALIUM_WORKS_DATA") ?? throw new InvalidOperationException();
-            const string content = "管理会议记录 · 本周完成年度预算复核";
+            const string content = "管理会议记录 · 本周完成年度预算复核。采购组将在周五前更新交付计划，财务组据此确认下季度的资金安排。";
             var source = DocumentSession.Create(DocumentKind.Text);
             source.Execute(new ReplaceParagraphs([TextParagraph.Create(content)]));
             var paragraph = ((TextDocument)source.Snapshot.Document).Paragraphs[0];
@@ -60,7 +60,7 @@ public partial class WorksWindow
             var doc = new RemoteDocument(id, name, DocumentKind.Text, RemoteDocumentRole.Editor, version, []);
             var location = new RemoteSearchLocation(RemoteSearchLocationKind.Paragraph, paragraph.Id,
                 Start: content.IndexOf("预算", StringComparison.Ordinal), Length: 2);
-            var service = new TestStorage(doc, location, bytes, me);
+            var service = new TestStorage(doc, location, bytes, me, content);
             var endpoint = new Uri("http://127.0.0.1:5184/");
             using var http = new HttpClient(service, false) { BaseAddress = endpoint };
             _model.RemoteFilesCommand.Execute(null);
@@ -122,6 +122,37 @@ public partial class WorksWindow
             if (Find(panel, "打开只读快照 hidden") is not null || !status.Text.StartsWith("1 条结果", StringComparison.Ordinal))
                 throw new InvalidOperationException("A hidden result or count leaked into the view.");
             Console.WriteLine("WORKS_SEARCH_FILTER_OK");
+            var fullSize = (Width, Height);
+            Width = 1010;
+            Height = 676;
+            await Until(() => ActualWidth <= 1011 && Find(panel, "加入摘录 " + name) is not null, "compact excerpt selection");
+            var firstToggle = Find(panel, "加入摘录 " + name)!;
+            firstToggle.PerformClick();
+            await Until(() => Find(panel, "移出摘录 " + name) is not null && Find(panel, "查看摘录 · 1") is not null, "mark a visible result");
+            if (service.Excerpts != 0 || Find(panel, "加入摘录 hidden") is not null)
+                throw new InvalidOperationException("Marking an excerpt read content or exposed a hidden document.");
+            Find(panel, "清空摘录选择")!.PerformClick();
+            await Until(() => !firstToggle.IsCurrent && Find(panel, "查看摘录") is null, "clear the selected sources");
+            firstToggle.PerformClick();
+            await Until(() => Find(panel, "查看摘录 · 1") is not null, "restore selection");
+            Find(panel, "查看摘录 · 1")!.PerformClick();
+            var excerpts = Part<ScrollViewer>(panel, "PART_ExcerptList")!;
+            var back = Part<WorkButton>(panel, "PART_ExcerptsBack")!;
+            await Until(() => back.IsKeyboardFocused && VisibleText(excerpts, content) && service.Excerpts == 1,
+                "read the selected original passage and focus its back action");
+            firstToggle.Command!.Execute(null);
+            if (service.Searches != 1 || firstToggle.Command.CanExecute(null))
+                throw new InvalidOperationException("An expired result retained an active excerpt action.");
+            back.PerformClick();
+            await Until(() => service.Searches == 2 && field.IsKeyboardFocused && Find(panel, "加入摘录 " + name) is not null,
+                "return to refreshed search results");
+            (Width, Height) = fullSize;
+            Find(panel, "加入摘录 " + name)!.PerformClick();
+            await Until(() => Find(panel, "查看摘录 · 1") is not null, "select a result again");
+            Find(panel, "查看摘录 · 1")!.PerformClick();
+            await Until(() => service.Excerpts == 2 && VisibleText(excerpts, content) &&
+                Find(excerpts, "打开只读快照 " + name) is not null, "reopen original from a verified excerpt");
+            Console.WriteLine("WORKS_SEARCH_EXCERPTS_OK");
             Find(panel, "打开只读快照 " + name)!.Command!.Execute(null);
             await Until(() => _model.ActiveTab is { Session.IsReadOnly: true, Editor: WordEditor word } &&
                 Part<RichTextBox>(word, "PART_Text")?.Selection.Text == "预算", "read-only selection");
@@ -276,7 +307,7 @@ public partial class WorksWindow
             field.Text = "会议";
             await Until(() => run.Command.CanExecute(null), "search after return");
             run.Command.Execute(null);
-            await Until(() => service.Searches == 3 && status.Text.Contains("搜索暂不可用"), "bounded read retries");
+            await Until(() => service.Searches == 4 && status.Text.Contains("搜索暂不可用"), "bounded read retries");
             if (Find(panel, "打开只读快照 ") is not null) throw new InvalidOperationException("Stale search result after outage.");
             _model.NewTextCommand.Execute(null);
             await Until(() => _model.ActiveTab is { Session.IsReadOnly: false, Editor: WordEditor editor } &&
@@ -288,7 +319,7 @@ public partial class WorksWindow
             string path = Path.Combine(root, "local.docx");
             await DocumentStore.SaveFileAsync(local.Session, path);
             await using var reopened = await WordSdk.OpenAsync(path);
-            if (WordSdk.GetDocument(reopened).Paragraphs[0].Text != draft || service.Searches != 3)
+            if (WordSdk.GetDocument(reopened).Paragraphs[0].Text != draft || service.Searches != 4)
                 throw new InvalidOperationException("Search outage interfered with local editing.");
             Console.WriteLine("WORKS_SEARCH_OUTAGE_OK");
 
@@ -464,7 +495,7 @@ public partial class WorksWindow
 
     // This handler never opens a socket. It deliberately returns one inaccessible hit and an
     // ambiguous write failure so the real client, templates and on-disk draft protocol run together.
-    private sealed class TestStorage(RemoteDocument document, RemoteSearchLocation location, byte[] content, Guid owner) : HttpMessageHandler
+    private sealed class TestStorage(RemoteDocument document, RemoteSearchLocation location, byte[] content, Guid owner, string excerpt) : HttpMessageHandler
     {
         internal Guid Organization { get; } = Guid.NewGuid();
         private readonly Guid _current = Guid.NewGuid(), _meetingRoom = Guid.NewGuid();
@@ -473,7 +504,7 @@ public partial class WorksWindow
         private RemoteDocumentVersion _head = document.CurrentVersion;
         private readonly List<(string Key, string Digest)> _attempts = [];
         internal volatile bool SearchUnavailable, WritesUnavailable;
-        internal int Searches;
+        internal int Searches, Excerpts;
         internal RemoteDocumentVersion Head { get { lock (_gate) return _head; } }
         internal (string Key, string Digest)[] Attempts { get { lock (_gate) return [.. _attempts]; } }
         internal RemoteSharedDocument Shared => new(document.Id, document.Name, document.Kind, RemoteLinkAccess.Edit, true, Head);
@@ -505,6 +536,17 @@ public partial class WorksWindow
                     RemoteSearchField.Content, location, "管理会议记录 · 本周完成年度预算复核");
                 return Reply(new RemoteDocumentSearchResult([hit, hit with { DocumentId = Guid.NewGuid(),
                     Name = "hidden.jwork", Snippet = "private" }], false, false), json.RemoteDocumentSearchResult);
+            }
+            if (path.EndsWith("/search/excerpts", StringComparison.Ordinal))
+            {
+                Interlocked.Increment(ref Excerpts);
+                var selection = await request.Content!.ReadFromJsonAsync(json.RemoteExcerptRequest, token);
+                if (selection is not { Text: "预算", Sources: [var selected] } || selected.DocumentId != document.Id ||
+                    selected.Revision != Head.Revision || selected.Location != location)
+                    throw new InvalidOperationException("The excerpt request did not match the selected source.");
+                var source = new RemoteDocumentSearchHit(document.Id, Head.Revision, document.Name, document.Kind,
+                    RemoteSearchField.Content, location, excerpt);
+                return Reply(new RemoteDocumentExcerpts([new(source, 0, false)]), json.RemoteDocumentExcerpts);
             }
             if (path.EndsWith("/search/resolve", StringComparison.Ordinal))
                 return Reply(new RemoteSearchNavigation(document.Id, Head.Revision, Head.ModelId, location), json.RemoteSearchNavigation);
