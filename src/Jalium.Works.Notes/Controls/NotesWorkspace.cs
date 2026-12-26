@@ -35,6 +35,7 @@ public sealed partial class NotesWorkspace : Control, IDisposable
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(SearchRow))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(CardState))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(LibraryRow))]
+    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(SyncRow))]
     public NotesWorkspace()
     {
         _state = new WorkspaceState(this);
@@ -95,8 +96,20 @@ public sealed partial class NotesWorkspace : Control, IDisposable
         bool committed = Dispatcher.CheckAccess() ? _state.CommitPending() :
             await Dispatcher.InvokeAsync(_state.CommitPending).Task.ConfigureAwait(false);
         if (!committed) throw new InvalidDataException(_state.Status);
-        if (_state.Session is { Path: not null } session)
-            await session.SaveAsync(cancellationToken).ConfigureAwait(false);
+        if (_state.Session is not { Path: not null } session) return;
+        try { await session.SaveAsync(cancellationToken).ConfigureAwait(false); }
+        catch (NotesConflictException error)
+        {
+            void NotifyConflict()
+            {
+                if (_disposed || _state.Session != session) return;
+                _state.NeedsReview = true;
+                _state.Status = error.Message;
+            }
+            if (Dispatcher.CheckAccess()) NotifyConflict();
+            else await Dispatcher.InvokeAsync(NotifyConflict).Task.ConfigureAwait(false);
+            throw;
+        }
     }
 
     private static void OnStoragePathChanged(DependencyObject owner, DependencyPropertyChangedEventArgs e)
@@ -154,6 +167,11 @@ public sealed partial class NotesWorkspace : Control, IDisposable
     private void QueueSave()
     {
         if (_state.Session is not { Path: not null } session || _disposed) return;
+        if (_state.NeedsReview)
+        {
+            _state.Status = "本机有未保存的修改，请核对文件版本";
+            return;
+        }
         _saveDelay?.Cancel();
         var request = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
         _saveDelay = request;
@@ -175,7 +193,10 @@ public sealed partial class NotesWorkspace : Control, IDisposable
         catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException or InvalidOperationException)
         {
             if (!token.IsCancellationRequested && !_disposed && ReferenceEquals(_state.Session, session))
+            {
+                if (error is NotesConflictException) _state.NeedsReview = true;
                 _state.Status = error.Message;
+            }
         }
         finally
         {

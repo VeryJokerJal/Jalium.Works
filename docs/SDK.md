@@ -431,6 +431,42 @@ await notes.LockSectionAsync(sectionId, next.Revision, cancellationToken);
 
 实现使用 .NET 的 [PBKDF2](https://learn.microsoft.com/en-us/dotnet/api/system.security.cryptography.rfc2898derivebytes.pbkdf2?view=net-10.0) 和 [AES-GCM](https://learn.microsoft.com/en-us/dotnet/api/system.security.cryptography.aesgcm.encrypt?view=net-10.0)。每个分区使用独立随机盐，PBKDF2-HMAC-SHA256 迭代 600,000 次，生成 256 位密钥。每次加密生成新的 12 字节随机 nonce，并校验工作区、分区和索引元数据。请在会话结束时释放 `NotesSession`。跨分区共用的附件需要先拆为独立副本。分区密码仅保护本地文件，尚无在线用户权限管理。[可运行示例](../samples/Jalium.Works.Sdk.Headless/NotesWorkspaceExample.cs)
 
+### 笔记离线同步与冲突副本
+
+同一份 `.jnotes` 在两个窗口或设备上分别编辑后，可以核对版本再合并。桌面版从笔记目录进入「检查文件更改」。自动保存遇到冲突时，也可以用状态栏的「核对版本」。预览按页列出来源和处理方式，关闭预览会保留未提交的本机改动。
+
+| 同一底稿上的操作 | 确认后的结果 |
+| --- | --- |
+| 两边分别编辑不同对象 | 同一页面保留双方的编辑。 |
+| 同一对象出现不同的编辑 | 文件中的页面保留原标识。本机版本存成独立的冲突副本，副本内的链接指向复制后的对象。 |
+| 一方删除页面，另一方编辑 | 保持删除状态，把编辑过的内容放到可见副本。移入回收站的原页仍能恢复。 |
+| 预览后继续编辑，或其他人再次保存 | 旧预览失效，需要重新检查。 |
+| 受保护分区发生变化，或笔记本层级无法合并 | 暂停写入，可用「另存本机副本」保存当前版本再分别核对。已解锁的分区在副本中仍加密。 |
+
+```csharp
+using var local = await NotesSdk.OpenAsync(path, cancellationToken);
+// 这里的 local 可以带有尚未保存的本机编辑。
+var review = await local.ReviewSyncAsync(cancellationToken);
+foreach (var page in review.Pages)
+    Console.WriteLine($"{page.Title}  {page.Origin}  {page.CopyTitle}");
+
+if (review.HasIncomingChanges && await confirmAsync(review))
+    await local.AcceptSyncAsync(review, cancellationToken);
+```
+
+`confirmAsync` 由宿主实现。确认操作会检查会话和底稿版本，并在写入前再次比对文件摘要。需要保留原始本机版本时，在确认前调用 `await local.SaveRecoveryCopyAsync(newPath, cancellationToken)`，目标必须是新文件。另存副本不会切换当前工作区。遇到保存冲突时，桌面可在备份后选择「保留副本并载入原文件」。宿主可把 `SaveRecoveryCopyAsync` 返回的凭据传入 `ReopenAfterRecoveryAsync`。它会检查备份文件与本机修订，返回新的原文件会话，由宿主决定何时切换并释放旧会话。
+
+离线传递时，发送方使用「制作更改包」选择双方都持有的较早底稿，接收方通过「载入更改包」预览。SDK 对应操作如下。
+
+```csharp
+var data = NotesSdk.ExportChanges(basis, edited);
+var review = await receiver.ReviewChangesAsync(data, cancellationToken);
+if (await confirmAsync(review))
+    await receiver.AcceptSyncAsync(review, cancellationToken);
+```
+
+`NotesSdk.ApplyChanges(basis, data)` 可只在内存中重建快照。更改包 `.jnotesdiff` 携带变化的对象、节点、历史、附件与必要的顺序信息。未改动的附件和密封分区不会重复打包。**更改包包含明文数据**，请通过可信渠道传递给有权查看笔记的人。底稿与结果摘要用于发现版本不匹配和损坏，不能验证发送者身份。存在打开的受保护分区时须先锁定，受保护分区本身的变更不支持增量合并。当前支持本地文件核对与手动传递，尚未提供在线后台同步。
+
 ### 笔记格式迁移与单页分享
 
 在「新建 → 从文件导入页面」选择文件，先查看迁移报告，再确认添加到已解锁的分区。导入会分配新的页面、卡片和附件标识，原始文件不变。选择「分享与导出」可复制页面链接或文字，也可另存为新文件。受保护页面生成的副本不继承分区密码。

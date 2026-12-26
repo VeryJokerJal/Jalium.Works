@@ -164,6 +164,7 @@ public sealed partial class NotesWorkspace
             }
             DisposeCards();
             Session = session;
+            NeedsReview = false;
             ResetLibrary();
             Query = Tag = "";
             Recognition = null;
@@ -433,11 +434,19 @@ public sealed partial class NotesWorkspace
             {
                 if (session.Path is null) { Status = "当前笔记保存在内存中"; return; }
                 await session.SaveAsync(_owner._lifetime.Token);
-                if (!_owner._disposed) Status = "已保存到此设备";
+                if (!_owner._disposed && Session == session)
+                {
+                    NeedsReview = false;
+                    Status = session.HasPendingChanges ? "有未保存的修改" : "已保存到此设备";
+                }
             }
             catch (OperationCanceledException) when (_owner._disposed) { }
             catch (Exception error) when (Expected(error))
-            { if (!_owner._disposed) Status = error.Message; }
+            {
+                if (_owner._disposed || Session != session) return;
+                if (error is NotesConflictException) NeedsReview = true;
+                Status = error.Message;
+            }
         }
 
         private void CopyText()

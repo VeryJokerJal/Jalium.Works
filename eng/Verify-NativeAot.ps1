@@ -476,7 +476,8 @@ JALIUM_WORKS_VERIFY_COMMANDS=restart "$1"
     $notesExitCode = $LASTEXITCODE
     $notesEvidence | Out-Host
     if ($notesExitCode -ne 0 -or $notesEvidence -notcontains 'NOTES_WORKSPACE_OK' -or
-        $notesEvidence -notcontains 'WORKS_NOTES_RECOVERY_OK' -or $notesEvidence -notcontains 'WORKS_NOTES_EXCHANGE_OK') {
+        $notesEvidence -notcontains 'WORKS_NOTES_RECOVERY_OK' -or $notesEvidence -notcontains 'WORKS_NOTES_EXCHANGE_OK' -or
+        $notesEvidence -notcontains 'WORKS_NOTES_SYNC_OK') {
         throw 'The native notes verification failed.'
     }
 

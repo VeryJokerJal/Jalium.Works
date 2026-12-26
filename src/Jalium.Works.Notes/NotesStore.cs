@@ -27,9 +27,8 @@ internal static class NotesStore
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         // Cooperating processes serialize verification and replacement using an adjacent exclusive handle.
         using var gate = await AcquireAsync(path + ".lock", token).ConfigureAwait(false);
-        bool exists = File.Exists(path);
-        string? actual = exists ? Digest(await ReadAsync(path, token).ConfigureAwait(false)) : null;
-        if (actual != expected) throw new NotesConflictException("工作区文件已被另一个会话更改，请重新打开。");
+        await VerifyAsync(path, expected, token).ConfigureAwait(false);
+        bool exists = expected is not null;
         int version = snapshot.History.IsEmpty && snapshot.LockedSections.IsEmpty && !snapshot.Nodes.Any(n => n.DeletedUtc.HasValue)
             ? 1 : Version;
         var payload = JsonSerializer.SerializeToUtf8Bytes(new NotesStoreRecord(version, snapshot), NotesJson.Default.NotesStoreRecord);
@@ -48,6 +47,15 @@ internal static class NotesStore
         }
         finally { if (File.Exists(partial)) File.Delete(partial); }
         return Digest(payload);
+    }
+
+    internal static async Task VerifyAsync(string path, string? expected, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        string? actual = File.Exists(path) ? Digest(await ReadAsync(path, token).ConfigureAwait(false)) : null;
+        if (actual != expected) throw new NotesConflictException(expected is null
+            ? "目标文件已存在。请为副本选择一个新文件名。"
+            : "磁盘上的笔记已有变化。请先检查更改，或另存本机副本。");
     }
 
     private static async Task<FileStream> AcquireAsync(string path, CancellationToken token)
@@ -85,6 +93,7 @@ internal sealed record NotesStoreRecord(int Version, NotesSnapshot Snapshot);
 [JsonSerializable(typeof(NotesStoreRecord))]
 [JsonSerializable(typeof(NotesSectionContent))]
 [JsonSerializable(typeof(NotesPackageRecord))]
+[JsonSerializable(typeof(NotesDeltaDocument))]
 internal sealed partial class NotesJson : JsonSerializerContext;
 
 public sealed class NotesAssetBytesConverter : JsonConverter<ImmutableArray<byte>>

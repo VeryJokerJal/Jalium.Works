@@ -97,6 +97,29 @@
     </sdk:WorkButton>
   </DataTemplate>
 
+  <DataTemplate x:Key="Notes.SyncRow">
+    <Border BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,0,0,1" Padding="1,10,2,10">
+      <DockPanel>
+        <TextBlock DockPanel.Dock="Right" Text="{Binding Label}" Margin="12,1,0,0" VerticalAlignment="Center">
+          <TextBlock.Style>
+            <Style TargetType="{x:Type TextBlock}" BasedOn="{StaticResource Works.GroupLabel}">
+              <Setter Property="Foreground" Value="{DynamicResource Works.Accent}" />
+              <Style.Triggers>
+                <DataTrigger Binding="{Binding IsConflict}" Value="True">
+                  <Setter Property="Foreground" Value="{DynamicResource Works.Warn}" />
+                </DataTrigger>
+              </Style.Triggers>
+            </Style>
+          </TextBlock.Style>
+        </TextBlock>
+        <StackPanel>
+          <TextBlock Style="{StaticResource Works.BodyText}" FontWeight="SemiBold" Text="{Binding Title}" TextTrimming="CharacterEllipsis" />
+          <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Detail}" TextWrapping="Wrap" LineHeight="19" Margin="0,3,0,0" />
+        </StackPanel>
+      </DockPanel>
+    </Border>
+  </DataTemplate>
+
   <Style x:Key="Notes.Cell" TargetType="{x:Type TextBox}" BasedOn="{StaticResource Works.Field}">
     <Setter Property="CornerRadius" Value="0" />
     <Setter Property="BorderThickness" Value="1,0,0,1" />
@@ -234,6 +257,8 @@
                                   Content="管理所选项目" Command="{Binding Library}" CommandParameter="Manage" />
                   <sdk:WorkButton x:Name="PART_ProtectSection" Style="{StaticResource Works.Nav}" Height="34" Icon="&#xE72E;"
                                   Content="{Binding ProtectionLabel}" IsEnabled="{Binding HasSection}" Command="{Binding Library}" CommandParameter="Protect" />
+                  <sdk:WorkButton x:Name="PART_CheckNotes" Style="{StaticResource Works.Nav}" Height="34" Icon="&#xE895;"
+                                  Content="{Binding SyncLabel}" Visibility="{Binding FileSyncEntry}" Command="{Binding Library}" CommandParameter="Sync" />
                   <sdk:WorkButton x:Name="PART_RecycleBin" Style="{StaticResource Works.Nav}" Height="34" Icon="&#xE74D;"
                                   Content="{Binding TrashLabel}" Command="{Binding Library}" CommandParameter="Bin" />
                 </StackPanel>
@@ -359,6 +384,9 @@
                   </DockPanel>
                 </WrapPanel>
                 <DockPanel>
+                  <sdk:WorkButton x:Name="PART_ReviewSave" DockPanel.Dock="Right" Style="{StaticResource Works.Outline}" Height="29"
+                                  Content="核对版本" Margin="7,0,0,0" Padding="8,0" Command="{Binding Library}" CommandParameter="Sync"
+                                  Visibility="{Binding SyncAlert}" AccessibleName="核对笔记保存冲突" />
                   <TextBlock DockPanel.Dock="Right" Style="{StaticResource Works.SecondaryText}" Text="{Binding SelectedTags}"
                              TextTrimming="CharacterEllipsis" MaxWidth="165" />
                   <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Status}" TextTrimming="CharacterEllipsis"
@@ -508,6 +536,52 @@
                           </StackPanel>
                         </sdk:WorkButton>
                       </UniformGrid>
+                    </StackPanel>
+                    <StackPanel Visibility="{Binding FileSyncPanel}">
+                      <Border Background="{DynamicResource Works.Rail}" Padding="14,12,14,13" CornerRadius="9">
+                        <StackPanel>
+                          <DockPanel Margin="0,0,0,9">
+                            <sdk:WorkGlyph DockPanel.Dock="Left" Text="&#xE895;" Width="16" Height="16" Margin="0,0,8,0" Foreground="{DynamicResource Works.Accent}" />
+                            <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding SyncSource}" TextTrimming="CharacterEllipsis" />
+                          </DockPanel>
+                          <TextBlock Style="{StaticResource Works.SectionTitle}" FontSize="18" TextWrapping="Wrap" Text="{Binding SyncTitle}" />
+                          <TextBlock Style="{StaticResource Works.BodyText}" FontSize="14" LineHeight="22" TextWrapping="Wrap"
+                                     Margin="0,7,0,0" Text="{Binding SyncMessage}" automation:AutomationProperties.Name="{Binding SyncMessage}" />
+                        </StackPanel>
+                      </Border>
+                      <sdk:WorkItemsControl ItemsSource="{Binding SyncRows}" ItemTemplate="{StaticResource Notes.SyncRow}" Margin="1,0,1,0" />
+                      <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,6,0,0" Visibility="{Binding MoreChanges}">
+                        <sdk:WorkButton Content="上一组" Height="30" Padding="8,0" IsEnabled="{Binding HasPrevious}"
+                                        Command="{Binding Library}" CommandParameter="PrevChanges" />
+                        <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding SyncRange}" VerticalAlignment="Center" Margin="14,0" />
+                        <sdk:WorkButton Content="下一组" Height="30" Padding="8,0" IsEnabled="{Binding HasNext}"
+                                        Command="{Binding Library}" CommandParameter="NextChanges" />
+                      </StackPanel>
+                      <WrapPanel Margin="0,13,0,1">
+                        <sdk:WorkButton x:Name="PART_SyncNow" Style="{StaticResource Works.Primary}" Content="{Binding SyncAction}" Height="35"
+                                        Visibility="{Binding SyncReady}" Command="{Binding Library}" CommandParameter="AcceptSync" Margin="0,0,8,6" />
+                        <sdk:WorkButton x:Name="PART_SaveRecovery" Style="{StaticResource Works.Outline}" Content="另存本机副本" Height="35"
+                                        Visibility="{Binding SyncActions}" Command="{Binding Library}" CommandParameter="SaveRecovery" Margin="0,0,8,6" />
+                        <sdk:WorkButton x:Name="PART_RefreshSync" Content="{Binding CheckAction}" Height="35" Padding="8,0"
+                                        Command="{Binding Library}" CommandParameter="Sync" Margin="0,0,0,6" />
+                      </WrapPanel>
+                      <StackPanel Visibility="{Binding SyncActions}">
+                        <TextBlock Style="{StaticResource Works.SecondaryText}" Text="另存副本会保留分区保护，原文件保持不变。"
+                                   Margin="1,1,0,12" TextWrapping="Wrap" LineHeight="19" />
+                        <Border BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,1,0,0" Padding="0,12,0,0">
+                          <StackPanel>
+                            <TextBlock Style="{StaticResource Works.GroupLabel}" Text="离线传递" />
+                            <TextBlock Style="{StaticResource Works.SecondaryText}" Text="双方需使用同一份底稿。只载入来源可信的更改包。"
+                                       TextWrapping="Wrap" LineHeight="19" Margin="0,4,0,7" />
+                            <WrapPanel>
+                              <sdk:WorkButton Content="载入更改包" Icon="&#xE896;" Height="31" Padding="7,0" Margin="0,0,6,0"
+                                              Command="{Binding Library}" CommandParameter="OpenChanges" />
+                              <sdk:WorkButton Content="制作更改包" Icon="&#xE898;" Height="31" Padding="7,0"
+                                              Command="{Binding Library}" CommandParameter="CreateChanges" />
+                            </WrapPanel>
+                          </StackPanel>
+                        </Border>
+                      </StackPanel>
                     </StackPanel>
                     <StackPanel Visibility="{Binding TransferPanel}">
                       <Border Background="{DynamicResource Works.Paper}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="1" CornerRadius="8" Padding="12,11">

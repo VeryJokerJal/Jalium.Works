@@ -177,14 +177,14 @@ public sealed partial class NotesWorkspace
         public string RemoveLabel => _panel == "History" ? "删除版本" : "永久删除";
         public string PanelTitle => _panel switch
         {
-            "New" => "新建笔记", "Copy" => "分享与导出", "Manage" => "管理所选项目", "History" => "历史版本",
+            "Sync" => "核对笔记版本", "New" => "新建笔记", "Copy" => "分享与导出", "Manage" => "管理所选项目", "History" => "历史版本",
             "Transfer" => _import is null ? "导出确认" : "导入报告",
             "Bin" => "回收站", "Protect" => "保护分区", "Unlock" => "解锁分区", "Remove" => "移除分区密码",
             "Lock" => "锁定分区", "Trash" => "移入回收站", "Purge" => "永久删除页面",
             "DeleteVersion" => "删除历史版本", _ => ""
         };
         public double PanelWidth => Math.Max(260, Math.Min(_width - 24,
-            _panel switch { "History" or "Bin" => 614, "New" or "Transfer" => 490, _ => 422 }));
+            _panel switch { "History" or "Bin" => 614, "Sync" => 532, "New" or "Transfer" => 490, _ => 422 }));
         public string PrimaryLabel => _panel switch
         {
             "Protect" => "设置密码并锁定", "Lock" => "保存并锁定", "Unlock" => "解锁",
@@ -208,7 +208,7 @@ public sealed partial class NotesWorkspace
         {
             foreach (var name in new[] { nameof(HasPage), nameof(HasSection), nameof(ProtectionLabel), nameof(SectionTitle),
                 nameof(TrashLabel), nameof(BlankPage), nameof(BlankIcon), nameof(BlankTitle), nameof(BlankHint), nameof(BlankAction),
-                nameof(CanMovePage), nameof(CanTrashPage), nameof(CanImport), nameof(PrivateCopy) }) Notify(name);
+                nameof(CanMovePage), nameof(CanTrashPage), nameof(CanImport), nameof(PrivateCopy), nameof(FileSyncEntry) }) Notify(name);
         }
 
         private void ShowPanel(string panel, string? origin = null)
@@ -218,7 +218,7 @@ public sealed partial class NotesWorkspace
             _panel = panel;
             PanelError = "";
             foreach (var name in new[] { nameof(CanNavigate), nameof(Panel), nameof(PanelWidth), nameof(TimelineWidth), nameof(PanelTitle), nameof(NewPanel),
-                nameof(TransferPanel), nameof(CanTransfer), nameof(TransferInfo), nameof(TransferTitle), nameof(TransferCommand),
+                nameof(FileSyncPanel), nameof(TransferPanel), nameof(CanTransfer), nameof(TransferInfo), nameof(TransferTitle), nameof(TransferCommand),
                 nameof(TransferMessage), nameof(PrivateCopy), nameof(ManagePanel), nameof(CopyPanel), nameof(SecurityPanel), nameof(NeedsPassword), nameof(NeedsRepeat),
                 nameof(MayRemove), nameof(SecurityMessage), nameof(PrimaryLabel), nameof(Confirmation), nameof(ConfirmationMessage),
                 nameof(TimelinePanel), nameof(SaveVersionPanel), nameof(EmptyTitle), nameof(EmptyHelp), nameof(RestoreLabel),
@@ -236,6 +236,7 @@ public sealed partial class NotesWorkspace
         {
             _target = null;
             ClearTransfer();
+            ResetSync();
             DetailTitle = Details = Entry = "";
             Timeline = MoveTargets = NewTypes = [];
             Notify(nameof(Timeline));
@@ -247,7 +248,9 @@ public sealed partial class NotesWorkspace
         {
             if (!PanelOpen || Working) return;
             var target = _origin;
+            bool resumeSave = _panel == "Sync" && !NeedsReview && Session is { HasPendingChanges: true };
             ResetLibrary();
+            if (resumeSave) _owner.QueueSave();
             if (target.Length > 0) _owner.FocusLibrary(target);
         }
 
@@ -297,6 +300,13 @@ public sealed partial class NotesWorkspace
                         break;
                     case "Confirm": ConfirmRemoval(); break;
                     case "Copy" when HasPage: ShowPanel("Copy", "PART_CopyNote"); break;
+                    case "Sync": _ = ReviewFileAsync(); break;
+                    case "AcceptSync" when _panel == "Sync": _ = AcceptFileAsync(); break;
+                    case "SaveRecovery" when _panel == "Sync": _ = SaveSideFileAsync(true); break;
+                    case "OpenChanges" when _panel == "Sync": _ = ChooseSourceAsync(false); break;
+                    case "CreateChanges" when _panel == "Sync": _ = ChooseSourceAsync(true); break;
+                    case "PrevChanges" when _panel == "Sync": ShowRows(-6); break;
+                    case "NextChanges" when _panel == "Sync": ShowRows(6); break;
                     case "Import": _ = PickImportAsync(); break;
                     case "Transfer": _ = TransferAsync(); break;
                     case "Html": ReviewExport(NotesFormat.Html); break;

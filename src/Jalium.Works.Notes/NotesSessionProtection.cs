@@ -6,7 +6,7 @@ public sealed partial class NotesSession
 {
     private enum SectionAction { Protect, Unlock, Lock, RemovePassword }
     private readonly Dictionary<Guid, NotesSectionKey> _keys = [];
-    private bool _changingProtection, _disposed;
+    private bool _exclusiveUpdate, _disposed;
 
     /// <summary>Protect and close a section. File-backed sessions replace the file before reporting success.</summary>
     public Task<NotesSnapshot> ProtectSectionAsync(Guid sectionId, long expectedRevision, string password,
@@ -42,7 +42,7 @@ public sealed partial class NotesSession
                 if (!before.Nodes.Any(n => n.Id == sectionId && n.Kind == NotesNodeKind.Section))
                     throw new ArgumentException("笔记分区不存在。", nameof(sectionId));
                 currentKey = _keys.GetValueOrDefault(sectionId)?.Copy();
-                _changingProtection = true;
+                _exclusiveUpdate = true;
             }
             next = await Task.Run(() =>
             {
@@ -114,7 +114,7 @@ public sealed partial class NotesSession
         {
             currentKey?.Dispose();
             newKey?.Dispose();
-            lock (_gate) _changingProtection = false;
+            lock (_gate) _exclusiveUpdate = false;
             _saveGate.Release();
         }
         Changed?.Invoke(this, next);

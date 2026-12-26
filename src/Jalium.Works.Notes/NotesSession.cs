@@ -132,7 +132,7 @@ public sealed partial class NotesSession : IDisposable
         lock (_gate)
         {
             ThrowIfDisposed();
-            if (_changingProtection) throw new NotesConflictException("正在更改分区保护，请稍后再试。");
+            if (_exclusiveUpdate) throw new NotesConflictException("正在更新工作区，请稍后再试。");
             var previous = _snapshot;
             if (previous.Revision != expectedRevision) throw new NotesConflictException("笔记已更改，请重新读取当前版本。");
             committed = previous;

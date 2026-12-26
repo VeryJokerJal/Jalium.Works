@@ -77,7 +77,15 @@ internal sealed partial class WorkspaceModel
             Navigate(WorkspacePage.Visio);
             throw new InvalidOperationException("图示正在保存或有未应用的编辑，请先完成或取消编辑。");
         }
-        if (_notes is not null) await _notes.FlushAsync(_lifetime.Token);
+        if (_notes is not null)
+        {
+            try { await _notes.FlushAsync(_lifetime.Token); }
+            catch (Jalium.Works.Notes.NotesConflictException)
+            {
+                Navigate(WorkspacePage.Notes);
+                throw;
+            }
+        }
         if (_mail is not null) await _mail.FlushAsync(_lifetime.Token);
     }
 }

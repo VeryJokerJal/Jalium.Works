@@ -63,6 +63,20 @@ internal static class NotesWorkspaceExample
             Console.WriteLine("WORKS_NOTES_EXCHANGE_OK");
         }
 
+        // Prepare competing offline edits against an identical base. Review does not alter the saved example.
+        using (var sender = NotesSdk.FromSnapshot(restored))
+        {
+            var updated = sender.Apply(restored.Revision, new PasteNotesTable(table.Id, 2, 1, "已交接"));
+            var delta = NotesSdk.ExportChanges(restored, updated);
+            reopened.Apply(restored.Revision, new PasteNotesTable(table.Id, 2, 1, "现场清点"));
+            var check = await reopened.ReviewChangesAsync(delta, token);
+            if (check.ConflictCount != 1 || check.Pages.Single().CopyPageId is null ||
+                !NotesSdk.ExportPageText(reopened.Snapshot, page.Id).Contains("现场清点", StringComparison.Ordinal) ||
+                !NotesSdk.ExportPageText(NotesSdk.ApplyChanges(restored, delta), page.Id).Contains("已交接", StringComparison.Ordinal))
+                throw new InvalidDataException("Offline changes failed to preserve both versions of the table.");
+            Console.WriteLine("WORKS_NOTES_SYNC_OK");
+        }
+
         // Exercise private sections on a separate in-memory session. The sample file remains usable.
         using var copy = NotesSdk.FromSnapshot(restored);
         string password = Guid.NewGuid().ToString("N");
