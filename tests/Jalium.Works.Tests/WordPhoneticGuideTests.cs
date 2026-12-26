@@ -1,4 +1,6 @@
 using System.IO.Compression;
+using System.Text;
+using System.Text.Json.Nodes;
 using System.Xml.Linq;
 using OpenXmlValidator = DocumentFormat.OpenXml.Validation.OpenXmlValidator;
 using WordPackage = DocumentFormat.OpenXml.Packaging.WordprocessingDocument;
@@ -13,6 +15,39 @@ public sealed class WordPhoneticGuideTests
 {
     [Fact]
     public Task PublicSdkExampleKeepsTheGuideSeparateAcrossFormats() => WordPhoneticGuideExample.RunAsync(default);
+
+    [Theory]
+    [InlineData(1)]
+    [InlineData(2)]
+    public async Task EarlierNativeBodyAndTableParagraphsCanStillBeOpenedAndAnnotated(int schema)
+    {
+        var body = TextParagraph.Create("重庆");
+        var cell = TextParagraph.Create("银行");
+        var table = new TextTable(Guid.NewGuid(), body.Id, [130], [new(Guid.NewGuid(), [new(Guid.NewGuid(), [cell])])]);
+        var original = new TextDocument(Guid.NewGuid(), [body], new()) { Tables = [table] };
+        await using var word = WordSdk.FromDocument(original);
+        using var data = new MemoryStream();
+        await word.SaveCopyAsync(data, Format.Works);
+        const string marker = "JALIUM-WORKS\n";
+        var package = JsonNode.Parse(data.ToArray().AsSpan(marker.Length))!.AsObject();
+        var model = package["model"]!;
+        Assert.True(model["paragraphs"]![0]!.AsObject().Remove("phoneticGuides"));
+        Assert.True(model["tables"]![0]!["rows"]![0]!["cells"]![0]!["paragraphs"]![0]!.AsObject().Remove("phoneticGuides"));
+        if (schema == 1)
+        {
+            package.Remove("model");
+            package = new JsonObject { ["schemaVersion"] = 1, ["document"] = model };
+        }
+        using var earlier = new MemoryStream(Encoding.UTF8.GetBytes(marker + package.ToJsonString()));
+        await using var copy = await WordSdk.OpenAsync(earlier, new WorksOpenOptions("before.jwork"));
+        var text = WordSdk.GetDocument(copy);
+        Assert.Empty(text.Paragraphs.Single().PhoneticGuides);
+        Assert.Empty(text.Tables.Single().Rows.Single().Cells.Single().Paragraphs.Single().PhoneticGuides);
+        var guide = new TextPhoneticGuide(0, 2, "yín háng");
+        var updated = (TextDocument)new SetParagraphPhoneticGuides(cell.Id, [guide]).Apply(text);
+        Assert.Equal(guide, Assert.Single(updated.Tables.Single().Rows.Single().Cells.Single().Paragraphs.Single().PhoneticGuides));
+        Assert.Throws<InvalidDataException>(() => new SetParagraphPhoneticGuides(cell.Id, default).Apply(updated));
+    }
 
     [Theory]
     [InlineData(TextPhoneticAlignment.Center, "center")]

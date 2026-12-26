@@ -23,7 +23,8 @@ public sealed record SetParagraphPhoneticGuides(Guid ParagraphId, ImmutableArray
         if (document is not TextDocument text) throw new InvalidOperationException("仅文字文档支持拼音指南。");
         var paragraph = TextNavigation.Story(text).FirstOrDefault(item => item.Id == ParagraphId)
             ?? throw new EditConflictException("注音所在的段落已移除。");
-        if (!Guides.IsDefault && paragraph.PhoneticGuides.SequenceEqual(Guides)) return text;
+        if (Guides.IsDefault) throw new InvalidDataException("请指定注音列表，清空读音时请提供空列表。");
+        if (paragraph.PhoneticGuides.SequenceEqual(Guides)) return text;
         if (text.TrackTextRevisions)
             throw new InvalidOperationException("当前不支持跟踪注音修改，请先关闭修订。");
         var updated = paragraph with { PhoneticGuides = Guides };

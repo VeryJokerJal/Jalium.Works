@@ -85,7 +85,13 @@ public sealed record TextParagraph(
     public ImmutableArray<ParagraphLink> Links { get; init; } = [];
     public ImmutableArray<ParagraphBookmark> Bookmarks { get; init; } = [];
     public ImmutableArray<TextField> Fields { get; init; } = [];
-    public ImmutableArray<TextPhoneticGuide> PhoneticGuides { get; init; } = [];
+    // Source-generated deserialization supplies default for missing init properties in older paragraphs.
+    private readonly ImmutableArray<TextPhoneticGuide> _phoneticGuides = [];
+    public ImmutableArray<TextPhoneticGuide> PhoneticGuides
+    {
+        get => _phoneticGuides;
+        init => _phoneticGuides = value.IsDefault ? [] : value;
+    }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public TextListAssignment? Numbering { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
