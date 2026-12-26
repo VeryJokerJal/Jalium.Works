@@ -1,5 +1,4 @@
 using System.Collections.Immutable;
-using System.Text;
 using Jalium.Works.Engine;
 using Jalium.Works.Sdk;
 
@@ -56,19 +55,19 @@ internal sealed class DocumentSearchIndex
             if (string.IsNullOrWhiteSpace(row.Text)) continue;
             if (entries.Count >= MaximumFields || size >= MaximumCharacters) { incomplete = true; break; }
             int count = Math.Min(row.Text.Length, Math.Min(MaximumCharacters - size, MaximumFieldCharacters));
+            size += count;
             if (count < row.Text.Length)
             {
                 incomplete = true;
-                if (char.IsHighSurrogate(row.Text[count - 1])) count--;
+                count = RemoteSearchText.PrefixLength(row.Text, count);
             }
             if (count == 0) continue;
             entries.Add(count == row.Text.Length ? row : row with { Text = row.Text[..count] });
-            size += count;
         }
         return new(entries.ToImmutable(), incomplete, token);
     }
 
-    internal ImmutableArray<Match> Find(string text, RemoteSearchField? field, int limit, CancellationToken token)
+    internal ImmutableArray<Match> Find(string text, RemoteSearchField? field, int limit, bool includeWorksheetComments, CancellationToken token)
     {
         var found = ImmutableArray.CreateBuilder<Match>();
         foreach (int index in FindCandidates(text))
@@ -76,7 +75,8 @@ internal sealed class DocumentSearchIndex
             token.ThrowIfCancellationRequested();
             var row = _entries[index];
             if (field is { } scope && row.Field != scope) continue;
-            int start = row.Text.IndexOf(text, StringComparison.OrdinalIgnoreCase);
+            if (!includeWorksheetComments && row.Location.Kind == RemoteSearchLocationKind.WorksheetComment) continue;
+            int start = RemoteSearchText.Find(row.Text, text);
             if (start >= 0) found.Add(new(row, start, text.Length));
             if (found.Count >= limit) break;
         }
@@ -86,24 +86,10 @@ internal sealed class DocumentSearchIndex
     internal bool HasLocation(RemoteSearchLocation requested)
     {
         var target = requested with { Start = 0, Length = 0 };
-        return _entries.Any(row => row.Location == target && requested.Start <= row.Text.Length &&
-            requested.Length <= row.Text.Length - requested.Start);
+        return _entries.Any(row => row.Location == target && RemoteSearchText.ContainsRange(row.Text, requested.Start, requested.Length));
     }
 
-    internal static string Snippet(Match match)
-    {
-        string source = match.Entry.Text;
-        int left = Math.Max(0, match.Start - 48), right = Math.Min(source.Length, match.Start + match.Length + 48);
-        if (left > 0 && char.IsLowSurrogate(source[left])) left--;
-        if (right < source.Length && char.IsLowSurrogate(source[right])) right++;
-        var display = new StringBuilder(right - left + 2);
-        if (left > 0) display.Append('…');
-        foreach (char value in source.AsSpan(left, right - left))
-            if (value is not (>= '\u202A' and <= '\u202E' or >= '\u2066' and <= '\u2069'))
-                display.Append(char.IsControl(value) ? ' ' : value);
-        if (right < source.Length) display.Append('…');
-        return display.ToString();
-    }
+    internal static string Snippet(Match match) => RemoteSearchText.Snippet(match.Entry.Text, match.Start, match.Length);
 
     private IEnumerable<int> FindCandidates(string query)
     {
@@ -143,6 +129,10 @@ internal sealed class DocumentSearchIndex
                 foreach (var sheet in workbook.Sheets)
                 foreach (var (address, note) in sheet.Notes.OrderBy(value => value.Key.Row).ThenBy(value => value.Key.Column))
                     yield return new(RemoteSearchField.Comment, new(RemoteSearchLocationKind.WorksheetNote, note.Id, sheet.Id, address.Row, address.Column), note.Text);
+                foreach (var sheet in workbook.Sheets)
+                foreach (var (address, thread) in sheet.CommentThreads.OrderBy(value => value.Key.Row).ThenBy(value => value.Key.Column))
+                foreach (var message in thread.Replies.Prepend(thread.Root))
+                    yield return new(RemoteSearchField.Comment, new(RemoteSearchLocationKind.WorksheetComment, message.Id, sheet.Id, address.Row, address.Column), message.Text);
                 foreach (var sheet in workbook.Sheets)
                 foreach (var (address, cell) in sheet.Cells.OrderBy(value => value.Key.Row).ThenBy(value => value.Key.Column))
                     yield return new(RemoteSearchField.Content, new(RemoteSearchLocationKind.WorksheetCell, sheet.Id, Row: address.Row, Column: address.Column), cell.Input);

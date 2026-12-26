@@ -43,6 +43,32 @@ public partial class PowerPointEditor : IWorksPresenceSurface
         return _picked == target;
     }
 
+    /// <summary>Reveal a resolved review message, including replies on removed objects and slides.</summary>
+    public bool SelectCommentSearchResult(RemoteSearchNavigation navigation)
+    {
+        ArgumentNullException.ThrowIfNull(navigation);
+        if (Session?.Snapshot is not { Document: PresentationDocument deck } snapshot ||
+            navigation.ResolveComment(deck) is not { } hit || _commentsPane is null) return false;
+        var thread = deck.CommentThreads.First(item => item.Id == hit.ThreadId);
+        var anchor = PowerPointSdk.LocateComment(deck, thread.Anchor);
+        Guid? root = null;
+        if (anchor.SlideNumber is { } number)
+        {
+            var slide = deck.Slides[number - 1];
+            if (slide.Hidden) return false;
+            if (anchor.State == SlideCommentAnchorState.Object && anchor.ObjectId is { } id)
+            {
+                if (SlideObjectTree.Find(slide.Objects, id) is not { IsVisible: true }) return false;
+                root = SlideObjectTree.RootOf(slide.Objects, id);
+            }
+        }
+        var location = new SlideSearchLocation(anchor.SlideId, anchor.SlideNumber ?? 0, SlideTextStory.Comment, anchor.ObjectId, root)
+        {
+            Comment = new(hit.ThreadId, hit.MessageId, hit.ReplyTo, hit.Author, hit.Resolved, anchor.State)
+        };
+        return NavigateSearchMatch(new(location, navigation.Location.Start, hit.MatchedText, "", ""), snapshot.Revision);
+    }
+
     public override bool LocateCompatibilityTarget(CompatibilityTarget target)
     {
         ArgumentNullException.ThrowIfNull(target);

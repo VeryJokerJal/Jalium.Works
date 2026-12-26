@@ -210,7 +210,7 @@ public sealed class WorksDocumentSearch : Control
         private async Task RequestAsync(RemoteDocumentSearchHit? hit)
         {
             if (_busy || _owner.Client is not { } client) return;
-            var query = new RemoteDocumentSearchQuery(Text.Trim(), _kind, _field, Limit: 40);
+            var query = new RemoteDocumentSearchQuery(Text.Trim(), _kind, _field, Limit: 40) { IncludeWorksheetComments = true };
             using var request = _requests.Begin();
             if (request is null) return;
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(request.Token);
@@ -270,7 +270,18 @@ public sealed class WorksDocumentSearch : Control
                 DocumentKind.Pdf => ("PDF", "\uEA90"),
                 _ => ("文字", "\uE8A5")
             };
-            string field = hit.Field switch { RemoteSearchField.Comment => "批注", RemoteSearchField.Content => "正文", _ => "名称" };
+            string field = hit.Location.Kind switch
+            {
+                RemoteSearchLocationKind.WorksheetNote => "备注",
+                RemoteSearchLocationKind.SlideNotes => "演讲备注",
+                RemoteSearchLocationKind.TextNote => "脚注或尾注",
+                _ when hit.Field == RemoteSearchField.Comment => "批注",
+                _ when hit.Field == RemoteSearchField.Content => "正文",
+                _ => "名称"
+            };
+            if (hit.Kind == DocumentKind.Workbook && hit.Location is { Row: int row, Column: int column } &&
+                (uint)row < CellAddress.RowCount && (uint)column < CellAddress.ColumnCount)
+                field += $" · {new CellAddress(row, column)}";
             string detail = $"{type}  ·  {field}  ·  修订 {hit.Revision}";
             return new(hit.Name, glyph, detail, hit.Snippet, $"打开只读快照 {hit.Name} {detail} {hit.Snippet}",
                 new(() => { if (generation == _generation) _ = RequestAsync(hit); }));

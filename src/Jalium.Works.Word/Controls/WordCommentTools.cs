@@ -32,6 +32,19 @@ public partial class WordEditor
         _comments = null;
     }
 
+    /// <summary>Show the exact review message and its original range when the anchor still exists.</summary>
+    public bool SelectCommentSearchResult(RemoteSearchNavigation navigation)
+    {
+        ArgumentNullException.ThrowIfNull(navigation);
+        if (_comments is null || Session?.Snapshot is not { Document: TextDocument text } snapshot ||
+            navigation.ResolveComment(text) is not { } hit || !TryCommitPendingInput() ||
+            !ReferenceEquals(Session?.Snapshot, snapshot)) return false;
+        if (CommentVisibility != Visibility.Visible) ToggleComments();
+        if (!_comments.RevealSearchMessage(hit.ThreadId, hit.MessageId)) return false;
+        CommentAction(this, new(WordCommentActionKind.Locate, hit.ThreadId, "", ""));
+        return true;
+    }
+
     private void ToggleComments()
     {
         if (CommentVisibility == Visibility.Visible) { CloseComments(); return; }

@@ -152,6 +152,59 @@ public partial class WorksWindow
                 selected.ObjectIds is [var pick] && pick == title.Id, "slide search selection");
             Console.WriteLine("WORKS_SEARCH_TARGETS_OK");
 
+            var originalSize = (Width, Height);
+            Width = 1010;
+            Height = 676;
+            const string target = "最终预算已复核，请按此版本提交。";
+            string Earlier(int number) => $"第 {number} 轮预算核对已完成，等待下一组数据。";
+            var wordReview = DocumentSession.Create(DocumentKind.Text);
+            var section = TextParagraph.Create("财务组已完成年度预算复核，明细见附表。");
+            wordReview.Execute(new ReplaceParagraphs([section]));
+            var wordThread = Guid.NewGuid();
+            wordReview.Execute(new AddTextComment(wordThread, section.Id, 6, 4, new(Guid.NewGuid(), "许岚", "请核对年度预算。")));
+            for (int i = 1; i <= 6; i++)
+                wordReview.Execute(new ReplyToTextComment(wordThread, new(Guid.NewGuid(), "林锐", Earlier(i))));
+            var wordReply = Guid.NewGuid();
+            wordReview.Execute(new ReplyToTextComment(wordThread, new(wordReply, "许岚", target)));
+            await OpenResult(wordReview, DocumentKind.Text, new(RemoteSearchLocationKind.TextComment, wordReply, wordThread, Start: 2, Length: 2));
+            await Until(() => _model.ActiveTab is { Session.IsReadOnly: true, Editor: WordEditor editor } &&
+                Part<WordCommentsPanel>(editor, "PART_Comments") is { IsVisible: true, CanModify: false } comments &&
+                Part<ScrollViewer>(comments, "PART_CommentScroll") is { } scroll &&
+                VisibleText(scroll, "匹配的回复") && VisibleText(scroll, target), "scroll to the exact Word reply");
+            Console.WriteLine("WORKS_SEARCH_WORD_REPLY_OK");
+
+            var person = new WorksheetCommentPerson(Guid.NewGuid(), "陈思远");
+            var first = new WorksheetCommentMessage(Guid.NewGuid(), person.Id, "请确认汇总金额。");
+            var last = new WorksheetCommentMessage(Guid.NewGuid(), person.Id, target, ParentId: first.Id);
+            var thread = new WorksheetCommentThread(first)
+            {
+                Replies = [.. Enumerable.Range(1, 6).Select(i => new WorksheetCommentMessage(Guid.NewGuid(), person.Id,
+                    Earlier(i), ParentId: first.Id)), last]
+            };
+            book.Execute(new SetWorksheetCommentThread(sheet.Id, new(58, 6), thread, [person]));
+            await OpenResult(book, DocumentKind.Workbook, new(RemoteSearchLocationKind.WorksheetComment, last.Id, sheet.Id, 58, 6, 2, 2));
+            await Until(() => _model.ActiveTab is { Session.IsReadOnly: true, Editor: ExcelEditor editor } &&
+                editor.CapturePresenceLocation() is RemoteCellPresence { CaretRow: 58, CaretColumn: 6 } &&
+                Part<ListBox>(editor, "PART_CommentMessages") is { IsVisible: true, SelectedIndex: 7 } list &&
+                VisibleText(list, target), "scroll to the exact Excel reply");
+            Console.WriteLine("WORKS_SEARCH_WORKSHEET_REPLY_OK");
+
+            var slideThread = Guid.NewGuid();
+            deck.Execute(new AddSlideComment(slideThread, slide.Id, title.Id, new(Guid.NewGuid(), "许岚", "请同步预算数据。")));
+            for (int i = 1; i <= 6; i++)
+                deck.Execute(new ReplyToSlideComment(slideThread, new(Guid.NewGuid(), "林锐", Earlier(i))));
+            var slideReply = Guid.NewGuid();
+            deck.Execute(new ReplyToSlideComment(slideThread, new(slideReply, "陈思远", target)));
+            deck.Execute(new SetSlideCommentResolved(slideThread, true));
+            await OpenResult(deck, DocumentKind.Presentation, new(RemoteSearchLocationKind.SlideComment, slideReply, slideThread, Start: 2, Length: 2));
+            await Until(() => _model.ActiveTab is { Session.IsReadOnly: true, Editor: PowerPointEditor editor } &&
+                editor.CapturePresenceLocation() is RemoteSlidePresence { ObjectIds: [var shape] } && shape == title.Id &&
+                Part<SlideCommentsPane>(editor, "PART_SlideComments") is { IsVisible: true } pane &&
+                Part<ListBox>(pane, "PART_CommentThreads") is { IsVisible: true } list &&
+                VisibleText(list, target), "scroll to the resolved slide reply and select its shape");
+            Console.WriteLine("WORKS_SEARCH_SLIDE_REPLY_OK");
+            (Width, Height) = originalSize;
+
             _model.RemoteFilesCommand.Execute(null);
             await Until(() => panel.IsVisible, "return to search");
             service.SearchUnavailable = true;
@@ -296,6 +349,21 @@ public partial class WorksWindow
         Application.Current!.Shutdown(exit);
 
         static T? Part<T>(Control root, string part) where T : class => root.Template?.FindName(part, root) as T;
+        static bool VisibleText(FrameworkElement viewport, string text)
+        {
+            return viewport.IsVisible && FindText(viewport);
+            bool FindText(DependencyObject node)
+            {
+                if (node is TextBlock { IsVisible: true, ActualHeight: > 0, ActualWidth: > 0 } label && label.Text == text)
+                {
+                    double y = label.TranslatePoint(default, viewport).Y;
+                    return y >= -1 && y + label.ActualHeight <= viewport.ActualHeight + 1;
+                }
+                for (int i = 0; i < VisualTreeHelper.GetChildrenCount(node); i++)
+                    if (VisualTreeHelper.GetChild(node, i) is { } child && FindText(child)) return true;
+                return false;
+            }
+        }
         static WorkButton? Find(DependencyObject item, string label)
         {
             if (item is WorkButton { IsVisible: true, ActualWidth: > 0 } button &&

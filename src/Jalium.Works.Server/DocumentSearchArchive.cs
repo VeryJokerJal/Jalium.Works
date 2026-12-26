@@ -31,7 +31,7 @@ internal sealed partial class DocumentArchive
             bool titleOnly = query.Field == RemoteSearchField.Metadata && record.Kind != DocumentKind.Workbook;
             var index = titleOnly || budget.IsCancellationRequested
                 ? DocumentSearchIndex.Build(record, null, token) : await SearchIndexAsync(record, token);
-            var hits = index.Find(term, query.Field, query.Limit + 1, token);
+            var hits = index.Find(term, query.Field, query.Limit + 1, query.IncludeWorksheetComments, token);
             bool incomplete = index.Incomplete && !titleOnly;
             pending.Add(new(record, hits, incomplete));
         }
@@ -74,13 +74,14 @@ internal sealed partial class DocumentArchive
             throw Invalid("搜索定位参数无效。");
         var index = location.Kind == RemoteSearchLocationKind.DocumentName ? DocumentSearchIndex.Build(record, null, token)
             : await SearchIndexAsync(record, token);
+        bool valid = index.HasLocation(location);
         return await Locked(async () =>
         {
             var (allowed, _) = await Authorize(caller, id, RemoteDocumentRole.Reader, token);
             RequireRevision(allowed, request.Revision);
-            if (Key(allowed) == Key(record) && index.Incomplete && !index.HasLocation(location))
+            if (Key(allowed) == Key(record) && index.Incomplete && !valid)
                 throw Error(503, "SEARCH_INCOMPLETE", "暂时无法核对此搜索位置。", "请稍后重新搜索。", true);
-            if (Key(allowed) != Key(record) || !index.HasLocation(location))
+            if (Key(allowed) != Key(record) || !valid)
                 throw Error(404, "SEARCH_LOCATION_NOT_FOUND", "该版本中找不到搜索位置。", "重新搜索文档。");
             if (!File.Exists(Blob(allowed, allowed.Current.Sha256)))
                 throw Error(410, "ARTIFACT_MISSING", "此搜索版本的制品已不可用。", "通过追踪标识联系服务管理员。");

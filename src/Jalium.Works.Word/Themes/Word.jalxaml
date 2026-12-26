@@ -358,27 +358,40 @@
     </StackPanel>
   </DataTemplate>
   <DataTemplate x:Key="Works.CommentMessage">
-    <Border BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,0,0,1" Padding="0,10">
-      <StackPanel>
+    <Grid Margin="0,2">
+      <Border Background="{DynamicResource Works.Selection}" CornerRadius="7" Visibility="{Binding MatchVisibility}" />
+      <Border Background="{DynamicResource Works.Line}" Width="2" HorizontalAlignment="Left" Margin="3,8" CornerRadius="1"
+              Visibility="{Binding ReplyVisibility}" />
+      <Border Background="{DynamicResource Works.Accent}" Width="3" HorizontalAlignment="Left" Margin="3,7" CornerRadius="1.5"
+              Visibility="{Binding MatchVisibility}" />
+      <StackPanel Margin="14,8,9,9">
+        <TextBlock Style="{StaticResource Works.GroupLabel}" Text="{Binding Context}" Visibility="{Binding MatchVisibility}"
+                   Foreground="{DynamicResource Works.Accent}" FontWeight="SemiBold" Margin="0,0,0,4" automation:AutomationProperties.LiveSetting="Polite" />
         <DockPanel>
           <TextBlock DockPanel.Dock="Right" Style="{StaticResource Works.SecondaryText}" Text="{Binding Time}" Margin="8,0,0,0" />
-          <TextBlock Style="{StaticResource Works.BodyText}" Text="{Binding Author}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+          <TextBlock Style="{StaticResource Works.BodyText}" Text="{Binding Author}" ToolTip="{Binding Author}"
+                     FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
         </DockPanel>
         <TextBlock Style="{StaticResource Works.BodyText}" Text="{Binding Body}" TextWrapping="Wrap" Margin="0,5,0,0" />
       </StackPanel>
-    </Border>
+    </Grid>
   </DataTemplate>
   <Style TargetType="{x:Type works:WordCommentsPanel}">
     <Setter Property="Template">
       <ControlTemplate TargetType="{x:Type works:WordCommentsPanel}">
         <Border Background="{DynamicResource Works.Surface}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="1,0,0,0">
-          <Grid x:Name="PART_CommentsSurface" Margin="15,15,15,13">
-            <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="150" /><RowDefinition Height="*" /><RowDefinition Height="Auto" /></Grid.RowDefinitions>
+          <Grid x:Name="PART_CommentsSurface" Margin="14,12,14,10">
+            <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="*" MinHeight="58" MaxHeight="156" /><RowDefinition Height="2.2*" /><RowDefinition Height="Auto" /></Grid.RowDefinitions>
             <DockPanel LastChildFill="True" Margin="0,0,0,10">
               <sdk:WorkButton DockPanel.Dock="Right" Style="{StaticResource Works.IconButton}" Width="31" Icon="&#xE711;"
                               Command="{Binding Close}" AccessibleName="关闭批注" />
-              <sdk:WorkButton DockPanel.Dock="Right" Content="新建" Command="{Binding New}" Icon="&#xE710;" Height="32" Padding="8,0" />
-              <TextBlock Style="{StaticResource Works.SectionTitle}" Text="批注" FontSize="18" VerticalAlignment="Center" />
+              <sdk:WorkButton DockPanel.Dock="Right" Content="新建" Command="{Binding New}" Visibility="{Binding EditVisibility}" Icon="&#xE710;" Height="32" Padding="8,0" />
+              <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                <TextBlock Style="{StaticResource Works.SectionTitle}" Text="批注" FontSize="18" />
+                <Border Background="{DynamicResource Works.Rail}" Padding="6,2" CornerRadius="5" Margin="8,0,0,0" VerticalAlignment="Center">
+                  <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding CountLabel}" />
+                </Border>
+              </StackPanel>
             </DockPanel>
             <Grid Grid.Row="1">
               <ListBox x:Name="PART_CommentThreads" ItemsSource="{Binding Items}" SelectedItem="{Binding Selected, Mode=TwoWay}"
@@ -390,20 +403,26 @@
                          VerticalAlignment="Top" Margin="4,6,0,0" IsHitTestVisible="False" />
             </Grid>
             <DockPanel Grid.Row="2" LastChildFill="True" Visibility="{Binding DetailVisibility}">
-              <Border DockPanel.Dock="Top" Background="{DynamicResource Works.Rail}" CornerRadius="6" Padding="10,8" Margin="0,7,0,0">
+              <Border DockPanel.Dock="Top" Background="{DynamicResource Works.Rail}" CornerRadius="7" Padding="10,7" Margin="0,6,0,3">
                 <StackPanel>
-                  <TextBlock Style="{StaticResource Works.GroupLabel}" Text="{Binding Selected.AnchorLabel}" />
-                  <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Selected.Quote}" TextTrimming="CharacterEllipsis" Margin="0,3,0,0" />
-                  <WrapPanel Margin="0,5,0,0">
-                    <sdk:WorkButton Content="定位原文" Command="{Binding Locate}" Visibility="{Binding LocateVisibility}" Height="29" Padding="7,0" />
-                    <sdk:WorkButton Content="锚定到当前选区" Command="{Binding Reanchor}" Visibility="{Binding ReanchorVisibility}" Height="29" Padding="7,0" />
-                    <sdk:WorkButton Content="{Binding ResolveLabel}" Command="{Binding Resolve}" Height="29" Padding="7,0" />
-                  </WrapPanel>
-                  <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding History}" Visibility="{Binding HistoryVisibility}" Margin="0,3,0,0" />
+                  <DockPanel LastChildFill="True">
+                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="5,0,0,0">
+                      <sdk:WorkButton Content="定位原文" Command="{Binding Locate}" Visibility="{Binding LocateVisibility}" Height="29" Padding="7,0" />
+                      <sdk:WorkButton Content="锚定到当前选区" Command="{Binding Reanchor}" Visibility="{Binding ReanchorVisibility}" Height="29" Padding="7,0" />
+                      <sdk:WorkButton Content="{Binding ResolveLabel}" Command="{Binding Resolve}" Visibility="{Binding EditVisibility}" Height="29" Padding="7,0" />
+                    </StackPanel>
+                    <StackPanel VerticalAlignment="Center">
+                      <TextBlock Style="{StaticResource Works.GroupLabel}" Text="{Binding Selected.AnchorLabel}" ToolTip="{Binding Selected.AnchorLabel}" TextTrimming="CharacterEllipsis" />
+                      <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Selected.Quote}" ToolTip="{Binding Selected.Quote}"
+                                 TextTrimming="CharacterEllipsis" Margin="0,3,0,0" />
+                    </StackPanel>
+                  </DockPanel>
+                  <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding History}" Visibility="{Binding HistoryVisibility}" TextTrimming="CharacterEllipsis" Margin="0,3,0,0" />
                 </StackPanel>
               </Border>
-              <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-                <ItemsControl x:Name="PART_CommentMessages" ItemsSource="{Binding Messages}" ItemTemplate="{StaticResource Works.CommentMessage}" />
+              <ScrollViewer x:Name="PART_CommentScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                <ItemsControl x:Name="PART_CommentMessages" ItemsSource="{Binding Messages}" ItemTemplate="{StaticResource Works.CommentMessage}"
+                              automation:AutomationProperties.Name="批注与回复" />
               </ScrollViewer>
             </DockPanel>
             <StackPanel Grid.Row="3" Margin="0,9,0,0">

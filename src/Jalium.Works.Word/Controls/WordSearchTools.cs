@@ -84,10 +84,10 @@ public partial class WordEditor
             return;
         }
 
-        if (story == WordSearchStory.Comment && location.ContainerId is { } thread)
+        if (story == WordSearchStory.Comment && location.ContainerId is { } thread && location.ItemId is { } message)
         {
             if (CommentVisibility != Visibility.Visible) ToggleComments();
-            _comments?.RevealSearchThread(thread);
+            if (_comments?.RevealSearchMessage(thread, message) != true) return;
         }
 
         if (location.ParagraphId is not { } anchor) return;

@@ -12,6 +12,9 @@ public enum WordCommentActionKind { Add, Reply, Locate, Resolve, Reopen, Reancho
 public sealed record WordCommentAction(WordCommentActionKind Kind, Guid? ThreadId, string Author, string Body);
 
 /// <summary>A themeable view for Word comment threads and their draft actions.</summary>
+[TemplatePart(Name = "PART_CommentsSurface", Type = typeof(FrameworkElement))]
+[TemplatePart(Name = "PART_CommentThreads", Type = typeof(ListBox))]
+[TemplatePart(Name = "PART_CommentMessages", Type = typeof(ItemsControl))]
 public sealed class WordCommentsPanel : Control
 {
     private readonly CommentModel _model;
@@ -46,10 +49,27 @@ public sealed class WordCommentsPanel : Control
 
     internal void Select(Guid id) => _model.Selected = _model.Items.FirstOrDefault(item => item.Thread.Id == id);
 
-    internal void RevealSearchThread(Guid id)
+    internal bool RevealSearchMessage(Guid id, Guid messageId)
     {
-        if (_model.Selected?.Thread.Id == id || _model.Draft.Length == 0) Select(id);
-        else Message = "请先提交当前批注草稿，再定位匹配。";
+        if (_model.Selected?.Thread.Id != id && _model.Draft.Length != 0)
+        {
+            Message = "请先提交当前批注草稿，再定位匹配。";
+            return false;
+        }
+        if (_model.Items.FirstOrDefault(item => item.Thread.Id == id) is not { } thread ||
+            !thread.Thread.Messages.Any(message => message.Id == messageId)) return false;
+        Message = "";
+        _model.Selected = thread;
+        var hit = _model.Highlight(messageId);
+        _ = Dispatcher.BeginInvoke(() =>
+        {
+            if (!IsVisible || !ReferenceEquals(_model.Selected, thread) || !_model.Messages.Contains(hit)) return;
+            if (GetTemplateChild("PART_CommentThreads") is ListBox list) list.ScrollIntoView(thread);
+            if (GetTemplateChild("PART_CommentMessages") is not ItemsControl messages) return;
+            messages.UpdateLayout();
+            if (messages.ItemContainerGenerator.ContainerFromItem(hit) is FrameworkElement item) item.BringIntoView();
+        });
+        return true;
     }
 
     internal void ClearDraft() => _model.Draft = "";
@@ -73,10 +93,14 @@ public sealed class WordCommentsPanel : Control
         };
     }
 
-    private sealed record MessageRow(TextCommentMessage Message)
+    private sealed record MessageRow(TextCommentMessage Message, bool IsMatch = false)
     {
         public string Author => Message.Author;
         public string Body => Message.Body;
+        public Guid Id => Message.Id;
+        public Visibility MatchVisibility => UiState.Visible(IsMatch);
+        public Visibility ReplyVisibility => UiState.Visible(Message.ReplyTo.HasValue);
+        public string Context => Message.ReplyTo.HasValue ? "匹配的回复" : "匹配的批注";
         public string Time => Message.CreatedAt is { } date ? date.ToLocalTime().ToString("g", CultureInfo.CurrentCulture) : "时间未记录";
     }
 
@@ -113,6 +137,8 @@ public sealed class WordCommentsPanel : Control
         public string Status { get => _status; set { if (Set(ref _status, value)) Notify(nameof(StatusVisibility)); } }
         public Visibility StatusVisibility => UiState.Visible(Status.Length > 0);
         public Visibility EmptyVisibility => UiState.Visible(Items.Count == 0);
+        public string CountLabel => $"{Items.Count:N0} 条";
+        public Visibility EditVisibility => UiState.Visible(_owner.CanModify);
         public Visibility DetailVisibility => UiState.Visible(Selected is not null);
         public Visibility DraftVisibility => UiState.Visible(_owner.CanModify && (_draftNew || Selected is not null));
         public Visibility ReanchorVisibility => UiState.Visible(_owner.CanModify && Selected?.Thread.Anchor.CanLocate == false);
@@ -139,6 +165,19 @@ public sealed class WordCommentsPanel : Control
             }
         }
 
+        internal MessageRow Highlight(Guid messageId)
+        {
+            MessageRow? selected = null;
+            for (int index = 0; index < Messages.Count; index++)
+            {
+                var row = Messages[index];
+                bool match = row.Id == messageId;
+                if (row.IsMatch != match) Messages[index] = row = row with { IsMatch = match };
+                if (match) selected = row;
+            }
+            return selected ?? throw new InvalidOperationException("所选线程中找不到匹配的消息。");
+        }
+
         internal void Refresh()
         {
             Guid? preserve = Selected?.Thread.Id;
@@ -147,6 +186,7 @@ public sealed class WordCommentsPanel : Control
                 foreach (var thread in threads) Items.Add(new(thread));
             Selected = preserve is { } selected ? Items.FirstOrDefault(item => item.Thread.Id == selected) : null;
             Notify(nameof(EmptyVisibility));
+            Notify(nameof(CountLabel));
             NotifyState();
         }
 
@@ -154,6 +194,7 @@ public sealed class WordCommentsPanel : Control
         {
             New.Requery(); Send.Requery(); Locate.Requery(); Resolve.Requery(); Reanchor.Requery();
             Notify(nameof(DraftVisibility));
+            Notify(nameof(EditVisibility));
             Notify(nameof(ReanchorVisibility));
         }
 

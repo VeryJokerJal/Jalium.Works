@@ -87,6 +87,48 @@ try {
     }
     Expect @{ Uri = "$origin/v1/documents/search"; Method = 'Post'; ContentType = 'application/json'; Body = '{"text":"PrivacyBoundary"}' } 401 'AUTH_REQUIRED'
 
+    $bookUrl = "$origin/v1/documents/$($book.id)"
+    $person = [guid]::NewGuid()
+    $rootId = [guid]::NewGuid()
+    $replyId = [guid]::NewGuid()
+    $sheetId = $cell[0].location.targetId
+    $thread = @{
+        type = 'setWorksheetCommentThread'; sheetId = $sheetId; address = 'A2'
+        newPeople = @(@{ id = $person; displayName = 'Synthetic Review' })
+        thread = @{
+            root = @{ id = $rootId; personId = $person; text = 'LedgerThread first entry'; mentions = @() }
+            replies = @(@{ id = $replyId; personId = $person; parentId = $rootId; text = '👩‍💻 LedgerThread approved'; mentions = @() })
+        }
+    }
+    $bookVersion = Post "$bookUrl/commands" $ownerKey.Headers @{ baseRevision = 0; idempotencyKey = [guid]::NewGuid(); edits = @($thread) }
+    $legacy = Search $ownerKey.Headers 'LedgerThread' @{ documentId = $book.id; field = 'Comment' }
+    if ($legacy.hits.Count -ne 0 -or $legacy.hasMore) { throw 'A v1 request received an unsupported worksheet location.' }
+    $filter = @{ documentId = $book.id; field = 'Comment'; includeWorksheetComments = $true }
+    $results = Search $ownerKey.Headers 'LedgerThread' $filter
+    if ($results.hits.Count -ne 2 -or $results.hits[0].location.targetId -ne $rootId -or
+        $results.hits[1].location.targetId -ne $replyId -or $results.hits[1].location.kind -ne 'WorksheetComment' -or
+        $results.hits[1].location.containerId -ne $sheetId -or $results.hits[1].location.row -ne 1 -or
+        $results.hits[1].location.column -ne 0 -or $results.hits[1].location.start -ne 6) {
+        throw 'Workbook search lost the thread, reply, cell or UTF-16 offset.'
+    }
+    if ((Search $ownerKey.Headers '👩' $filter).hits.Count -ne 0 -or (Search $ownerKey.Headers '👩‍💻' $filter).hits.Count -ne 1) {
+        throw 'Workbook search split a text element.'
+    }
+    $replyTarget = @{ revision = $bookVersion.revision; location = $results.hits[1].location }
+    $resolvedReply = Post "$bookUrl/search/resolve" $ownerKey.Headers $replyTarget
+    if ($resolvedReply.location.targetId -ne $replyId -or $resolvedReply.modelId -ne $bookVersion.modelId) {
+        throw 'Unexpected resolved worksheet comment.'
+    }
+    $replyTarget.location.start = 0
+    $replyTarget.location.length = 2
+    Expect @{ Uri = "$bookUrl/search/resolve"; Method = 'Post'; Headers = $ownerKey.Headers; ContentType = 'application/json'
+        Body = ($replyTarget | ConvertTo-Json -Depth 6) } 404 'SEARCH_LOCATION_NOT_FOUND'
+    foreach ($key in @($readerKey, $foreignKey)) {
+        $hidden = Search $key.Headers 'LedgerThread' $filter
+        if ($hidden.hits.Count -ne 0 -or $hidden.hasMore -or $hidden.incomplete) { throw 'An unshared worksheet reply was disclosed.' }
+    }
+    Write-Output 'WORKS_SEARCH_WORKSHEET_SERVICE_OK'
+
     $comment = @{ type = 'addTextComment'; threadId = [guid]::NewGuid(); paragraphId = $original[0].location.targetId;
         start = 0; length = 15; message = @{ id = [guid]::NewGuid(); author = 'Synthetic Reviewer'; body = 'PermissionComment confidential to this document'; mentions = @() } }
     $version = Post "$url/commands" $ownerKey.Headers @{ baseRevision = 0; idempotencyKey = [guid]::NewGuid(); edits = @($comment) }

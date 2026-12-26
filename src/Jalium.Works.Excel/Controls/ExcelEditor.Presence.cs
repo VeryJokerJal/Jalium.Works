@@ -53,6 +53,21 @@ public partial class ExcelEditor : IWorksPresenceSurface
         return true;
     }
 
+    /// <summary>Select the cell and reveal the matching message without displacing a draft on another cell.</summary>
+    public bool SelectCommentSearchResult(RemoteSearchNavigation navigation)
+    {
+        ArgumentNullException.ThrowIfNull(navigation);
+        if (Session?.Snapshot is not { Document: WorkbookDocument book } snapshot ||
+            navigation.ResolveComment(book) is not { } hit || navigation.ToEditorLocation() is not RemoteCellPresence cell ||
+            PresenceSheet(cell.SheetId) is null || _grid is null) return false;
+        var address = new CellAddress(cell.CaretRow, cell.CaretColumn);
+        if (!_tools.Comments.CanReveal(cell.SheetId, address) || !TryCommitPendingInput() ||
+            !ReferenceEquals(Session?.Snapshot, snapshot)) return false;
+        if (ActiveSheet?.Id != cell.SheetId) SelectSheet(cell.SheetId, fromSearch: true);
+        return ActiveSheet?.Id == cell.SheetId && _tools.Comments.Reveal(address,
+            new(hit.ThreadId, hit.MessageId, hit.Author), snapshot.Revision);
+    }
+
     public override bool LocateCompatibilityTarget(CompatibilityTarget target)
     {
         ArgumentNullException.ThrowIfNull(target);

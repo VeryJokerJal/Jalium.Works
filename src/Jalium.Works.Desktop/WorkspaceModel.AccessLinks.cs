@@ -60,13 +60,19 @@ internal sealed partial class WorkspaceModel
         _ = _window.Dispatcher.BeginInvoke(() =>
         {
             if (ActiveTab is not { } tab || !ReferenceEquals(tab.Session, session)) return;
-            bool located = (tab.Editor, navigation.ToEditorLocation()) switch
+            bool located = (tab.Editor, navigation.Location.Kind) switch
             {
-                (Word.WordEditor word, RemoteTextPresence range) => word.SelectSearchResult(range),
-                (Excel.ExcelEditor excel, RemoteCellPresence cell) => excel.SelectSearchResult(cell),
-                (PowerPoint.PowerPointEditor deck, RemoteSlidePresence slide) => deck.SelectSearchResult(slide),
-                (IWorksPresenceSurface editor, { } spot) => editor.LocatePresence(spot),
-                _ => false
+                (Word.WordEditor word, RemoteSearchLocationKind.TextComment) => word.SelectCommentSearchResult(navigation),
+                (Excel.ExcelEditor excel, RemoteSearchLocationKind.WorksheetComment) => excel.SelectCommentSearchResult(navigation),
+                (PowerPoint.PowerPointEditor deck, RemoteSearchLocationKind.SlideComment) => deck.SelectCommentSearchResult(navigation),
+                _ => (tab.Editor, navigation.ToEditorLocation()) switch
+                {
+                    (Word.WordEditor word, RemoteTextPresence range) => word.SelectSearchResult(range),
+                    (Excel.ExcelEditor excel, RemoteCellPresence cell) => excel.SelectSearchResult(cell),
+                    (PowerPoint.PowerPointEditor deck, RemoteSlidePresence slide) => deck.SelectSearchResult(slide),
+                    (IWorksPresenceSurface editor, { } spot) => editor.LocatePresence(spot),
+                    _ => false
+                }
             };
             if (!located)
                 Inform("已打开只读快照。此位置无法自动跳转，可在文档内查找。");

@@ -236,19 +236,22 @@ public partial class ExcelEditor
 
         internal bool CanReveal(Guid sheetId, CellAddress address) => !HasDraft || (_sheetId == sheetId && _cell == address);
 
-        internal void Reveal(CellAddress address, ExcelCommentSearchLocation location, long revision)
+        internal bool Reveal(CellAddress address, ExcelCommentSearchLocation location, long revision)
         {
             if (_owner.Session is not { } session || session.Snapshot.Revision != revision ||
-                _owner.ActiveSheet is not { } sheet || sheet.CommentThreads.GetValueOrDefault(address)?.Id != location.ThreadId) return;
+                _owner.ActiveSheet is not { } sheet || sheet.CommentThreads.GetValueOrDefault(address)?.Id != location.ThreadId) return false;
             if (!IsOpen) OpenPanel();
-            if (session.Snapshot.Revision != revision) return;
+            if (session.Snapshot.Revision != revision) return false;
             RevealAnchor(sheet, address);
             if (_preview is not null) SetPreview(null);
-            if (_owner._commentMessages is { } list && _messages.FirstOrDefault(row => row.MessageId == location.MessageId) is { } message)
+            if (_owner._commentMessages is not { } list ||
+                _messages.FirstOrDefault(row => row.MessageId == location.MessageId) is not { } message) return false;
+            list.SelectedItem = message;
+            _ = _owner.Dispatcher.BeginInvoke(() =>
             {
-                list.SelectedItem = message;
-                list.ScrollIntoView(message);
-            }
+                if (list.IsVisible && ReferenceEquals(list.SelectedItem, message)) list.ScrollIntoView(message);
+            });
+            return true;
         }
 
         private void Load(Worksheet sheet, CellAddress cell, ImmutableDictionary<Guid, WorksheetCommentPerson> people, long revision)
