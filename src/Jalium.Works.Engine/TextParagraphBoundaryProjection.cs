@@ -94,6 +94,7 @@ internal static class TextParagraphBoundaryProjection
             var runs = ImmutableArray.CreateBuilder<TextRun>();
             var links = ImmutableArray.CreateBuilder<ParagraphLink>();
             var fields = ImmutableArray.CreateBuilder<TextField>();
+            var guides = ImmutableArray.CreateBuilder<TextPhoneticGuide>();
             var archived = new List<TextBoundaryRevision>();
             int length = paragraphs.SumLengths();
             Guid ending = tail.Id;
@@ -121,12 +122,14 @@ internal static class TextParagraphBoundaryProjection
                 runs.AddRange(paragraph.Runs.Where(run => run.Text.Length != 0 || run.Picture is not null));
                 links.AddRange(paragraph.Links.Select(link => link with { Start = link.Start + offset }));
                 fields.AddRange(paragraph.Fields.Select(field => field with { Start = field.Start + offset }));
+                guides.AddRange(paragraph.PhoneticGuides.Select(guide => guide with { Start = guide.Start + offset }));
             }
             return tail with
             {
                 Runs = NonEmpty(runs.ToImmutable()),
                 Links = links.ToImmutable(),
                 Fields = fields.ToImmutable(),
+                PhoneticGuides = guides.ToImmutable(),
                 Bookmarks = []
             };
         }
@@ -297,6 +300,7 @@ internal static class TextParagraphBoundaryProjection
                         };
                     })],
                 Fields = [.. fieldOwners[segment.ParagraphId].Select(field => field with { Start = field.Start - segment.Start })],
+                PhoneticGuides = TextPhoneticGuides.Slice(paragraph, segment.Start, segment.End),
                 Bookmarks = []
             });
         }

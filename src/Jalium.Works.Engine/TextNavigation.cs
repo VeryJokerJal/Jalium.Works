@@ -181,7 +181,8 @@ public static partial class TextNavigation
     public static TextParagraph ReplaceRuns(TextParagraph paragraph, ImmutableArray<TextRun> runs)
     {
         var changed = paragraph with { Runs = runs };
-        return paragraph.Links.IsEmpty && paragraph.Bookmarks.IsEmpty && paragraph.Fields.IsEmpty && !paragraph.Runs.Any(run => run.Picture is not null)
+        return paragraph.Links.IsEmpty && paragraph.Bookmarks.IsEmpty && paragraph.Fields.IsEmpty &&
+            paragraph.PhoneticGuides.IsEmpty && !paragraph.Runs.Any(run => run.Picture is not null)
             ? changed : Remap(paragraph, changed, preservePictures: true, preserveFields: true);
     }
 
@@ -221,7 +222,7 @@ public static partial class TextNavigation
         }
     }
 
-    private static bool ValidSpan(string text, int start, int length)
+    internal static bool ValidSpan(string text, int start, int length)
         => start >= 0 && length >= 0 && start <= text.Length - length && Boundary(text, start) && Boundary(text, start + length);
 
     internal static bool Boundary(string text, int offset)
@@ -232,7 +233,8 @@ public static partial class TextNavigation
     {
         if (replacement.IsDefaultOrEmpty)
             return replacement;
-        var prior = previous.Where(paragraph => !useSuppliedNavigation && (!paragraph.Links.IsEmpty || !paragraph.Bookmarks.IsEmpty) ||
+        var prior = previous.Where(paragraph => !useSuppliedNavigation && (!paragraph.Links.IsEmpty ||
+                !paragraph.Bookmarks.IsEmpty || !paragraph.PhoneticGuides.IsEmpty) ||
                 !useSuppliedFields && !paragraph.Fields.IsEmpty ||
                 !useSuppliedPictures && paragraph.Runs.Any(run => run.Picture is not null))
             .ToDictionary(paragraph => paragraph.Id);
@@ -254,6 +256,10 @@ public static partial class TextNavigation
         bool keepBookmarks = preserveNavigation && !next.Bookmarks.IsDefault && (next.Bookmarks.IsEmpty || next.Bookmarks.SequenceEqual(old.Bookmarks));
         string before = old.Text, after = next.Text;
         var (start, oldEnd, newEnd) = exactRange ?? ChangedRange(before, after);
+        if (preserveNavigation && !old.PhoneticGuides.IsEmpty && !next.PhoneticGuides.IsDefault &&
+            (next.PhoneticGuides.IsEmpty || next.PhoneticGuides.SequenceEqual(old.PhoneticGuides)))
+            next = next with { PhoneticGuides = before == after ? old.PhoneticGuides :
+                TextPhoneticGuides.Remap(old.PhoneticGuides, after, start, oldEnd, newEnd) };
         if (preservePictures)
             next = TextPictures.Reposition(old, next, start, oldEnd, newEnd);
         if (preserveFields && !next.Fields.IsDefault && (next.Fields.IsEmpty || next.Fields.SequenceEqual(old.Fields)))

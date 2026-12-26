@@ -85,6 +85,7 @@ public sealed record TextParagraph(
     public ImmutableArray<ParagraphLink> Links { get; init; } = [];
     public ImmutableArray<ParagraphBookmark> Bookmarks { get; init; } = [];
     public ImmutableArray<TextField> Fields { get; init; } = [];
+    public ImmutableArray<TextPhoneticGuide> PhoneticGuides { get; init; } = [];
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public TextListAssignment? Numbering { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]

@@ -26,13 +26,13 @@ internal static class TextStructureRevisions
 {
     internal static TextParagraph Properties(TextParagraph paragraph) => paragraph with
     {
-        Runs = [], Links = [], Fields = [], Bookmarks = [], NativeParagraphId = null
+        Runs = [], Links = [], Fields = [], Bookmarks = [], PhoneticGuides = [], NativeParagraphId = null
     };
 
     internal static TextParagraph RestoreProperties(TextParagraph paragraph, TextParagraph previous) => previous with
     {
         Runs = paragraph.Runs, Links = paragraph.Links, Fields = paragraph.Fields,
-        Bookmarks = paragraph.Bookmarks, NativeParagraphId = paragraph.NativeParagraphId
+        Bookmarks = paragraph.Bookmarks, PhoneticGuides = paragraph.PhoneticGuides, NativeParagraphId = paragraph.NativeParagraphId
     };
 
     internal static bool SameProperties(TextParagraph first, TextParagraph second)

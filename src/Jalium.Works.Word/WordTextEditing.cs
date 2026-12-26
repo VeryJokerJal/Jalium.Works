@@ -220,7 +220,7 @@ internal static class WordTextEditing
             else
                 replacement.Add(sourceHead with
                 {
-                    Id = Guid.NewGuid(), Runs = runs, Links = [], Bookmarks = [], Fields = [],
+                    Id = Guid.NewGuid(), Runs = runs, Links = [], Bookmarks = [], Fields = [], PhoneticGuides = [],
                     Pagination = sourceHead.Pagination is { } pagination ? pagination with { PageBreakBefore = null } : null
                 });
         }

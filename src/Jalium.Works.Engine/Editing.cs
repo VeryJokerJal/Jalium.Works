@@ -50,6 +50,7 @@ internal sealed class DocumentSessionClosedException() : InvalidOperationExcepti
 [JsonDerivedType(typeof(SetTextChart), "setTextChart")]
 [JsonDerivedType(typeof(SetTextProofingSettings), "setTextProofingSettings")]
 [JsonDerivedType(typeof(SetParagraphProofing), "setParagraphProofing")]
+[JsonDerivedType(typeof(SetParagraphPhoneticGuides), "setParagraphPhoneticGuides")]
 [JsonDerivedType(typeof(ApplyTextProofingSuggestion), "applyTextProofingSuggestion")]
 [JsonDerivedType(typeof(SetTextNote), "setTextNote")]
 [JsonDerivedType(typeof(DeleteTextNote), "deleteTextNote")]
@@ -1145,6 +1146,7 @@ internal static class DocumentValidation
                 TextProofing.Validate(paragraph.Proofing);
                 TextNavigation.Validate(paragraph, ids, bookmarkNames);
                 TextFields.Validate(paragraph, ids);
+                TextPhoneticGuides.Validate(paragraph);
             }
         }
     }

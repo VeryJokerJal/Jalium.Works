@@ -160,7 +160,11 @@ public sealed class WordRichPastePreview
                 bookmark with { Start = bookmark.Start - start, Length = Math.Min(bookmark.Length, end - bookmark.Start) }).ToImmutableArray();
         var fields = source.Fields.Where(field => field.Start >= start && field.Start < end &&
             field.Start + field.Length <= end).Select(field => field with { Start = field.Start - start }).ToImmutableArray();
-        return source with { Runs = runs, Links = links, Bookmarks = bookmarks, Fields = fields };
+        return source with
+        {
+            Runs = runs, Links = links, Bookmarks = bookmarks, Fields = fields,
+            PhoneticGuides = TextPhoneticGuides.Slice(source, start, end)
+        };
     }
 
     internal static TextParagraph Join(TextParagraph first, TextParagraph second)
@@ -171,7 +175,8 @@ public sealed class WordRichPastePreview
             Runs = first.Runs.AddRange(second.Runs),
             Links = first.Links.AddRange(second.Links.Select(link => link with { Start = at + link.Start })),
             Bookmarks = first.Bookmarks.AddRange(second.Bookmarks.Select(bookmark => bookmark with { Start = at + bookmark.Start })),
-            Fields = first.Fields.AddRange(second.Fields.Select(field => field with { Start = at + field.Start }))
+            Fields = first.Fields.AddRange(second.Fields.Select(field => field with { Start = at + field.Start })),
+            PhoneticGuides = first.PhoneticGuides.AddRange(second.PhoneticGuides.Select(guide => guide with { Start = at + guide.Start }))
         };
     }
 }
