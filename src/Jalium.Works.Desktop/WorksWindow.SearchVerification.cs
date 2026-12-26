@@ -185,6 +185,7 @@ public partial class WorksWindow
             await OpenResult(book, DocumentKind.Workbook, new(RemoteSearchLocationKind.WorksheetComment, last.Id, sheet.Id, 58, 6, 2, 2));
             await Until(() => _model.ActiveTab is { Session.IsReadOnly: true, Editor: ExcelEditor editor } &&
                 editor.CapturePresenceLocation() is RemoteCellPresence { CaretRow: 58, CaretColumn: 6 } &&
+                Part<CellGrid>(editor, "PART_Grid") is { } cells && AnchorVisible(cells) &&
                 Part<ListBox>(editor, "PART_CommentMessages") is { IsVisible: true, SelectedIndex: 7 } list &&
                 VisibleText(list, target), "scroll to the exact Excel reply");
             Console.WriteLine("WORKS_SEARCH_WORKSHEET_REPLY_OK");
@@ -201,7 +202,8 @@ public partial class WorksWindow
                 editor.CapturePresenceLocation() is RemoteSlidePresence { ObjectIds: [var shape] } && shape == title.Id &&
                 Part<SlideCommentsPane>(editor, "PART_SlideComments") is { IsVisible: true } pane &&
                 Part<ListBox>(pane, "PART_CommentThreads") is { IsVisible: true } list &&
-                VisibleText(list, target), "scroll to the resolved slide reply and select its shape");
+                VisibleText(list, "匹配的回复") && VisibleText(list, target) &&
+                Find(list, "回复 ") is null, "scroll to the resolved slide reply and select its shape");
             Console.WriteLine("WORKS_SEARCH_SLIDE_REPLY_OK");
             (Width, Height) = originalSize;
 
@@ -349,6 +351,14 @@ public partial class WorksWindow
         Application.Current!.Shutdown(exit);
 
         static T? Part<T>(Control root, string part) where T : class => root.Template?.FindName(part, root) as T;
+        static bool AnchorVisible(CellGrid grid)
+        {
+            var cell = grid.BoundsFor(grid.Anchor);
+            var view = grid.ContentViewport;
+            return !cell.IsEmpty && !view.IsEmpty && cell.X >= view.X - 1 && cell.Right <= view.Right + 1 &&
+                cell.Y >= view.Y - 1 && cell.Bottom <= view.Bottom + 1;
+        }
+
         static bool VisibleText(FrameworkElement viewport, string text)
         {
             return viewport.IsVisible && FindText(viewport);

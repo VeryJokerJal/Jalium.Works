@@ -111,6 +111,7 @@ public partial class ExcelEditor
         public Visibility Visibility => UiState.Visible(IsOpen);
         public Visibility NavigationVisibility => UiState.Visible(!_anchors.IsEmpty && _preview is null);
         public Visibility ThreadVisibility => UiState.Visible(_thread is not null && _preview is null);
+        public Visibility ManageVisibility => UiState.Visible(_owner.CanEdit);
         public Visibility EmptyVisibility => UiState.Visible(_thread is null && _preview is null);
         public Visibility ReplyActionVisibility => UiState.Visible(CanStartReply);
         public Visibility ComposerVisibility => UiState.Visible(CanCompose || HasDraft);
@@ -195,6 +196,7 @@ public partial class ExcelEditor
             Notify(nameof(AnchorCount));
             Notify(nameof(NavigationVisibility));
             Notify(nameof(ThreadVisibility));
+            Notify(nameof(ManageVisibility));
             Notify(nameof(EmptyVisibility));
             Notify(nameof(ReplyActionVisibility));
             Notify(nameof(ComposerVisibility));
@@ -249,7 +251,13 @@ public partial class ExcelEditor
             list.SelectedItem = message;
             _ = _owner.Dispatcher.BeginInvoke(() =>
             {
-                if (list.IsVisible && ReferenceEquals(list.SelectedItem, message)) list.ScrollIntoView(message);
+                if (!list.IsVisible || !ReferenceEquals(list.SelectedItem, message) ||
+                    !ReferenceEquals(_owner.Session, session) || session.Snapshot.Revision != revision) return;
+                // Opening the pane reduces the grid width. Reveal the anchor in the final viewport.
+                _owner.UpdateLayout();
+                if (_owner.ActiveSheet?.Id == sheet.Id && _owner._grid is { } grid && grid.Anchor == address)
+                    grid.ScrollSelectionCellIntoView(address);
+                list.ScrollIntoView(message);
             });
             return true;
         }

@@ -6362,9 +6362,9 @@
                   </Border>
                   <DockPanel Visibility="{Binding Comments.ThreadVisibility}" LastChildFill="True" Margin="0,1,0,0">
                     <sdk:WorkButton DockPanel.Dock="Right" Height="29" Padding="8,0" Content="转为备注"
-                                    Command="{Binding Comments.PreviewConversion}" />
+                                    Visibility="{Binding Comments.ManageVisibility}" Command="{Binding Comments.PreviewConversion}" />
                     <sdk:WorkButton DockPanel.Dock="Right" Height="29" Padding="8,0" Margin="0,0,4,0"
-                                    Content="{Binding Comments.ResolveLabel}" Command="{Binding Comments.ToggleResolved}" />
+                                    Content="{Binding Comments.ResolveLabel}" Visibility="{Binding Comments.ManageVisibility}" Command="{Binding Comments.ToggleResolved}" />
                     <TextBlock Style="{StaticResource Works.GroupLabel}" Foreground="{DynamicResource Works.ThreadAccent}"
                                Text="{Binding Comments.ThreadStatus}" Margin="2,0,0,0" VerticalAlignment="Center" />
                   </DockPanel>

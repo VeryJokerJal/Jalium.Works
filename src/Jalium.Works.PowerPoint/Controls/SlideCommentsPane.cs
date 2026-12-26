@@ -328,6 +328,7 @@ public partial class PowerPointEditor
             public string State => thread.Resolved ? "已解决" : "待处理";
             public Visibility PendingVisibility => UiState.Visible(!thread.Resolved);
             public Visibility ResolvedVisibility => UiState.Visible(thread.Resolved);
+            public Visibility ManageVisibility => UiState.Visible(Reply.CanExecute(null));
             public string ResolveLabel => thread.Resolved ? "重新打开" : "解决";
             public bool Selected => selected;
             public MessageRow[] Messages => messages;
@@ -353,6 +354,8 @@ public partial class PowerPointEditor
             public bool Selected => selected;
             public Visibility RootVisibility => UiState.Visible(message.ReplyTo is null);
             public Visibility ReplyVisibility => UiState.Visible(message.ReplyTo is not null);
+            public Visibility ReplyActionVisibility => UiState.Visible(message.ReplyTo is not null && Reply.CanExecute(null));
+            public string MatchLabel => message.ReplyTo.HasValue ? "匹配的回复" : "匹配的批注";
             public Visibility QuoteVisibility => UiState.Visible(quoted is not null);
             public WorksCommand Reply => reply;
         }

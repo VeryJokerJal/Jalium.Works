@@ -435,10 +435,12 @@
       <Border Width="2" CornerRadius="1" Background="{DynamicResource Works.Line}" Margin="11,0,0,0"
               HorizontalAlignment="Left" Visibility="{Binding ReplyVisibility}" />
       <StackPanel Grid.Column="1">
+        <TextBlock Style="{StaticResource Works.GroupLabel}" Text="{Binding MatchLabel}" Visibility="{Binding SearchHitVisibility}"
+                   Foreground="{DynamicResource Works.Accent}" FontWeight="SemiBold" Margin="0,4,0,0" automation:AutomationProperties.LiveSetting="Polite" />
         <DockPanel LastChildFill="True" MinHeight="23">
           <sdk:WorkButton DockPanel.Dock="Right" Content="引用回复" Command="{Binding Reply}" Height="25"
                           Foreground="{DynamicResource Works.Accent}" Padding="4,0" FontSize="12"
-                          IsCurrent="{Binding Selected}" Visibility="{Binding ReplyVisibility}"
+                          IsCurrent="{Binding Selected}" Visibility="{Binding ReplyActionVisibility}"
                           ToolTip="{Binding ReplyName}" AccessibleName="{Binding ReplyName}" />
           <TextBlock DockPanel.Dock="Right" Style="{StaticResource Works.SecondaryText}" Text="{Binding Date}"
                      ToolTip="{Binding Timestamp}" FontSize="11" Margin="6,0,3,0" VerticalAlignment="Center" />
@@ -479,11 +481,11 @@
           </Grid.ColumnDefinitions>
           <sdk:WorkButton Content="定位" Command="{Binding Locate}" Height="28" Padding="3,0" AccessibleName="定位批注目标" />
           <sdk:WorkButton Grid.Column="1" Content="回复" Command="{Binding Reply}" IsCurrent="{Binding Selected}" Height="28"
-                          Padding="3,0" AccessibleName="回复这条批注" />
+                          Padding="3,0" Visibility="{Binding ManageVisibility}" AccessibleName="回复这条批注" />
           <sdk:WorkButton Grid.Column="2" Content="{Binding ResolveLabel}" Command="{Binding Resolve}" Height="28"
-                          Padding="3,0" AccessibleName="{Binding ResolveLabel}" />
+                          Padding="3,0" Visibility="{Binding ManageVisibility}" AccessibleName="{Binding ResolveLabel}" />
           <sdk:WorkButton Grid.Column="3" Content="删除" Command="{Binding Delete}" Height="28" Padding="3,0"
-                          Foreground="{DynamicResource Works.Red}" AccessibleName="删除批注线程" />
+                          Foreground="{DynamicResource Works.Red}" Visibility="{Binding ManageVisibility}" AccessibleName="删除批注线程" />
         </Grid>
       </StackPanel>
     </Border>

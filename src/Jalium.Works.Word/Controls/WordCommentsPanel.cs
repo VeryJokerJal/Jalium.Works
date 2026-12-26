@@ -60,7 +60,7 @@ public sealed class WordCommentsPanel : Control
             !thread.Thread.Messages.Any(message => message.Id == messageId)) return false;
         Message = "";
         _model.Selected = thread;
-        var hit = _model.Highlight(messageId);
+        if (_model.Highlight(messageId) is not { } hit) return false;
         _ = Dispatcher.BeginInvoke(() =>
         {
             if (!IsVisible || !ReferenceEquals(_model.Selected, thread) || !_model.Messages.Contains(hit)) return;
@@ -165,7 +165,7 @@ public sealed class WordCommentsPanel : Control
             }
         }
 
-        internal MessageRow Highlight(Guid messageId)
+        internal MessageRow? Highlight(Guid messageId)
         {
             MessageRow? selected = null;
             for (int index = 0; index < Messages.Count; index++)
@@ -175,7 +175,7 @@ public sealed class WordCommentsPanel : Control
                 if (row.IsMatch != match) Messages[index] = row = row with { IsMatch = match };
                 if (match) selected = row;
             }
-            return selected ?? throw new InvalidOperationException("所选线程中找不到匹配的消息。");
+            return selected;
         }
 
         internal void Refresh()
