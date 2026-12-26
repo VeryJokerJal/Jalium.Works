@@ -105,7 +105,7 @@ public partial class WorksWindow : Window
         if (Environment.GetEnvironmentVariable("JALIUM_WORKS_VERIFY_COMMANDS") is "configure" or "restart")
             await VerifyCommandsAsync();
         var suite = Environment.GetEnvironmentVariable("JALIUM_WORKS_VERIFY_EDITOR_LIFETIME");
-        if (suite is "1" or "editors" or "workspace" or "charts" or "shapes")
+        if (suite is "1" or "editors" or "workspace" or "charts" or "shapes" or "search")
             await VerifySdkEditorLifetimeAsync(suite);
 #endif
     }

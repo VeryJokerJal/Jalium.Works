@@ -48,18 +48,6 @@ internal static class OfficeAuthoringExample
         if (converted.SourceFormat != DocumentFormat.Ods || converted.DocumentId != reopened.DocumentId ||
             odfResult.Cells.Single().Value.Number != 4.25)
             throw new InvalidDataException("The ODS copy lost the workbook identity or the OpenFormula result.");
-        var query = new ExcelSearchOptions("s[uU]m", ExcelSearchTarget.Formulas, sheetId)
-        {
-            UseRegularExpression = true, MatchWholeWord = true
-        };
-        var hits = await ExcelSdk.FindMatchesAsync(converted, query, cancellationToken: token);
-        var preview = await ExcelSdk.PreviewReplaceAsync(converted, query, "MAX", revision: hits.Revision, cancellationToken: token);
-        if (hits.Matches.Single().Address != cell || preview.ChangeCount != 1 || !ExcelSdk.ApplyReplace(converted, preview).Changed ||
-            (await converted.CalculateAsync(sheetId, new(cell, cell), cancellationToken: token)).Cells.Single().Value.Number != 3 ||
-            !converted.Undo() ||
-            (await converted.CalculateAsync(sheetId, new(cell, cell), cancellationToken: token)).Cells.Single().Value.Number != 4.25)
-            throw new InvalidDataException("Regular expression search did not preserve formula calculation and undo.");
-        Console.WriteLine("WORKS_EXCEL_REGEX_SEARCH_SDK_OK");
     }
 
     private static async Task VerifyProofingAsync(string directory, CancellationToken token)

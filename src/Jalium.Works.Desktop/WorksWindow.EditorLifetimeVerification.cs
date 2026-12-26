@@ -53,6 +53,7 @@ public partial class WorksWindow
             }
             if (suite is "1" or "charts") await VerifyChartClipboardAsync(profile);
             if (suite is "1" or "shapes") await VerifyShapeClipboardAsync(profile);
+            if (suite is "1" or "search") await VerifyWorksheetSearchAsync(profile);
             exitCode = 0;
         }
         catch (Exception error)
