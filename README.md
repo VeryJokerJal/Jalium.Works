@@ -1,6 +1,6 @@
 # Jalium Works
 
-Jalium Works 是基于 **Jalium.UI 跨平台框架**的原生办公工作区，也是可嵌入其他 .NET 10 应用的办公 SDK。桌面工作区汇集文字、表格、演示、PDF、笔记、邮件、日历、通讯录、待办和项目计划。开发者可以单独嵌入一个编辑器，也可以直接用 SDK 在后台读取、编辑、计算和转换文档。
+Jalium Works 是基于 **Jalium.UI 跨平台框架**的原生办公工作区，也是可嵌入其他 .NET 10 应用的办公 SDK。桌面工作区汇集文字、表格、演示、PDF、笔记、邮件、日历、通讯录、待办、项目计划和图示。开发者可以单独嵌入一个编辑器，也可以直接用 SDK 在后台读取、编辑、计算和转换文档。
 
 [平台支持](#平台支持) · [功能](#办公工作区) · [从源码运行](#从源码运行) · [SDK 接入](#jalium-works-sdk) · [发布与验证](#发布与验证)
 
@@ -59,6 +59,15 @@ Linux x64 在 Ubuntu 24.04 WSL 验证。X11 桌面实测保存 DOCX 正文、XLS
 如果切换显示器后页面空白或闪烁，按 `Ctrl+K` 搜索「重新绘制当前窗口」。这会重新布局窗口，保留已打开的文档、选区和撤销记录。「设置 → 显示设备与恢复」列出当前绘制方式、界面缩放和最近 12 条显示记录。可以清空记录，也可以选择「改用软件绘制」，重启后生效。随时可改回自动选择。
 
 Jalium 重建设备或切换到软件绘制时，工作区保留原有编辑器。开启自动恢复后，工作区会为各个窗口中符合条件的未保存文档写入恢复副本。副本只包含已经提交到文档的修改。仍在输入法候选框中的内容、只读文档和受打开密码保护的文档不在此次恢复范围内。
+
+### 图示
+
+从侧栏打开 **图示**，可直接编辑采购审批流程。点击画布左下角的加号，选择空白页，或从流程图、组织结构图、跨职能泳道、UML 类图、网络拓扑和办公平面图开始。工作区在首次编辑时创建本地图示，之后每次应用更改都会自动保存。可以重新打开 `.jdiagram` 或导出可编辑副本。
+
+- 从左边的模具拖入形状。选中形状后拖动或按方向键微调，按住 `Shift` 每次移动 8 磅。`Esc` 取消拖动，`F2` 编辑文字，`Ctrl+Enter` 应用属性，`F6` 和 `Shift+F6` 在对象间切换。
+- 选择起点，点击「连接」，再选择终点。连线随形状移动。选中连线可以修改连接点、箭头、跳线和折点。「横向布局」和「纵向布局」可整体撤销。「检查」列出遮挡、断连、重叠、文字溢出和公式问题，点击结果定位。
+- 在右侧「数据」中添加名为「数量」、值为 `6` 的字段。应用后将「属性」中的宽度改为 `=Prop.数量 * 20`。把数量改为 `7`，形状会从 120 磅变为 140 磅。若引用失效，原值和公式会保留。
+- 「导出」提供当前页 SVG 和多页 PDF，隐藏图层、禁止打印的图层及其关联连线均会省略。继续编辑请保留 `.jdiagram`。[图示 SDK 和格式范围](docs/SDK.md#图示与连接布局)
 
 ### 项目计划
 
@@ -524,6 +533,7 @@ CLI 也提供 `convert`、`cell`、`find-pdf`、`render-png` 和 `validate-pdf`�
 | `Jalium.Works.Pdf` | `PdfSdk` | `PdfReader` |
 | `Jalium.Works.Notes` | `NotesSdk` | `NotesWorkspace` |
 | `Jalium.Works.Project` | `ProjectSdk` | `ProjectWorkspace` |
+| `Jalium.Works.Visio` | `VisioSdk` | `VisioWorkspace` |
 | `Jalium.Works.Mail` | `MailSdk`、`CalendarSdk`、`ContactsSdk`、`TasksSdk` | `MailWorkspace`、`CalendarWorkspace`、`CalendarReminderCenter`、`ContactsWorkspace`、`TasksWorkspace`、`TaskReminderCenter` |
 
 各产品包的 `net10.0` 目标提供无窗口 API，Windows 目标内嵌该产品的控件和默认主题。Linux 图形宿主可以从源码引用所需产品项目，启用 `WorksLinuxDesktop=true` 后编译同一套控件与模板。`Jalium.Works.Sdk` 提供会话、命令、修订快照和远程客户端，`Jalium.Works.Engine` 提供文档模型与事务编辑，`Jalium.Works.Output` 负责固定版式、转换和导出。应用可以使用同一会话读取指定修订、提交命令、计算结果和生成制品。 [Linux 图形宿主接入](docs/SDK.md#嵌入与换肤)

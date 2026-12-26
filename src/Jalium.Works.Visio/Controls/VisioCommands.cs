@@ -51,13 +51,16 @@ public sealed partial class VisioWorkspace
                     case "Duplicate" when Figure is { } f:
                         Insert(f.Master, null, f.Shape);
                         break;
+                    case "Blank": AddPage("空白绘图", DiagramTemplate.Blank); break;
                     case "Gallery": case "Export": case "Checks":
                         var open = mode != action;
                         ResetTool();
                         if (!open) break;
                         if (action == "Checks") CheckDrawing();
+                        if (action == "Gallery") BuildGallery();
                         mode = action;
                         PanelsChanged();
+                        owner.FocusPanel(action, true);
                         break;
                     case "Svg": case "Pdf": case "Copy": PickFile(action); break;
                     case "Layout": case "Vertical":
@@ -119,12 +122,14 @@ public sealed partial class VisioWorkspace
         {
             connectionStart = null;
             Connecting = placingBend = false;
+            string previous = mode;
             mode = "";
             PanelsChanged();
+            if (previous.Length > 0) owner.FocusPanel(previous, false);
         }
 
         private void PanelsChanged() => Changed(nameof(Backdrop), nameof(Gallery), nameof(ExportPanel),
-            nameof(Checks), nameof(Connecting), nameof(NoIssues), nameof(Issues));
+            nameof(Checks), nameof(Connecting), nameof(NoIssues), nameof(Issues), nameof(PanelWidth));
 
         private void Locate(DiagramIssue issue)
         {

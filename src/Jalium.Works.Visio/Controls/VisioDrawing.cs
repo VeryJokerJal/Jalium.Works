@@ -109,6 +109,30 @@ public sealed partial class VisioWorkspace
         public double PaperHeight => Scene is null ? 0 : Page.Height * zoom;
         internal double Factor => zoom;
 
+        private void BuildGallery()
+        {
+            if (Templates.Length > 0) return;
+            Templates = [Card("流程图", DiagramTemplate.Flowchart), Card("组织结构图", DiagramTemplate.Organization),
+                Card("跨职能泳道", DiagramTemplate.Swimlane), Card("UML 类图", DiagramTemplate.ClassDiagram),
+                Card("网络拓扑", DiagramTemplate.Network), Card("办公平面图", DiagramTemplate.FloorPlan)];
+            Notify(nameof(Templates));
+
+            TemplateCard Card(string name, DiagramTemplate type)
+            {
+                var document = VisioSdk.Create(name, type);
+                var page = document.Pages[0];
+                var preview = VisioSdk.GetScene(document, page.Id);
+                var shapes = preview.Figures.ToDictionary(f => f.Shape.Id);
+                var items = DiagramArtwork.Build(preview).Select(art =>
+                {
+                    shapes.TryGetValue(art.Id, out var figure);
+                    return new DrawingItem(this, art with { Labels = [] }, 156 / page.Width,
+                        figure?.Bounds ?? new(0, 0, page.Width, page.Height), figure, true);
+                }).ToArray();
+                return new(name, items, new(() => AddPage(name, type)));
+            }
+        }
+
         private void Draw()
         {
             if (Scene is null) return;

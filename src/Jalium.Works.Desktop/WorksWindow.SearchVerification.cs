@@ -492,6 +492,15 @@ public partial class WorksWindow
                 await Until(() => Part<FrameworkElement>(drawing, "PART_DrawingPage")!.ActualWidth is > 200 and < 930, "compact diagram");
                 Part<WorkButton>(drawing, "PART_NewPage")!.PerformClick();
                 await Until(() => Find(drawing, "跨职能泳道") is not null, "diagram templates");
+                if (OperatingSystem.IsLinux())
+                {
+                    await Until(() => Part<WorkButton>(drawing, "PART_BlankPage")!.IsKeyboardFocused, "focus blank template");
+                    await SendVerificationKeysAsync("Escape");
+                    await Until(() => Part<WorkButton>(drawing, "PART_NewPage")!.IsKeyboardFocused &&
+                        !Part<WorkButton>(drawing, "PART_BlankPage")!.IsVisible, "close diagram templates and restore focus");
+                    await SendVerificationKeysAsync("Return");
+                    await Until(() => Find(drawing, "跨职能泳道") is not null, "reopen diagram templates");
+                }
                 Find(drawing, "跨职能泳道")!.PerformClick();
                 await Until(() => session.Current.Pages.Length == 2 && !drawing.IsSaving, "new diagram page");
                 if (drawing.CurrentPageId != session.Current.Pages[1].Id) throw new InvalidOperationException("Incorrect active diagram page.");

@@ -10,6 +10,7 @@
 | `Jalium.Works.Pdf` | `PdfSdk` | `PdfReader` | `Themes/Pdf.jalxaml` |
 | `Jalium.Works.Notes` | `NotesSdk` | `NotesWorkspace` | `Themes/Notes.jalxaml` |
 | `Jalium.Works.Project` | `ProjectSdk` | `ProjectWorkspace` | `Themes/Project.jalxaml` |
+| `Jalium.Works.Visio` | `VisioSdk` | `VisioWorkspace` | `Themes/Visio.jalxaml` |
 | `Jalium.Works.Mail` | `MailSdk`、`CalendarSdk`、`ContactsSdk`、`TasksSdk` | `MailWorkspace`、`CalendarWorkspace`、`CalendarReminderCenter`、`ContactsWorkspace`、`TasksWorkspace`、`TaskReminderCenter` | `Themes/Mail.jalxaml`、`Themes/Calendar.jalxaml`、`Themes/Contacts.jalxaml`、`Themes/Tasks.jalxaml` |
 
 各产品包都提供 `net10.0` 和 `net10.0-windows10.0.19041.0` 目标。Windows 目标内嵌该产品的 Jalium 控件和默认模板。宿主按需添加单个产品包，NuGet 解析所选目标用到的依赖。`Jalium.Works.Sdk`、`Jalium.Works.Engine` 和 `Jalium.Works.Output` 分别提供会话和通用宿主基础设施、办公文档模型及输出。Word 表格和 Excel 共用网格基元。跨格式工具可直接使用 `WorksSdk`。
@@ -144,6 +145,36 @@ static WorksDisplayMonitor Watch(Window window, Action queueDraftSave)
 | `Unavailable`、`Restored` | 在持续不可用时记录故障和保存草稿，恢复时重新绘制。 |
 
 窗口最小化时暂停检查。显示恢复记录由桌面宿主保管，嵌入应用自行决定保留策略。事件中只有时间、状态、绘制方式、缩放和设备丢失标志。
+
+## 图示与连接布局
+
+`Jalium.Works.Visio` 提供不可变图示模型、路由、自动布局、检查、数值计算和矢量输出。在图形宿主合并 `VisioSdk.CreateTheme()`，为 `VisioWorkspace` 指定 `StoragePath` 即可使用默认编辑器。模板内的 `PART_EditorSurface` 使用控件的 `TemplateState`，宿主仍可设置外部数据上下文。`PART_DrawingViewport`、`PART_DrawingPage` 和 `PART_Label` 分别承担视口、坐标转换和文字编辑。`SelectionId`、`CurrentPageId`、`IsSaving` 和 `HasUnappliedChanges` 可用于协调宿主导航。
+
+```csharp
+using Jalium.Works.Visio;
+
+var session = VisioSdk.FromDocument(VisioSdk.Create("采购", DiagramTemplate.Flowchart));
+var draft = session.Current;
+var page = draft.Pages[0];
+var step = page.Shapes.Single(shape => shape.Label == "核对预算");
+var update = step with
+{
+    Fields = [new("数量", "6")],
+    WidthFormula = "=Prop.数量 * 20"
+};
+var edited = await session.ApplyAsync(VisioSdk.WithShape(draft, page.Id, update));
+var scene = VisioSdk.GetScene(edited, page.Id);
+var warnings = VisioSdk.Inspect(edited, page.Id);
+var svg = VisioSdk.RenderSvg(edited, page.Id);
+var pdf = await VisioSdk.RenderPdfAsync(edited);
+```
+
+`OpenOrCreateAsync` 在首次更改时写入本地文件，`OpenAsync` 只打开已有文件。每次 `ApplyAsync` 提交一个草稿，自动重算后检查图层锁和修订。磁盘内容不符时停止写入。`UndoAsync` 和 `RedoAsync` 接收预期修订号。`SaveCopyAsync`、`ExportSvgAsync`、`ExportPdfAsync` 默认拒绝覆盖现有文件。[无窗口完整示例](../samples/Jalium.Works.Sdk.Headless/VisioDrawingExample.cs)
+
+- 图形坐标从纸面左上角起算，单位为磅。`Scale` 是实际尺寸与绘图尺寸的比值，`Paper` 控制打印纸张和边距。实例仅覆盖显式指定的母形状属性。修改母形状或公式将影响锁定图层时，整个编辑会被拒绝。
+- 连接保存起终点、方向和用户指定的折点。`GetScene` 为可见对象生成正交路径和跳线。密集路径耗尽搜索预算时返回问题编号。`PlanLayout` 在布局失败时返回原文档及原因，在 `CanApply` 为真时可提交 `Draft`。`Align` 按选择顺序使用首个形状作参照。
+- `Recalculate` 返回发生变化的单元格、引用关系、诊断和草稿。支持 `Width`、`Height`、`Prop.字段`、`Prop.字段.Value` 和页内 `Sheet.编号!Prop.字段`，可用加减乘除、幂、括号、`ABS`、`MIN`、`MAX`、`SQRT`、`ROUND` 和 `pt`、`mm`、`cm`、`in` 单位。字段值按固定区域格式解析。未知函数、循环引用、除零、越界及失效引用保留原公式和缓存。此子集参考 [ShapeSheet 单元格引用](https://learn.microsoft.com/en-us/office/client-developer/visio/about-cell-references) 和 [形状数据值](https://learn.microsoft.com/en-us/office/client-developer/visio/value-cell-shape-data-section)。
+- `.jdiagram` 是原生可编辑格式，上限 16 MiB。SVG 和 PDF 复用印刷场景，输出可见且允许打印的对象，保留图形和文字。母形状、公式、图层与编辑历史不会随静态输出迁移。VSD、VSDX、VSDM 的原格式回写尚未支持。
 
 ## 项目计划与资源排程
 

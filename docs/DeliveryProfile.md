@@ -4,7 +4,9 @@
 
 桌面目标为 Windows x64 和 Linux x64，使用 Jalium.UI 26.11.1 与 .NET 10。Windows SDK 无窗口和原生嵌入示例以独立 NuGet 消费者验证。Ubuntu 24.04 WSL 的 X11 会话验证 DOCX、XLSX、PPTX 的交互编辑与保存，以及 PDF 的渲染与文字复制。使用 Excel 16.0.20625.20108 x64 生成并计算的两份工作簿，Works 在 16 个查找与引用用例和 9 个命名公式用例上的结果一致。跨应用参考版本、字体、输入法、打印设备和大容量基准仍待冻结。
 
-0.39.0 的 Word、Excel、PowerPoint、PDF、Notes、Mail 和 Project SDK 分别发布。Windows 图形 NuGet 和 Linux 图形源码构建均内嵌本产品的 Lookless Controls、默认主题和已编译主题资源。宿主可通过各产品的 `CreateTheme()` 或 JALXAML 字典加载主题、替换控件模板，并为编辑器绑定自己的数据。Native AOT 配置覆盖 Windows 和 Linux x64 的桌面、转换 CLI、文档 API 和 SDK 宿主。 [Native AOT 构建与验收](Aot.md)
+0.39.0 源码按产品拆分为 Word、Excel、PowerPoint、PDF、Notes、Mail、Project 和 Visio SDK。Windows 图形 NuGet 和 Linux 图形源码构建均内嵌本产品的 Lookless Controls、默认主题和已编译主题资源。宿主可通过各产品的 `CreateTheme()` 或 JALXAML 字典加载主题、替换控件模板，并为编辑器绑定自己的数据。Native AOT 配置覆盖 Windows 和 Linux x64 的桌面、转换 CLI、文档 API 和 SDK 宿主。 [Native AOT 构建与验收](Aot.md)
+
+Visio 使用本地 `.jdiagram`，支持多页、图层、母形状、比例尺、手动折点与正交路由。流程图、组织结构、泳道、UML 类图、网络和办公平面图均可编辑。形状数据可驱动宽高和其他字段。支持布局撤销、问题定位、单页 SVG 和多页 PDF。原生文件保留暂不可计算的公式。完整 ShapeSheet、专业行业图库和原始 Visio 格式回写仍待实现。[图示编辑与输出](SDK.md#图示与连接布局)
 
 Project 使用本地 `.jplan` 计划，支持按日排程、分层任务、四种依赖、状态日期、关键路径、基线、资源超配和整项调平。任务看板与甘特图、依赖表、负荷明细共用同一修订。看板支持分组拖放、冲刺、检查清单、附件和活动记录。组合视图根据跨项目依赖、优先级和共享容量模拟计划快照。Project XML 和 Planner 本地 JSON 可预览后转成新计划并导出损失报告。跨时区排程、拆分任务、远程多人看板、组合持久化、二进制 MPP 和外部格式回写仍待实现。[排程规则和范围](SDK.md#项目计划与资源排程)
 

@@ -135,6 +135,22 @@ public sealed partial class VisioWorkspace
         view.Message = "已取消拖动";
     }
 
+    private void FocusPanel(string mode, bool open) => Dispatcher.BeginInvoke(() =>
+    {
+        if (disposed || !loaded || view.PanelOpen != open) return;
+        UpdateLayout();
+        var target = (mode, open) switch
+        {
+            ("Gallery", true) => "PART_BlankPage",
+            ("Export", true) => "PART_SaveAs",
+            (_, true) => "PART_ClosePanel",
+            ("Gallery", _) => "PART_NewPage",
+            ("Checks", _) => "PART_Check",
+            _ => "PART_Export"
+        };
+        (GetTemplateChild(target) as FrameworkElement)?.Focus();
+    });
+
     private void EditLabel()
     {
         if (!view.ShowInspector) view.Invoke("Inspector");
@@ -146,7 +162,12 @@ public sealed partial class VisioWorkspace
     {
         base.OnPreviewKeyDown(e);
         EscapeDrag(this, e);
-        if (e.Handled || !view.Ready || drag is { Active: true }) return;
+        if (e.Handled || !view.Ready || drag is { Active: true } || InputMethod.IsComposing) return;
+        if (view.PanelOpen)
+        {
+            if (e.Key == Key.Escape) { view.Escape(); e.Handled = true; }
+            return;
+        }
         if (e.Key == Key.Escape)
         {
             view.Escape();

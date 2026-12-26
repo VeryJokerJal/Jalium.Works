@@ -157,11 +157,12 @@ try {
                 'WORKS_SEARCH_FILTER_OK','WORKS_SEARCH_EXCERPTS_OK','WORKS_SEARCH_ACCESS_OK','WORKS_SEARCH_TARGETS_OK',
                 'WORKS_SEARCH_WORD_REPLY_OK','WORKS_SEARCH_WORKSHEET_REPLY_OK','WORKS_SEARCH_SLIDE_REPLY_OK',
                 'WORKS_TAB_OVERFLOW_OK','WORKS_SEARCH_PDF_PAGE_OK','WORKS_SEARCH_PDF_ANNOTATION_OK','WORKS_PDF_COMPACT_TOOLS_OK',
-                'WORKS_SEARCH_OUTAGE_OK','WORKS_TAB_RENAME_OK','WORKS_TAB_MENU_OK','WORKS_VISIO_DESKTOP_OK','WORKS_SOURCE_PROMPT_OK','WORKS_SOURCE_REVIEW_OK',
+                'WORKS_SEARCH_OUTAGE_OK','WORKS_TAB_RENAME_OK','WORKS_TAB_MENU_OK','WORKS_VISIO_FIELDS_OK','WORKS_VISIO_DESKTOP_OK','WORKS_SOURCE_PROMPT_OK','WORKS_SOURCE_REVIEW_OK',
                 'WORKS_SHARED_CHECKPOINT_OK','WORKS_SHARED_OFFLINE_OK') {
             if ($result -notcontains $marker) { throw "Missing desktop recovery evidence $marker." }
         }
         if ($IsLinux) {
+            if ($result -notcontains 'WORKS_VISIO_GESTURES_OK') { throw 'Missing diagram gesture verification.' }
             $profile = Join-Path $work 'desktop-profile'
             [void][IO.Directory]::CreateDirectory($profile)
             '{"initialized":true}' | Set-Content -LiteralPath (Join-Path $profile 'workspace.json') -Encoding utf8

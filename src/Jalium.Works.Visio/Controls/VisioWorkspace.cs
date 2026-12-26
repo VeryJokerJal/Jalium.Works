@@ -27,6 +27,7 @@ public sealed partial class VisioWorkspace : Control, IDisposable
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(DrawingItem))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(Caption))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(Choice))]
+    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(TemplateCard))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(LayerItem))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(Swatch))]
     public VisioWorkspace()
@@ -141,6 +142,7 @@ public sealed partial class VisioWorkspace : Control, IDisposable
     }
 
     private sealed record Choice(string Name, WorksCommand Select, bool Current = false, string Detail = "");
+    private sealed record TemplateCard(string Name, DrawingItem[] Preview, WorksCommand Select);
     private sealed record LayerItem(string Name, bool Current, string Eye, string Lock, string Printer,
         string VisibilityName, string LockName, string PrintName, WorksCommand Select, WorksCommand ToggleVisibility,
         WorksCommand ToggleLock, WorksCommand TogglePrint);
@@ -195,7 +197,9 @@ public sealed partial class VisioWorkspace : Control, IDisposable
         public double InspectorWidth => compact ? 208 : 238;
         public Choice[] Pages { get; private set; } = [];
         public Choice[] Issues { get; private set; } = [];
-        public Choice[] Templates { get; }
+        public bool PanelOpen => mode.Length > 0;
+        public double PanelWidth => mode == "Gallery" ? 608 : 374;
+        public TemplateCard[] Templates { get; private set; } = [];
         public LayerItem[] Layers { get; private set; } = [];
         public WorksCommand Action { get; }
 
@@ -204,8 +208,6 @@ public sealed partial class VisioWorkspace : Control, IDisposable
             this.owner = owner;
             this.token = token;
             Action = new(p => Invoke(p as string ?? ""));
-            Templates = new[] { "空白绘图", "流程图", "组织结构图", "跨职能泳道", "UML 类图", "网络拓扑", "办公平面图" }
-                .Select((name, index) => new Choice(name, new(() => AddPage(name, (DiagramTemplate)index)))).ToArray();
             Swatches = CreateSwatches();
         }
 
