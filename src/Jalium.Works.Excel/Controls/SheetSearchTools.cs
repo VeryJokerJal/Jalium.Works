@@ -189,7 +189,12 @@ public partial class ExcelEditor
         public bool VisibleOnly { get => _visibleOnly; set { if (Set(ref _visibleOnly, value)) Invalidate(); } }
         public string Query { get => _query; set { if (Set(ref _query, value ?? "")) Invalidate(); } }
         public string Replacement { get => _replacement; set { if (Set(ref _replacement, value ?? "") && (_preview is not null || _busy)) Invalidate(); } }
-        public string Status { get => _status; private set => Set(ref _status, value); }
+        public string Status
+        {
+            get => _status;
+            private set { if (Set(ref _status, value)) Notify(nameof(StatusVisibility)); }
+        }
+        public Visibility StatusVisibility => UiState.Visible(Status.Length > 0);
         public string FormatLabel { get => _formatLabel; private set => Set(ref _formatLabel, value); }
         public SearchRow[] Rows { get => _rows; private set => Set(ref _rows, value); }
         public bool IsOpen => _open;
@@ -207,7 +212,8 @@ public partial class ExcelEditor
         public Visibility PreviewVisibility => UiState.Visible(_preview?.Command is null);
         public Visibility ConfirmVisibility => UiState.Visible(_preview?.Command is not null);
         public string PageLabel => $"{_page + 1:N0} / {Math.Max(1, (Count + PageSize - 1) / PageSize):N0}";
-        public string CountLabel => _busy ? "正在查找…" : $"匹配 {Count:N0} {ResultUnit}";
+        public string CountLabel => _busy ? "正在查找…" : _preview is { BatchError: null } plan
+            ? $"匹配 {plan.OccurrenceCount:N0} 处 · 可替换 {plan.ChangeCount:N0} 条" : $"匹配 {Count:N0} {ResultUnit}";
         public string WholeMatchLabel => (ExcelSearchTarget)_target switch
         {
             ExcelSearchTarget.ThreadedComments => "匹配整条消息",
@@ -373,7 +379,7 @@ public partial class ExcelEditor
                     _matches = found;
                     _preview = plan;
                     SetPage(0);
-                    Status = completed ?? (plan is null ? "" : plan.BatchError ?? Summary(plan));
+                    Status = completed ?? (plan is null ? "" : plan.BatchError ?? ImpactSummary(plan));
                     int step = _pendingStep;
                     _pendingStep = 0;
                     if (step != 0 && Count > 0) Step(step);
@@ -450,12 +456,14 @@ public partial class ExcelEditor
             ClearQuery.Requery(); CaptureFormat.Requery(); ClearFormat.Requery(); Previous.Requery(); Next.Requery(); PreviousPage.Requery(); NextPage.Requery();
         }
 
-        private static string Summary(ExcelReplacePreview preview)
+        private static string ImpactSummary(ExcelReplacePreview preview)
         {
             int skipped = preview.Replacements.Count(row => row.BlockedReason is not null);
-            return $"匹配 {preview.OccurrenceCount:N0} 处 · 可替换 {preview.ChangeCount:N0} 条结果" + (skipped > 0 ? $" · 跳过 {skipped:N0} 条" : "") +
-                (preview.RemovedMentionCount > 0 ? $" · 移除 {preview.RemovedMentionCount:N0} 个提及关联" : "") +
-                (preview.RelatedCellChanges > 0 ? $" · 同步更新 {preview.RelatedCellChanges:N0} 个引用" : "");
+            var effects = new List<string>();
+            if (skipped > 0) effects.Add($"跳过 {skipped:N0} 条");
+            if (preview.RemovedMentionCount > 0) effects.Add($"移除 {preview.RemovedMentionCount:N0} 个提及关联");
+            if (preview.RelatedCellChanges > 0) effects.Add($"同步更新 {preview.RelatedCellChanges:N0} 个引用");
+            return string.Join(" · ", effects);
         }
     }
 }

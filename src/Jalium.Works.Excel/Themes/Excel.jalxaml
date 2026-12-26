@@ -2425,35 +2425,35 @@
             </Border>
             <Border x:Name="PART_ExcelSearchPane" DockPanel.Dock="Left" Width="353" Background="{DynamicResource Works.Surface}"
                     BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,0,1,0" Visibility="{Binding Search.Visibility}" ClipToBounds="True">
-              <Grid Margin="18,15,18,14">
+              <Grid Margin="16,9,16,9">
                 <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="*" /><RowDefinition Height="Auto" /></Grid.RowDefinitions>
                 <StackPanel>
-                  <DockPanel LastChildFill="True" Margin="0,0,0,12">
-                    <sdk:WorkButton DockPanel.Dock="Right" Style="{StaticResource Works.IconButton}" Width="31" Height="31"
+                  <DockPanel LastChildFill="True" Margin="0,0,0,7">
+                    <sdk:WorkButton DockPanel.Dock="Right" Style="{StaticResource Works.IconButton}" Width="31" Height="31" Margin="7,0,0,0"
                                     Icon="&#xE711;" Command="{Binding Search.Dismiss}" AccessibleName="关闭查找（Esc）" ToolTip="关闭查找（Esc）" />
-                    <TextBlock Style="{StaticResource Works.SectionTitle}" Text="查找与替换" FontSize="21" VerticalAlignment="Center" />
+                    <Border DockPanel.Dock="Right" Background="{DynamicResource Works.Rail}" Width="144" CornerRadius="8" Padding="3">
+                      <UniformGrid Columns="2">
+                        <sdk:WorkButton Content="查找" Command="{Binding Search.FindMode}" IsCurrent="{Binding Search.FindCurrent}" Height="28" />
+                        <sdk:WorkButton Content="替换" Command="{Binding Search.ReplaceMode}" IsCurrent="{Binding Search.ReplaceCurrent}" Height="28" />
+                      </UniformGrid>
+                    </Border>
+                    <TextBlock Style="{StaticResource Works.SectionTitle}" Text="查找与替换" FontSize="17" VerticalAlignment="Center" />
                   </DockPanel>
-                  <Border Background="{DynamicResource Works.Rail}" CornerRadius="8" Padding="3" Margin="0,0,0,12">
-                    <UniformGrid Columns="2">
-                      <sdk:WorkButton Content="查找" Command="{Binding Search.FindMode}" IsCurrent="{Binding Search.FindCurrent}" Height="29" />
-                      <sdk:WorkButton Content="替换" Command="{Binding Search.ReplaceMode}" IsCurrent="{Binding Search.ReplaceCurrent}" Height="29" />
-                    </UniformGrid>
-                  </Border>
-                  <Grid Margin="0,0,0,8">
+                  <Grid Margin="0,0,0,6">
                     <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
-                    <TextBox x:Name="PART_SheetSearch" Style="{StaticResource Works.Field}" Height="38" MaxLength="1024" Padding="32,5,34,5"
+                    <TextBox x:Name="PART_SheetSearch" Style="{StaticResource Works.Field}" Height="36" MaxLength="1024" Padding="32,5,34,5"
                              PlaceholderText="搜索工作表内容" Text="{Binding Search.Query, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
                              automation:AutomationProperties.Name="查找工作表" />
                     <sdk:WorkGlyph Text="&#xE721;" Width="29" HorizontalAlignment="Left" Foreground="{DynamicResource Works.Secondary}" />
                     <sdk:WorkButton Style="{StaticResource Works.IconButton}" Icon="&#xE711;" Width="29" Height="29" Margin="0,0,4,0"
                                     HorizontalAlignment="Right" VerticalAlignment="Center" Command="{Binding Search.ClearQuery}" AccessibleName="清除查找文字" />
-                    <sdk:WorkButton x:Name="PART_SheetSearchOptions" Grid.Column="1" Style="{StaticResource Works.IconButton}" Width="38" Height="38" Margin="6,0,0,0" Icon="&#xE713;"
+                    <sdk:WorkButton x:Name="PART_SheetSearchOptions" Grid.Column="1" Style="{StaticResource Works.IconButton}" Width="36" Height="36" Margin="6,0,0,0" Icon="&#xE713;"
                                     Command="{Binding Search.ToggleOptions}" IsCurrent="{Binding Search.OptionsCurrent}" AccessibleName="查找选项" ToolTip="查找选项" />
                   </Grid>
-                  <TextBox x:Name="PART_SheetReplacement" Style="{StaticResource Works.Field}" Height="36" MaxLength="32767" Margin="0,0,0,8" Visibility="{Binding Search.ReplaceVisibility}"
+                  <TextBox x:Name="PART_SheetReplacement" Style="{StaticResource Works.Field}" Height="34" MaxLength="32767" Margin="0,0,0,2" Visibility="{Binding Search.ReplaceVisibility}"
                            Text="{Binding Search.Replacement, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" PlaceholderText="替换为（留空则清除）"
                            automation:AutomationProperties.Name="替换文字" />
-                  <DockPanel Margin="0,5,0,3" Visibility="{Binding Search.CountVisibility}" LastChildFill="True">
+                  <DockPanel Margin="0,0,0,2" Visibility="{Binding Search.CountVisibility}" LastChildFill="True">
                     <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
                       <sdk:WorkButton Content="停止" Height="29" Command="{Binding Search.Stop}" Visibility="{Binding Search.BusyVisibility}" />
                       <sdk:WorkButton Style="{StaticResource Works.IconButton}" Icon="&#xE70E;" Width="29" Height="29" Command="{Binding Search.Previous}"
@@ -2461,7 +2461,13 @@
                       <sdk:WorkButton Style="{StaticResource Works.IconButton}" Icon="&#xE70D;" Width="29" Height="29" Command="{Binding Search.Next}"
                                       AccessibleName="下一条（Enter）" ToolTip="下一条（Enter）" />
                     </StackPanel>
-                    <TextBlock Style="{StaticResource Works.GroupLabel}" Text="{Binding Search.CountLabel}" VerticalAlignment="Center" Margin="1,0,0,0" />
+                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Visibility="{Binding Search.PagingVisibility}" Margin="0,0,5,0">
+                      <sdk:WorkButton Style="{StaticResource Works.IconButton}" Width="26" Height="29" Icon="&#xE76B;" Command="{Binding Search.PreviousPage}" AccessibleName="上一页结果" />
+                      <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Search.PageLabel}" VerticalAlignment="Center" />
+                      <sdk:WorkButton Style="{StaticResource Works.IconButton}" Width="26" Height="29" Icon="&#xE76C;" Command="{Binding Search.NextPage}" AccessibleName="下一页结果" />
+                    </StackPanel>
+                    <TextBlock Style="{StaticResource Works.GroupLabel}" Text="{Binding Search.CountLabel}" ToolTip="{Binding Search.CountLabel}"
+                               VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Margin="1,0,2,0" />
                   </DockPanel>
                 </StackPanel>
                 <Grid Grid.Row="1">
@@ -2517,22 +2523,18 @@
                            automation:AutomationProperties.Name="单元格匹配结果">
                     <ListBox.ItemsPanel><ItemsPanelTemplate><VirtualizingStackPanel /></ItemsPanelTemplate></ListBox.ItemsPanel>
                   </ListBox>
-                  <StackPanel Visibility="{Binding Search.EmptyVisibility}" VerticalAlignment="Top" HorizontalAlignment="Center" Margin="7,28,7,0">
-                    <Border Width="43" Height="43" CornerRadius="12" Background="{DynamicResource Works.Rail}" HorizontalAlignment="Center">
+                  <StackPanel Visibility="{Binding Search.EmptyVisibility}" VerticalAlignment="Top" HorizontalAlignment="Center" Margin="7,8,7,0">
+                    <Border Width="32" Height="32" CornerRadius="12" Background="{DynamicResource Works.Rail}" HorizontalAlignment="Center">
                       <sdk:WorkGlyph Text="&#xE721;" FontSize="19" Foreground="{DynamicResource Works.Accent}" />
                     </Border>
                     <TextBlock Style="{StaticResource Works.BodyText}" FontWeight="SemiBold" Text="{Binding Search.EmptyLabel}"
-                               TextAlignment="Center" Margin="0,10,0,4" />
+                               TextAlignment="Center" Margin="0,4,0,3" />
                     <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Search.EmptyHint}" TextAlignment="Center" TextWrapping="Wrap" />
                   </StackPanel>
                 </Grid>
-                <StackPanel Grid.Row="2" Margin="0,7,0,0">
-                  <DockPanel Visibility="{Binding Search.PagingVisibility}" Margin="0,0,0,4">
-                    <sdk:WorkButton DockPanel.Dock="Left" Style="{StaticResource Works.IconButton}" Icon="&#xE76B;" Command="{Binding Search.PreviousPage}" AccessibleName="上一页结果" />
-                    <sdk:WorkButton DockPanel.Dock="Right" Style="{StaticResource Works.IconButton}" Icon="&#xE76C;" Command="{Binding Search.NextPage}" AccessibleName="下一页结果" />
-                    <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Search.PageLabel}" VerticalAlignment="Center" TextAlignment="Center" />
-                  </DockPanel>
-                  <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Search.Status}" TextWrapping="Wrap" Margin="2,0,2,6" />
+                <StackPanel Grid.Row="2" Margin="0,5,0,0">
+                  <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Search.Status}" Visibility="{Binding Search.StatusVisibility}"
+                             TextWrapping="Wrap" Margin="2,0,2,5" />
                   <Grid Visibility="{Binding Search.ReplaceVisibility}">
                     <sdk:WorkButton x:Name="PART_PreviewSheetReplacement" Style="{StaticResource Works.Primary}" Content="预览替换" Height="36" Command="{Binding Search.Preview}"
                                     Visibility="{Binding Search.PreviewVisibility}" />

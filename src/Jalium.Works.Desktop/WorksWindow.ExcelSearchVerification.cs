@@ -46,6 +46,17 @@ public partial class WorksWindow
         await WaitAsync(() => !settings.IsCurrent && results.IsVisible &&
             confirm is { IsVisible: true, IsEnabled: true, Content: "替换 3 个" }, "preview exactly three workbook edits");
         if (!ReferenceEquals(before, active.Session.Snapshot)) throw new InvalidOperationException("Search preview changed the workbook.");
+        Width = 1010;
+        Height = 676;
+        await WaitAsync(() => ActualHeight <= 690 && results.ActualHeight >= 75 &&
+            results.ItemContainerGenerator.ContainerFromItem(results.Items[0]!) is FrameworkElement { ActualHeight: > 40 },
+            "keep the first preview visible in a short window");
+        await LifetimeIdleAsync();
+        var first = (FrameworkElement)results.ItemContainerGenerator.ContainerFromItem(results.Items[0]!)!;
+        double top = first.TranslatePoint(default, results).Y;
+        double bottom = top + first.ActualHeight;
+        if (top < -1 || bottom > results.ActualHeight + 1 || results.TranslatePoint(default, confirm).Y + bottom > 1)
+            throw new InvalidOperationException($"The replacement preview is clipped ({top}, {bottom} in {results.ActualHeight}).");
         confirm.PerformClick();
         await WaitAsync(() => active.Session.Snapshot.Document is WorkbookDocument book &&
             book.Sheets[0].Cells[new(1, 0)].Input == "本年度 采购" &&
