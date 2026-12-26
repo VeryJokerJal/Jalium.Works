@@ -3,7 +3,10 @@ using System.Collections.Immutable;
 namespace Jalium.Works.Engine;
 
 internal sealed record PresentationModernCommentAuthor(Guid Id, string Name, string Initials, bool Local);
-internal sealed record PresentationModernDrawingAnchor(uint Id, string Moniker, Guid? CreationId);
+internal sealed record PresentationModernDrawingAnchor(uint Id, string Moniker, Guid? CreationId)
+{
+    internal bool CanAnchorText { get; init; }
+}
 internal sealed record PresentationModernTextAnchor(Guid? ThreadId, Guid? ObjectId);
 internal sealed record PresentationModernCommentBinding(Guid NativeId, bool CanUpdate, bool CanDelete,
     ImmutableDictionary<Guid, Guid> Messages);
@@ -62,6 +65,7 @@ internal sealed record PresentationModernReviewEdit(ImmutableArray<PresentationM
             var active = revised[slide.Id].ToDictionary(thread => thread.Id);
             var previous = original[slide.Id].ToDictionary(thread => thread.Id);
             HashSet<Guid>? appendedObjects = null;
+            Dictionary<Guid, SlideObject>? rangeTargets = null;
             if (page is not null && TextAnchorChanged(priorSlides[slide.Id], slide, page.TextAnchors, active.Keys.ToHashSet()))
             {
                 blocked = PresentationReviewEdit.Dependency(location, slide.Id) with
@@ -88,6 +92,13 @@ internal sealed record PresentationModernReviewEdit(ImmutableArray<PresentationM
                 if (old is not null && (binding is not { CanUpdate: true } || old.Anchor != thread.Anchor ||
                     thread.Messages.Length < retained || !old.Messages.AsSpan().SequenceEqual(thread.Messages.AsSpan()[..retained])))
                     return Fail(location, slide.Id, out blocked);
+                if (old is null && thread.Anchor.TextRange is { } selection)
+                {
+                    rangeTargets ??= SlideObjectTree.All(slide.Objects).ToDictionary(item => item.Id);
+                    if (thread.Anchor.ObjectId is not { } target || !rangeTargets.TryGetValue(target, out var shapeTarget) ||
+                        !selection.Matches(shapeTarget) || page?.Drawings.GetValueOrDefault(target) is { CanAnchorText: false })
+                        return Fail(location, slide.Id, out blocked);
+                }
                 if (old is null && page is not null)
                 {
                     if (page.SlideNumber == 0) return Fail(location, slide.Id, out blocked);

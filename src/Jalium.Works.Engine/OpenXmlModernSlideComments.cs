@@ -72,9 +72,13 @@ internal static partial class OpenXmlFormat
             string? relationship = links is [var link] ? RelationshipId(link) : null;
             string? part = _package.Related(slidePart, type, relationship) ?? _package.Related(slidePart, type);
             var drawings = ImmutableDictionary.CreateBuilder<Guid, PresentationModernDrawingAnchor>();
+            var visibleShapes = SlideObjectTree.Project(shapes, includeGroups: true).ToDictionary(shape => shape.Id);
             foreach (var (id, objectId) in shapeIds)
                 if (shapeElements.TryGetValue(id, out var element) && ModernDrawingAnchor(element, id) is { } drawing)
-                    drawings.TryAdd(objectId, drawing);
+                    drawings.TryAdd(objectId, drawing with
+                    {
+                        CanAnchorText = visibleShapes.TryGetValue(objectId, out var targetShape) && CanMapModernText(element, targetShape)
+                    });
             uint? creationId = ModernSlideCreationId(slide);
             var bindings = ImmutableDictionary.CreateBuilder<Guid, PresentationModernCommentBinding>();
             var textAnchors = ImmutableArray.CreateBuilder<PresentationModernTextAnchor>();
@@ -106,7 +110,6 @@ internal static partial class OpenXmlFormat
                     _modernCommentIds.Add(id);
                     if (!nativeIds.Add(id)) duplicateIds.Add(id);
                 }
-                var visibleShapes = SlideObjectTree.Project(shapes, includeGroups: true).ToDictionary(shape => shape.Id);
                 var targets = drawings.ToDictionary(item => item.Value.Id, item => item.Key);
                 foreach (var node in list.Elements(ModernReviewNamespace + "cm"))
                 {
@@ -121,13 +124,22 @@ internal static partial class OpenXmlFormat
                             ? absolute : point, SlideComments.Label(selected));
                     }
 
+                    bool copyable = CanCopyModernAnchor(node, slideNumber, creationId, shape.HasValue);
+                    if (copyable && node.Element(DrawingCommandNamespace + "txMkLst") is { } textList)
+                    {
+                        if (shape is { } textId && visibleShapes.TryGetValue(textId, out var textShape) &&
+                            drawings[textId].CanAnchorText &&
+                            ReadModernTextRange(textList, textShape) is { } range &&
+                            _characters + range.Length <= SlideComments.MaximumCharacters)
+                            anchor = anchor with { TextRange = range };
+                        else copyable = false;
+                    }
                     Guid? thread = ReadModernThread(node, anchor, bindings, duplicateIds, out bool complete);
-                    limited |= !complete || !CanCopyModernAnchor(node, slideNumber, creationId, shape.HasValue);
+                    limited |= !complete || !copyable;
                     foreach (var range in node.Elements(DrawingCommandNamespace + "txMkLst"))
                     {
                         var target = ResolveDrawingMoniker(range, slideNumber, creationId, drawings, targets);
                         textAnchors.Add(new(thread, target));
-                        limited = true;
                     }
                 }
                 if (limited) ModernLimited(part, slideId);
@@ -155,7 +167,7 @@ internal static partial class OpenXmlFormat
             var messages = ImmutableArray.CreateBuilder<SlideCommentMessage>();
             var byNative = new Dictionary<Guid, Guid>();
             var messageIds = new HashSet<Guid>();
-            int characters = 0;
+            int characters = anchor.TextRange?.Length ?? 0;
             foreach (var node in new[] { root }.Concat(replyList?.Elements(ModernReviewNamespace + "reply").Take(SlideComments.MaximumThreadMessages - 1) ?? []))
             {
                 if (ReadId(node, "id") is not { } nativeId)
@@ -263,16 +275,57 @@ internal static partial class OpenXmlFormat
     {
         var anchors = ModernAnchorNodes(node).Take(2).ToArray();
         if (anchors.Length == 0) return !hasDrawing;
-        if (anchors is not [var anchor] || anchor.Name != (hasDrawing ? DrawingCommandNamespace + "deMkLst" :
-            PresentationCommandNamespace + "sldMkLst") || !HasOnlyAttributes(anchor)) return false;
-        var nodes = anchor.Elements().Take(4).ToArray();
-        if (nodes.Length != (hasDrawing ? 3 : 2) || nodes[0].Name != PresentationCommandNamespace + "docMk" ||
+        if (anchors is not [var anchor] || !HasOnlyAttributes(anchor) || !HasOnlyModernMarkerContent(anchor)) return false;
+        bool text = hasDrawing && anchor.Name == DrawingCommandNamespace + "txMkLst";
+        if (!text && anchor.Name != (hasDrawing ? DrawingCommandNamespace + "deMkLst" : PresentationCommandNamespace + "sldMkLst")) return false;
+        var nodes = anchor.Elements().Take(5).ToArray();
+        int prefix = hasDrawing ? 3 : 2;
+        if (nodes.Length != (text ? 4 : prefix) || nodes[0].Name != PresentationCommandNamespace + "docMk" ||
             !HasOnlyAttributes(nodes[0]) || nodes[1].Name != PresentationCommandNamespace + "sldMk" ||
             !HasOnlyAttributes(nodes[1], "sldId", "cId") || !TryUInt(nodes[1], "sldId", out var slideId) || slideId != number ||
             nodes[1].Attribute("cId") is not null && (!TryUInt(nodes[1], "cId", out var id) || id != creation) ||
-            nodes.Any(item => item.HasElements)) return false;
+            nodes.Take(prefix).Any(item => item.Nodes().Any()) ||
+            text && (nodes[2].Name != DrawingCommandNamespace + "spMk" || !IsModernTextMarker(nodes[3]))) return false;
         return !hasDrawing || HasOnlyAttributes(nodes[2], "id", "creationId") &&
             (nodes[2].Attribute("creationId") is null || ReadModernGuid((string?)nodes[2].Attribute("creationId")).HasValue);
+    }
+
+    private static bool HasOnlyModernMarkerContent(XElement element) =>
+        element.Nodes().All(child => child is XElement || child is XText text && string.IsNullOrWhiteSpace(text.Value));
+
+    private static bool IsModernTextMarker(XElement marker)
+    {
+        if (marker.Name != DrawingCommandNamespace + "txMk" || !HasOnlyAttributes(marker, "cp", "len") ||
+            !TryUInt(marker, "cp", out var start) || start > int.MaxValue || marker.Attribute("len") is not null &&
+            (!TryUInt(marker, "len", out var length) || length > int.MaxValue) || !HasOnlyModernMarkerContent(marker)) return false;
+        var children = marker.Elements().Take(2).ToArray();
+        return children.Length == 0 || children is [var context] && context.Name == DrawingCommandNamespace + "context" &&
+            !context.Nodes().Any() && HasOnlyAttributes(context, "len", "hash") && TryUInt(context, "hash", out _) &&
+            (context.Attribute("len") is null || TryUInt(context, "len", out _));
+    }
+
+    // Only a one-to-one text projection permits binding a character position. Field display values,
+    // equations and alternate drawing content can have a different length in OfficeArt.
+    private static bool CanMapModernText(XElement element, SlideObject shape)
+    {
+        if (element.Name.LocalName != "sp" || Child(element, "txBody") is not { } text ||
+            text.Elements().Any(item => item.Name.Namespace != A || item.Name.LocalName is not ("p" or "lstStyle" or "bodyPr"))) return false;
+        var paragraphs = text.Elements(A + "p").ToArray();
+        if (paragraphs.Any(paragraph => paragraph.Elements().Any(child => child.Name.Namespace != A ||
+            child.Name.LocalName is not ("pPr" or "r" or "br" or "endParaRPr") ||
+            child.Name == A + "r" && child.Elements(A + "t").Take(2).Count() != 1))) return false;
+        return string.Join('\n', paragraphs.Select(p => string.Concat(p.Elements().Select(run =>
+            run.Name == A + "br" ? "\n" : run.Element(A + "t")?.Value ?? "")))) == shape.Text;
+    }
+
+    private static SlideCommentTextRange? ReadModernTextRange(XElement list, SlideObject shape)
+    {
+        var marker = list.Element(DrawingCommandNamespace + "txMk");
+        if (!TryUInt(marker, "cp", out uint start)) return null;
+        TryUInt(marker, "len", out uint length);
+        if (TryUInt(marker?.Element(DrawingCommandNamespace + "context"), "len", out uint total) &&
+            total != 0 && total != shape.Text.Length) return null;
+        return SlideCommentTextRange.Capture(shape, (int)start, (int)length);
     }
 
     private static bool CanRemoveModernComment(XElement node, bool root)
@@ -293,13 +346,12 @@ internal static partial class OpenXmlFormat
             if (root && (child.Name == PresentationCommandNamespace + "sldMkLst" ||
                 child.Name == DrawingCommandNamespace + "deMkLst" || child.Name == DrawingCommandNamespace + "txMkLst") &&
                 HasOnlyAttributes(child) && child.Nodes().All(item => item is XText text && string.IsNullOrWhiteSpace(text.Value) ||
-                    item is XElement marker && !marker.Nodes().Any() && (
+                    item is XElement marker && (IsModernTextMarker(marker) || !marker.Nodes().Any() && (
                         marker.Name == PresentationCommandNamespace + "docMk" && HasOnlyAttributes(marker) ||
                         marker.Name == PresentationCommandNamespace + "sldMk" && HasOnlyAttributes(marker, "sldId", "cId") ||
-                        marker.Name == DrawingCommandNamespace + "txMk" && HasOnlyAttributes(marker, "cp", "len") ||
                         marker.Name.Namespace == DrawingCommandNamespace &&
                         marker.Name.LocalName is "spMk" or "grpSpMk" or "graphicFrameMk" or "cxnSpMk" or "picMk" &&
-                        HasOnlyAttributes(marker, "id", "creationId")))) continue;
+                        HasOnlyAttributes(marker, "id", "creationId"))))) continue;
             return false;
         }
         return true;

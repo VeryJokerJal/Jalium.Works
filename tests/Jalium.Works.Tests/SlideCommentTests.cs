@@ -17,6 +17,44 @@ public sealed class SlideCommentTests
     private static readonly DateTimeOffset When = new(2026, 11, 27, 10, 14, 12, TimeSpan.FromHours(8));
 
     [Fact]
+    public async Task TextCommentKeepsItsExactUnicodeSelectionAndNeverRetargetsAnotherOccurrence()
+    {
+        const string quote = "计划🌐\n预算";
+        var box = Shape(quote + " · " + quote);
+        int start = box.Text.LastIndexOf(quote, StringComparison.Ordinal);
+        var page = Slide(box);
+        await using var session = PowerPointSdk.FromDocument(new PresentationDocument(Guid.NewGuid(), [page]));
+        var initial = session.GetSnapshot();
+        Assert.Throws<ArgumentOutOfRangeException>(() => PowerPointSdk.AddTextComment(session, page.Id, box.Id, 3, 1, "Lin", "Split"));
+        Assert.Throws<ArgumentOutOfRangeException>(() => PowerPointSdk.AddTextComment(session, page.Id, box.Id, 2, 1, "Lin", "Split"));
+        Assert.Throws<ArgumentOutOfRangeException>(() => PowerPointSdk.AddTextComment(session, page.Id, box.Id, 0, int.MaxValue, "Lin", "Overflow"));
+        Assert.Throws<ArgumentOutOfRangeException>(() => PowerPointSdk.AddTextComment(session, page.Id, box.Id, 1, 0, "Lin", "Empty"));
+        Assert.Same(initial, session.GetSnapshot());
+        var threadId = PowerPointSdk.AddTextComment(session, page.Id, box.Id, start, quote.Length, "Lin", "这里", When, initial.Revision);
+        Assert.Throws<EditConflictException>(() => PowerPointSdk.AddTextComment(session, page.Id, box.Id, 0, 2, "Lin", "Old",
+            expectedRevision: initial.Revision));
+        var expected = new SlideCommentTextRange(start, quote);
+        Assert.Equal(expected, PowerPointSdk.LocateComment(session, threadId).TextRange);
+        Assert.True(session.Undo());
+        Assert.Empty(PowerPointSdk.GetCommentThreads(session));
+        Assert.True(session.Redo());
+        foreach (var (format, name) in new[] { (Engine.DocumentFormat.Pptx, "range.pptx"), (Engine.DocumentFormat.Works, "range.jwork") })
+        {
+            using var buffer = new MemoryStream();
+            await session.SaveCopyAsync(buffer, format);
+            buffer.Position = 0;
+            await using var loaded = await PowerPointSdk.OpenAsync(buffer, new(name));
+            Assert.Equal(expected, PowerPointSdk.LocateComment(loaded, threadId).TextRange);
+            Assert.Equal(expected, Assert.Single(PowerPointSdk.GetCommentThreads(loaded)).Anchor.TextRange);
+        }
+        Apply(session, [page with { Objects = [box with { Text = quote }] }]);
+        Assert.Null(PowerPointSdk.LocateComment(session, threadId).TextRange);
+        Assert.Equal(expected, Assert.Single(PowerPointSdk.GetCommentThreads(session)).Anchor.TextRange);
+        Assert.True(session.Undo());
+        Assert.Equal(expected, PowerPointSdk.LocateComment(session, threadId).TextRange);
+    }
+
+    [Fact]
     public async Task NativePptxAndJworkRoundTripObjectThreadsAndRealOfficeComments()
     {
         var box = Shape("Confirm the diagram");

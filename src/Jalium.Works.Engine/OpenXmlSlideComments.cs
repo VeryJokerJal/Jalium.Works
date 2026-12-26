@@ -230,11 +230,23 @@ internal static partial class OpenXmlFormat
                     var fallback = ReadPoint(metadata, 1) ?? nativePoint ?? new(0, 0);
                     string label = Attr(metadata, "label") ?? "";
                     if (!SlideComments.ValidText(label, SlideComments.MaximumLabel)) { complete = false; label = ""; }
+                    SlideCommentTextRange? range = null;
+                    if (Attr(metadata, "textStart") is not null || Attr(metadata, "textQuote") is not null)
+                    {
+                        if (objectId.HasValue && TryUInt(metadata, "textStart", out var start) && start <= SlideRichText.MaximumCharacters &&
+                            Attr(metadata, "textQuote") is { } quote && new SlideCommentTextRange((int)start, quote) is { IsValid: true } selected &&
+                            _characters + characterCount + selected.Length <= SlideComments.MaximumCharacters)
+                        {
+                            range = selected;
+                            characterCount += selected.Length;
+                        }
+                        else complete = false;
+                    }
                     int? order = int.TryParse(Attr(metadata, "order"), NumberStyles.None, CultureInfo.InvariantCulture, out int ordinal) &&
                         ordinal < SlideComments.MaximumThreads ? ordinal : null;
                     bool resolved = Attr(metadata, "resolved") == "1";
                     groups.Add(threadId, _threads.Count);
-                    _threads.Add((order, new(threadId, new(slideId, objectId, fallback, label), [message], resolved)));
+                    _threads.Add((order, new(threadId, new(slideId, objectId, fallback, label) { TextRange = range }, [message], resolved)));
                     _ids.Add(threadId);
                 }
                 if (row.Key is { } binding && native[binding] >= 0)
@@ -276,7 +288,8 @@ internal static partial class OpenXmlFormat
         {
             if (!HasOnlyAttributes(extension, "uri") || extension.Elements().Take(2).ToArray() is not [var only]) return false;
             if (only == metadata)
-                return !only.HasElements && HasOnlyAttributes(only, "thread", "message", "reply", "x", "y", "order", "object", "label", "resolved");
+                return !only.HasElements && HasOnlyAttributes(only, "thread", "message", "reply", "x", "y", "order", "object", "label",
+                    "textStart", "textQuote", "resolved");
             return only == threading && HasOnlyAttributes(only, "timeZoneBias") && only.Elements().All(element =>
                 element == parent && !element.HasElements && HasOnlyAttributes(element, "authorId", "idx"));
         }
@@ -339,6 +352,11 @@ internal static partial class OpenXmlFormat
             if (order.HasValue) metadata.SetAttributeValue("order", order.Value);
             if (thread.Anchor.ObjectId is { } target) metadata.SetAttributeValue("object", target);
             if (thread.Anchor.ObjectLabel.Length > 0) metadata.SetAttributeValue("label", thread.Anchor.ObjectLabel);
+            if (thread.Anchor.TextRange is { } range)
+            {
+                metadata.SetAttributeValue("textStart", range.Start);
+                metadata.SetAttributeValue("textQuote", range.Quote);
+            }
             if (thread.Resolved) metadata.SetAttributeValue("resolved", 1);
         }
         return new XElement(ns + "cm", new XAttribute("authorId", key.Author),

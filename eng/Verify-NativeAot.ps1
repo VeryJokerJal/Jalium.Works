@@ -431,6 +431,7 @@ JALIUM_WORKS_VERIFY_COMMANDS=restart "$1"
         $sampleEvidence -notcontains 'WORKS_NATIVE_MODERN_PRESENTATION_REVIEW_SDK_OK' -or
         $sampleEvidence -notcontains 'WORKS_NATIVE_MODERN_REVIEW_COPY_SDK_OK' -or
         $sampleEvidence -notcontains 'WORKS_PRESENTATION_REVIEW_SEARCH_SDK_OK' -or
+        $sampleEvidence -notcontains 'WORKS_PRESENTATION_TEXT_RANGE_SDK_OK' -or
         $sampleEvidence -notcontains 'WORKS_FILE_SOURCE_SDK_OK' -or
         $sampleEvidence -notcontains 'WORKS_TEMPLATE_LIBRARY_OK' -or
         $sampleEvidence -notcontains 'WORKS_EXCEL_STACK_OK' -or

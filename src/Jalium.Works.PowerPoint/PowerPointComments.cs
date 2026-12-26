@@ -7,7 +7,11 @@ namespace Jalium.Works.PowerPoint;
 public enum SlideCommentAnchorState { Slide, Object, ObjectRemoved, SlideRemoved }
 
 public sealed record SlideCommentLocation(Guid SlideId, int? SlideNumber, Guid? ObjectId, SlideCommentAnchorState State,
-    SlideCommentPosition Position);
+    SlideCommentPosition Position)
+{
+    /// <summary>The current selection, only when the same quote still occurs at the saved position on the same shape.</summary>
+    public SlideCommentTextRange? TextRange { get; init; }
+}
 
 public sealed record SlideReviewState(Guid SlideId, int SlideNumber, int OpenThreads, int ResolvedThreads, int DetachedThreads);
 
@@ -53,6 +57,26 @@ public static partial class PowerPointSdk
         return id;
     }
 
+    /// <summary>Attaches a comment to a non-empty UTF-16 span in a text box, rectangle or ellipse.</summary>
+    public static Guid AddTextComment(WorksSession session, Guid slideId, Guid objectId, int start, int length,
+        string author, string body, DateTimeOffset? at = null, long? expectedRevision = null)
+    {
+        ArgumentNullException.ThrowIfNull(session);
+        var snapshot = session.GetSnapshot(expectedRevision);
+        var deck = SlideComments.Presentation(snapshot.Document);
+        var slide = deck.Slides.FirstOrDefault(item => item.Id == slideId) ?? throw new EditConflictException("批注所在的幻灯片已变更。");
+        var shape = SlideObjectTree.All(slide.Objects).FirstOrDefault(item => item.Id == objectId)
+            ?? throw new EditConflictException("批注目标对象已变更。");
+        if (start < 0 || start >= shape.Text.Length || char.IsLowSurrogate(shape.Text[start]))
+            throw new ArgumentOutOfRangeException(nameof(start));
+        if (length <= 0 || SlideCommentTextRange.Capture(shape, start, length) is not { } range)
+            throw new ArgumentOutOfRangeException(nameof(length), "请在文本框、矩形或椭圆中选择完整文字，最多 8192 个 UTF-16 代码单元。");
+        var id = Guid.NewGuid();
+        ApplyComment(session, new AddSlideComment(id, slideId, objectId, CommentMessage(author, body, at)) { TextRange = range },
+            snapshot.Revision);
+        return id;
+    }
+
     public static Guid ReplyToComment(WorksSession session, Guid threadId, string author, string body,
         DateTimeOffset? at = null, Guid? replyTo = null, long? expectedRevision = null)
     {
@@ -84,7 +108,10 @@ public static partial class PowerPointSdk
                 return new(slide.Id, index + 1, null, SlideCommentAnchorState.Slide, anchor.OriginalPosition);
             var item = SlideObjectTree.Project(slide.Objects, includeGroups: true).FirstOrDefault(value => value.Id == id);
             return item is null ? new(slide.Id, index + 1, id, SlideCommentAnchorState.ObjectRemoved, anchor.OriginalPosition)
-                : new(slide.Id, index + 1, id, SlideCommentAnchorState.Object, SlideComments.Position(deck, item));
+                : new(slide.Id, index + 1, id, SlideCommentAnchorState.Object, SlideComments.Position(deck, item))
+                {
+                    TextRange = anchor.TextRange is { } range && range.Matches(item) ? range : null
+                };
         }
         return new(anchor.SlideId, null, anchor.ObjectId, SlideCommentAnchorState.SlideRemoved, anchor.OriginalPosition);
     }

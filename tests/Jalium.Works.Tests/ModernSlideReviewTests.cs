@@ -236,6 +236,94 @@ public sealed class ModernSlideReviewTests
             item.Targets.Single().ContainerId == thread.Anchor.SlideId);
     }
 
+    [Fact]
+    public async Task NativeTextSelectionCanBeAuthoredCopiedAndReopenedWithoutLosingContext()
+    {
+        using var bytes = await ModernFixtureAsync();
+        using (var zip = new ZipArchive(bytes, ZipArchiveMode.Update, leaveOpen: true))
+        {
+            var comments = Read(zip, CommentsPart);
+            var anchor = comments.Descendants(Ac + "deMkLst").Single();
+            anchor.ReplaceWith(new XElement(Ac + "txMkLst", anchor.Elements(),
+                new XElement(Ac + "txMk", new XAttribute("cp", 1), new XAttribute("len", 3),
+                    new XElement(Ac + "context", new XAttribute("len", 6), new XAttribute("hash", 391)))));
+            Write(zip, CommentsPart, comments);
+        }
+        bytes.Position = 0;
+        await using var session = await PowerPointSdk.OpenAsync(bytes, new("selected-text.pptx"));
+        var original = Assert.Single(PowerPointSdk.GetCommentThreads(session));
+        var expected = new SlideCommentTextRange(1, "mou");
+        Assert.Equal(expected, original.Anchor.TextRange);
+        var copy = Guid.NewGuid();
+        PowerPointSdk.DuplicateSlide(session, original.Anchor.SlideId, copy);
+        var copied = Assert.Single(PowerPointSdk.GetCommentThreads(session, copy));
+        Assert.NotEqual(original.Anchor.ObjectId, copied.Anchor.ObjectId);
+        Assert.Equal(expected, PowerPointSdk.LocateComment(session, copied.Id).TextRange);
+        var thread = PowerPointSdk.AddTextComment(session, copy, copied.Anchor.ObjectId!.Value, 4, 2, "Editor", "Second range");
+        PowerPointSdk.ReplyToComment(session, copied.Id, "Lin", "A reply");
+        var pages = PowerPointSdk.GetDocument(session).Slides;
+        var edited = pages[1].Objects[0] with { Text = "Amounts", RichText = null };
+        session.ApplyCommands(new(session.DocumentId, session.GetSnapshot().Revision, Guid.NewGuid(), "test",
+            [new SetSlides([pages[0], pages[1] with { Objects = [edited] }])]));
+        Assert.Contains(session.PreflightSave(Engine.DocumentFormat.Pptx).Notices, issue =>
+            issue.Code == "PPT-PACKAGE-COMMENTS" && issue.Location == CommentsPart && issue.Targets.Single().ContainerId == copy);
+        Assert.True(session.Undo());
+        Assert.Equal(SavePreflightState.PreservesSource, session.PreflightSave(Engine.DocumentFormat.Pptx).State);
+        using var saved = new MemoryStream();
+        await session.SaveCopyAsync(saved, Engine.DocumentFormat.Pptx);
+        saved.Position = 0;
+        using (var document = Pptx.Open(saved, false))
+            Assert.Empty(new OpenXmlValidator(FileFormatVersions.Microsoft365).Validate(document)
+                .Select(error => $"{error.Part?.Uri} {error.Path?.XPath} {error.Description}"));
+        using (var zip = new ZipArchive(saved, ZipArchiveMode.Read, leaveOpen: true))
+        {
+            var (part, number) = NativeSlide(zip, 1);
+            var native = Read(zip, ModernPart(zip, part));
+            Assert.Empty(native.Descendants(Ac + "deMkLst"));
+            var lists = native.Descendants(Ac + "txMkLst").ToArray();
+            Assert.Equal(2, lists.Length);
+            Assert.All(lists, list => Assert.Equal(number, (uint)list.Element(Pc + "sldMk")!.Attribute("sldId")!));
+            Assert.Equal("391", (string?)native.Descendants(Ac + "context").Single().Attribute("hash"));
+            Assert.True(XNode.DeepEquals(Read(zip, CommentsPart).Descendants(Ac + "txMk").Single(),
+                native.Descendants(Ac + "txMk").Single(node => node.HasElements)));
+        }
+        saved.Position = 0;
+        await using var reopened = await PowerPointSdk.OpenAsync(saved, new("range-copy.pptx"));
+        Assert.Equal(expected, PowerPointSdk.LocateComment(reopened, original.Id).TextRange);
+        Assert.Equal(expected, PowerPointSdk.LocateComment(reopened, copied.Id).TextRange);
+        Assert.Equal(new SlideCommentTextRange(4, "nt"), PowerPointSdk.LocateComment(reopened, thread).TextRange);
+        Assert.Equal(3, PowerPointSdk.GetCommentThreads(reopened, copy).Single(item => item.Id == copied.Id).Messages.Length);
+    }
+
+    [Theory]
+    [InlineData("negative")]
+    [InlineData("overrun")]
+    [InlineData("context")]
+    [InlineData("extension")]
+    [InlineData("duplicate")]
+    public async Task UncertainNativeRangeDoesNotBecomeAnObjectCommentOnTheCopy(string defect)
+    {
+        using var stream = await ModernFixtureAsync();
+        using (var zip = new ZipArchive(stream, ZipArchiveMode.Update, leaveOpen: true))
+        {
+            var comments = Read(zip, CommentsPart);
+            var anchor = comments.Descendants(Ac + "deMkLst").Single();
+            var marker = new XElement(Ac + "txMk", new XAttribute("cp", defect == "negative" ? -1 : 1),
+                new XAttribute("len", defect == "overrun" ? int.MaxValue : 2));
+            if (defect == "context") marker.Add(new XElement(Ac + "context", new XAttribute("len", 20), new XAttribute("hash", 391)));
+            if (defect == "extension") marker.Add(new XElement(XNamespace.Get("urn:test:extra") + "evidence"));
+            anchor.ReplaceWith(new XElement(Ac + "txMkLst", anchor.Elements(), marker, defect == "duplicate" ? new XElement(marker) : null));
+            Write(zip, CommentsPart, comments);
+        }
+        stream.Position = 0;
+        await using var session = await PowerPointSdk.OpenAsync(stream, new("range.pptx"));
+        var source = Assert.Single(PowerPointSdk.GetCommentThreads(session));
+        Assert.Null(source.Anchor.TextRange);
+        PowerPointSdk.DuplicateSlide(session, source.Anchor.SlideId, Guid.NewGuid());
+        Assert.Contains(session.PreflightSave(Engine.DocumentFormat.Pptx).Notices,
+            issue => issue.Code == "PPT-PACKAGE-COMMENTS" && issue.Location == CommentsPart);
+    }
+
     private static async Task<MemoryStream> ModernFixtureAsync()
     {
         var shape = new SlideObject(Guid.NewGuid(), SlideObjectKind.Text, new(12, 18, 120, 40), "Amount");

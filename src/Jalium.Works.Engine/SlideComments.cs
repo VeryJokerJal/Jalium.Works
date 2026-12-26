@@ -5,7 +5,37 @@ namespace Jalium.Works.Engine;
 
 public sealed record SlideCommentPosition(double X, double Y);
 
-public sealed record SlideCommentAnchor(Guid SlideId, Guid? ObjectId, SlideCommentPosition OriginalPosition, string ObjectLabel = "");
+/// <summary>A zero-based UTF-16 position and the exact text seen by the reviewer. A paragraph break occupies one position.</summary>
+public sealed record SlideCommentTextRange(int Start, string Quote)
+{
+    [System.Text.Json.Serialization.JsonIgnore]
+    public int Length => Quote.Length;
+
+    internal bool IsValid => Start >= 0 && Start <= SlideRichText.MaximumCharacters &&
+        SlideComments.ValidText(Quote, SlideComments.MaximumBody) && Length <= SlideRichText.MaximumCharacters - Start;
+
+    internal bool Matches(SlideObject shape) => IsValid && CanSelect(shape, Start, Length) &&
+        shape.Text.AsSpan(Start, Length).SequenceEqual(Quote);
+
+    internal static SlideCommentTextRange? Capture(SlideObject shape, int start, int length) =>
+        CanSelect(shape, start, length) ? new(start, shape.Text.Substring(start, length)) : null;
+
+    private static bool CanSelect(SlideObject shape, int start, int length)
+    {
+        if (shape.Kind is not (SlideObjectKind.Text or SlideObjectKind.Rectangle or SlideObjectKind.Ellipse) ||
+            start < 0 || length is < 0 or > SlideComments.MaximumBody || start > shape.Text.Length - length ||
+            start > SlideRichText.MaximumCharacters - length || shape.Text.Contains('\r')) return false;
+        return (start == shape.Text.Length || !char.IsLowSurrogate(shape.Text[start])) &&
+            (start + length == shape.Text.Length || !char.IsLowSurrogate(shape.Text[start + length]));
+    }
+}
+
+public sealed record SlideCommentAnchor(Guid SlideId, Guid? ObjectId, SlideCommentPosition OriginalPosition, string ObjectLabel = "")
+{
+    /// <summary>The original range, retained even if subsequent edits remove the quoted text.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public SlideCommentTextRange? TextRange { get; init; }
+}
 
 public sealed record SlideCommentMessage(Guid Id, string Author, string Body, DateTimeOffset? CreatedAt = null,
     string Initials = "", Guid? ReplyTo = null);
@@ -15,6 +45,9 @@ public sealed record SlideCommentThread(Guid Id, SlideCommentAnchor Anchor, Immu
 
 public sealed record AddSlideComment(Guid ThreadId, Guid SlideId, Guid? ObjectId, SlideCommentMessage Message) : DocumentEdit
 {
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public SlideCommentTextRange? TextRange { get; init; }
+
     public override ImmutableArray<Guid> Targets => ObjectId is { } objectId ? [SlideId, objectId] : [SlideId];
 
     internal override OfficeDocument Apply(OfficeDocument document)
@@ -22,7 +55,7 @@ public sealed record AddSlideComment(Guid ThreadId, Guid SlideId, Guid? ObjectId
         var deck = SlideComments.Presentation(document);
         if (string.IsNullOrWhiteSpace(Message?.Body) || Message.ReplyTo is not null)
             throw new InvalidDataException("请输入有效的批注内容。");
-        var anchor = SlideComments.CaptureAnchor(deck, SlideId, ObjectId);
+        var anchor = SlideComments.CaptureAnchor(deck, SlideId, ObjectId, TextRange);
         return SlideComments.With(deck, deck.CommentThreads.Add(new(ThreadId, anchor, [Message])));
     }
 }
@@ -65,14 +98,17 @@ internal static class SlideComments
     internal static PresentationDocument Presentation(OfficeDocument document) => document as PresentationDocument
         ?? throw new InvalidOperationException("当前文档不是演示文稿。");
 
-    internal static SlideCommentAnchor CaptureAnchor(PresentationDocument deck, Guid slideId, Guid? objectId)
+    internal static SlideCommentAnchor CaptureAnchor(PresentationDocument deck, Guid slideId, Guid? objectId,
+        SlideCommentTextRange? textRange = null)
     {
         var slide = deck.Slides.FirstOrDefault(item => item.Id == slideId)
             ?? throw new EditConflictException("批注所在的幻灯片已变更。");
         var shape = objectId is { } id ? SlideObjectTree.Project(slide.Objects, includeGroups: true).FirstOrDefault(item => item.Id == id)
             ?? throw new EditConflictException("批注目标对象已变更。") : null;
+        if (textRange is not null && (shape is null || !textRange.Matches(shape) || textRange.Length == 0))
+            throw new EditConflictException("批注引用的文字已变更，请重新选择。");
         if (shape is null) return new(slideId, null, new(Math.Min(24, deck.Width), Math.Min(24, deck.Height)));
-        return new(slideId, shape.Id, Position(deck, shape), Label(shape));
+        return new(slideId, shape.Id, Position(deck, shape), Label(shape)) { TextRange = textRange };
     }
 
     internal static string Label(SlideObject shape)
@@ -120,6 +156,9 @@ internal static class SlideComments
                 !ValidPosition(position.X) || !ValidPosition(position.Y) || !ValidText(anchor.ObjectLabel, MaximumLabel) ||
                 thread.Messages.IsDefaultOrEmpty || thread.Messages.Length > MaximumThreadMessages)
                 throw new InvalidDataException("幻灯片批注的目标或线程无效。");
+            if (anchor.TextRange is { } range &&
+                (anchor.ObjectId is null || !range.IsValid || (characters += range.Length) > MaximumCharacters))
+                throw new InvalidDataException("幻灯片批注的文字范围无效或超出预算。");
             var earlier = new HashSet<Guid>();
             foreach (var message in thread.Messages)
             {

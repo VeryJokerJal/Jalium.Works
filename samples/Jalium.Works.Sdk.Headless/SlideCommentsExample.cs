@@ -144,6 +144,24 @@ internal static class SlideCommentsExample
             preview.Replacements.Single().BlockedReason is null || PowerPointSdk.ApplyReplace(reopened, preview).Changed)
             throw new InvalidDataException("Presentation search did not locate and protect the copied review message.");
         Console.WriteLine("WORKS_PRESENTATION_REVIEW_SEARCH_SDK_OK");
+        var textId = PowerPointSdk.AddTextComment(reopened, copy, actual.Anchor.ObjectId!.Value, 11, 6, "Mori", "Review this word.");
+        using var selected = new MemoryStream();
+        await reopened.SaveCopyAsync(selected, DocumentFormat.Pptx, cancellationToken: token);
+        selected.Position = 0;
+        await using var ranged = await PowerPointSdk.OpenAsync(selected, new("selected-review.pptx"), token);
+        var expected = new SlideCommentTextRange(11, "source");
+        if (PowerPointSdk.LocateComment(ranged, textId).TextRange != expected)
+            throw new InvalidDataException("The native selection no longer identifies the quoted source word.");
+        var next = Guid.NewGuid();
+        PowerPointSdk.DuplicateSlide(ranged, copy, next);
+        using var duplicate = new MemoryStream();
+        await ranged.SaveCopyAsync(duplicate, DocumentFormat.Pptx, cancellationToken: token);
+        duplicate.Position = 0;
+        await using var checkedCopy = await PowerPointSdk.OpenAsync(duplicate, new("selected-copy.pptx"), token);
+        var anchor = PowerPointSdk.GetCommentThreads(checkedCopy, next).Single(item => item.Anchor.TextRange is not null).Anchor;
+        if (anchor.ObjectId == actual.Anchor.ObjectId || anchor.TextRange != expected)
+            throw new InvalidDataException("The selected source word did not move to the duplicated shape.");
+        Console.WriteLine("WORKS_PRESENTATION_TEXT_RANGE_SDK_OK");
     }
 
     private static void CheckNativeComments(Stream copy)

@@ -21,6 +21,7 @@ internal sealed record PresentationModernInsertedPage(
         var copied = path is null ? null : originals[path.Source].ToDictionary(thread => path.ThreadId(thread.Id));
         var templates = ImmutableDictionary.CreateBuilder<Guid, PresentationModernThreadTemplate?>();
         var targets = new HashSet<Guid>();
+        var editedText = copy?.Shapes.Where(edit => edit.Text is not null).Select(edit => edit.NativeId).ToHashSet();
         foreach (var thread in threads)
         {
             PresentationModernThreadTemplate? template = null;
@@ -32,6 +33,15 @@ internal sealed record PresentationModernInsertedPage(
                     !thread.Messages.AsSpan().StartsWith(expected.Messages.AsSpan()))
                 {
                     blocked = PresentationReviewEdit.Dependency(source.Part ?? layout.MainPart, slide.Id);
+                    return null;
+                }
+                if (original.Anchor.TextRange is not null && (editedText is null || original.Anchor.ObjectId is not { } textTarget ||
+                    !source.Drawings.TryGetValue(textTarget, out var drawing) || !drawing.CanAnchorText || editedText.Contains(drawing.Id)))
+                {
+                    blocked = PresentationReviewEdit.Dependency(source.Part, slide.Id) with
+                    {
+                        Message = "副本中的文字批注需要原来的文本内容和结构。请保留文字、移除相关批注或另存兼容副本。"
+                    };
                     return null;
                 }
                 template = new(source.Part, binding.NativeId, expected.Messages.Length);

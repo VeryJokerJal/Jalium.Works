@@ -95,7 +95,7 @@ internal static partial class OpenXmlFormat
                     var root = change.Added[0];
                     rootId = root.NativeId;
                     var target = thread.Anchor.ObjectId is { } objectId ? FindDrawing(objectId) : null;
-                    var anchor = WriteModernCommentAnchor(source, target);
+                    var anchor = WriteModernCommentAnchor(source, target, thread.Anchor.TextRange);
                     if (change.Template is { } template)
                     {
                         // Always read the original XML, even if the source thread was
@@ -110,6 +110,15 @@ internal static partial class OpenXmlFormat
                         comment.SetAttributeValue("id", ModernCommentGuid(rootId));
                         if (((string?)comment.Attribute("status") is "resolved" or "closed") != thread.Resolved)
                             comment.SetAttributeValue("status", thread.Resolved ? "resolved" : "active");
+                        if (thread.Anchor.TextRange is not null)
+                        {
+                            // The native slide copy has identical text. Preserve the exact position, optional
+                            // length and context, and only retarget its slide and drawing monikers.
+                            var marker = DrawingCommandNamespace + "txMk";
+                            var originalMarker = comment.Element(DrawingCommandNamespace + "txMkLst")?.Element(marker)
+                                ?? throw InvalidPresentationPatch();
+                            anchor.Element(marker)!.ReplaceWith(new XElement(originalMarker));
+                        }
                         ModernAnchorNodes(comment).Remove();
                         comment.AddFirst(anchor);
                         firstReply = 1;
@@ -204,14 +213,17 @@ internal static partial class OpenXmlFormat
                     new XElement(A + "r", new XElement(A + "t", paragraph))))));
     }
 
-    private static XElement WriteModernCommentAnchor(PresentationModernReviewPageSource page, PresentationModernDrawingAnchor? drawing)
+    private static XElement WriteModernCommentAnchor(PresentationModernReviewPageSource page, PresentationModernDrawingAnchor? drawing,
+        SlideCommentTextRange? range)
     {
         var pc = PresentationCommandNamespace;
         var ac = DrawingCommandNamespace;
-        return new XElement(drawing is null ? pc + "sldMkLst" : ac + "deMkLst", new XElement(pc + "docMk"),
+        if (range is not null && drawing?.Moniker != "spMk") throw InvalidPresentationPatch();
+        return new XElement(drawing is null ? pc + "sldMkLst" : ac + (range is null ? "deMkLst" : "txMkLst"), new XElement(pc + "docMk"),
             new XElement(pc + "sldMk", new XAttribute("sldId", page.SlideNumber),
                 page.SlideCreationId is { } creation ? new XAttribute("cId", creation) : null),
             drawing is null ? null : new XElement(ac + drawing.Moniker, new XAttribute("id", drawing.Id),
-                drawing.CreationId is { } id ? new XAttribute("creationId", ModernCommentGuid(id)) : null));
+                drawing.CreationId is { } id ? new XAttribute("creationId", ModernCommentGuid(id)) : null),
+            range is null ? null : new XElement(ac + "txMk", new XAttribute("cp", range.Start), new XAttribute("len", range.Length)));
     }
 }
