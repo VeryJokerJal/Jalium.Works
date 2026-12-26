@@ -733,6 +733,27 @@ public partial class WorksWindow
                         await Press("Return");
                         await Until(() => rail.HorizontalOffset > 0.5 && _model.ActiveTab == viewing,
                             "browse clipped document titles from the keyboard");
+                        rail.ScrollToHorizontalOffset(0);
+                        await LifetimeIdleAsync();
+                        var tabOrder = _model.Tabs.ToArray();
+                        var leading = (FrameworkElement)tabs.ItemContainerGenerator.ContainerFromItem(tabOrder[0])!;
+                        var grabTab = leading.TranslatePoint(new(leading.ActualWidth * .4, leading.ActualHeight * .5), this);
+                        var edge = rail.TranslatePoint(new(rail.ViewportWidth - 3, rail.ActualHeight * .5), this);
+                        await X("mousemove", "--window", id, Px(grabTab.X), Px(grabTab.Y), "mousedown", "1");
+                        try
+                        {
+                            await X("mousemove", "--window", id, Px(grabTab.X + 18), Px(grabTab.Y));
+                            await Until(() => WorkspaceView.IsMouseCaptured && tabOrder[0].IsDragging, "capture document tab drag");
+                            await X("mousemove", "--window", id, Px(edge.X), Px(edge.Y));
+                            await Until(() => rail.HorizontalOffset >= rail.ScrollableWidth - 1 && Fits(),
+                                "auto-scroll a dragged document to the far end");
+                            await X("key", "Escape");
+                            await Until(() => !WorkspaceView.IsMouseCaptured && !tabOrder[0].IsDragging, "cancel document tab drag");
+                        }
+                        finally { await X("mouseup", "1"); }
+                        if (!tabOrder.SequenceEqual(_model.Tabs) || viewing != _model.ActiveTab)
+                            throw new InvalidOperationException("Canceling a drag changed the active document or the tab order.");
+                        Console.WriteLine("WORKS_TAB_EDGE_DRAG_OK");
                         Console.WriteLine("WORKS_ACTIVE_TAB_RESIZE_OK");
                     }
                     finally

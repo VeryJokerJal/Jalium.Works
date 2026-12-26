@@ -308,6 +308,7 @@ JALIUM_WORKS_VERIFY_COMMANDS=restart "$1"
                 $commandEvidence -notcontains 'WORKS_PROJECT_PORTFOLIO_DESKTOP_OK' -or
                 $commandEvidence -notcontains 'WORKS_PROJECT_MIGRATION_DESKTOP_OK' -or
                 $commandEvidence -notcontains 'WORKS_ACTIVE_TAB_RESIZE_OK' -or
+                $commandEvidence -notcontains 'WORKS_TAB_EDGE_DRAG_OK' -or
                 $commandEvidence -notcontains 'WORKS_READONLY_SLIDESHOW_EXIT_OK' -or
                 $commandEvidence -notcontains 'COMMAND_SEARCH_RESTART_OK') {
                 throw 'The native Linux command search, shortcut or Excel formula verification failed.'
