@@ -239,7 +239,7 @@ public partial class PdfReader
         public WorksCommand RedactionCommand { get; }
         public Visibility RedactionButtonVisibility => UiState.Visible(_owner._redactionPane is not null);
         public Visibility RedactionVisibility => UiState.Visible(_redactionVisible);
-        internal bool RedactionVisible
+        public bool RedactionVisible
         {
             get => _redactionVisible;
             set

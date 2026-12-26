@@ -184,7 +184,7 @@ public partial class PdfReader
         public WorksCommand ContentEditCommand { get; }
         public Visibility ContentButtonVisibility => UiState.Visible(_owner._contentPane is not null);
         public Visibility ContentVisibility => UiState.Visible(_contentVisible);
-        internal bool ContentVisible
+        public bool ContentVisible
         {
             get => _contentVisible;
             set { if (Set(ref _contentVisible, value)) Notify(nameof(ContentVisibility)); }

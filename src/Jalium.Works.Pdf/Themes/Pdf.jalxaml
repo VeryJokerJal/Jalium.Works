@@ -836,13 +836,17 @@
       </ControlTemplate>
     </Setter>
   </Style>
+  <Style x:Key="Works.PdfTool" TargetType="{x:Type sdk:WorkButton}" BasedOn="{StaticResource Works.ButtonBase}">
+    <Setter Property="Height" Value="32" />
+    <Setter Property="Padding" Value="6,0" />
+  </Style>
   <Style TargetType="{x:Type works:PdfReader}">
     <Setter Property="Template">
       <ControlTemplate TargetType="{x:Type works:PdfReader}">
         <Grid x:Name="PART_EditorSurface">
           <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="*" /></Grid.RowDefinitions>
-          <Border Background="{DynamicResource Works.Paper}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,0,0,1" Padding="13,5">
-            <WrapPanel HorizontalSpacing="6" VerticalSpacing="5">
+          <Border Background="{DynamicResource Works.Paper}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,0,0,1" Padding="11,5">
+            <WrapPanel HorizontalSpacing="3" VerticalSpacing="5">
               <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,3,0">
                 <sdk:WorkButton Style="{StaticResource Works.IconButton}" Width="31" Height="32" Icon="&#xE76B;" Command="{Binding PreviousCommand}"
                                 automation:AutomationProperties.Name="上一页" ToolTip="上一页" />
@@ -853,44 +857,47 @@
                                 automation:AutomationProperties.Name="下一页" ToolTip="下一页" />
               </StackPanel>
               <WrapPanel HorizontalSpacing="4" VerticalSpacing="5" Margin="0,0,4,0">
-                <sdk:WorkButton Style="{StaticResource Works.Outline}" Height="32" Padding="9,0" Content="手动"
+                <sdk:WorkButton Style="{StaticResource Works.Outline}" Height="32" Padding="8,0" Content="手动"
                                 Command="{Binding ManualZoomCommand}" IsCurrent="{Binding ManualZoom}" AccessibleName="手动缩放"
                                 ToolTip="恢复手动缩放" automation:AutomationProperties.HelpText="{Binding ZoomValue}" />
-                <sdk:WorkButton Style="{StaticResource Works.Outline}" Height="32" Padding="9,0" Content="适宽"
+                <sdk:WorkButton Style="{StaticResource Works.Outline}" Height="32" Padding="8,0" Content="适宽"
                                 Command="{Binding FitWidthCommand}" IsCurrent="{Binding FitsWidth}" AccessibleName="适应宽度"
                                 ToolTip="使页面适应阅读区域宽度" automation:AutomationProperties.HelpText="{Binding ZoomValue}" />
-                <sdk:WorkButton Style="{StaticResource Works.Outline}" Height="32" Padding="9,0" Content="整页"
+                <sdk:WorkButton Style="{StaticResource Works.Outline}" Height="32" Padding="8,0" Content="整页"
                                 Command="{Binding FitPageCommand}" IsCurrent="{Binding FitsPage}" AccessibleName="适合整页"
                                 ToolTip="缩放到可见的整页" automation:AutomationProperties.HelpText="{Binding ZoomValue}" />
               </WrapPanel>
-              <ComboBox Width="100" MinWidth="100" Height="32" MinHeight="32" Padding="7,0"
+              <ComboBox Width="90" MinWidth="90" Height="32" MinHeight="32" Padding="7,0"
                         VerticalAlignment="Center" Margin="0,0,4,0"
                         ItemsSource="{Binding ReadingThemeChoices}" SelectedIndex="{Binding ReadingThemeIndex, Mode=TwoWay}"
                         Visibility="{Binding ReadingThemeVisibility}" ToolTip="阅读主题"
                         automation:AutomationProperties.Name="PDF 阅读主题" />
-              <WrapPanel HorizontalSpacing="6" VerticalSpacing="5">
-                <sdk:WorkButton Height="32" Padding="9,0" Icon="&#xE8A5;" Content="整理页面"
+              <WrapPanel HorizontalSpacing="3" VerticalSpacing="5">
+                <sdk:WorkButton Style="{StaticResource Works.PdfTool}" Content="整理页面" IsCurrent="{Binding OrganizationVisible}"
                                 Command="{Binding OrganizeCommand}" Visibility="{Binding OrganizerButtonVisibility}" />
-                <sdk:WorkButton Height="32" Padding="8,0" Icon="&#xE8FD;" Content="导航"
+                <sdk:WorkButton Style="{StaticResource Works.PdfTool}" Content="导航" IsCurrent="{Binding NavigationVisible}"
                                 Command="{Binding NavigationCommand}" Visibility="{Binding NavigationButtonVisibility}" ToolTip="书签和命名目的地" />
               </WrapPanel>
-              <WrapPanel HorizontalSpacing="6" VerticalSpacing="5">
-                <sdk:WorkButton Height="32" Padding="8,0" Icon="&#xE90A;" Content="批注"
+              <WrapPanel HorizontalSpacing="3" VerticalSpacing="5">
+                <sdk:WorkButton x:Name="PART_AnnotationToggle" Style="{StaticResource Works.PdfTool}" Content="批注" IsCurrent="{Binding AnnotationsVisible}"
                                 Command="{Binding AnnotationCommand}" Visibility="{Binding AnnotationButtonVisibility}" ToolTip="查看和编辑页面批注" />
-                <sdk:WorkButton Height="32" Padding="8,0" Icon="&#xE8A5;" Content="表单"
+                <sdk:WorkButton Style="{StaticResource Works.PdfTool}" Content="表单" IsCurrent="{Binding FormVisible}"
                                 Command="{Binding FormCommand}" Visibility="{Binding FormButtonVisibility}" ToolTip="查看和填写 PDF 表单" />
-                <sdk:WorkButton Height="32" Padding="8,0" Icon="&#xE8D7;" Content="签名"
+                <sdk:WorkButton Style="{StaticResource Works.PdfTool}" Content="签名" IsCurrent="{Binding SignaturesVisible}"
                                 Command="{Binding SignaturesCommand}" Visibility="{Binding SignatureButtonVisibility}" ToolTip="检查 PDF 数字签名" />
               </WrapPanel>
-              <sdk:WorkButton Height="32" Padding="8,0" Content="编辑内容"
+              <sdk:WorkButton Style="{StaticResource Works.PdfTool}" Content="编辑内容" IsCurrent="{Binding ContentVisible}"
                               Command="{Binding ContentEditCommand}" Visibility="{Binding ContentButtonVisibility}" ToolTip="替换本页文字或图片" />
-              <sdk:WorkButton Height="32" Padding="8,0" Content="扫描文字"
+              <sdk:WorkButton Style="{StaticResource Works.PdfTool}" Content="扫描文字" IsCurrent="{Binding OcrVisible}"
                               Command="{Binding OcrCommand}" Visibility="{Binding OcrButtonVisibility}" ToolTip="识别并校正当前页扫描文字" />
-              <sdk:WorkButton Height="32" Padding="8,0" Content="脱敏"
+              <sdk:WorkButton Style="{StaticResource Works.PdfTool}" Content="脱敏" IsCurrent="{Binding RedactionVisible}"
                               Command="{Binding RedactionCommand}" Visibility="{Binding RedactionButtonVisibility}" ToolTip="标记并永久删除选定区域" />
-              <sdk:WorkButton Height="32" Padding="8,0" Content="转为 Word"
-                              Command="{Binding TextRecoveryCommand}" Visibility="{Binding TextRecoveryButtonVisibility}" />
-              <sdk:WorkButton Height="32" Padding="10,0" Content="复制本页文本" Command="{Binding CopyCommand}" />
+              <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                <sdk:WorkButton Style="{StaticResource Works.PdfTool}" Content="转为 Word" IsCurrent="{Binding IsTextRecoveryVisible}"
+                                Command="{Binding TextRecoveryCommand}" Visibility="{Binding TextRecoveryButtonVisibility}" />
+                <sdk:WorkButton x:Name="PART_CopyPageText" Style="{StaticResource Works.IconButton}" Icon="&#xE8C8;" Margin="3,0,0,0"
+                                AccessibleName="复制本页文本" ToolTip="复制本页文本" Command="{Binding CopyCommand}" />
+              </StackPanel>
             </WrapPanel>
           </Border>
           <DockPanel Grid.Row="1" LastChildFill="True">

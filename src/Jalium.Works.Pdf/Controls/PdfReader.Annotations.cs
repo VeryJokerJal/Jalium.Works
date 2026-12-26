@@ -362,7 +362,7 @@ public partial class PdfReader
         public double AnnotationCueWidth => _owner._annotationCue is { } box ? (box.Right - box.Left) * PageWidth : 0;
         public double AnnotationCueHeight => _owner._annotationCue is { } box ? (box.Bottom - box.Top) * PageHeight : 0;
 
-        internal bool AnnotationsVisible
+        public bool AnnotationsVisible
         {
             get => _annotationsVisible;
             set

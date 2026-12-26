@@ -252,7 +252,7 @@ public partial class PdfReader
     private sealed partial class ReaderTools
     {
         private bool _ocrVisible;
-        internal bool OcrVisible
+        public bool OcrVisible
         {
             get => _ocrVisible;
             set { if (Set(ref _ocrVisible, value)) Notify(nameof(OcrVisibility)); }

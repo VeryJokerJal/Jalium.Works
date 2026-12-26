@@ -240,8 +240,8 @@ public partial class WorksWindow
                 "highlight the exact search target on PDF page two");
             Console.WriteLine("WORKS_SEARCH_PDF_PAGE_OK");
 
-            Width = 1010;
-            Height = 676;
+            Width = 990;
+            Height = 660;
             var annotated = await Pdf.PdfAnnotationFile.EditAsync(reportModel, new Pdf.PdfAnnotationEdit.Add(2,
                 new(Pdf.PdfAnnotationKind.Highlight, new(.028, .08, .138, .15), "请复核年度预算。", "许岚")), CancellationToken.None);
             var mark = (await Pdf.PdfAnnotationFile.ReadAsync(annotated, 2, CancellationToken.None)).Annotations.Single();
@@ -262,6 +262,12 @@ public partial class WorksWindow
                 reply.Text == target && VisibleText(comments, "匹配的回复") && VisibleText(comments, "请复核年度预算。") &&
                 Find(comments, "保存批注副本") is null, "show the exact read-only PDF reply and its page marker");
             Console.WriteLine("WORKS_SEARCH_PDF_ANNOTATION_OK");
+            var compactReader = (Pdf.PdfReader)_model.ActiveTab!.Editor;
+            await Until(() => Part<WorkButton>(compactReader, "PART_AnnotationToggle") is { IsCurrent: true } &&
+                Part<WorkButton>(compactReader, "PART_CopyPageText") is { IsVisible: true, AccessibleName: "复制本页文本" } copy &&
+                Part<TextBox>(compactReader, "PART_PdfPage") is { IsVisible: true } number &&
+                Math.Abs(copy.TranslatePoint(default, number).Y) < 2, "keep PDF tools together at the minimum window width");
+            Console.WriteLine("WORKS_PDF_COMPACT_TOOLS_OK");
             (Width, Height) = originalSize;
 
             _model.RemoteFilesCommand.Execute(null);

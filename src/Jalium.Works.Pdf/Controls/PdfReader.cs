@@ -655,12 +655,12 @@ public partial class PdfReader : DocumentPane
         }
         public Visibility SearchVisibility => UiState.Visible(_visible);
         internal bool OrganizationAvailable { set { if (Set(ref _organizationAvailable, value)) Notify(nameof(OrganizerButtonVisibility)); } }
-        internal bool OrganizationVisible { set { if (Set(ref _organizationVisible, value)) Notify(nameof(OrganizerVisibility)); } }
+        public bool OrganizationVisible { get => _organizationVisible; set { if (Set(ref _organizationVisible, value)) Notify(nameof(OrganizerVisibility)); } }
         public Visibility OrganizerButtonVisibility => UiState.Visible(_organizationAvailable);
         public Visibility OrganizerVisibility => UiState.Visible(_organizationVisible);
         public Visibility NavigationButtonVisibility => UiState.Visible(_owner._navigationPane is not null);
         public Visibility NavigationVisibility => UiState.Visible(_navigationVisible);
-        internal bool NavigationVisible
+        public bool NavigationVisible
         {
             get => _navigationVisible;
             set { if (Set(ref _navigationVisible, value)) Notify(nameof(NavigationVisibility)); }
@@ -672,7 +672,7 @@ public partial class PdfReader : DocumentPane
         }
         public Visibility SignatureButtonVisibility => UiState.Visible(_owner._signaturePane is not null);
         public Visibility SignatureVisibility => UiState.Visible(_signaturesVisible);
-        internal bool SignaturesVisible
+        public bool SignaturesVisible
         {
             get => _signaturesVisible;
             set { if (Set(ref _signaturesVisible, value)) Notify(nameof(SignatureVisibility)); }

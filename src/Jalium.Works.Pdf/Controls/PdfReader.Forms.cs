@@ -198,7 +198,7 @@ public partial class PdfReader
         public WorksCommand FormCommand { get; }
         public Visibility FormButtonVisibility => UiState.Visible(_owner._formPane is not null);
         public Visibility FormVisibility => UiState.Visible(_formVisible);
-        internal bool FormVisible
+        public bool FormVisible
         {
             get => _formVisible;
             set { if (Set(ref _formVisible, value)) Notify(nameof(FormVisibility)); }

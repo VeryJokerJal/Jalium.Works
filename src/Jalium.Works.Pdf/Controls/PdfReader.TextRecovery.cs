@@ -174,7 +174,7 @@ public partial class PdfReader
         public bool TextRecoveryInputsEnabled => !_textRecoveryBusy;
         internal bool CanSaveTextRecovery => _textRecoveryVisible && !_textRecoveryBusy && _owner.MayExtract
             && TextRecoveryResult?.Document is not null;
-        internal bool IsTextRecoveryVisible
+        public bool IsTextRecoveryVisible
         {
             get => _textRecoveryVisible;
             set { if (Set(ref _textRecoveryVisible, value)) Notify(nameof(TextRecoveryVisibility)); }
