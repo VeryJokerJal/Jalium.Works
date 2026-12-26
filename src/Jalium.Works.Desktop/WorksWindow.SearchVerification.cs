@@ -325,11 +325,27 @@ public partial class WorksWindow
             await Until(() => _model.ActiveTab is { Session.IsReadOnly: false, Editor: WordEditor editor } &&
                 Part<RichTextBox>(editor, "PART_Text") is not null, "local editor during search outage");
             var local = _model.ActiveTab!;
+            var headers = Part<WorkItemsControl>(WorkspaceView, "PART_OpenTabs")!;
+            FrameworkElement? CurrentHeader() => headers.ItemContainerGenerator.ContainerFromItem(local) as FrameworkElement;
+            bool EntireHeaderVisible()
+            {
+                if (CurrentHeader() is not { ActualWidth: > 0 } item) return false;
+                double x = item.TranslatePoint(default, tabStrip).X;
+                return x >= -1 && x + item.ActualWidth <= tabStrip.ViewportWidth + 1;
+            }
+
+            await Until(() => local.IsUncreated && !local.IsModifiedFile && EntireHeaderVisible() &&
+                tabStrip.HorizontalOffset > 0 && !later.IsEnabled, "show the new document at the right edge");
+            double shortWidth = CurrentHeader()!.ActualWidth;
             const string draft = "本地文件照常保存";
             Part<RichTextBox>((WordEditor)local.Editor, "PART_Text")!.Selection.Text = draft;
             if (!local.Editor.TryCommitPendingInput()) throw new InvalidOperationException("Local edit failed.");
-            string path = Path.Combine(root, "local.docx");
+            string path = Path.Combine(root, "2027 年度经营预算与项目计划（第一季度）最终版.docx");
             await DocumentStore.SaveFileAsync(local.Session, path);
+            local.Document.Rename(Path.GetFileNameWithoutExtension(path));
+            await Until(() => !local.HasPendingStorage && CurrentHeader()!.ActualWidth > shortWidth + 10 &&
+                EntireHeaderVisible() && !later.IsEnabled && Find(tabStrip, local.CloseTabName) is { ActualWidth: >= 24 },
+                "keep the longer saved title and its close button visible");
             await using var reopened = await WordSdk.OpenAsync(path);
             if (WordSdk.GetDocument(reopened).Paragraphs[0].Text != draft || service.Searches != 4)
                 throw new InvalidOperationException("Search outage interfered with local editing.");
@@ -346,6 +362,20 @@ public partial class WorksWindow
             var body = ((TextDocument)local.Session.Snapshot.Document).Paragraphs[0];
             local.Session.Execute(new SetParagraphPicture(body.Id, picture, 0));
             var initial = local.Session.Snapshot;
+            await Until(() => !local.IsUncreated && local.IsModifiedFile && EntireHeaderVisible(), "show the modified file");
+            tabStrip.ScrollToHorizontalOffset(0);
+            await Until(() => !earlier.IsEnabled && later.IsEnabled && !EntireHeaderVisible(), "browse away from the active tab");
+            string savedTitle = local.Title;
+            double longWidth = CurrentHeader()!.ActualWidth;
+            local.Document.Rename("预算");
+            await Until(() => CurrentHeader()!.ActualWidth < longWidth - 10, "shrink an offscreen title");
+            local.Document.Rename(savedTitle);
+            await Until(() => CurrentHeader()!.ActualWidth >= longWidth - 1, "grow an offscreen title");
+            if (tabStrip.HorizontalOffset > 1 || _model.ActiveTab != local)
+                throw new InvalidOperationException("Renaming an offscreen document interrupted manual tab browsing.");
+            await ScrollTabs(later, forward: true);
+            await Until(EntireHeaderVisible, "return to the full modified tab");
+            Console.WriteLine("WORKS_TAB_RENAME_OK");
             await Until(() => Find(wordEditor, "插入选项卡") is not null, "insert tab");
             Find(wordEditor, "插入选项卡")!.Command!.Execute("Insert");
             await Until(() => Find(wordEditor, "图片属性")?.Command?.CanExecute(null) == true, "picture properties");

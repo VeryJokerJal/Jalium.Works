@@ -78,22 +78,50 @@ public partial class WorkspaceControl : Control
     private void OnTabViewportChanged(object sender, ScrollChangedEventArgs e)
     {
         UpdateTabNavigation();
-        // An offset change belongs to the user or drag auto-scroll. Only a narrower viewport needs correction.
-        if (e.ViewportWidthChange >= 0 || _tabResizePending || _tabDrag is not null || _incomingTabPanel is not null) return;
+        // Offset changes belong to the user or a drag. Never snap back while browsing other documents.
+        if (e.ViewportWidthChange < 0) QueueActiveTabFit(preservePosition: false);
+    }
+
+    // Capture the old bounds before a rename or a window-number suffix changes a measured title.
+    // A preceding tab can move the active tab even when its own title stays the same.
+    internal void PrepareForTitleChange() => QueueActiveTabFit(preservePosition: true);
+
+    private void QueueActiveTabFit(bool preservePosition)
+    {
+        if (_tabResizePending || _tabDrag is not null || _incomingTabPanel is not null ||
+            _tabScroll is not { IsVisible: true, ViewportWidth: > 0 } scroll ||
+            DataContext is not WorkspaceModel { ActiveTab: { } active } model) return;
+        if (preservePosition)
+        {
+            if (TabContainer(active) is not { ActualWidth: > 0 } before) return;
+            double x = before.TranslatePoint(default, scroll).X;
+            if (x < -TabEdgeTolerance || x + before.ActualWidth > scroll.ViewportWidth + TabEdgeTolerance) return;
+        }
+
+        double originalOffset = scroll.HorizontalOffset;
         _tabResizePending = true;
         Dispatcher.BeginInvoke(() =>
         {
-            _tabResizePending = false;
-            if (_tabDrag is not null || _incomingTabPanel is not null ||
-                _tabScroll is not { IsVisible: true, ViewportWidth: > 0, ScrollableWidth: > 0 } scroll ||
-                DataContext is not WorkspaceModel { ActiveTab: { } active } ||
-                TabContainer(active) is not { ActualWidth: > 0 } item) return;
+            try
+            {
+                if (scroll != _tabScroll || !scroll.IsVisible || _tabDrag is not null || _incomingTabPanel is not null ||
+                    model != DataContext || active != model.ActiveTab) return;
+                if (preservePosition)
+                {
+                    scroll.UpdateLayout();
+                    // The user might have scrolled while the name change was queued.
+                    if (Math.Abs(scroll.HorizontalOffset - Math.Min(originalOffset, scroll.ScrollableWidth)) > TabEdgeTolerance) return;
+                }
+                if (scroll.ScrollableWidth <= 0 || scroll.ViewportWidth <= 0 ||
+                    TabContainer(active) is not { ActualWidth: > 0 } item) return;
 
-            double left = item.TranslatePoint(default, scroll).X;
-            double excess = left + item.ActualWidth - scroll.ViewportWidth;
-            double shift = left < 0 ? left : Math.Max(0, excess);
-            if (Math.Abs(shift) > 0.25)
-                scroll.ScrollToHorizontalOffset(Math.Clamp(scroll.HorizontalOffset + shift, 0, scroll.ScrollableWidth));
+                double left = item.TranslatePoint(default, scroll).X;
+                double excess = left + item.ActualWidth - scroll.ViewportWidth;
+                double shift = left < 0 ? left : Math.Max(0, excess);
+                if (Math.Abs(shift) > 0.25)
+                    scroll.ScrollToHorizontalOffset(Math.Clamp(scroll.HorizontalOffset + shift, 0, scroll.ScrollableWidth));
+            }
+            finally { _tabResizePending = false; }
         });
     }
 

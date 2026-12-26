@@ -267,6 +267,7 @@ internal sealed partial class DocumentTab : Bindable, IDisposable
 
     internal void RefreshViewTitle()
     {
+        _workspace.Window.WorkspaceView?.PrepareForTitleChange();
         Notify(nameof(Title));
         Notify(nameof(ViewTitle));
         Notify(nameof(CloseTabName));
