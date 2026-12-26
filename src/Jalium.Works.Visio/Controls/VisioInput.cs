@@ -138,6 +138,7 @@ public sealed partial class VisioWorkspace
     private void EditLabel()
     {
         if (!view.ShowInspector) view.Invoke("Inspector");
+        if (view.IsData) view.ShowProperties(false);
         if (GetTemplateChild("PART_Label") is TextBox label) { label.Focus(); label.SelectAll(); }
     }
 

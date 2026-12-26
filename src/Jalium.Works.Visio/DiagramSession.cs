@@ -73,6 +73,7 @@ public sealed class DiagramSession
 
     public string? StoragePath { get; }
     public DiagramDocument Current => _current;
+    public System.Collections.Immutable.ImmutableArray<DiagramIssue> FormulaIssues { get; private set; } = [];
     public bool CanUndo => _undo.Count != 0;
     public bool CanRedo => _redo.Count != 0;
 
@@ -98,9 +99,10 @@ public sealed class DiagramSession
             if (draft == before) return before;
             var next = (draft ?? history![^1]) with { Revision = checked(before.Revision + 1) };
             VisioSdk.Validate(next, token);
+            var calculation = VisioSdk.Calculate(next, token);
             if (draft is not null)
             {
-                next = VisioSdk.Calculate(next, token).Draft;
+                next = calculation.Draft;
                 VisioSdk.CheckLocks(before, next);
             }
             if (StoragePath is not null)
@@ -111,6 +113,7 @@ public sealed class DiagramSession
             if (destination.Count >= 100) destination.RemoveAt(0);
             destination.Add(before);
             if (history is null) _redo.Clear();
+            FormulaIssues = calculation.Issues;
             _current = next;
             return next;
         }

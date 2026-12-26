@@ -47,7 +47,7 @@ internal sealed class DiagramRouter(DiagramPage page, ImmutableArray<DiagramFigu
         {
             var source = points[^1];
             if (source == target) return;
-            var path = Find(source, target);
+            var path = Find(source, target, handles.IsEmpty ? first : DiagramPort.Auto, handles.IsEmpty ? last : DiagramPort.Auto);
             if (path is null)
             {
                 success = false;
@@ -95,13 +95,24 @@ internal sealed class DiagramRouter(DiagramPage page, ImmutableArray<DiagramFigu
         return true;
     }
 
-    private List<DiagramPoint>? Find(DiagramPoint a, DiagramPoint b)
+    private List<DiagramPoint>? Find(DiagramPoint a, DiagramPoint b, DiagramPort first, DiagramPort last)
     {
         token.ThrowIfCancellationRequested();
         if (_probes <= 0) return null;
-        var corner = new DiagramPoint(b.X, a.Y);
+        bool vertical = first is DiagramPort.Top or DiagramPort.Bottom;
+        if (a.X != b.X && a.Y != b.Y && first != DiagramPort.Auto &&
+            vertical == (last is DiagramPort.Top or DiagramPort.Bottom))
+        {
+            // Center the shared channel when two parallel ports are offset.
+            var mid = new DiagramPoint((a.X + b.X) / 2, (a.Y + b.Y) / 2);
+            var near = vertical ? a with { Y = mid.Y } : a with { X = mid.X };
+            var far = vertical ? b with { Y = mid.Y } : b with { X = mid.X };
+            if (Free(a, near, default) && Free(near, far, default) && Free(far, b, default))
+                return [near, far, b];
+        }
+        var corner = vertical ? new DiagramPoint(a.X, b.Y) : new DiagramPoint(b.X, a.Y);
         if (Free(a, corner, default) && Free(corner, b, default)) return [corner, b];
-        var other = new DiagramPoint(a.X, b.Y);
+        var other = vertical ? new DiagramPoint(b.X, a.Y) : new DiagramPoint(a.X, b.Y);
         if (Free(a, other, default) && Free(other, b, default)) return [other, b];
 
         var obstacles = new HashSet<DiagramBounds>();

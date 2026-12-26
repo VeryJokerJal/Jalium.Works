@@ -462,6 +462,7 @@ public partial class WorksWindow
 
             async Task VerifyDiagramAsync()
             {
+                var drawingSize = (Width, Height);
                 _model.VisioCommand.Execute(null);
                 await Until(() => _model.CurrentContent is Jalium.Works.Visio.VisioWorkspace { Session: not null }, "load diagram");
                 var drawing = (Jalium.Works.Visio.VisioWorkspace)_model.CurrentContent;
@@ -498,10 +499,100 @@ public partial class WorksWindow
                 await Until(() => session.Current.Pages.Length == 1 && !drawing.IsSaving, "undo diagram page");
                 Part<WorkButton>(drawing, "PART_Redo")!.PerformClick();
                 await Until(() => session.Current.Pages.Length == 2 && !drawing.IsSaving, "redo diagram page");
+                (Width, Height) = drawingSize;
+                if (drawing.CurrentPageId != starter.Id) Find(drawing, starter.Name)!.PerformClick();
+                await Until(() => Find(drawing, "核对项目预算") is not null &&
+                    Part<WorkButton>(drawing, "PART_InspectorToggle")!.IsCurrent, "return to flowchart");
+                Find(drawing, "核对项目预算")!.PerformClick();
+                Part<WorkButton>(drawing, "PART_Data")!.PerformClick();
+                var fieldName = Part<TextBox>(drawing, "PART_FieldName")!;
+                await Until(() => fieldName.IsVisible && fieldName.ActualWidth > 80, "shape data editor");
+                fieldName.Text = "数量";
+                Part<TextBox>(drawing, "PART_FieldValue")!.Text = "6";
+                await Until(() => drawing.HasUnappliedChanges, "edit shape field");
+                Part<WorkButton>(drawing, "PART_Apply")!.PerformClick();
+                await Until(() => !drawing.IsSaving && Find(drawing, "数量") is not null, "save shape field");
+                Part<WorkButton>(drawing, "PART_Properties")!.PerformClick();
+                var widthBox = Part<TextBox>(drawing, "PART_Width")!;
+                await Until(() => widthBox.IsVisible, "diagram dimensions");
+                widthBox.Text = "=Prop.数量 * 20";
+                await Until(() => drawing.HasUnappliedChanges, "edit shape formula");
+                Part<WorkButton>(drawing, "PART_Apply")!.PerformClick();
+                await Until(() => !drawing.IsSaving && Budget().Width == 120 && !drawing.HasUnappliedChanges, "shape formula result");
+                Part<WorkButton>(drawing, "PART_Data")!.PerformClick();
+                await Until(() => Find(drawing, "数量") is not null, "shape field selector");
+                Find(drawing, "数量")!.PerformClick();
+                var valueBox = Part<TextBox>(drawing, "PART_FieldValue")!;
+                await Until(() => valueBox.Text == "6", "load shape field");
+                valueBox.Text = "7";
+                await Until(() => drawing.HasUnappliedChanges, "change shape field");
+                if (OperatingSystem.IsLinux())
+                {
+                    valueBox.Focus();
+                    await SendVerificationKeysAsync("ctrl+Return");
+                }
+                else Part<WorkButton>(drawing, "PART_Apply")!.PerformClick();
+                await Until(() => !drawing.IsSaving && Budget().Width == 140, "edited data drives width");
+                Console.WriteLine("WORKS_VISIO_FIELDS_OK");
+                Part<WorkButton>(drawing, "PART_Properties")!.PerformClick();
+                if (OperatingSystem.IsLinux())
+                {
+                    var page = Part<FrameworkElement>(drawing, "PART_DrawingPage")!;
+                    page.Focus();
+                    await SendVerificationKeysAsync("Right");
+                    await Until(() => !drawing.IsSaving && Budget().X == basis.X + 1, "move diagram with keyboard");
+                    await SendVerificationKeysAsync("ctrl+z");
+                    await Until(() => !drawing.IsSaving && Budget().X == basis.X, "undo shape motion");
+                    await SendVerificationKeysAsync("F2");
+                    await Until(() => labelBox.IsKeyboardFocused, "focus shape label");
+                    labelBox.Text = "临时编辑";
+                    await Until(() => drawing.HasUnappliedChanges, "shape label draft");
+                    await SendVerificationKeysAsync("Escape");
+                    await Until(() => !drawing.HasUnappliedChanges && labelBox.Text == "核对项目预算", "cancel shape draft");
+                    await Until(() => Find(drawing, "核对项目预算") is { ActualHeight: > 20 }, "locate shape for drag");
+                    await DragDiagramAsync(Find(drawing, "核对项目预算")!, true);
+                    await Until(() => Part<TextBlock>(drawing, "PART_DrawingStatus")!.Text == "已取消拖动", "cancel shape drag");
+                    if (Budget().X != basis.X || Budget().Y != basis.Y) throw new InvalidOperationException("Escape committed a shape move.");
+                    await DragDiagramAsync(Find(drawing, "核对项目预算")!, false);
+                    await Until(() => !drawing.IsSaving && Budget().Y < basis.Y - 8, "drag shape on canvas");
+                    if (session.Current.Pages[0].Connectors[^1].From.ShapeId != basis.Id)
+                        throw new InvalidOperationException("A drag disconnected the shape.");
+                    Console.WriteLine("WORKS_VISIO_GESTURES_OK");
+                }
                 var reopened = await Jalium.Works.Visio.VisioSdk.OpenAsync(session.StoragePath!);
                 if (!Jalium.Works.Visio.VisioSdk.Serialize(reopened.Current).SequenceEqual(Jalium.Works.Visio.VisioSdk.Serialize(session.Current)))
                     throw new InvalidOperationException("Diagram storage differs from the visible revision.");
                 Console.WriteLine("WORKS_VISIO_DESKTOP_OK");
+
+                Jalium.Works.Visio.DiagramShape Budget() => session.Current.Pages[0].Shapes.Single(s => s.Id == basis.Id);
+
+                async Task DragDiagramAsync(WorkButton shape, bool cancel)
+                {
+                    await Task.Delay(450);
+                    var grab = shape.TranslatePoint(new(shape.ActualWidth / 2, shape.ActualHeight / 2), this);
+                    string id = ((nuint)Handle).ToString(System.Globalization.CultureInfo.InvariantCulture);
+                    string Px(double value) => Math.Round(value * DpiScale).ToString(System.Globalization.CultureInfo.InvariantCulture);
+                    await Pointer("mousemove", "--window", id, Px(grab.X), Px(grab.Y), "mousedown", "1");
+                    try
+                    {
+                        await Task.Delay(100);
+                        await Pointer("mousemove", "--window", id, Px(grab.X), Px(grab.Y - 15));
+                        await Until(() => Part<FrameworkElement>(drawing, "PART_Ghost")!.IsVisible, "shape drag preview");
+                        await Pointer("mousemove", "--window", id, Px(grab.X), Px(grab.Y - 54));
+                        await Task.Delay(100);
+                        if (cancel) await SendVerificationKeysAsync("Escape");
+                    }
+                    finally { await Pointer("mouseup", "1"); }
+
+                    static async Task Pointer(params string[] args)
+                    {
+                        var info = new ProcessStartInfo("xdotool") { UseShellExecute = false };
+                        foreach (string arg in args) info.ArgumentList.Add(arg);
+                        using var process = Process.Start(info) ?? throw new InvalidOperationException("Unable to test the diagram pointer.");
+                        await process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(6));
+                        if (process.ExitCode != 0) throw new InvalidOperationException("Could not dispatch diagram pointer input.");
+                    }
+                }
             }
 
             async Task ScrollTabs(WorkButton button, bool forward)

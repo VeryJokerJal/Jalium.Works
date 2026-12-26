@@ -12,6 +12,29 @@ public sealed partial class VisioWorkspace
     {
         private string label = "", left = "", top = "", wide = "", high = "", ratio = "";
         private bool reading;
+        private Guid? inspectorShape;
+        private bool dataMode;
+        private int fieldIndex = -1;
+        private string fieldName = "", fieldValue = "", fieldRule = "";
+        public string FieldName { get => fieldName; set => Edit(ref fieldName, value); }
+        public string FieldValue { get => fieldValue; set => Edit(ref fieldValue, value); }
+        public string FieldRule { get => fieldRule; set => Edit(ref fieldRule, value); }
+        public Choice[] Fields { get; private set; } = [];
+        public bool IsData => dataMode && Figure is not null;
+        public bool IsProperties => !IsData;
+        public Visibility DataPanel => Visible(IsData);
+        public Visibility PropertiesPanel => Visible(!IsData);
+        public Visibility Existing => Visible(CurrentField is not null);
+        public string SheetName => Figure?.Shape.SheetId is > 0 and var sheet ? $"Sheet.{sheet}" : "形状数据";
+        public string FieldHeading => CurrentField is null ? "添加字段" : "编辑字段";
+        private DiagramField? CurrentField => Figure is { } f && fieldIndex >= 0 && fieldIndex < f.Shape.Fields.Length
+            ? f.Shape.Fields[fieldIndex] : null;
+        private bool FieldEdited => FieldName != (CurrentField?.Name ?? "") || FieldValue != (CurrentField?.Value ?? "") ||
+            FieldRule != (CurrentField?.Formula ?? "");
+        private static string DimensionText(string? formula, double value) => formula is null
+            ? Format(value) : formula.TrimStart().StartsWith('=') ? formula : "=" + formula;
+        private string ActualWidth => DimensionText(Figure?.Shape.WidthFormula, Figure?.Bounds.Width ?? Page.Width);
+        private string ActualHeight => DimensionText(Figure?.Shape.HeightFormula, Figure?.Bounds.Height ?? Page.Height);
         public string Label { get => label; set => Edit(ref label, value); }
         public string Left { get => left; set => Edit(ref left, value); }
         public string Top { get => top; set => Edit(ref top, value); }
@@ -51,7 +74,7 @@ public sealed partial class VisioWorkspace
         {
             if (reading || !CanChange || !Set(ref storage, value ?? "", property)) return;
             Dirty = Label != ActualLabel || (Figure is { } f && (Left != Format(f.Bounds.X) || Top != Format(f.Bounds.Y))) ||
-                (Route is null && (Wide != Format(Figure?.Bounds.Width ?? Page.Width) || High != Format(Figure?.Bounds.Height ?? Page.Height))) ||
+                (Route is null && (Wide != ActualWidth || High != ActualHeight)) || (Figure is not null && FieldEdited) ||
                 (Selected is null && Ratio != Format(Page.Scale));
             Message = Dirty ? "Ctrl + Enter 应用，Esc 取消" : "已恢复当前值";
             StateChanged();
@@ -66,6 +89,41 @@ public sealed partial class VisioWorkspace
             throw new InvalidDataException("请输入有效数字，小数点使用句点。");
         }
 
+        internal void ShowProperties(bool data, int? index = null)
+        {
+            if (!Guard() || (data && Figure is null)) return;
+            dataMode = data;
+            if (index.HasValue) fieldIndex = index.Value;
+            ReadInspector();
+        }
+
+        private void ReadFields()
+        {
+            var shape = Figure?.Shape;
+            if (inspectorShape != shape?.Id)
+            {
+                inspectorShape = shape?.Id;
+                fieldIndex = -1;
+                dataMode = false;
+            }
+            if (CurrentField is null) fieldIndex = -1;
+            fieldName = CurrentField?.Name ?? "";
+            fieldValue = CurrentField?.Value ?? "";
+            fieldRule = CurrentField?.Formula ?? "";
+            Fields = shape is null ? [] : shape.Fields.Select((field, index) =>
+                new Choice(field.Name, new(() => ShowProperties(true, index)), index == fieldIndex,
+                    (field.Formula is null ? "" : "ƒ   ") + field.Value)).ToArray();
+            Changed(nameof(IsData), nameof(IsProperties), nameof(DataPanel), nameof(PropertiesPanel), nameof(SheetName),
+                nameof(Fields), nameof(FieldName), nameof(FieldValue), nameof(FieldRule), nameof(Existing), nameof(FieldHeading));
+        }
+
+        private void DeleteField()
+        {
+            if (Figure is not { } f || CurrentField is null || Locked) return;
+            var item = f.Shape with { Fields = f.Shape.Fields.RemoveAt(fieldIndex) };
+            Commit(() => VisioSdk.WithShape(Document, pageId, item), item.Id, "已删除字段，可撤销");
+        }
+
         private void ReadInspector()
         {
             if (Scene is null) return;
@@ -76,8 +134,9 @@ public sealed partial class VisioWorkspace
                 label = ActualLabel;
                 left = Format(b?.X ?? 0);
                 top = Format(b?.Y ?? 0);
-                wide = Format(b?.Width ?? Page.Width);
-                high = Format(b?.Height ?? Page.Height);
+                wide = ActualWidth;
+                high = ActualHeight;
+                ReadFields();
                 ratio = Format(Page.Scale);
                 Dirty = false;
                 Changed(nameof(InspectorTitle), nameof(LabelHeading), nameof(Dimensions), nameof(ShapePanel), nameof(PagePanel),
@@ -97,14 +156,27 @@ public sealed partial class VisioWorkspace
             {
                 if (Figure is { } f)
                 {
+                    var fields = f.Shape.Fields;
+                    if (FieldEdited)
+                    {
+                        var entry = new DiagramField(FieldName.Trim(), FieldValue,
+                            string.IsNullOrWhiteSpace(FieldRule) ? null : FieldRule);
+                        fields = CurrentField is null ? fields.Add(entry) : fields.SetItem(fieldIndex, entry);
+                    }
+                    string? widthRule = Wide == ActualWidth ? f.Shape.WidthFormula : Rule(Wide);
+                    string? heightRule = High == ActualHeight ? f.Shape.HeightFormula : Rule(High);
                     var item = f.Shape with
                     {
                         Label = Label, X = Left == Format(f.Bounds.X) ? f.Bounds.X : Read(Left),
                         Y = Top == Format(f.Bounds.Y) ? f.Bounds.Y : Read(Top),
-                        Width = Wide == Format(f.Bounds.Width) ? f.Shape.Width : Read(Wide),
-                        Height = High == Format(f.Bounds.Height) ? f.Shape.Height : Read(High)
+                        Fields = fields,
+                        WidthFormula = widthRule, HeightFormula = heightRule,
+                        Width = Wide == ActualWidth || widthRule is not null ? f.Shape.Width : Read(Wide),
+                        Height = High == ActualHeight || heightRule is not null ? f.Shape.Height : Read(High)
                     };
                     return VisioSdk.WithShape(Document, pageId, item);
+
+                    static string? Rule(string value) => value.TrimStart().StartsWith('=') ? value.Trim() : null;
                 }
                 if (Route is { } line) return VisioSdk.WithConnector(Document, pageId, line.Connector with { Label = Label });
                 return VisioSdk.WithPage(Document, Page with
@@ -135,7 +207,7 @@ public sealed partial class VisioWorkspace
 
         private void RestoreMaster(DiagramFigure f) =>
             Commit(() => VisioSdk.WithShape(Document, pageId,
-                f.Shape with { Fill = null, Stroke = null, Ink = null, Width = null, Height = null }), f.Shape.Id, "已重新跟随母形状");
+                f.Shape with { Fill = null, Stroke = null, Ink = null, Width = null, Height = null, WidthFormula = null, HeightFormula = null }), f.Shape.Id, "已重新跟随母形状");
 
         private void TransferMaster(DiagramFigure f) =>
             Commit(() =>

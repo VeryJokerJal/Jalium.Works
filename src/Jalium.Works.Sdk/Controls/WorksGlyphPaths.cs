@@ -51,6 +51,10 @@ internal static class WorksGlyphPaths
         ['\uE72C'] = Outline("M20 8.5 A8 8 0 1 0 20 15.5 M20 3 V9 H14"), // Refresh
         ['\uE72D'] = Outline("M8 8 H5 Q3 8 3 10 V19 Q3 21 5 21 H17 Q19 21 19 19 V16 M9 14 C10 9 13 8 18 8 H21 M16.5 3.5 L21 8 L16.5 12.5"), // Share
         ['\uE72E'] = Outline("M7 10 V7 A5 5 0 0 1 17 7 V10 M6 10 H18 Q20 10 20 12 V19 Q20 21 18 21 H6 Q4 21 4 19 V12 Q4 10 6 10 Z M12 14 V17"), // Lock
+        ['\uE785'] = Outline("M7 10 V7 A5 5 0 0 1 17 7 M6 10 H18 Q20 10 20 12 V19 Q20 21 18 21 H6 Q4 21 4 19 V12 Q4 10 6 10 Z M12 14 V17"), // Unlock
+        ['\uE7B3'] = Outline("M2 12 Q12 -2 22 12 Q12 26 2 12 Z M15 12 A3 3 0 1 1 9 12 A3 3 0 1 1 15 12"), // Visible
+        ['\uED1A'] = Outline("M3 3 L21 21 M6 8 Q4 9 2 12 Q8 20 16 18 M10 6 Q17 5 22 12 L19 15 M10 10 A3 3 0 0 0 14 14"), // Hidden
+        ['\uE8CE'] = Outline("M8 3 H16 V8 H8 Z M12 8 V12 M5 16 V12 H19 V16 M2 16 H8 V21 H2 Z M16 16 H22 V21 H16 Z"), // Diagram
         ['\uE734'] = Outline("M12 3 L14.8 8.8 L21.2 9.7 L16.6 14.2 L17.7 20.7 L12 17.6 L6.3 20.7 L7.4 14.2 L2.8 9.7 L9.2 8.8 Z"), // Favorite
         ['\uE738'] = Outline("M5 12 H19"), // Remove
         ['\uE739'] = Outline("M5 4 H19 Q20 4 20 5 V19 Q20 20 19 20 H5 Q4 20 4 19 V5 Q4 4 5 4 Z"), // Checkbox

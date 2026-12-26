@@ -191,7 +191,7 @@ public sealed partial class VisioWorkspace : Control, IDisposable
         public Visibility Checks => Visible(mode == "Checks");
         public Visibility Backdrop => Visible(mode.Length > 0);
         public Visibility NoIssues => Visible(Issues.Length == 0);
-        public double PaletteWidth => compact ? 138 : 164;
+        public double PaletteWidth => compact ? 158 : 164;
         public double InspectorWidth => compact ? 208 : 238;
         public Choice[] Pages { get; private set; } = [];
         public Choice[] Issues { get; private set; } = [];

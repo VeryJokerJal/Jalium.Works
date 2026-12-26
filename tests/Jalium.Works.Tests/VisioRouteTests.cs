@@ -5,6 +5,18 @@ namespace Jalium.Works.Tests;
 public sealed class VisioRouteTests
 {
     [Fact]
+    public void OrthogonalBranchesPreferOneElbowWhenPortsArePerpendicular()
+    {
+        var document = VisioSdk.Create("审批", DiagramTemplate.Flowchart);
+        var scene = VisioSdk.GetScene(document, document.Pages[0].Id);
+        var branch = scene.Routes.Single(route => route.Connector.Label == "是");
+        Assert.Equal(3, branch.Points.Length);
+        Assert.Equal(branch.Points[0].X, branch.Points[1].X);
+        Assert.Equal(branch.Points[1].Y, branch.Points[2].Y);
+        Assert.True(branch.Points[2].X - branch.Points[1].X > 60);
+    }
+
+    [Fact]
     public async Task RoutesGoAroundAlternatingObstaclesAndRemainGluedAfterMoveAndUndo()
     {
         var (doc, p, a, b, edge) = Drawing();

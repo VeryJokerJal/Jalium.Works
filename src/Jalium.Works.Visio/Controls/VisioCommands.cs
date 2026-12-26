@@ -41,6 +41,10 @@ public sealed partial class VisioWorkspace
                 {
                     case "Undo" when CanUndo: Change(() => Session!.UndoAsync(Document.Revision, token), Selected, "已撤销"); break;
                     case "Redo" when CanRedo: Change(() => Session!.RedoAsync(Document.Revision, token), Selected, "已重做"); break;
+                    case "Properties": ShowProperties(false); break;
+                    case "Data": ShowProperties(true); break;
+                    case "NewField": ShowProperties(true, -1); break;
+                    case "DeleteField": DeleteField(); break;
                     case "Delete" when CanDelete:
                         Commit(() => VisioSdk.Remove(Document, pageId, Selected!.Value), null, "已删除，可撤销");
                         break;
@@ -146,6 +150,11 @@ public sealed partial class VisioWorkspace
             Guid? newPage = null, bool allowDraft = false)
         {
             if (!Ready || (!allowDraft && !Guard())) return;
+            if (Scene is null || Scene.Revision != Document.Revision)
+            {
+                Message = "当前图示已被其他操作修改，请重新打开。";
+                return;
+            }
             Busy = true;
             StateChanged();
             try
@@ -154,7 +163,7 @@ public sealed partial class VisioWorkspace
                 if (token.IsCancellationRequested || Session?.Current != result) return;
                 if (newPage is { } id) pageId = id;
                 ResetTool();
-                Refresh(selected, notice);
+                Refresh(selected, Session.FormulaIssues.IsEmpty ? notice : $"{notice} · {Session.FormulaIssues.Length} 个公式保留原值，可通过检查定位");
             }
             catch (OperationCanceledException) when (token.IsCancellationRequested) { }
             catch (Exception error) when (Expected(error)) { Message = error.Message; }

@@ -47,6 +47,15 @@
     <Setter Property="ItemTemplate" Value="{StaticResource Visio.LabelBox}" />
     <Setter Property="IsHitTestVisible" Value="False" />
   </Style>
+  <Style x:Key="Visio.Backdrop" TargetType="{x:Type sdk:WorkButton}">
+    <Setter Property="Focusable" Value="False" />
+    <Setter Property="IsTabStop" Value="False" />
+    <Setter Property="HorizontalAlignment" Value="Stretch" />
+    <Setter Property="VerticalAlignment" Value="Stretch" />
+    <Setter Property="Template">
+      <ControlTemplate TargetType="{x:Type sdk:WorkButton}"><Border Background="Transparent" /></ControlTemplate>
+    </Setter>
+  </Style>
   <Style x:Key="Visio.Node" TargetType="{x:Type sdk:WorkButton}">
     <Setter Property="MinWidth" Value="0" />
     <Setter Property="MinHeight" Value="0" />
@@ -59,9 +68,9 @@
           <Path Data="{Binding Detail}" Stroke="{Binding Rule}" StrokeThickness="{Binding StrokeWidth}" Stretch="None"
                 StrokeStartLineCap="Round" StrokeEndLineCap="Round" IsHitTestVisible="False" />
           <sdk:WorkItemsControl ItemsSource="{Binding Labels}" Style="{StaticResource Visio.Labels}" />
-          <Border x:Name="Selection" BorderBrush="#6051DB" BorderThickness="1.5" Margin="-4" CornerRadius="5"
+          <Border x:Name="Selection" BorderBrush="#6051DB" BorderThickness="1.5" Margin="0" CornerRadius="5"
                   Opacity="0" IsHitTestVisible="False" />
-          <Grid x:Name="Ports" Margin="-7" Opacity="0" IsHitTestVisible="False">
+          <Grid x:Name="Ports" Margin="0" Opacity="0" IsHitTestVisible="False">
             <Ellipse Width="8" Height="8" Fill="White" Stroke="#604FDA" StrokeThickness="1.5" HorizontalAlignment="Left" VerticalAlignment="Center" />
             <Ellipse Width="8" Height="8" Fill="White" Stroke="#604FDA" StrokeThickness="1.5" HorizontalAlignment="Right" VerticalAlignment="Center" />
             <Ellipse Width="8" Height="8" Fill="White" Stroke="#604FDA" StrokeThickness="1.5" HorizontalAlignment="Center" VerticalAlignment="Top" />
@@ -127,6 +136,16 @@
   <DataTemplate x:Key="Visio.Choice">
     <sdk:WorkButton Style="{StaticResource Visio.Tool}" Padding="12,0" Height="38" HorizontalContentAlignment="Left"
                     IsCurrent="{Binding Current}" Command="{Binding Select}" Content="{Binding Name}" AccessibleName="{Binding Name}" />
+  </DataTemplate>
+  <DataTemplate x:Key="Visio.DataField">
+    <sdk:WorkButton Style="{StaticResource Visio.Tool}" Height="34" Padding="7,0" HorizontalContentAlignment="Stretch"
+                    IsCurrent="{Binding Current}" Command="{Binding Select}" AccessibleName="{Binding Name}" ToolTip="{Binding Detail}">
+      <UniformGrid Rows="1" Columns="2" VerticalAlignment="Center">
+        <TextBlock Style="{StaticResource Works.BodyText}" Text="{Binding Name}" FontSize="12" TextTrimming="CharacterEllipsis" />
+        <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Detail}" FontSize="12"
+                   TextAlignment="Right" TextTrimming="CharacterEllipsis" />
+      </UniformGrid>
+    </sdk:WorkButton>
   </DataTemplate>
   <DataTemplate x:Key="Visio.Warning">
     <sdk:WorkButton Style="{StaticResource Visio.Tool}" Height="62" HorizontalContentAlignment="Stretch"
@@ -252,6 +271,13 @@
                   <TextBlock Style="{StaticResource Works.SectionTitle}" Text="{Binding InspectorTitle}" FontSize="16"
                              TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
                 </DockPanel>
+                <UniformGrid Columns="2" Rows="1" DockPanel.Dock="Top" Visibility="{Binding ShapePanel}" Margin="0,4,0,7"
+                             IsEnabled="{Binding Editable}">
+                  <sdk:WorkButton x:Name="PART_Properties" Style="{StaticResource Visio.Tool}" Command="{Binding Action}"
+                                  CommandParameter="Properties" Content="属性" IsCurrent="{Binding IsProperties}" />
+                  <sdk:WorkButton x:Name="PART_Data" Style="{StaticResource Visio.Tool}" Command="{Binding Action}"
+                                  CommandParameter="Data" Content="数据" IsCurrent="{Binding IsData}" />
+                </UniformGrid>
                 <UniformGrid Columns="2" Rows="1" DockPanel.Dock="Bottom" Margin="0,8,0,5" Visibility="{Binding DraftActions}">
                   <sdk:WorkButton x:Name="PART_Cancel" Content="取消" Command="{Binding Action}" CommandParameter="Cancel" Style="{StaticResource Works.Outline}" Margin="0,0,4,0" />
                   <sdk:WorkButton x:Name="PART_Apply" Content="应用" Command="{Binding Action}" CommandParameter="Apply" Style="{StaticResource Works.Primary}" Margin="4,0,0,0"
@@ -261,6 +287,37 @@
                   <StackPanel>
                     <TextBlock Text="{Binding Dimensions}" Style="{StaticResource Works.SecondaryText}" FontSize="12" Margin="0,3,0,6" TextTrimming="CharacterEllipsis" />
                     <TextBlock Text="此图层已锁定" Style="{StaticResource Visio.Label}" Visibility="{Binding Protected}" />
+                    <StackPanel Visibility="{Binding DataPanel}">
+                      <DockPanel Margin="0,3,0,6">
+                        <sdk:WorkButton DockPanel.Dock="Right" Style="{StaticResource Visio.Icon}" Icon="&#xE710;" Width="28" Height="28"
+                                        Command="{Binding Action}" CommandParameter="NewField" IsEnabled="{Binding CanDelete}"
+                                        AccessibleName="添加字段" ToolTip="添加字段" />
+                        <TextBlock Style="{StaticResource Works.SectionTitle}" Text="{Binding SheetName}" FontSize="14" VerticalAlignment="Center" />
+                      </DockPanel>
+                      <ScrollViewer MaxHeight="142" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
+                        <sdk:WorkItemsControl ItemsSource="{Binding Fields}" ItemTemplate="{StaticResource Visio.DataField}"
+                                              IsEnabled="{Binding Editable}" automation:AutomationProperties.Name="形状字段" />
+                      </ScrollViewer>
+                      <Border Height="1" Background="{DynamicResource Works.Line}" Margin="0,8,0,12" />
+                      <StackPanel IsEnabled="{Binding CanChange}">
+                        <TextBlock Style="{StaticResource Works.SectionTitle}" Text="{Binding FieldHeading}" FontSize="14" />
+                        <TextBlock Style="{StaticResource Visio.Label}" Text="字段名" />
+                        <TextBox x:Name="PART_FieldName" Style="{StaticResource Visio.Field}" MaxLength="128"
+                                 Text="{Binding FieldName, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" automation:AutomationProperties.Name="字段名" />
+                        <TextBlock Style="{StaticResource Visio.Label}" Text="值" />
+                        <TextBox x:Name="PART_FieldValue" Style="{StaticResource Visio.Field}" MaxLength="2048"
+                                 Text="{Binding FieldValue, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" automation:AutomationProperties.Name="字段值" />
+                        <TextBlock Style="{StaticResource Visio.Label}" Text="公式（可选）" />
+                        <TextBox x:Name="PART_FieldRule" Style="{StaticResource Visio.Field}" MaxLength="512" Height="49" TextWrapping="Wrap"
+                                 Text="{Binding FieldRule, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" automation:AutomationProperties.Name="字段公式" />
+                        <TextBlock Style="{StaticResource Visio.Label}" Text="用 =Prop.数量 * 20 引用字段。宽度和高度也可输入公式。"
+                                   TextWrapping="Wrap" Margin="0,7,0,8" />
+                        <sdk:WorkButton Content="删除字段" Command="{Binding Action}" CommandParameter="DeleteField"
+                                        Style="{StaticResource Works.Outline}" Visibility="{Binding Existing}" IsEnabled="{Binding CanDelete}"
+                                        HorizontalAlignment="Left" Height="30" Margin="0,4,0,0" />
+                      </StackPanel>
+                    </StackPanel>
+                    <StackPanel Visibility="{Binding PropertiesPanel}">
                     <StackPanel IsEnabled="{Binding CanChange}">
                       <TextBlock Text="{Binding LabelHeading}" Style="{StaticResource Visio.Label}" />
                       <TextBox x:Name="PART_Label" Style="{StaticResource Visio.Field}" MaxLength="2048" Height="49" AcceptsReturn="True" TextWrapping="Wrap"
@@ -280,12 +337,12 @@
                       <UniformGrid Columns="2" Rows="1" Visibility="{Binding SizePanel}">
                         <StackPanel Margin="0,0,4,0">
                           <TextBlock Style="{StaticResource Visio.Label}" Text="宽度（磅）" />
-                          <TextBox x:Name="PART_Width" Style="{StaticResource Visio.Field}" MaxLength="16"
+                          <TextBox x:Name="PART_Width" Style="{StaticResource Visio.Field}" MaxLength="512" ToolTip="{Binding Wide}"
                                    Text="{Binding Wide, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" automation:AutomationProperties.Name="宽度（磅）" />
                         </StackPanel>
                         <StackPanel Margin="4,0,0,0">
                           <TextBlock Style="{StaticResource Visio.Label}" Text="高度（磅）" />
-                          <TextBox Style="{StaticResource Visio.Field}" MaxLength="16"
+                          <TextBox x:Name="PART_Height" Style="{StaticResource Visio.Field}" MaxLength="512" ToolTip="{Binding High}"
                                    Text="{Binding High, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" automation:AutomationProperties.Name="高度（磅）" />
                         </StackPanel>
                       </UniformGrid>
@@ -335,6 +392,7 @@
                     </DockPanel>
                     <sdk:WorkItemsControl ItemsSource="{Binding Layers}" ItemTemplate="{StaticResource Visio.Layer}" IsEnabled="{Binding Editable}"
                                           automation:AutomationProperties.Name="图层列表" />
+                    </StackPanel>
                   </StackPanel>
                 </ScrollViewer>
               </DockPanel>
@@ -383,15 +441,9 @@
               </Border>
             </ScrollViewer>
           </DockPanel>
-          <Grid Visibility="{Binding Backdrop}">
-            <sdk:WorkButton Background="#280F1630" Command="{Binding Action}" CommandParameter="Dismiss"
-                            AccessibleName="关闭面板" Focusable="False" VerticalAlignment="Stretch" HorizontalAlignment="Stretch">
-              <sdk:WorkButton.Template>
-                <ControlTemplate TargetType="{x:Type sdk:WorkButton}">
-                  <Border Background="{TemplateBinding Background}" />
-                </ControlTemplate>
-              </sdk:WorkButton.Template>
-            </sdk:WorkButton>
+          <Grid Visibility="{Binding Backdrop}" Background="#47131D24">
+            <sdk:WorkButton x:Name="PART_DrawingBackdrop" Style="{StaticResource Visio.Backdrop}"
+                            Command="{Binding Action}" CommandParameter="Dismiss" AccessibleName="关闭面板" />
             <Border Width="338" MaxHeight="430" Padding="16" Background="{DynamicResource Works.Surface}" BorderThickness="1"
                     BorderBrush="{DynamicResource Works.Line}" CornerRadius="12" VerticalAlignment="Center" HorizontalAlignment="Center">
               <StackPanel>
