@@ -700,7 +700,8 @@ public partial class PowerPointEditor : DocumentPane
             }
             _tools.Media.Close();
             var baseline = session.Snapshot;
-            var show = new SlideShowSession(owner, deck, _index, split, windowed, Report, rehearse ? ApplyRehearsal : null, route);
+            var show = new SlideShowSession(owner, deck, _index, split, windowed, Report, rehearse ? ApplyRehearsal : null,
+                route, CaptionProvider, CaptionTranslator);
             _show = show;
             show.Closed += ShowClosed;
             show.Show();

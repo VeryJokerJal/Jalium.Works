@@ -424,6 +424,7 @@ JALIUM_WORKS_VERIFY_COMMANDS=restart "$1"
         $sampleEvidence -notcontains 'WORKS_WORD_EMPHASIS_SDK_OK' -or
         $sampleEvidence -notcontains 'WORKS_WORD_PHONETIC_GUIDE_SDK_OK' -or
         $sampleEvidence -notcontains 'WORKS_WORD_SPEECH_OK' -or
+        $sampleEvidence -notcontains 'WORKS_PPT_CAPTIONS_OK' -or
         $sampleEvidence -notcontains 'WORKS_EXCEL_PRINT_SCOPE_OK' -or
         $sampleEvidence -notcontains 'WORKS_EXCEL_BUBBLE_RADAR_OK' -or
         $sampleEvidence -notcontains 'WORKS_EXCEL_COMBO_AXES_OK' -or

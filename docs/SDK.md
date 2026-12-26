@@ -1569,6 +1569,23 @@ PowerPointSdk.SetRichTextWithPictures(session, slideId, shapeId,
 
 在桌面选中表格单元格后可打开「编辑富文本」，修改所选字符或当前段落。SDK 的 `PowerPointSdk.GetTableCellRichText` 和 `SetTableCellRichText` 使用从零开始的行列坐标，合并区域指向左上角。设置操作接受可选的预期修订，并作为一次编辑提交。PPTX、ODP 和 JWORK 保留受支持的混合样式、软换行及段落对齐。`SlideTableCell.WithText` 可编辑文字并沿用现有格式。 [表格富文本往返用例](../tests/Jalium.Works.Tests/SlideTableRichTextTests.cs)
 
+### 放映字幕与翻译
+
+放映中按 `C` 打开字幕面板，Esc 收起。双屏放映将控制面板放在讲者端。选「手动发送」后可以先拟稿，按 Enter 将当前一句发到观众端，点「清除屏幕文字」撤下。黑屏和白屏会隐藏字幕、暂停本地时间轴并停止实时来源。恢复画面时，之前正在播放的本地字幕继续计时，实时来源需要手动重启。放映中的字幕和语言选项独立于 `PresentationDocument`。
+
+```csharp
+var track = TimedTextTrack.Read(await File.ReadAllBytesAsync("talk.vtt", token));
+using var captions = PowerPointCaptionSession.FromTrack(track,
+    new PowerPointCaptionOptions("zh-CN", Position: PowerPointCaptionPosition.Top));
+var frame = captions.GetFrame(TimeSpan.FromSeconds(8));
+```
+
+本地字幕按放映时间查询，可以回退、暂停和重叠显示。无界面宿主还可用 `PowerPointCaptionSession.Manual` 与 `Publish` 发送手动字幕，或用 `StartLive` 连接实时提供方。桌面宿主在启动放映前设置 `PowerPointEditor.CaptionProvider` 和 `CaptionTranslator`。默认没有外部服务。可运行[不访问音频设备的字幕示例](../samples/Jalium.Works.Sdk.Headless/PowerPointCaptionExample.cs)。
+
+- 实现 `IPowerPointCaptionProvider.StreamAsync` 时由宿主管理采集和授权。按发言递增序号，同一句的临时结果可以更新，最终结果会封存该序号。空字符串清屏，静音期间以空值作为心跳。取消时应停止采集和发送。
+- 使用单调时钟判断服务状态。识别端上报延迟满 2 秒或 5 秒没有心跳会提示延迟。8 秒无新发言撤下旧字幕，15 秒无消息断开。查看 `PowerPointCaptionFrame.State` 和 `TranslationState` 区分翻译与输入服务的状态。
+- 打开双语后，`IPowerPointCaptionTranslator` 只接收最终文字和原文、译文语言代码，不包含单独的讲者字段。翻译等待满 2 秒显示延迟，失败时继续显示原文。切换片段会取消上一个请求，迟到的译文不会替换新字幕。
+
 ### PowerPoint 文件格式与模板
 
 `PowerPointSdk.OpenAsync` 从主部件的内容类型识别 PPTX、POTX、PPSX、PPTM、POTM 和 PPSM。`WorksSession.SourceFormat` 返回识别结果。通过 `SaveAsync(path)` 或 `SaveCopyAsync(stream, format)` 写入对应的原生包。Linux 桌面在选择保存位置前选择文件类型。将单个 PPSX 或 PPSM 交给桌面程序启动会进入只读放映，退出放映后仍以只读方式浏览。手动打开普通放映文件可继续编辑。

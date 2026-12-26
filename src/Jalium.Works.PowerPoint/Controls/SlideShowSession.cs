@@ -12,6 +12,7 @@ namespace Jalium.Works.PowerPoint;
 
 [TemplatePart(Name = "PART_ShowMarkup", Type = typeof(SlideShowMarkupLayer))]
 [TemplatePart(Name = "PART_ShowControls", Type = typeof(FrameworkElement))]
+[TemplatePart(Name = "PART_CaptionPanel", Type = typeof(SlideCaptionPanel))]
 public sealed class SlidePlayer : Control
 {
     private SlideArtwork? _artwork;
@@ -25,6 +26,7 @@ public sealed class SlidePlayer : Control
     static SlidePlayer() => DefaultStyleKeyProperty.OverrideMetadata(typeof(SlidePlayer), new FrameworkPropertyMetadata(typeof(SlidePlayer)));
     internal SlideShowInteraction? Interaction { get; init; }
     internal bool AllowControls { get; init; }
+    internal CaptionOverlay? CaptionDisplay { get; init; }
     internal Func<Guid, bool>? IsAnimationTrigger { get; init; }
     internal event EventHandler<Guid>? AnimationRequested;
     internal event EventHandler<SlideActionInvocation>? ActionRequested;
@@ -39,6 +41,7 @@ public sealed class SlidePlayer : Control
         _media = GetTemplateChild("PART_AudienceMedia") as SlideMediaPlayback;
         _marks = GetTemplateChild("PART_ShowMarkup") as SlideShowMarkupLayer;
         _controls = GetTemplateChild("PART_ShowControls") as FrameworkElement;
+        if (_controls is not null) _controls.SizeChanged += ToolbarResized;
         if (_artwork is not null)
         {
             _artwork.IsAnimationTrigger = IsAnimationTrigger;
@@ -59,6 +62,7 @@ public sealed class SlidePlayer : Control
         _media = null;
         _marks?.Detach();
         _marks = null;
+        if (_controls is not null) _controls.SizeChanged -= ToolbarResized;
         _controls = null;
         if (_artwork is null) return;
         _artwork.CancelActionPress();
@@ -96,9 +100,17 @@ public sealed class SlidePlayer : Control
 
     internal void UpdateControls()
     {
-        if (_controls is { } controls)
-            controls.Visibility = UiState.Visible(AllowControls && Interaction?.Screen == SlideShowScreen.Slide &&
-                (_windowed || _toolsPinned || _nearControls));
+        if (_controls is not { } controls) return;
+        controls.Visibility = UiState.Visible(AllowControls && Interaction?.Screen == SlideShowScreen.Slide &&
+            (_windowed || _toolsPinned || _nearControls));
+        ReserveControls();
+    }
+
+    private void ToolbarResized(object sender, SizeChangedEventArgs args) => ReserveControls();
+
+    private void ReserveControls()
+    {
+        CaptionDisplay?.ReserveToolbar(_controls is { Visibility: Visibility.Visible } bar ? bar.ActualHeight + 12 : 0);
     }
 
     protected override void OnPreviewMouseMove(MouseEventArgs args)
@@ -133,6 +145,7 @@ public sealed class SlidePlayer : Control
 }
 
 [TemplatePart(Name = "PART_ShowMarkup", Type = typeof(SlideShowMarkupLayer))]
+[TemplatePart(Name = "PART_CaptionPanel", Type = typeof(SlideCaptionPanel))]
 public sealed class SlidePresenter : Control
 {
     private TextBox? _number;
@@ -220,6 +233,7 @@ internal sealed partial class SlideShowSession : IDisposable
     private readonly SlideShowTimeline _timeline;
     private readonly SlideShowNavigation _navigation;
     private readonly SlideShowInteraction _interaction = new();
+    private readonly SlideCaptionTools _captions;
     private readonly Window _owner;
     private readonly Window _audience;
     private readonly Window? _presenter;
@@ -242,7 +256,8 @@ internal sealed partial class SlideShowSession : IDisposable
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(PresenterThumbnail))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(SlideShowInteraction))]
     internal SlideShowSession(Window owner, PresentationDocument deck, int selected, bool split, bool windowed, Action<string>? report,
-        Func<ImmutableArray<SlideRehearsalUpdate>, string?>? commitRehearsal = null, Guid? customShowId = null)
+        Func<ImmutableArray<SlideRehearsalUpdate>, string?>? commitRehearsal = null, Guid? customShowId = null,
+        IPowerPointCaptionProvider? captions = null, IPowerPointCaptionTranslator? translator = null)
     {
         _owner = owner;
         _mediaAssets = deck.MediaAssets;
@@ -259,11 +274,13 @@ internal sealed partial class SlideShowSession : IDisposable
         Back = new(Previous, () => !_closed && _navigation.CanBack);
         Next = new(NextEntry, () => !_closed && _navigation.Next >= 0);
         Exit = new(Dispose, () => !_closed);
+        _captions = new(owner.Dispatcher, () => _presenter ?? _audience, split, captions, translator, FocusCaptions);
         _audienceModel = new(deck.Width, deck.Height, Images, VisualAssets, Back, Next, Exit, new WorksCommand(PlayFirstMedia),
-            _interaction, new WorksCommand(ToggleAudienceWindow));
+            _interaction, new WorksCommand(ToggleAudienceWindow), _captions.Output, split ? null : _captions);
         _player = new SlidePlayer
         {
-            DataContext = _audienceModel, Interaction = _interaction, AllowControls = !split, IsAnimationTrigger = _timeline.HasObjectAnimationTrigger
+            DataContext = _audienceModel, Interaction = _interaction, AllowControls = !split, IsAnimationTrigger = _timeline.HasObjectAnimationTrigger,
+            CaptionDisplay = _captions.Output
         };
         _player.AnimationRequested += TriggerAnimation;
         _player.ActionRequested += Follow;
@@ -530,8 +547,19 @@ internal sealed partial class SlideShowSession : IDisposable
         else _player.PlayMedia(media, asset);
     }
 
+    private void FocusCaptions(bool open, bool typing) => _owner.Dispatcher.BeginInvoke(() =>
+    {
+        if (_closed || open != _captions.IsOpen) return;
+        Control host = (Control?)_speaker ?? _player;
+        if (!open) { host.Focus(); return; }
+        host.UpdateLayout();
+        if (host.Template?.FindName("PART_CaptionPanel", host) is SlideCaptionPanel panel)
+            panel.FocusPanel(typing);
+    });
+
     private void ScreenChanged(SlideShowScreen previous, SlideShowScreen next)
     {
+        _captions.Obscure(next != SlideShowScreen.Slide);
         if (previous == SlideShowScreen.Slide)
         {
             _resumeAfterBlank = _playbackClock.IsRunning;
@@ -573,6 +601,7 @@ internal sealed partial class SlideShowSession : IDisposable
     private void AudienceKey(object sender, KeyEventArgs args)
     {
         if (args.Handled) return;
+        if (_presenter is null && _captions.Handle(args)) return;
         if (HandleShowToolKey(args))
         {
             args.Handled = true;
@@ -630,6 +659,7 @@ internal sealed partial class SlideShowSession : IDisposable
     private void PresenterKey(object sender, KeyEventArgs args)
     {
         if (args.Handled) return;
+        if (!Rehearsing && _captions.Handle(args)) return;
         if (HandleShowToolKey(args))
         {
             args.Handled = true;
@@ -713,6 +743,7 @@ internal sealed partial class SlideShowSession : IDisposable
         _playbackTimer.Stop();
         _playbackTimer.Tick -= PlaybackTick;
         _owner.Closed -= WindowClosed;
+        _captions.Dispose();
         _presenterModel?.Dispose();
         _audience.Closed -= WindowClosed;
         _audience.Activated -= AudienceActivated;
@@ -746,7 +777,8 @@ internal sealed partial class SlideShowSession : IDisposable
     private readonly record struct ShowSlide(int Number, Slide Slide);
 
     private sealed class AudienceModel(double width, double height, RasterImageStore images, IReadOnlyDictionary<Guid, SlideVisualAsset> assets, WorksCommand back,
-        WorksCommand next, WorksCommand exit, WorksCommand media, SlideShowInteraction tools, WorksCommand toggleWindow) : Bindable
+        WorksCommand next, WorksCommand exit, WorksCommand media, SlideShowInteraction tools, WorksCommand toggleWindow,
+        CaptionOverlay captions, SlideCaptionTools? panel) : Bindable
     {
         private Slide? _slide;
         private string _position = "";
@@ -762,6 +794,9 @@ internal sealed partial class SlideShowSession : IDisposable
         public WorksCommand Exit { get; } = exit;
         public WorksCommand Media { get; } = media;
         public SlideShowInteraction Tools { get; } = tools;
+        public CaptionOverlay Captions { get; } = captions;
+        public SlideCaptionTools? CaptionPanel { get; } = panel;
+        public Visibility CaptionHost => UiState.Visible(CaptionPanel is not null);
         public WorksCommand ToggleWindow { get; } = toggleWindow;
         public string WindowModeLabel => _windowed ? "全屏" : "窗口";
         public Visibility MediaVisibility => UiState.Visible(_slide?.Objects.Any(item => item.Media is not null) == true);
@@ -827,6 +862,8 @@ internal sealed partial class SlideShowSession : IDisposable
         public WorksCommand Next => _show.Next;
         public WorksCommand Exit => _show.Exit;
         public SlideShowInteraction Tools => _show._interaction;
+        public SlideCaptionTools CaptionPanel => _show._captions;
+        public CaptionOverlay Captions => _show._captions.Output;
         public WorksCommand PauseTimer { get; }
         public WorksCommand ResetTimer { get; }
         public WorksCommand ApplyDisplay { get; }
