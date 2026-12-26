@@ -141,6 +141,9 @@ public sealed partial class VisioWorkspace
         UpdateLayout();
         var target = (mode, open) switch
         {
+            ("Table", true) => "PART_TableKey",
+            ("Indicator", true) => "PART_Low",
+            ("Table" or "Indicator", false) => "PART_Data",
             ("Gallery", true) => "PART_BlankPage",
             ("Export", true) => "PART_SaveAs",
             (_, true) => "PART_ClosePanel",
@@ -166,6 +169,12 @@ public sealed partial class VisioWorkspace
         if (view.PanelOpen)
         {
             if (e.Key == Key.Escape) { view.Escape(); e.Handled = true; }
+            else if (e.KeyboardModifiers == ModifierKeys.Control && e.Key == Key.Enter)
+            {
+                if (view.TablePanel == Visibility.Visible) view.Invoke("Bind");
+                if (view.IndicatorPanel == Visibility.Visible) view.Invoke("ApplyIndicator");
+                e.Handled = true;
+            }
             return;
         }
         if (e.Key == Key.Escape)

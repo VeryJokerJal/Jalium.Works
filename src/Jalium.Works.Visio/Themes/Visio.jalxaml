@@ -311,6 +311,9 @@
                                         AccessibleName="添加字段" ToolTip="添加字段" />
                         <TextBlock Style="{StaticResource Works.SectionTitle}" Text="{Binding SheetName}" FontSize="14" VerticalAlignment="Center" />
                       </DockPanel>
+                      <sdk:WorkButton x:Name="PART_Link" Style="{StaticResource Works.Outline}" Content="关联表格" Height="31"
+                                      Command="{Binding Action}" CommandParameter="Link" Margin="0,0,0,6"
+                                      ToolTip="从 CSV 或 TSV 选择行和列" IsEnabled="{Binding CanDelete}" />
                       <ScrollViewer MaxHeight="142" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
                         <sdk:WorkItemsControl ItemsSource="{Binding Fields}" ItemTemplate="{StaticResource Visio.DataField}"
                                               IsEnabled="{Binding Editable}" automation:AutomationProperties.Name="形状字段" />
@@ -318,17 +321,35 @@
                       <Border Height="1" Background="{DynamicResource Works.Line}" Margin="0,8,0,12" />
                       <StackPanel IsEnabled="{Binding CanChange}">
                         <TextBlock Style="{StaticResource Works.SectionTitle}" Text="{Binding FieldHeading}" FontSize="14" />
+                        <StackPanel Visibility="{Binding Linked}" Margin="0,8,0,0">
+                          <TextBlock Style="{StaticResource Works.BodyText}" Text="{Binding SourceDescription}" FontSize="12"
+                                     TextTrimming="CharacterEllipsis" ToolTip="{Binding SourceDescription}" />
+                          <TextBlock Style="{StaticResource Visio.Label}" Text="{Binding SourceAge}" Margin="0,5,0,7" TextWrapping="Wrap" />
+                          <UniformGrid Columns="2" Rows="1" IsEnabled="{Binding CanDelete}">
+                            <sdk:WorkButton Style="{StaticResource Visio.Tool}" Content="刷新" Command="{Binding Action}"
+                                            CommandParameter="RefreshData" ToolTip="重新选择文件并刷新此图示的同源字段" />
+                            <sdk:WorkButton x:Name="PART_Unlink" Style="{StaticResource Visio.Tool}" Content="解除关联" Padding="3,0"
+                                            Command="{Binding Action}" CommandParameter="Unlink" ToolTip="解除关联并保留当前值" />
+                          </UniformGrid>
+                        </StackPanel>
+                        <StackPanel IsEnabled="{Binding CanEditField}">
                         <TextBlock Style="{StaticResource Visio.Label}" Text="字段名" />
                         <TextBox x:Name="PART_FieldName" Style="{StaticResource Visio.Field}" MaxLength="128"
                                  Text="{Binding FieldName, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" automation:AutomationProperties.Name="字段名" />
                         <TextBlock Style="{StaticResource Visio.Label}" Text="值" />
                         <TextBox x:Name="PART_FieldValue" Style="{StaticResource Visio.Field}" MaxLength="2048"
                                  Text="{Binding FieldValue, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" automation:AutomationProperties.Name="字段值" />
+                        <StackPanel Visibility="{Binding Unlinked}">
                         <TextBlock Style="{StaticResource Visio.Label}" Text="公式（可选）" />
                         <TextBox x:Name="PART_FieldRule" Style="{StaticResource Visio.Field}" MaxLength="512" Height="49" TextWrapping="Wrap"
                                  Text="{Binding FieldRule, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" automation:AutomationProperties.Name="字段公式" />
                         <TextBlock Style="{StaticResource Visio.Label}" Text="用 =Prop.数量 * 20 引用字段。宽度和高度也可输入公式。"
                                    TextWrapping="Wrap" Margin="0,7,0,8" />
+                        </StackPanel>
+                        </StackPanel>
+                        <sdk:WorkButton x:Name="PART_Indicator" Style="{StaticResource Works.Outline}" Content="{Binding IndicatorTitle}" Height="31"
+                                        Command="{Binding Action}" CommandParameter="Indicator" Visibility="{Binding Existing}"
+                                        ToolTip="根据数值区间自动设置形状配色" IsEnabled="{Binding CanDelete}" Margin="0,9,0,6" />
                         <sdk:WorkButton Content="删除字段" Command="{Binding Action}" CommandParameter="DeleteField"
                                         Style="{StaticResource Works.Outline}" Visibility="{Binding Existing}" IsEnabled="{Binding CanDelete}"
                                         HorizontalAlignment="Left" Height="30" Margin="0,4,0,0" />
@@ -351,7 +372,7 @@
                                    Text="{Binding Top, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" automation:AutomationProperties.Name="垂直位置" />
                         </StackPanel>
                       </UniformGrid>
-                      <UniformGrid Columns="2" Rows="1" Visibility="{Binding SizePanel}">
+                      <UniformGrid Columns="{Binding SizeColumns}" Rows="{Binding SizeRows}" Visibility="{Binding SizePanel}">
                         <StackPanel Margin="0,0,4,0">
                           <TextBlock Style="{StaticResource Visio.Label}" Text="宽度（磅）" />
                           <TextBox x:Name="PART_Width" Style="{StaticResource Visio.Field}" MaxLength="512" ToolTip="{Binding Wide}"
@@ -469,6 +490,8 @@
                                   CommandParameter="Dismiss" AccessibleName="关闭" ToolTip="关闭面板  Esc" />
                   <sdk:WorkButton x:Name="PART_BlankPage" DockPanel.Dock="Right" Style="{StaticResource Works.Outline}" Height="32" Margin="0,0,12,0"
                                   Content="空白绘图" Command="{Binding Action}" CommandParameter="Blank" Visibility="{Binding Gallery}" />
+                  <TextBlock Text="关联表格" Style="{StaticResource Works.SectionTitle}" FontSize="16" VerticalAlignment="Center" Visibility="{Binding TablePanel}" />
+                  <TextBlock Text="按数值配色" Style="{StaticResource Works.SectionTitle}" FontSize="16" VerticalAlignment="Center" Visibility="{Binding IndicatorPanel}" />
                   <TextBlock Text="从模板添加页面" Style="{StaticResource Works.SectionTitle}" FontSize="16" VerticalAlignment="Center" Visibility="{Binding Gallery}" />
                   <TextBlock Text="导出图示" Style="{StaticResource Works.SectionTitle}" FontSize="16" VerticalAlignment="Center" Visibility="{Binding ExportPanel}" />
                   <TextBlock Text="检查绘图" Style="{StaticResource Works.SectionTitle}" FontSize="16" VerticalAlignment="Center" Visibility="{Binding Checks}" />
@@ -476,6 +499,75 @@
                 <sdk:WorkItemsControl x:Name="PART_Templates" Visibility="{Binding Gallery}" ItemsSource="{Binding Templates}"
                                       ItemsPanel="{StaticResource Visio.TemplateGrid}" ItemTemplate="{StaticResource Visio.Card}"
                                       automation:AutomationProperties.Name="绘图模板" />
+                <StackPanel Visibility="{Binding TablePanel}">
+                  <TextBlock Text="{Binding TableName}" TextTrimming="CharacterEllipsis" Style="{StaticResource Works.SecondaryText}" ToolTip="{Binding TableName}" />
+                  <UniformGrid Columns="2" Rows="1" Margin="0,6,0,5">
+                    <StackPanel Margin="0,0,9,0">
+                      <TextBlock Style="{StaticResource Visio.Label}" Text="查找行标识" />
+                      <TextBox x:Name="PART_TableKey" Style="{StaticResource Visio.Field}" MaxLength="256"
+                               Text="{Binding Filter, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" automation:AutomationProperties.Name="查找行标识" />
+                      <TextBlock Style="{StaticResource Visio.Label}" Text="{Binding RowHint}" Margin="0,8,0,6" />
+                      <ScrollViewer Height="144" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                        <sdk:WorkItemsControl ItemsSource="{Binding Matches}" ItemTemplate="{StaticResource Visio.PageTab}"
+                                              automation:AutomationProperties.Name="可关联的行" />
+                      </ScrollViewer>
+                    </StackPanel>
+                    <StackPanel Margin="9,0,0,0">
+                      <TextBlock Style="{StaticResource Visio.Label}" Text="形状字段名" />
+                      <TextBox x:Name="PART_Destination" Style="{StaticResource Visio.Field}" MaxLength="128"
+                               Text="{Binding Destination, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" automation:AutomationProperties.Name="目标形状字段名" />
+                      <TextBlock Style="{StaticResource Visio.Label}" Text="选择列" Margin="0,8,0,6" />
+                      <ScrollViewer Height="144" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                        <sdk:WorkItemsControl ItemsSource="{Binding Columns}" ItemTemplate="{StaticResource Visio.DataField}"
+                                              automation:AutomationProperties.Name="列名与值" />
+                      </ScrollViewer>
+                    </StackPanel>
+                  </UniformGrid>
+                  <Border Height="1" Background="{DynamicResource Works.Line}" Margin="0,8,0,12" />
+                  <DockPanel>
+                    <sdk:WorkButton x:Name="PART_Bind" DockPanel.Dock="Right" Style="{StaticResource Works.Primary}" Content="关联字段"
+                                    IsEnabled="{Binding CanBind}" Command="{Binding Action}" CommandParameter="Bind" ToolTip="关联选中的行和列  Ctrl+Enter" />
+                    <TextBlock Text="{Binding BindStatus}" Style="{StaticResource Works.BodyText}" FontSize="13" VerticalAlignment="Center"
+                               TextTrimming="CharacterEllipsis" ToolTip="{Binding BindStatus}" Margin="0,0,8,0" />
+                  </DockPanel>
+                  <TextBlock Text="{Binding InputError}" Style="{StaticResource Works.SecondaryText}" FontSize="12" TextTrimming="CharacterEllipsis" />
+                </StackPanel>
+                <StackPanel Visibility="{Binding IndicatorPanel}">
+                  <TextBlock Text="{Binding IndicatorField}" FontSize="14" Style="{StaticResource Works.BodyText}" TextTrimming="CharacterEllipsis" />
+                  <UniformGrid Columns="2" Rows="1" Margin="0,4,0,13">
+                    <StackPanel Margin="0,0,5,0">
+                      <TextBlock Style="{StaticResource Visio.Label}" Text="下限" />
+                      <TextBox x:Name="PART_Low" Style="{StaticResource Visio.Field}" MaxLength="32"
+                               Text="{Binding Low, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" automation:AutomationProperties.Name="配色下限" />
+                    </StackPanel>
+                    <StackPanel Margin="5,0,0,0">
+                      <TextBlock Style="{StaticResource Visio.Label}" Text="上限" />
+                      <TextBox x:Name="PART_High" Style="{StaticResource Visio.Field}" MaxLength="32"
+                               Text="{Binding HighLimit, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" automation:AutomationProperties.Name="配色上限" />
+                    </StackPanel>
+                  </UniformGrid>
+                  <UniformGrid Rows="1" Columns="3" Height="30" Margin="0,2,0,6">
+                    <Border Background="#FDE9E5" CornerRadius="6" Margin="0,0,3,0">
+                      <TextBlock Text="{Binding RedRange}" FontSize="12" VerticalAlignment="Center" HorizontalAlignment="Center" Foreground="#873F32" />
+                    </Border>
+                    <Border Background="#FFF1D6" CornerRadius="6" Margin="3,0">
+                      <TextBlock Text="中间" FontSize="12" VerticalAlignment="Center" HorizontalAlignment="Center" Foreground="#774811" />
+                    </Border>
+                    <Border Background="#DDF4ED" CornerRadius="6" Margin="3,0,0,0">
+                      <TextBlock Text="{Binding GreenRange}" FontSize="12" VerticalAlignment="Center" HorizontalAlignment="Center" Foreground="#165948" />
+                    </Border>
+                  </UniformGrid>
+                  <sdk:WorkButton Command="{Binding Action}" CommandParameter="Invert" Style="{StaticResource Visio.Tool}" Content="{Binding IndicatorOrder}"
+                                  HorizontalAlignment="Left" ToolTip="反转颜色顺序" IsCurrent="{Binding Inverse}" />
+                  <TextBlock Style="{StaticResource Visio.Label}" Text="中间区间包含下限，不包含上限。每个形状可应用一组规则。" TextWrapping="Wrap" />
+                  <TextBlock Style="{StaticResource Visio.Label}" Text="{Binding InputError}" TextWrapping="Wrap" />
+                  <DockPanel Margin="0,5,0,0">
+                    <sdk:WorkButton x:Name="PART_ApplyIndicator" DockPanel.Dock="Right" Style="{StaticResource Works.Primary}" Content="应用配色"
+                                    Command="{Binding Action}" CommandParameter="ApplyIndicator" />
+                    <sdk:WorkButton Content="恢复原配色" HorizontalAlignment="Left" Visibility="{Binding IndicatorActive}"
+                                    Command="{Binding Action}" CommandParameter="ClearIndicator" Style="{StaticResource Works.Outline}" />
+                  </DockPanel>
+                </StackPanel>
                 <StackPanel Visibility="{Binding ExportPanel}">
                   <sdk:WorkButton x:Name="PART_SaveAs" Style="{StaticResource Visio.Tool}" Height="40" Content="可编辑副本    .jdiagram" HorizontalContentAlignment="Left" Command="{Binding Action}" CommandParameter="Copy" />
                   <sdk:WorkButton Style="{StaticResource Visio.Tool}" Height="40" Content="当前页    SVG" HorizontalContentAlignment="Left" Command="{Binding Action}" CommandParameter="Svg" />

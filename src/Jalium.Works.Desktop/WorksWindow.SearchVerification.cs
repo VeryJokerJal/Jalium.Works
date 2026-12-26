@@ -568,6 +568,35 @@ public partial class WorksWindow
                         throw new InvalidOperationException("A drag disconnected the shape.");
                     Console.WriteLine("WORKS_VISIO_GESTURES_OK");
                 }
+                Find(drawing, "核对项目预算")!.PerformClick();
+                Part<WorkButton>(drawing, "PART_Data")!.PerformClick();
+                var table = Jalium.Works.Visio.DiagramTable.Parse("进度.csv", "单号,数量,达标率\n采购-001,4,71\n采购-002,7,92");
+                drawing.PreviewTable(table);
+                var sourceKey = Part<TextBox>(drawing, "PART_TableKey")!;
+                var attach = Part<WorkButton>(drawing, "PART_Bind")!;
+                await Until(() => sourceKey.IsVisible && Find(drawing, "达标率") is not null, "display data preview");
+                if (attach.IsEnabled) throw new InvalidOperationException("Linking to an existing shape field would overwrite it.");
+                sourceKey.Text = "002";
+                await Until(() => Find(drawing, "采购-001") is null && Find(drawing, "采购-002") is not null, "find exact diagram row");
+                Find(drawing, "达标率")!.PerformClick();
+                await Until(() => attach.IsEnabled && Part<TextBox>(drawing, "PART_Destination")!.Text == "达标率", "inspect selected column");
+                attach.PerformClick();
+                await Until(() => !drawing.IsSaving && !sourceKey.IsVisible && Budget().Fields.Length == 2 &&
+                    Part<WorkButton>(drawing, "PART_Unlink")!.IsVisible, "associate a diagram field");
+                if (Budget().Fields[1] is not { Value: "92", Link.Key: "采购-002" })
+                    throw new InvalidOperationException("Mapped diagram row changed.");
+                Part<WorkButton>(drawing, "PART_Indicator")!.PerformClick();
+                await Until(() => Part<TextBox>(drawing, "PART_Low")!.IsVisible, "set shape data range");
+                Part<TextBox>(drawing, "PART_Low")!.Text = "70";
+                Part<TextBox>(drawing, "PART_High")!.Text = "85";
+                Part<WorkButton>(drawing, "PART_ApplyIndicator")!.PerformClick();
+                await Until(() => !drawing.IsSaving && Budget().Indicator is { Low: 70, High: 85 }, "set data graphic");
+                Part<WorkButton>(drawing, "PART_Unlink")!.PerformClick();
+                await Until(() => !drawing.IsSaving && Budget().Fields[1].Link is null && Budget().Fields[1].Value == "92",
+                    "unlink the shape and retain its value");
+                Part<WorkButton>(drawing, "PART_Undo")!.PerformClick();
+                await Until(() => !drawing.IsSaving && Budget().Fields[1].Link?.Source == "进度.csv", "undo unlink");
+                Console.WriteLine("WORKS_VISIO_TABLE_OK");
                 var reopened = await Jalium.Works.Visio.VisioSdk.OpenAsync(session.StoragePath!);
                 if (!Jalium.Works.Visio.VisioSdk.Serialize(reopened.Current).SequenceEqual(Jalium.Works.Visio.VisioSdk.Serialize(session.Current)))
                     throw new InvalidOperationException("Diagram storage differs from the visible revision.");

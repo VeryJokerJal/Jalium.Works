@@ -198,7 +198,7 @@ public sealed partial class VisioWorkspace : Control, IDisposable
         public Choice[] Pages { get; private set; } = [];
         public Choice[] Issues { get; private set; } = [];
         public bool PanelOpen => mode.Length > 0;
-        public double PanelWidth => mode == "Gallery" ? 608 : 374;
+        public double PanelWidth => mode is "Gallery" or "Table" ? 608 : 374;
         public TemplateCard[] Templates { get; private set; } = [];
         public LayerItem[] Layers { get; private set; } = [];
         public WorksCommand Action { get; }
@@ -227,7 +227,7 @@ public sealed partial class VisioWorkspace : Control, IDisposable
         }
 
         private void StateChanged() => Changed(nameof(Ready), nameof(Editable), nameof(CanUndo), nameof(CanRedo),
-            nameof(Busy), nameof(Dirty), nameof(CanApply), nameof(CanDelete), nameof(CanChange), nameof(DraftActions));
+            nameof(Busy), nameof(Dirty), nameof(CanApply), nameof(CanDelete), nameof(CanChange), nameof(CanEditField), nameof(CanBind), nameof(DraftActions));
 
         internal void Resize(double width, double availableWidth, double availableHeight)
         {

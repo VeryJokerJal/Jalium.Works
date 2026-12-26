@@ -45,6 +45,17 @@ public sealed partial class VisioWorkspace
                     case "Data": ShowProperties(true); break;
                     case "NewField": ShowProperties(true, -1); break;
                     case "DeleteField": DeleteField(); break;
+                    case "Link": PickTable(false); break;
+                    case "RefreshData": PickTable(true); break;
+                    case "Bind": BindSource(); break;
+                    case "Unlink" when Figure is { } node && CurrentField is { Link: not null } field:
+                        Commit(() => VisioSdk.UnlinkField(Document, pageId, node.Shape.Id, field.Name),
+                            node.Shape.Id, "已解除关联，保留最近一次的值");
+                        break;
+                    case "Indicator": SetIndicator(); break;
+                    case "Invert": Inverse = !Inverse; break;
+                    case "ApplyIndicator": ApplyIndicator(false); break;
+                    case "ClearIndicator": ApplyIndicator(true); break;
                     case "Delete" when CanDelete:
                         Commit(() => VisioSdk.Remove(Document, pageId, Selected!.Value), null, "已删除，可撤销");
                         break;
@@ -92,7 +103,11 @@ public sealed partial class VisioWorkspace
                     case "Previous": case "Next": StepSelection(action == "Next" ? 1 : -1); break;
                 }
             }
-            catch (Exception error) when (Expected(error)) { Message = error.Message; }
+            catch (Exception error) when (Expected(error))
+            {
+                Message = error.Message;
+                if (PanelOpen) InputError = error.Message;
+            }
             static DiagramEndpoint Next(DiagramEndpoint end) => end with { Port = (DiagramPort)(((int)end.Port + 1) % 5) };
         }
 
@@ -124,12 +139,20 @@ public sealed partial class VisioWorkspace
             Connecting = placingBend = false;
             string previous = mode;
             mode = "";
+            if (previous == "Table")
+            {
+                table = null;
+                Matches = Columns = [];
+                sourceKey = sourceColumn = destination = search = "";
+                Changed(nameof(Matches), nameof(Columns), nameof(Destination), nameof(Filter), nameof(BindStatus), nameof(TableName));
+            }
+            InputError = "";
             PanelsChanged();
             if (previous.Length > 0) owner.FocusPanel(previous, false);
         }
 
         private void PanelsChanged() => Changed(nameof(Backdrop), nameof(Gallery), nameof(ExportPanel),
-            nameof(Checks), nameof(Connecting), nameof(NoIssues), nameof(Issues), nameof(PanelWidth));
+            nameof(Checks), nameof(Connecting), nameof(NoIssues), nameof(Issues), nameof(PanelWidth), nameof(TablePanel), nameof(IndicatorPanel));
 
         private void Locate(DiagramIssue issue)
         {
@@ -171,7 +194,11 @@ public sealed partial class VisioWorkspace
                 Refresh(selected, Session.FormulaIssues.IsEmpty ? notice : $"{notice} · {Session.FormulaIssues.Length} 个公式保留原值，可通过检查定位");
             }
             catch (OperationCanceledException) when (token.IsCancellationRequested) { }
-            catch (Exception error) when (Expected(error)) { Message = error.Message; }
+            catch (Exception error) when (Expected(error))
+            {
+                Message = error.Message;
+                if (PanelOpen) InputError = error.Message;
+            }
             finally
             {
                 Busy = false;

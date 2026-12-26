@@ -41,6 +41,8 @@ public sealed partial class VisioWorkspace
         public string Wide { get => wide; set => Edit(ref wide, value); }
         public string High { get => high; set => Edit(ref high, value); }
         public string Ratio { get => ratio; set => Edit(ref ratio, value); }
+        public int SizeColumns => Math.Max(Wide.Length, High.Length) > 8 ? 1 : 2;
+        public int SizeRows => SizeColumns == 1 ? 2 : 1;
         public string InspectorTitle => Figure?.Master.Name ?? (Route is null ? "绘图页" : "连接线");
         public string LabelHeading => Selected is null ? "页面名称" : "显示文字";
         public string Dimensions => Scene is null ? "" : Figure is { } f
@@ -76,6 +78,7 @@ public sealed partial class VisioWorkspace
             Dirty = Label != ActualLabel || (Figure is { } f && (Left != Format(f.Bounds.X) || Top != Format(f.Bounds.Y))) ||
                 (Route is null && (Wide != ActualWidth || High != ActualHeight)) || (Figure is not null && FieldEdited) ||
                 (Selected is null && Ratio != Format(Page.Scale));
+            if (property is nameof(Wide) or nameof(High)) Changed(nameof(SizeColumns), nameof(SizeRows));
             Message = Dirty ? "Ctrl + Enter 应用，Esc 取消" : "已恢复当前值";
             StateChanged();
         }
@@ -112,7 +115,9 @@ public sealed partial class VisioWorkspace
             fieldRule = CurrentField?.Formula ?? "";
             Fields = shape is null ? [] : shape.Fields.Select((field, index) =>
                 new Choice(field.Name, new(() => ShowProperties(true, index)), index == fieldIndex,
-                    (field.Formula is null ? "" : "ƒ   ") + field.Value)).ToArray();
+                    (field.Link is not null ? "↗   " : field.Formula is null ? "" : "ƒ   ") + field.Value)).ToArray();
+            Changed(nameof(Unlinked), nameof(Linked), nameof(SourceDescription), nameof(SourceAge), nameof(IndicatorTitle),
+                nameof(IndicatorActive), nameof(CanEditField));
             Changed(nameof(IsData), nameof(IsProperties), nameof(DataPanel), nameof(PropertiesPanel), nameof(SheetName),
                 nameof(Fields), nameof(FieldName), nameof(FieldValue), nameof(FieldRule), nameof(Existing), nameof(FieldHeading));
         }
@@ -120,7 +125,12 @@ public sealed partial class VisioWorkspace
         private void DeleteField()
         {
             if (Figure is not { } f || CurrentField is null || Locked) return;
-            var item = f.Shape with { Fields = f.Shape.Fields.RemoveAt(fieldIndex) };
+            var item = f.Shape with
+            {
+                Fields = f.Shape.Fields.RemoveAt(fieldIndex),
+                Indicator = string.Equals(f.Shape.Indicator?.Field, CurrentField.Name, StringComparison.OrdinalIgnoreCase)
+                    ? null : f.Shape.Indicator
+            };
             Commit(() => VisioSdk.WithShape(Document, pageId, item), item.Id, "已删除字段，可撤销");
         }
 
@@ -141,7 +151,7 @@ public sealed partial class VisioWorkspace
                 Dirty = false;
                 Changed(nameof(InspectorTitle), nameof(LabelHeading), nameof(Dimensions), nameof(ShapePanel), nameof(PagePanel),
                     nameof(LinePanel), nameof(SizePanel), nameof(Actions), nameof(Protected), nameof(CanChange), nameof(Label),
-                    nameof(Left), nameof(Top), nameof(Wide), nameof(High), nameof(Ratio), nameof(FromPort), nameof(ToPort),
+                    nameof(Left), nameof(Top), nameof(Wide), nameof(High), nameof(SizeColumns), nameof(SizeRows), nameof(Ratio), nameof(FromPort), nameof(ToPort),
                     nameof(ArrowEnabled), nameof(JumpEnabled));
                 StateChanged();
             }
@@ -157,7 +167,7 @@ public sealed partial class VisioWorkspace
                 if (Figure is { } f)
                 {
                     var fields = f.Shape.Fields;
-                    if (FieldEdited)
+                    if (FieldEdited && CurrentField?.Link is null)
                     {
                         var entry = new DiagramField(FieldName.Trim(), FieldValue,
                             string.IsNullOrWhiteSpace(FieldRule) ? null : FieldRule);
@@ -170,6 +180,9 @@ public sealed partial class VisioWorkspace
                         Label = Label, X = Left == Format(f.Bounds.X) ? f.Bounds.X : Read(Left),
                         Y = Top == Format(f.Bounds.Y) ? f.Bounds.Y : Read(Top),
                         Fields = fields,
+                        Indicator = f.Shape.Indicator is { } color && CurrentField is { } field &&
+                            color.Field.Equals(field.Name, StringComparison.OrdinalIgnoreCase) && FieldEdited
+                            ? color with { Field = FieldName.Trim() } : f.Shape.Indicator,
                         WidthFormula = widthRule, HeightFormula = heightRule,
                         Width = Wide == ActualWidth || widthRule is not null ? f.Shape.Width : Read(Wide),
                         Height = High == ActualHeight || heightRule is not null ? f.Shape.Height : Read(High)
