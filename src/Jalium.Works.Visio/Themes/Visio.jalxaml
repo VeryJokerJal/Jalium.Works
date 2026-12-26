@@ -118,10 +118,10 @@
   <DataTemplate x:Key="Visio.StencilItem">
     <StackPanel>
       <TextBlock Style="{StaticResource Works.GroupLabel}" Text="{Binding Group}" Margin="10,15,0,7" Visibility="{Binding Heading}" />
-      <sdk:WorkButton Style="{StaticResource Visio.Tool}" Height="39" Padding="9,0" HorizontalContentAlignment="Stretch"
+      <sdk:WorkButton Style="{StaticResource Visio.Tool}" Height="39" Padding="7,0" HorizontalContentAlignment="Stretch"
                       AccessibleName="{Binding Name}" ToolTip="{Binding Help}" Command="{Binding Insert}">
         <DockPanel LastChildFill="True" IsHitTestVisible="False">
-          <Grid DockPanel.Dock="Left" Width="32" Height="22" Margin="0,0,10,0" VerticalAlignment="Center">
+          <Grid DockPanel.Dock="Left" Width="32" Height="22" Margin="0,0,8,0" VerticalAlignment="Center">
             <Path Data="{Binding Shape}" Stroke="{Binding Edge}" Fill="{Binding Fill}" StrokeThickness="1.2"
                   HorizontalAlignment="Center" VerticalAlignment="Center" Stretch="None" StrokeLineJoin="Round" />
             <Path Data="{Binding Detail}" Stroke="{Binding Edge}" StrokeThickness="1" Stretch="None"
@@ -144,6 +144,13 @@
             StrokeLineJoin="Round" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
       <Path Data="{Binding Detail}" Fill="{Binding Arrow}" Stroke="{Binding Rule}" Stretch="None" StrokeThickness="0.8" />
     </Grid>
+  </DataTemplate>
+  <DataTemplate x:Key="Visio.ImportIssue">
+    <StackPanel Margin="1,0,12,13">
+      <TextBlock Text="{Binding Title}" ToolTip="{Binding Title}" Style="{StaticResource Works.BodyText}" FontSize="13"
+                 FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+      <TextBlock Text="{Binding Description}" Margin="0,4,0,0" Style="{StaticResource Works.SecondaryText}" FontSize="13" TextWrapping="Wrap" />
+    </StackPanel>
   </DataTemplate>
   <DataTemplate x:Key="Visio.Card">
     <sdk:WorkButton Style="{StaticResource Visio.Tool}" Margin="3" Padding="6,5" Height="134" CornerRadius="9"
@@ -231,7 +238,7 @@
                     BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,0,0,1">
               <DockPanel LastChildFill="True">
                 <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
-                  <sdk:WorkButton Style="{StaticResource Visio.Icon}" Icon="&#xE8E5;" AccessibleName="打开图示" ToolTip="打开图示"
+                  <sdk:WorkButton x:Name="PART_OpenDrawing" Style="{StaticResource Visio.Icon}" Icon="&#xE8E5;" AccessibleName="打开图示" ToolTip="打开图示或导入 Visio 文件"
                                   Command="{Binding Action}" CommandParameter="Open" />
                   <sdk:WorkButton x:Name="PART_Export" Style="{StaticResource Works.Primary}" Height="33" Padding="15,0" Margin="7,0,0,0"
                                   Content="导出" Command="{Binding Action}" CommandParameter="Export" IsEnabled="{Binding Editable}" />
@@ -593,6 +600,7 @@
                                   CommandParameter="Dismiss" AccessibleName="关闭" ToolTip="关闭面板  Esc" />
                   <sdk:WorkButton x:Name="PART_BlankPage" DockPanel.Dock="Right" Style="{StaticResource Works.Outline}" Height="32" Margin="0,0,12,0"
                                   Content="空白绘图" Command="{Binding Action}" CommandParameter="Blank" Visibility="{Binding Gallery}" />
+                  <TextBlock Text="导入图示" Style="{StaticResource Works.SectionTitle}" FontSize="16" VerticalAlignment="Center" Visibility="{Binding ImportPanel}" />
                   <TextBlock Text="关联表格" Style="{StaticResource Works.SectionTitle}" FontSize="16" VerticalAlignment="Center" Visibility="{Binding TablePanel}" />
                   <TextBlock Text="按数值配色" Style="{StaticResource Works.SectionTitle}" FontSize="16" VerticalAlignment="Center" Visibility="{Binding IndicatorPanel}" />
                   <TextBlock Text="从模板添加页面" Style="{StaticResource Works.SectionTitle}" FontSize="16" VerticalAlignment="Center" Visibility="{Binding Gallery}" />
@@ -602,6 +610,68 @@
                 <sdk:WorkItemsControl x:Name="PART_Templates" Visibility="{Binding Gallery}" ItemsSource="{Binding Templates}"
                                       ItemsPanel="{StaticResource Visio.TemplateGrid}" ItemTemplate="{StaticResource Visio.Card}"
                                       automation:AutomationProperties.Name="绘图模板" />
+                <StackPanel Visibility="{Binding ImportPanel}">
+                  <DockPanel Margin="0,0,0,12">
+                    <TextBlock DockPanel.Dock="Right" Text="{Binding ImportSummary}" Margin="15,0,0,0"
+                               VerticalAlignment="Center" Style="{StaticResource Works.SecondaryText}" FontSize="12" />
+                    <TextBlock x:Name="PART_ImportName" Text="{Binding ImportName}" TextTrimming="CharacterEllipsis"
+                               ToolTip="{Binding ImportName}" FontWeight="SemiBold" Style="{StaticResource Works.BodyText}" />
+                  </DockPanel>
+                  <DockPanel Height="{Binding ReportHeight}">
+                    <StackPanel DockPanel.Dock="Left" Width="284" Margin="0,0,20,0" Visibility="{Binding ImportReady}">
+                      <Border Height="176" Background="{DynamicResource Works.Paper}" BorderThickness="1" BorderBrush="{DynamicResource Works.Line}" CornerRadius="8">
+                        <Grid>
+                          <Border HorizontalAlignment="Center" VerticalAlignment="Center" Background="White" ClipToBounds="True">
+                            <sdk:WorkItemsControl x:Name="PART_ImportPreview" Width="{Binding PreviewWidth}" Height="{Binding PreviewHeight}"
+                                                  ItemsSource="{Binding PreviewItems}" ItemsPanel="{StaticResource Visio.Canvas}"
+                                                  ItemTemplate="{StaticResource Visio.Miniature}" ItemContainerStyle="{StaticResource Visio.Position}"
+                                                  automation:AutomationProperties.Name="导入后的页面预览" />
+                          </Border>
+                          <Border HorizontalAlignment="Center" VerticalAlignment="Center" Background="{DynamicResource Works.Surface}" Padding="8,4"
+                                  CornerRadius="4" Visibility="{Binding ImportPlaceholder}">
+                            <TextBlock Text="{Binding PreviewHint}" Foreground="{DynamicResource Works.Ink}" FontSize="12" />
+                          </Border>
+                        </Grid>
+                      </Border>
+                      <DockPanel Margin="0,8,0,0">
+                        <sdk:WorkButton x:Name="PART_ImportPrevious" DockPanel.Dock="Left" Style="{StaticResource Visio.Icon}" Icon="&#xE76B;"
+                                        AccessibleName="上一页" ToolTip="上一页  Alt+←" IsEnabled="{Binding PreviousAvailable}" Command="{Binding Action}" CommandParameter="InspectPrior" />
+                        <sdk:WorkButton x:Name="PART_ImportNext" DockPanel.Dock="Right" Style="{StaticResource Visio.Icon}" Icon="&#xE76C;"
+                                        AccessibleName="下一页" ToolTip="下一页  Alt+→" IsEnabled="{Binding NextAvailable}" Command="{Binding Action}" CommandParameter="InspectNext" />
+                        <TextBlock x:Name="PART_ImportPage" Text="{Binding ImportPageName}" ToolTip="{Binding ImportPageName}" FontSize="13"
+                                   TextAlignment="Center" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Style="{StaticResource Works.BodyText}" />
+                      </DockPanel>
+                    </StackPanel>
+                    <DockPanel>
+                      <TextBlock DockPanel.Dock="Top" Style="{StaticResource Works.GroupLabel}" Text="{Binding ReportHeading}" Margin="0,1,0,10" />
+                      <ScrollViewer x:Name="PART_ImportReport" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Focusable="True"
+                                    automation:AutomationProperties.Name="兼容性报告">
+                        <sdk:WorkItemsControl ItemsSource="{Binding ImportIssues}" ItemTemplate="{StaticResource Visio.ImportIssue}"
+                                              automation:AutomationProperties.Name="兼容性提示" />
+                      </ScrollViewer>
+                    </DockPanel>
+                  </DockPanel>
+                  <Border Height="1" Background="{DynamicResource Works.Line}" Margin="0,8,0,12" />
+                  <DockPanel>
+                    <sdk:WorkButton x:Name="PART_SaveImport" DockPanel.Dock="Right" Style="{StaticResource Works.Primary}" Content="另存并打开"
+                                    Visibility="{Binding ImportReady}" IsEnabled="{Binding CanImport}" Command="{Binding Action}" CommandParameter="SaveImport"
+                                    ToolTip="创建可编辑的 .jdiagram 副本，原文件保持不变" />
+                    <sdk:WorkButton x:Name="PART_Report" DockPanel.Dock="Right" Margin="0,0,10,0" Style="{StaticResource Works.Outline}"
+                                    Content="导出报告" Command="{Binding Action}" CommandParameter="Report" />
+                    <sdk:WorkButton x:Name="PART_AcceptImport" HorizontalAlignment="Left" Style="{StaticResource Visio.Tool}" IsCurrent="{Binding Acknowledged}"
+                                    AccessibleName="{Binding AcceptLabel}" Visibility="{Binding AcceptanceRequired}" Command="{Binding Action}" CommandParameter="AcceptImport">
+                      <StackPanel Orientation="Horizontal" IsHitTestVisible="False">
+                        <Border Width="16" Height="16" VerticalAlignment="Center" CornerRadius="4" BorderThickness="1.2"
+                                BorderBrush="{DynamicResource Works.Ink}" Margin="0,0,8,0">
+                          <Path Data="M 1,6 L 4.5,9.5 L 11.5,2" Visibility="{Binding AcceptanceMark}" Stretch="None"
+                                Stroke="{DynamicResource Works.Ink}" StrokeThickness="1.7" StrokeLineJoin="Round" />
+                        </Border>
+                        <TextBlock Text="{Binding AcceptLabel}" Style="{StaticResource Works.BodyText}" FontSize="13" VerticalAlignment="Center" />
+                      </StackPanel>
+                    </sdk:WorkButton>
+                  </DockPanel>
+                  <TextBlock Text="{Binding InputError}" ToolTip="{Binding InputError}" Margin="0,5,0,0" Style="{StaticResource Works.SecondaryText}" FontSize="12" TextTrimming="CharacterEllipsis" />
+                </StackPanel>
                 <StackPanel Visibility="{Binding TablePanel}">
                   <TextBlock Text="{Binding TableName}" TextTrimming="CharacterEllipsis" Style="{StaticResource Works.SecondaryText}" ToolTip="{Binding TableName}" />
                   <UniformGrid Columns="2" Rows="1" Margin="0,6,0,5">
@@ -610,7 +680,7 @@
                       <TextBox x:Name="PART_TableKey" Style="{StaticResource Visio.Field}" MaxLength="256"
                                Text="{Binding Filter, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" automation:AutomationProperties.Name="查找行标识" />
                       <TextBlock Style="{StaticResource Visio.Label}" Text="{Binding RowHint}" Margin="0,8,0,6" />
-                      <ScrollViewer Height="144" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                      <ScrollViewer Height="{Binding ListHeight}" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                         <sdk:WorkItemsControl ItemsSource="{Binding Matches}" ItemTemplate="{StaticResource Visio.PageTab}"
                                               automation:AutomationProperties.Name="可关联的行" />
                       </ScrollViewer>
@@ -620,7 +690,7 @@
                       <TextBox x:Name="PART_Destination" Style="{StaticResource Visio.Field}" MaxLength="128"
                                Text="{Binding Destination, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" automation:AutomationProperties.Name="目标形状字段名" />
                       <TextBlock Style="{StaticResource Visio.Label}" Text="选择列" Margin="0,8,0,6" />
-                      <ScrollViewer Height="144" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                      <ScrollViewer Height="{Binding ListHeight}" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                         <sdk:WorkItemsControl ItemsSource="{Binding Columns}" ItemTemplate="{StaticResource Visio.DataField}"
                                               automation:AutomationProperties.Name="列名与值" />
                       </ScrollViewer>

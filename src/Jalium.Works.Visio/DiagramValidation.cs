@@ -74,6 +74,14 @@ public static partial class VisioSdk
                 Value(shape.Label, 2048);
                 Check(!shape.Fields.IsDefault && shape.Fields.Length <= 64 && (cells += shape.Fields.Length) <= 65536,
                     "形状数据字段过多。");
+                Check(shape.SourceFormulas.Length <= 512, "形状的原始公式数量超出限制。");
+                foreach (var source in shape.SourceFormulas)
+                {
+                    Check(source is not null, "原始形状公式无效。");
+                    Name(source.Cell);
+                    Value(source.Expression, 4096);
+                    Value(source.CachedValue, 4096);
+                }
                 if (shape.Indicator is { } rule)
                 {
                     Name(rule.Field);

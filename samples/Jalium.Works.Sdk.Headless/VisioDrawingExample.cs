@@ -36,6 +36,17 @@ internal static class VisioDrawingExample
             var pdf = await VisioSdk.RenderPdfAsync(drawing.Current, token: token);
             if (pdf.PageCount != 1 || !pdf.Bytes.AsSpan().StartsWith("%PDF-"u8))
                 throw new InvalidDataException("PDF export did not contain the diagram page.");
+            var migration = VisioSdk.PreviewMigration(VisioPackageFixture.Drawing(macro: true), DiagramImportFormat.Vsdm, token);
+            if (!migration.CanSave || !migration.RequiresConfirmation || migration.Draft?.Pages.Length != 2 ||
+                !migration.Issues.Any(i => i.Code == "VBA") || migration.Draft.Pages[0].Connectors.Length != 1)
+                throw new InvalidDataException("The import preview lost a page, connection or compatibility warning.");
+            string imported = Path.Combine(folder.FullName, "imported.jdiagram");
+            await migration.SaveCopyAsync(imported, true, token);
+            var restored = await VisioSdk.OpenAsync(imported, token);
+            var first = restored.Current.Pages[0];
+            if (!first.Shapes[0].SourceFormulas.Any(f => f.Expression == "GUARD(2 in)") ||
+                !VisioSdk.ComparePage(migration.Draft, restored.Current, first.Id).IsEmpty)
+                throw new InvalidDataException("The converted diagram changed on reopen.");
             Console.WriteLine("WORKS_VISIO_SDK_OK");
             return 0;
         }

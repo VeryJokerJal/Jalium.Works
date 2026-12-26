@@ -176,6 +176,46 @@ var pdf = await VisioSdk.RenderPdfAsync(edited);
 - `Recalculate` 返回发生变化的单元格、引用关系、诊断和草稿。支持 `Width`、`Height`、`Prop.字段`、`Prop.字段.Value` 和页内 `Sheet.编号!Prop.字段`，可用加减乘除、幂、括号、`ABS`、`MIN`、`MAX`、`SQRT`、`ROUND` 和 `pt`、`mm`、`cm`、`in` 单位。字段值按固定区域格式解析。未知函数、循环引用、除零、越界及失效引用保留原公式和缓存。此子集参考 [ShapeSheet 单元格引用](https://learn.microsoft.com/en-us/office/client-developer/visio/about-cell-references) 和 [形状数据值](https://learn.microsoft.com/en-us/office/client-developer/visio/value-cell-shape-data-section)。
 - `.jdiagram` 是原生可编辑格式，上限 16 MiB。SVG 和 PDF 复用印刷场景，输出可见且允许打印的对象，保留图形和文字。母形状、公式、图层与编辑历史不会随静态输出迁移。VSD、VSDX、VSDM 的原格式回写尚未支持。
 
+### 绑定数据与更新配色
+
+`DiagramTable.ReadAsync` 从 UTF-8 CSV 或 TSV 读取快照，默认用首列作行标识。也可用 `FromRows` 绑定宿主传入的记录。列名不能重复，行标识需唯一。下例接着上面的图示会话，为第一个形状关联一个新的字段。
+
+```csharp
+var data = DiagramTable.Parse("采购.csv", "单号,达标率\n采购-001,71\n采购-002,92");
+var item = session.Current.Pages[0].Shapes[0];
+var linked = VisioSdk.BindField(session.Current, page.Id, item.Id, "达标率",
+    data, "采购-002", "达标率", DateTimeOffset.UtcNow);
+var colored = linked.Pages[0].Shapes[0] with { Indicator = new DiagramIndicator("达标率", 60, 90) };
+await session.ApplyAsync(VisioSdk.WithShape(linked, page.Id, colored));
+
+var fresh = DiagramTable.Parse("采购.csv", "单号,达标率\n采购-002,88");
+var refresh = VisioSdk.RefreshData(session.Current, data.Source, fresh, DateTimeOffset.UtcNow);
+await session.ApplyAsync(refresh.Draft);
+```
+
+`RefreshData` 按来源名称、标识列、行标识和值列匹配。刷新作用于所有页面上的同源字段，调用方应确认数据源身份。文件名相同的两个来源需要在宿主中分别命名。文件路径不会写入图示，打开图示不会自动访问源表格。缺失行、列或不可用的来源会保留上次的值与 UTC 时间。在 `Issues` 查看失败原因和跳过的锁定对象。`UnlinkField` 解除关联并保留缓存。配色规则只影响显示与输出，原有填充色仍可恢复。
+
+### 离线单页评审
+
+`CreateReviewCopy(document, pageId)` 生成单页评审件，只包含允许打印的可见形状和连接。对象文字和实际配色会提供给评审人。批注、字段、数据源、公式和其他页面均省略。请在本地保留一份未改动的发出件，并将另一份副本提供给评审人。需要保密时，先核对可见文字和图形。
+
+- 调用 `AddComment`、`SetCommentResolved` 管理页面、形状或连线上的批注线程。`ComparePage` 可按对象标识比较两个版本。
+- `PlanReview(issued, current, submitted)` 使用发出件、当前本地文档和返回件进行三方比较。默认只接收新批注。显式授权对象移动后，不同端点的移动可以合并，同一对象的位置冲突会阻止整批提交。通过 `CanApply` 检查后可用 `ApplyAsync` 一次提交整个草稿。
+- 由宿主保管可信发出件、核对返回件来源并决定权限。离线作者名用于显示。图形宿主可用 `PreviewReview` 查看高亮差异，用 `PreviewTable` 打开上面的数据关联预览。
+
+### 预览 Visio 文件
+
+```csharp
+var preview = await VisioSdk.PreviewMigrationAsync("审批流程.vsdx");
+await preview.SaveReportAsync("审批流程-兼容性.txt");
+if (preview.CanSave && !preview.RequiresConfirmation)
+    await preview.SaveCopyAsync("审批流程.jdiagram");
+```
+
+有兼容性损失时先向用户展示 `Issues`，仅在确认后调用 `SaveCopyAsync(path, acceptLoss: true)`。图形宿主可直接调用 `VisioWorkspace.PreviewMigrationAsync(path)`，或向 `PreviewMigration(preview, sourceName)` 传入预先解析的报告。预览不会替换当前绘图，超过 500 个对象的页面省略缩略图。报告和副本都要求新的文件名。
+
+VSDX 和 VSDM 以包内关系确定页面顺序、母形状和内容部件。导入最多 32 MiB、128 页，支持部分图层、比例、文字、形状属性与两端胶合的连接。读取到的形状公式和缓存保存在 `SourceFormulas`，不会按本地表达式执行。复杂几何、分组、富文本与嵌入资源可能简化或省略。外部链接不会被访问，宏不会执行或复制。VSD 只返回阻止报告。请保留原件。格式依据见 [Visio 包结构](https://learn.microsoft.com/en-us/office/client-developer/visio/introduction-to-the-visio-file-formatvsdx)、[文档关系](https://learn.microsoft.com/en-us/openspecs/sharepoint_protocols/ms-vsdx/7ec3d7b0-0de2-4711-a7b6-92daa2020d71)、[坐标系](https://learn.microsoft.com/en-us/openspecs/sharepoint_protocols/ms-vsdx/99f006f5-c67e-4e29-8a19-134ae611fd8f)和[连接起点](https://learn.microsoft.com/en-us/office/vba/api/visio.connect.fromcell)。
+
 ## 项目计划与资源排程
 
 `Jalium.Works.Project` 提供可独立使用的排程模型和本地 `.jplan` 会话。Windows 图形包和 Linux 图形源码构建还提供 `ProjectWorkspace`。合并 `ProjectSdk.CreateTheme()` 后可直接设置控件的 `StoragePath`。默认模板的 `PART_EditorSurface` 接收控件内部的 `TemplateState`，`PART_TimeAxis` 提供日期轴宽度。宿主可以替换整个模板并保留外部数据上下文。

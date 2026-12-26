@@ -22,11 +22,13 @@ internal sealed partial class WorkspaceModel
         await RemoteFilesPane.OpenLinkFromWorkspaceAsync(_window);
     }
 
+    private const string DiagramPatterns = "*.jdiagram;*.vsdx;*.vsdm;*.vsd";
+
     private static OpenFileDialog LocalFilePicker(bool pdfOnly, bool multiselect = true) => new()
     {
         Title = pdfOnly ? "打开 PDF" : "浏览本机文件",
         Filter = pdfOnly ? "PDF 文档 (*.pdf)|*.pdf|所有文件 (*.*)|*.*" :
-            $"支持的文件|{WordFilePatterns};{WorkbookPackageFormat.OpenWorkbookPatterns};{PresentationPatterns};*.pdf;*.jwork;*.csv;*.tsv;*.jnotes;*.jplan;*.jdiagram;*.eml;*.ics;*.vcf|文字文档和模板|{WordFilePatterns}|工作簿与分隔文本|{WorkbookPackageFormat.OpenWorkbookPatterns};*.csv;*.tsv|演示文稿|{PresentationPatterns}|项目计划 (*.jplan)|*.jplan|图示 (*.jdiagram)|*.jdiagram|笔记 (*.jnotes)|*.jnotes|邮件 (*.eml)|*.eml|日历 (*.ics)|*.ics|联系人 (*.vcf)|*.vcf|所有文件 (*.*)|*.*",
+            $"支持的文件|{WordFilePatterns};{WorkbookPackageFormat.OpenWorkbookPatterns};{PresentationPatterns};*.pdf;*.jwork;*.csv;*.tsv;*.jnotes;*.jplan;{DiagramPatterns};*.eml;*.ics;*.vcf|文字文档和模板|{WordFilePatterns}|工作簿与分隔文本|{WorkbookPackageFormat.OpenWorkbookPatterns};*.csv;*.tsv|演示文稿|{PresentationPatterns}|项目计划 (*.jplan)|*.jplan|图示与 Visio 导入|{DiagramPatterns}|笔记 (*.jnotes)|*.jnotes|邮件 (*.eml)|*.eml|日历 (*.ics)|*.ics|联系人 (*.vcf)|*.vcf|所有文件 (*.*)|*.*",
         Multiselect = multiselect
     };
 
@@ -63,7 +65,9 @@ internal sealed partial class WorkspaceModel
             var personalPage = PersonalPage(path);
             DocumentSession? session;
             try { session = await OpenOfficeSessionAsync(path, allowPrompt: activate, autoShow: autoShow); }
-            catch (UnrecognizedDocumentFormatException) when (personalPage is { } page)
+            catch (Exception error) when (personalPage is { } page &&
+                (error is UnrecognizedDocumentFormatException ||
+                 IsVisioSource(path) && error is InvalidDataException or NotSupportedException))
             {
                 await (_group.Primary ?? this).OpenPersonalFileAsync(path, page, activate);
                 return;
@@ -81,11 +85,15 @@ internal sealed partial class WorkspaceModel
         finally { _group.PendingPaths.Remove(path); }
     }
 
+    private static bool IsVisioSource(string path) =>
+        Path.GetExtension(path).ToLowerInvariant() is ".vsdx" or ".vsdm" or ".vsd";
+
     private static WorkspacePage? PersonalPage(string path) => Path.GetExtension(path).ToLowerInvariant() switch
     {
         ".eml" => WorkspacePage.Mail,
         ".jplan" => WorkspacePage.Project,
         ".jdiagram" => WorkspacePage.Visio,
+        _ when IsVisioSource(path) => WorkspacePage.Visio,
         ".jnotes" => WorkspacePage.Notes,
         ".ics" => WorkspacePage.Calendar,
         ".vcf" => WorkspacePage.Contacts,
@@ -100,7 +108,10 @@ internal sealed partial class WorkspaceModel
         {
             case WorkspacePage.Mail: await MailPane.ImportFileAsync(path, _lifetime.Token); break;
             case WorkspacePage.Project: await ProjectPane.OpenAsync(path, _lifetime.Token); break;
-            case WorkspacePage.Visio: await VisioPane.OpenAsync(path, _lifetime.Token); break;
+            case WorkspacePage.Visio:
+                if (IsVisioSource(path)) await VisioPane.PreviewMigrationAsync(path, _lifetime.Token);
+                else await VisioPane.OpenAsync(path, _lifetime.Token);
+                break;
             case WorkspacePage.Notes: NotesPane.StoragePath = path; break;
             case WorkspacePage.Calendar: await CalendarPane.ImportFileAsync(path, _lifetime.Token); break;
             case WorkspacePage.Contacts: await ContactsPane.ImportFileAsync(path, _lifetime.Token); break;

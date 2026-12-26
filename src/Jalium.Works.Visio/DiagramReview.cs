@@ -55,7 +55,8 @@ public static partial class VisioSdk
             {
                 var old = prior.Shape;
                 if (old.X != item.X || old.Y != item.Y) Add(item.Id, DiagramChangeKind.Moved);
-                if (old with { X = item.X, Y = item.Y, Fields = item.Fields } != item || !old.Fields.SequenceEqual(item.Fields) ||
+                if (old with { X = item.X, Y = item.Y, Fields = item.Fields, SourceFormulas = item.SourceFormulas } != item ||
+                    !old.Fields.SequenceEqual(item.Fields) || !old.SourceFormulas.SequenceEqual(item.SourceFormulas) ||
                     prior.Bounds.Width != figure.Bounds.Width || prior.Bounds.Height != figure.Bounds.Height ||
                     prior.Master.Symbol != figure.Master.Symbol || prior.Fill != figure.Fill || prior.Stroke != figure.Stroke ||
                     prior.Ink != figure.Ink) Add(item.Id, DiagramChangeKind.Modified);

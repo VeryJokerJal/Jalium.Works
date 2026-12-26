@@ -31,6 +31,7 @@
     <Compile Include="../../samples/Jalium.Works.Sdk.Headless/WordEmphasisExample.cs" Link="Fixtures/WordEmphasisExample.cs" />
     <Compile Include="../../samples/Jalium.Works.Sdk.Headless/WordPhoneticGuideExample.cs" Link="Fixtures/WordPhoneticGuideExample.cs" />
     <Compile Include="../../samples/Jalium.Works.Sdk.Headless/VisioDrawingExample.cs" Link="Fixtures/VisioDrawingExample.cs" />
+    <Compile Include="../../samples/Jalium.Works.Sdk.Headless/VisioPackageFixture.cs" Link="Fixtures/VisioPackageFixture.cs" />
     <Compile Include="../../samples/Jalium.Works.Sdk.Headless/SourcePdfPngExample.cs" Link="Fixtures/SourcePdfPngExample.cs" />
     <Compile Include="../../samples/Jalium.Works.Sdk.Headless/VerticalPdfSearchExample.cs" Link="Fixtures/VerticalPdfSearchExample.cs" />
     <Compile Include="../../samples/Jalium.Works.Sdk.Headless/ModernSlideReviewFixture.cs" Link="Fixtures/ModernSlideReviewFixture.cs" />

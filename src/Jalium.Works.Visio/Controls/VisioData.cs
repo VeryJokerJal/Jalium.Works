@@ -26,6 +26,8 @@ public sealed partial class VisioWorkspace
         public Visibility Unlinked => Visible(CurrentField?.Link is null);
         public Visibility Linked => Visible(CurrentField?.Link is not null);
         public Visibility IndicatorActive => Visible(Figure?.Shape.Indicator is not null);
+        public double ListHeight => table is null ? 72 :
+            Math.Clamp(Math.Max(table.Rows.Length * 30, (table.Columns.Length - 1) * 34) + 4, 72, 144);
         public bool CanEditField => CanChange && CurrentField?.Link is null;
         public string IndicatorTitle => Figure?.Shape.Indicator is { } rule ? $"配色 · {rule.Field}" : "按数值配色";
         public string IndicatorField => CurrentField?.Name ?? "";
@@ -84,7 +86,7 @@ public sealed partial class VisioWorkspace
             InputError = "";
             UpdateRows();
             PanelsChanged();
-            Changed(nameof(TableName), nameof(Filter), nameof(Destination));
+            Changed(nameof(TableName), nameof(Filter), nameof(Destination), nameof(ListHeight));
             owner.FocusPanel(mode, true);
         }
 

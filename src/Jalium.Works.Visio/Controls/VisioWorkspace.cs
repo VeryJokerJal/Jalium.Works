@@ -29,6 +29,7 @@ public sealed partial class VisioWorkspace : Control, IDisposable
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(Choice))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(TemplateCard))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(ThreadItem))]
+    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(ImportRow))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(LayerItem))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(Swatch))]
     public VisioWorkspace()
@@ -54,6 +55,13 @@ public sealed partial class VisioWorkspace : Control, IDisposable
     public Guid? SelectionId => view.Selected;
     public bool HasUnappliedChanges => view.Dirty;
     public bool IsSaving => view.Busy;
+
+    protected override Size MeasureOverride(Size availableSize)
+    {
+        // Choose the column layout before measuring the viewport so fit-to-page uses its final width.
+        view.PrepareWidth(availableSize.Width);
+        return base.MeasureOverride(availableSize);
+    }
 
     public override void OnApplyTemplate()
     {
@@ -194,12 +202,17 @@ public sealed partial class VisioWorkspace : Control, IDisposable
         public Visibility Checks => Visible(mode == "Checks");
         public Visibility Backdrop => Visible(mode.Length > 0);
         public Visibility NoIssues => Visible(Issues.Length == 0);
-        public double PaletteWidth => compact ? 158 : 164;
+        public double PaletteWidth => compact ? 168 : 176;
         public double InspectorWidth => compact ? 208 : 238;
         public Choice[] Pages { get; private set; } = [];
         public Choice[] Issues { get; private set; } = [];
         public bool PanelOpen => mode.Length > 0;
-        public double PanelWidth => mode is "Gallery" or "Table" ? 608 : 374;
+        public double PanelWidth => mode switch
+        {
+            "Import" => import?.CanSave == true ? 690 : 452,
+            "Gallery" or "Table" => 608,
+            _ => 374
+        };
         public TemplateCard[] Templates { get; private set; } = [];
         public LayerItem[] Layers { get; private set; } = [];
         public WorksCommand Action { get; }
@@ -233,16 +246,21 @@ public sealed partial class VisioWorkspace : Control, IDisposable
 
         private void StateChanged() => Changed(nameof(Ready), nameof(Editable), nameof(CanUndo), nameof(CanRedo),
             nameof(Busy), nameof(Dirty), nameof(CanApply), nameof(CanDelete), nameof(CanChange), nameof(CanEditField), nameof(CanBind), nameof(CanPost),
-            nameof(CanMerge), nameof(DraftActions));
+            nameof(CanMerge), nameof(CanImport), nameof(DraftActions));
 
-        internal void Resize(double width, double availableWidth, double availableHeight)
+        internal void PrepareWidth(double width)
         {
-            if (width > 0 && compact != width < 1080)
+            if (width > 0 && double.IsFinite(width) && compact != (width < 1080))
             {
                 compact = width < 1080;
                 if (!Dirty) inspector = !compact;
                 Changed(nameof(LongTitle), nameof(PaletteWidth), nameof(ReviewWidth), nameof(InspectorWidth), nameof(Inspector), nameof(ShowInspector));
             }
+        }
+
+        internal void Resize(double width, double availableWidth, double availableHeight)
+        {
+            PrepareWidth(width);
             viewportWidth = availableWidth;
             viewportHeight = availableHeight;
             if (Scene is not null && fit && UpdateFit()) Draw();

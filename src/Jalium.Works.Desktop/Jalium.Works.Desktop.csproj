@@ -61,4 +61,7 @@
   <PropertyGroup Condition="'$(WorksVerifyServiceRecovery)' == 'true'">
     <DefineConstants>$(DefineConstants);WORKS_VERIFY_SERVICE_RECOVERY</DefineConstants>
   </PropertyGroup>
+  <ItemGroup Condition="'$(WorksVerifyServiceRecovery)' == 'true'">
+    <Compile Include="../../samples/Jalium.Works.Sdk.Headless/VisioPackageFixture.cs" Link="Verification/VisioPackageFixture.cs" />
+  </ItemGroup>
 </Project>

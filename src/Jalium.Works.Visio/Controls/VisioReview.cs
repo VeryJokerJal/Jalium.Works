@@ -76,7 +76,6 @@ public sealed partial class VisioWorkspace
             differences = compare;
             CancelPost();
             if (!show || !compare) ClearPlan();
-            if (reviewing) SetInspector(false);
             ReadReview();
             Changed(nameof(ReviewOpen), nameof(ReviewPanel), nameof(ShowInspector), nameof(Inspector));
         }

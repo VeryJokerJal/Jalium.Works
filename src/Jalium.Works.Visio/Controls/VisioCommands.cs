@@ -64,6 +64,11 @@ public sealed partial class VisioWorkspace
                     case "Link": PickTable(false); break;
                     case "RefreshData": PickTable(true); break;
                     case "Bind": BindSource(); break;
+                    case "InspectPrior" when PreviousAvailable: importIndex--; PreviewPage(); break;
+                    case "InspectNext" when NextAvailable: importIndex++; PreviewPage(); break;
+                    case "AcceptImport": AcceptImport(); break;
+                    case "SaveImport": SaveImport(false); break;
+                    case "Report": SaveImport(true); break;
                     case "Unlink" when Figure is { } node && CurrentField is { Link: not null } field:
                         Commit(() => VisioSdk.UnlinkField(Document, pageId, node.Shape.Id, field.Name),
                             node.Shape.Id, "已解除关联，保留最近一次的值");
@@ -155,6 +160,7 @@ public sealed partial class VisioWorkspace
             Connecting = placingBend = false;
             string previous = mode;
             mode = "";
+            if (previous == "Import") ClearImport();
             if (previous == "Table")
             {
                 table = null;
@@ -168,7 +174,7 @@ public sealed partial class VisioWorkspace
         }
 
         private void PanelsChanged() => Changed(nameof(Backdrop), nameof(Gallery), nameof(ExportPanel),
-            nameof(Checks), nameof(Connecting), nameof(NoIssues), nameof(Issues), nameof(PanelWidth), nameof(TablePanel), nameof(IndicatorPanel));
+            nameof(Checks), nameof(Connecting), nameof(NoIssues), nameof(Issues), nameof(PanelWidth), nameof(ImportPanel), nameof(TablePanel), nameof(IndicatorPanel));
 
         private void Locate(DiagramIssue issue)
         {
@@ -351,8 +357,16 @@ public sealed partial class VisioWorkspace
                 ResetTool();
                 if (action == "Open")
                 {
-                    var picker = new Microsoft.Win32.OpenFileDialog { Title = "打开可编辑图示", Filter = "Jalium 图示|*.jdiagram" };
-                    if (picker.ShowDialog(window) == true) await owner.OpenAsync(picker.FileName, token);
+                    var picker = new Microsoft.Win32.OpenFileDialog
+                    {
+                        Title = "打开图示",
+                        Filter = "图示文件|*.jdiagram;*.vsdx;*.vsdm;*.vsd|Jalium 图示|*.jdiagram|Visio 文件（导入预览）|*.vsdx;*.vsdm;*.vsd"
+                    };
+                    if (picker.ShowDialog(window) != true) return;
+                    if (Path.GetExtension(picker.FileName).Equals(".jdiagram", StringComparison.OrdinalIgnoreCase))
+                        await owner.OpenAsync(picker.FileName, token);
+                    else
+                        await owner.PreviewMigrationAsync(picker.FileName, token);
                     return;
                 }
                 string extension = action switch { "Svg" => "svg", "Pdf" => "pdf", _ => "jdiagram" };

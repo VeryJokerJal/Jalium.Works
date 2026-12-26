@@ -149,6 +149,7 @@ public sealed partial class VisioWorkspace
             (_, true) => "PART_ClosePanel",
             ("Gallery", _) => "PART_NewPage",
             ("Checks", _) => "PART_Check",
+            ("Import", _) => "PART_OpenDrawing",
             _ => "PART_Export"
         };
         (GetTemplateChild(target) as FrameworkElement)?.Focus();
@@ -168,7 +169,12 @@ public sealed partial class VisioWorkspace
         if (e.Handled || !view.Ready || drag is { Active: true } || InputMethod.IsComposing) return;
         if (view.PanelOpen)
         {
-            if (e.Key == Key.Escape) { view.Escape(); e.Handled = true; }
+            if (e.Key == Key.Escape) { view.Invoke("Dismiss"); e.Handled = true; }
+            else if (view.ImportPanel == Visibility.Visible && e.KeyboardModifiers == ModifierKeys.Alt && e.Key is Key.Left or Key.Right)
+            {
+                view.Invoke(e.Key == Key.Right ? "InspectNext" : "InspectPrior");
+                e.Handled = true;
+            }
             else if (e.KeyboardModifiers == ModifierKeys.Control && e.Key == Key.Enter)
             {
                 if (view.TablePanel == Visibility.Visible) view.Invoke("Bind");

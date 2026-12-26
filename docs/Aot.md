@@ -175,7 +175,7 @@ dotnet publish samples/Jalium.Works.Sdk.Headless -c Release -p:WorksNativeAot=tr
 
 0.37.0 增加 `--contacts-workspace-sample <目录>`、`--word-chart-sample <目录>` 和 `--excel-chart-format-sample <目录>`。样例分别重开 vCard、带内嵌数据工作簿的 DOCX，以及保存轴和分析设置的 XLSX。远程样例验证所有者可以查询审计，调用者可以预览并下载脱敏诊断。`eng/Verify-ServiceAudit.ps1` 验证真实 HTTP 调用、后台追踪、持久性与审计完整性。
 
-图示由无窗口示例的 `--verify-diagram` 验证。该用例在临时目录内移动节点，核对连接点、布局撤销、保存重开、SVG 文字和 PDF 页数，成功输出 `WORKS_VISIO_SDK_OK`。桌面回归通过 `VisioWorkspace` 编辑形状、新建连接、在窄窗口切换模板、撤销和重做，并验证形状数值与尺寸公式联动。Linux X11 还通过键盘和指针检查拖动预览、取消、移动和焦点，输出 `WORKS_VISIO_FIELDS_OK`、`WORKS_VISIO_GESTURES_OK` 与 `WORKS_VISIO_DESKTOP_OK`。
+图示由无窗口示例的 `--verify-diagram` 验证。该用例在临时目录内移动节点，核对连接点、布局撤销、保存重开、SVG 文字和 PDF 页数，成功输出 `WORKS_VISIO_SDK_OK`。桌面回归通过 `VisioWorkspace` 编辑形状、新建连接、在窄窗口切换模板、撤销和重做，并验证形状数值与尺寸公式联动。表格关联、阈值配色和解除关联使用 `WORKS_VISIO_TABLE_OK` 标记。批注、回复、位置授权、合并和整批撤销使用 `WORKS_VISIO_REVIEW_OK`。合成 VSDM 的分页预览、确认与撤回、取消后保留原会话和 VSD 阻止分支使用 `WORKS_VISIO_IMPORT_OK`。这些标记是验证脚本的预期输出，具体结果以对应提交的运行日志为准。Linux X11 还通过键盘和指针检查拖动预览、取消、移动和焦点，输出 `WORKS_VISIO_FIELDS_OK`、`WORKS_VISIO_GESTURES_OK` 与 `WORKS_VISIO_DESKTOP_OK`。
 
 0.39.0 的 `--verify-project-schedule` 在无窗口原生样例中验证工作日历、基线、撤销与重开，以及看板移动、检查清单、附件完整性、受限项目和跨项目交付日期，分别输出 `WORKS_PROJECT_SCHEDULE_OK` 和 `WORKS_PROJECT_BOARD_OK`。Linux X11 原生命令验证在 `ProjectWorkspace` 中实际编辑任务、调平资源、取消及提交拖动、筛选冲刺、填写跨项目依赖，验证后重新打开来源文件。检查标记为 `WORKS_PROJECT_SCHEDULE_DESKTOP_OK`、`WORKS_PROJECT_BOARD_DESKTOP_OK` 和 `WORKS_PROJECT_PORTFOLIO_DESKTOP_OK`。项目包布局检查覆盖两个目标的程序集引用、主题、模板和控件归属。
 

@@ -49,6 +49,12 @@ public sealed record DiagramShape(Guid Id, Guid LayerId, Guid MasterId, double X
     /// <summary>A background region such as a pool or lane. Connections can cross its borders.</summary>
     public bool IsContainer { get; init; }
     public ImmutableArray<DiagramField> Fields { get; init; } = [];
+    private readonly ImmutableArray<DiagramSourceFormula> _sourceFormulas = [];
+    public ImmutableArray<DiagramSourceFormula> SourceFormulas
+    {
+        get => _sourceFormulas;
+        init => _sourceFormulas = value.IsDefault ? [] : value;
+    }
 }
 
 public sealed record DiagramField(string Name, string Value, string? Formula = null)

@@ -471,6 +471,9 @@ public partial class WorksWindow
                 var basis = starter.Shapes.Single(item => item.Label == "核对预算");
                 await Until(() => Part<FrameworkElement>(drawing, "PART_DrawingPage") is { ActualWidth: > 200 } &&
                     Find(drawing, basis.Label) is { ActualHeight: > 15 }, "diagram geometry");
+                var inspectorToggle = Part<WorkButton>(drawing, "PART_InspectorToggle")!;
+                if (!inspectorToggle.IsCurrent) inspectorToggle.PerformClick();
+                await Until(() => Part<TextBox>(drawing, "PART_Label")!.IsVisible, "open diagram properties");
                 Find(drawing, basis.Label)!.PerformClick();
                 await Until(() => drawing.SelectionId == basis.Id, "select shape");
                 var labelBox = Part<TextBox>(drawing, "PART_Label")!;
@@ -488,8 +491,12 @@ public partial class WorksWindow
                 if (session.Current.Pages[0].Connectors[^1].From.ShapeId != basis.Id ||
                     session.Current.Pages[0].Connectors.Length != starter.Connectors.Length + 1)
                     throw new InvalidOperationException("Diagram connector lost its source.");
+                await Until(() => Find(drawing, "核对项目预算") is not null, "shape after connector update");
+                var realized = Find(drawing, "核对项目预算");
                 (Width, Height) = (1010, 676);
                 await Until(() => Part<FrameworkElement>(drawing, "PART_DrawingPage")!.ActualWidth is > 200 and < 930, "compact diagram");
+                if (!ReferenceEquals(realized, Find(drawing, "核对项目预算")))
+                    throw new InvalidOperationException("Resizing the diagram replaced a realized shape.");
                 Part<WorkButton>(drawing, "PART_NewPage")!.PerformClick();
                 await Until(() => Find(drawing, "跨职能泳道") is not null, "diagram templates");
                 if (OperatingSystem.IsLinux())
@@ -510,8 +517,10 @@ public partial class WorksWindow
                 await Until(() => session.Current.Pages.Length == 2 && !drawing.IsSaving, "redo diagram page");
                 (Width, Height) = drawingSize;
                 if (drawing.CurrentPageId != starter.Id) Find(drawing, starter.Name)!.PerformClick();
-                await Until(() => Find(drawing, "核对项目预算") is not null &&
-                    Part<WorkButton>(drawing, "PART_InspectorToggle")!.IsCurrent, "return to flowchart");
+                await Until(() => Find(drawing, "核对项目预算") is not null, "return to flowchart");
+                // A small work area can keep the workspace compact even at its restored size.
+                if (!inspectorToggle.IsCurrent) inspectorToggle.PerformClick();
+                await Until(() => labelBox.IsVisible, "reopen compact diagram properties");
                 Find(drawing, "核对项目预算")!.PerformClick();
                 Part<WorkButton>(drawing, "PART_Data")!.PerformClick();
                 var fieldName = Part<TextBox>(drawing, "PART_FieldName")!;
@@ -635,6 +644,50 @@ public partial class WorksWindow
                 await Until(() => !drawing.IsSaving && session.Current.Pages[0].Comments.Length == 2 &&
                     session.Current.Pages[0].Shapes[0].X == other.X, "undo the complete diagram review");
                 Console.WriteLine("WORKS_VISIO_REVIEW_OK");
+                var beforePreview = session.Current;
+                var sourceFolder = Directory.CreateTempSubdirectory("works-visio-preview-");
+                try
+                {
+                    string sourcePath = Path.Combine(sourceFolder.FullName, "采购 · 归档.vsdm");
+                    byte[] sourcePackage = VisioPackageFixture.Drawing(macro: true);
+                    await File.WriteAllBytesAsync(sourcePath, sourcePackage);
+                    await _model.OpenPathAsync(sourcePath);
+                    var accept = Part<WorkButton>(drawing, "PART_AcceptImport")!;
+                    var saveCopy = Part<WorkButton>(drawing, "PART_SaveImport")!;
+                    var nextPage = Part<WorkButton>(drawing, "PART_ImportNext")!;
+                    var previous = Part<WorkButton>(drawing, "PART_ImportPrevious")!;
+                    var current = Part<TextBlock>(drawing, "PART_ImportPage")!;
+                    await Until(() => accept.IsVisible && !accept.IsCurrent && saveCopy.IsVisible && !saveCopy.IsEnabled &&
+                        nextPage.IsEnabled && !previous.IsEnabled && current.Text.Contains("采购", StringComparison.Ordinal) &&
+                        Part<FrameworkElement>(drawing, "PART_ImportPreview")!.ActualWidth > 100, "diagram import and loss review");
+                    if (OperatingSystem.IsLinux()) await SendVerificationKeysAsync("alt+Right");
+                    else nextPage.PerformClick();
+                    await Until(() => !nextPage.IsEnabled && previous.IsEnabled &&
+                        current.Text.Contains("备用", StringComparison.Ordinal), "next page of imported drawing");
+                    previous.PerformClick();
+                    accept.PerformClick();
+                    await Until(() => nextPage.IsEnabled && !previous.IsEnabled && accept.IsCurrent && saveCopy.IsEnabled,
+                        "confirm diagram import limitations");
+                    accept.PerformClick();
+                    await Until(() => !saveCopy.IsEnabled, "revoke diagram import confirmation");
+                    if (OperatingSystem.IsLinux()) await SendVerificationKeysAsync("Escape");
+                    else Part<WorkButton>(drawing, "PART_ClosePanel")!.PerformClick();
+                    await Until(() => !accept.IsVisible && (!OperatingSystem.IsLinux() ||
+                        Part<WorkButton>(drawing, "PART_OpenDrawing")!.IsKeyboardFocused), "close import and restore focus");
+                    var unchanged = await File.ReadAllBytesAsync(sourcePath);
+                    if (!sourcePackage.SequenceEqual(unchanged) || drawing.Session != session ||
+                        session.Current != beforePreview || Directory.EnumerateFiles(sourceFolder.FullName).Count() != 1)
+                        throw new InvalidOperationException("Import preview modified a file or replaced the active drawing.");
+                    string legacy = Path.Combine(sourceFolder.FullName, "旧图示.vsd");
+                    await File.WriteAllBytesAsync(legacy, [0, 1, 2]);
+                    await drawing.PreviewMigrationAsync(legacy);
+                    await Until(() => Part<WorkButton>(drawing, "PART_Report")!.IsVisible && !saveCopy.IsVisible &&
+                        !accept.IsVisible && !nextPage.IsVisible, "blocked legacy drawing still offers a report");
+                    Part<WorkButton>(drawing, "PART_ClosePanel")!.PerformClick();
+                    await Until(() => !Part<WorkButton>(drawing, "PART_Report")!.IsVisible, "release import preview");
+                    Console.WriteLine("WORKS_VISIO_IMPORT_OK");
+                }
+                finally { sourceFolder.Delete(true); }
                 var reopened = await Jalium.Works.Visio.VisioSdk.OpenAsync(session.StoragePath!);
                 if (!Jalium.Works.Visio.VisioSdk.Serialize(reopened.Current).SequenceEqual(Jalium.Works.Visio.VisioSdk.Serialize(session.Current)))
                     throw new InvalidOperationException("Diagram storage differs from the visible revision.");

@@ -39,7 +39,7 @@ public sealed partial class VisioWorkspace
         }
     }
 
-    private sealed class Caption(DiagramCaption caption, double zoom, bool badge)
+    private sealed class Caption(DiagramCaption caption, double zoom, bool badge) : Bindable
     {
         public double Left => caption.Box.X * zoom;
         public double Top => caption.Box.Y * zoom;
@@ -50,6 +50,16 @@ public sealed partial class VisioWorkspace
         public Brush? Paper { get; } = badge ? UiState.Brush("#FFFFFF") : null;
         public Brush Ink { get; } = UiState.Brush(caption.Ink);
         public FontWeight Weight => caption.Bold ? FontWeights.Bold : FontWeights.Medium;
+
+        internal void Rescale(double factor)
+        {
+            zoom = factor;
+            Notify(nameof(Left));
+            Notify(nameof(Top));
+            Notify(nameof(Width));
+            Notify(nameof(Height));
+            Notify(nameof(Size));
+        }
     }
 
     private sealed class DrawingItem : Bindable
@@ -57,14 +67,17 @@ public sealed partial class VisioWorkspace
         internal Guid Id { get; }
         internal DiagramFigure? Figure { get; }
         internal bool Locked { get; }
-        public double Left { get; }
-        public double Top { get; }
-        public double Width { get; }
-        public double Height { get; }
-        public double StrokeWidth { get; }
+        private readonly DiagramArtwork artwork;
+        private readonly DiagramBounds bounds;
+        private double factor;
+        public double Left => bounds.X * factor;
+        public double Top => bounds.Y * factor;
+        public double Width => bounds.Width * factor;
+        public double Height => bounds.Height * factor;
+        public double StrokeWidth => Math.Max(1, (artwork.IsLine ? 1.7 : 1.45) * factor);
         public string Name { get; }
-        public Geometry? Outline { get; }
-        public Geometry? Detail { get; }
+        public Geometry? Outline { get; private set; }
+        public Geometry? Detail { get; private set; }
         public Brush? Fill { get; }
         public Brush Edge { get; }
         public Brush? Arrow { get; }
@@ -82,14 +95,9 @@ public sealed partial class VisioWorkspace
             Id = art.Id;
             Figure = figure;
             Locked = locked;
-            Left = bounds.X * zoom;
-            Top = bounds.Y * zoom;
-            Width = bounds.Width * zoom;
-            Height = bounds.Height * zoom;
+            artwork = art;
+            this.bounds = bounds;
             Name = string.IsNullOrWhiteSpace(art.Title) ? figure?.Master.Name ?? "连线" : art.Title;
-            StrokeWidth = Math.Max(1, (art.IsLine ? 1.7 : 1.45) * zoom);
-            Outline = Geometry.Parse(DiagramDrawing.Data(art.Outline, zoom));
-            Detail = art.Detail.Length == 0 ? null : Geometry.Parse(DiagramDrawing.Data(art.Detail, zoom));
             Fill = art.Fill is { } fill ? UiState.Brush(fill) : null;
             Edge = UiState.Brush(art.Stroke);
             Arrow = art.IsLine ? Edge : null;
@@ -97,6 +105,25 @@ public sealed partial class VisioWorkspace
             Labels = art.Labels.Select(label => new Caption(label, zoom, art.IsLine)).ToArray();
             Select = new(() => view.Select(Id));
             selected = view.Selected == Id;
+            Rescale(zoom);
+        }
+
+        internal void Rescale(double zoom)
+        {
+            if (factor == zoom) return;
+            bool first = factor == 0;
+            factor = zoom;
+            Outline = Geometry.Parse(DiagramDrawing.Data(artwork.Outline, zoom));
+            Detail = artwork.Detail.Length == 0 ? null : Geometry.Parse(DiagramDrawing.Data(artwork.Detail, zoom));
+            if (first) return;
+            foreach (var caption in Labels) caption.Rescale(zoom);
+            Notify(nameof(Left));
+            Notify(nameof(Top));
+            Notify(nameof(Width));
+            Notify(nameof(Height));
+            Notify(nameof(StrokeWidth));
+            Notify(nameof(Outline));
+            Notify(nameof(Detail));
         }
     }
 
@@ -125,28 +152,47 @@ public sealed partial class VisioWorkspace
                 var document = VisioSdk.Create(name, type);
                 var page = document.Pages[0];
                 var preview = VisioSdk.GetScene(document, page.Id);
-                var shapes = preview.Figures.ToDictionary(f => f.Shape.Id);
-                var items = DiagramArtwork.Build(preview).Select(art =>
-                {
-                    shapes.TryGetValue(art.Id, out var figure);
-                    return new DrawingItem(this, art with { Labels = [] }, 156 / page.Width,
-                        figure?.Bounds ?? new(0, 0, page.Width, page.Height), figure, true);
-                }).ToArray();
-                return new(name, items, new(() => AddPage(name, type)));
+                return new(name, Thumbnail(preview, 156 / page.Width), new(() => AddPage(name, type)));
             }
         }
+
+        private DrawingItem[] Thumbnail(DiagramScene preview, double ratio)
+        {
+            var page = preview.Page;
+            var shapes = preview.Figures.ToDictionary(f => f.Shape.Id);
+            return DiagramArtwork.Build(preview).Select(art =>
+            {
+                shapes.TryGetValue(art.Id, out var figure);
+                return new DrawingItem(this, art with { Labels = [] }, ratio,
+                    figure?.Bounds ?? new(0, 0, page.Width, page.Height), figure, true);
+            }).ToArray();
+        }
+
+        private DiagramScene? displayed;
 
         private void Draw()
         {
             if (Scene is null) return;
-            var hidden = Page.Layers.Where(layer => layer.Locked).Select(layer => layer.Id).ToHashSet();
-            var figures = Scene.Figures.Select(f => new DrawingItem(this, DiagramArtwork.Shape(f), zoom,
-                f.Bounds, f, hidden.Contains(f.Shape.LayerId))).ToArray();
-            Backgrounds = figures.Where(f => f.Figure!.Shape.IsContainer).ToArray();
-            Nodes = figures.Where(f => !f.Figure!.Shape.IsContainer).ToArray();
-            Lines = Scene.Routes.Select(route => new DrawingItem(this, DiagramArtwork.Edge(route, Page), zoom,
-                new(0, 0, Page.Width, Page.Height), null, hidden.Contains(route.Connector.LayerId))).ToArray();
-            MarkObjects();
+            if (ReferenceEquals(displayed, Scene))
+            {
+                // SizeChanged can fire during arrange. Preserve the realized containers and keyboard focus.
+                foreach (var item in Backgrounds) item.Rescale(zoom);
+                foreach (var item in Nodes) item.Rescale(zoom);
+                foreach (var item in Lines) item.Rescale(zoom);
+            }
+            else
+            {
+                var hidden = Page.Layers.Where(layer => layer.Locked).Select(layer => layer.Id).ToHashSet();
+                var figures = Scene.Figures.Select(f => new DrawingItem(this, DiagramArtwork.Shape(f), zoom,
+                    f.Bounds, f, hidden.Contains(f.Shape.LayerId))).ToArray();
+                Backgrounds = figures.Where(f => f.Figure!.Shape.IsContainer).ToArray();
+                Nodes = figures.Where(f => !f.Figure!.Shape.IsContainer).ToArray();
+                Lines = Scene.Routes.Select(route => new DrawingItem(this, DiagramArtwork.Edge(route, Page), zoom,
+                    new(0, 0, Page.Width, Page.Height), null, hidden.Contains(route.Connector.LayerId))).ToArray();
+                MarkObjects();
+                displayed = Scene;
+                Changed(nameof(Backgrounds), nameof(Lines), nameof(Nodes));
+            }
             var grid = new StringBuilder();
             double step = 24 * zoom;
             while (step < 14) step *= 2;
@@ -155,8 +201,7 @@ public sealed partial class VisioWorkspace
             for (double y = step; y < PaperHeight; y += step)
                 grid.Append(CultureInfo.InvariantCulture, $"M 0,{y:0.###} L {PaperWidth:0.###},{y:0.###} ");
             GridLines = grid.Length == 0 ? null : Geometry.Parse(grid.ToString());
-            Changed(nameof(PaperWidth), nameof(PaperHeight), nameof(GridLines), nameof(Backgrounds), nameof(Lines),
-                nameof(Nodes), nameof(Zoom), nameof(Fitted));
+            Changed(nameof(PaperWidth), nameof(PaperHeight), nameof(GridLines), nameof(Zoom), nameof(Fitted));
         }
 
         private void ZoomBy(double amount)
