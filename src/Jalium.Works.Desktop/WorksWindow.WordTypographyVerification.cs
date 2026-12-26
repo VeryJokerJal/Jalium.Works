@@ -152,8 +152,10 @@ public partial class WorksWindow
             await Until(() => apply.IsEnabled && Part<TextBlock>(page, "PART_GuidePreview")?.Text == reading.Text, "preview the reading");
             await SendVerificationKeysAsync("Return");
             await Until(() => Part<TextBlock>(page, "PART_GuideHint") is { IsVisible: true, Text.Length: > 0 } &&
-                tab.Session.Snapshot.Revision == revision, "reject a non-half-point size without editing");
-            size.Text = "12";
+                size.IsKeyboardFocused && tab.Session.Snapshot.Revision == revision, "focus the invalid size without editing");
+            await SendVerificationKeysAsync("1");
+            await SendVerificationKeysAsync("2");
+            await Until(() => size.Text == "12", "replace the selected invalid size with the keyboard");
             alignment.SelectedIndex = 4;
             await Until(() => alignment.SelectedIndex == 4 && language.SelectedIndex == 0 &&
                 Part<TextBlock>(page, "PART_GuideHint")?.IsVisible == false, "correct the draft reading");

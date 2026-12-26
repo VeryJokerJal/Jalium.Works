@@ -3898,15 +3898,15 @@
                                    Foreground="{DynamicResource Works.Ink}" TextAlignment="Center" TextTrimming="CharacterEllipsis" />
                       </StackPanel>
                     </Border>
-                    <StackPanel Width="204" VerticalAlignment="Center">
+                    <StackPanel Width="196" VerticalAlignment="Center">
                       <TextBlock Text="读音" Style="{StaticResource Works.WordPageLabel}" />
                       <TextBox x:Name="PART_GuideReading" Style="{StaticResource Works.Field}" Height="32" MaxLength="256"
                                Text="{Binding Guide.Reading, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" PlaceholderText="输入拼音或假名"
                                automation:AutomationProperties.Name="选区读音" ToolTip="输入读音后按 Enter 应用，按 Esc 取消" />
                     </StackPanel>
-                    <StackPanel Width="118" VerticalAlignment="Center">
+                    <StackPanel Width="154" VerticalAlignment="Center">
                       <TextBlock Text="语言" Style="{StaticResource Works.WordPageLabel}" />
-                      <ComboBox x:Name="PART_GuideLanguage" Height="32" ItemsSource="{Binding Guide.Languages}"
+                      <ComboBox x:Name="PART_GuideLanguage" Height="32" MinHeight="32" ItemsSource="{Binding Guide.Languages}"
                                 SelectedIndex="{Binding Guide.Language, Mode=TwoWay}" automation:AutomationProperties.Name="注音语言" />
                     </StackPanel>
                     <StackPanel Width="74" VerticalAlignment="Center">
@@ -3915,9 +3915,9 @@
                                Text="{Binding Guide.Size, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
                                automation:AutomationProperties.Name="注音字号" ToolTip="1 至 200 磅，支持半磅" />
                     </StackPanel>
-                    <StackPanel Width="118" VerticalAlignment="Center">
+                    <StackPanel Width="154" VerticalAlignment="Center">
                       <TextBlock Text="对齐方式" Style="{StaticResource Works.WordPageLabel}" />
-                      <ComboBox x:Name="PART_GuideAlignment" Height="32" ItemsSource="{Binding Guide.Alignments}"
+                      <ComboBox x:Name="PART_GuideAlignment" Height="32" MinHeight="32" ItemsSource="{Binding Guide.Alignments}"
                                 SelectedIndex="{Binding Guide.Alignment, Mode=TwoWay}" automation:AutomationProperties.Name="注音对齐方式" />
                     </StackPanel>
                     <StackPanel Orientation="Horizontal" VerticalAlignment="Bottom" Margin="0,0,0,1">
@@ -3929,8 +3929,12 @@
                                       Height="32" Padding="10,0" Margin="7,0,0,0" AccessibleName="取消注音编辑" ToolTip="取消（Esc）" />
                     </StackPanel>
                   </WrapPanel>
-                  <TextBlock x:Name="PART_GuideHint" Text="{Binding Guide.Message}" Visibility="{Binding Guide.HintVisibility}"
-                             Style="{StaticResource Works.SecondaryText}" Margin="0,6,0,0" TextWrapping="Wrap" />
+                  <Border Visibility="{Binding Guide.HintVisibility}" Background="{DynamicResource Works.WarnTint}"
+                          BorderBrush="{DynamicResource Works.Warn}" BorderThickness="3,0,0,0" CornerRadius="3,6,6,3"
+                          Margin="0,6,0,0" Padding="9,5" HorizontalAlignment="Left">
+                    <TextBlock x:Name="PART_GuideHint" Text="{Binding Guide.Message}" Foreground="{DynamicResource Works.Warn}"
+                               FontSize="13" TextWrapping="Wrap" automation:AutomationProperties.Name="{Binding Guide.Message}" />
+                  </Border>
                 </StackPanel>
               </Grid>
             </ScrollViewer>

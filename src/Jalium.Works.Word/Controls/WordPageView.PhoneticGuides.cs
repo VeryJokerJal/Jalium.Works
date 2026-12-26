@@ -164,7 +164,15 @@ public sealed partial class WordPageView
                     if ((!double.TryParse(_size, NumberStyles.Float, CultureInfo.CurrentCulture, out var points) &&
                          !double.TryParse(_size, NumberStyles.Float, CultureInfo.InvariantCulture, out points)) ||
                         !double.IsFinite(points) || points < 1 || points > 200 || points * 2 != Math.Truncate(points * 2))
-                        throw new InvalidOperationException("注音字号为 1 至 200 磅，可使用半磅。");
+                    {
+                        Hint("请输入 1 至 200 磅的字号，可使用半磅，例如 12.5。");
+                        if (_owner.GetTemplateChild("PART_GuideSize") is TextBox field)
+                        {
+                            field.Focus();
+                            field.SelectAll();
+                        }
+                        return;
+                    }
                     var language = _language switch { 0 => "zh-CN", 1 => "ja-JP", _ => _original!.Language };
                     replacement = (_original ?? new TextPhoneticGuide(start, length, _reading)) with
                     {
