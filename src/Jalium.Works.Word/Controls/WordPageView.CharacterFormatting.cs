@@ -157,6 +157,7 @@ public sealed partial class WordPageView
             TogglePanel = new(() =>
             {
                 IsOpen = !IsOpen;
+                if (!IsOpen) owner._tools.Guide.Close(focus: false);
                 Notify(nameof(PanelVisibility));
                 Notify(nameof(PanelOpen));
                 owner.RefreshCharacterFormatting();

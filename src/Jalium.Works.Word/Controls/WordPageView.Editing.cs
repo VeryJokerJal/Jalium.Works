@@ -81,6 +81,7 @@ public sealed partial class WordPageView
 
     private void StopPageEditing()
     {
+        _tools.Guide.Close(focus: false);
         _editing = false;
         _editPoint = _committingCaret = null;
         _selectPageEdge = false;
@@ -190,6 +191,7 @@ public sealed partial class WordPageView
             EditingHost?.CanEditFixedPage(snapshot) != true)
             return false;
         _editComposition?.Cancel();
+        _tools.Guide.Close(focus: false);
         _editPoint = _committingCaret ?? (_editPoint is { } point ? WordTextEditing.RetainCaret(previous, current, point) : null);
         if (_committingCaret is null) _typingFormat = null;
         FinishTextDrag();

@@ -214,7 +214,8 @@ exec "$1" "$3"
             $wordExitCode = $LASTEXITCODE
             $wordEvidence | Out-Host
             if ($wordExitCode -ne 0 -or $wordEvidence -notcontains 'WORKS_WORD_TYPOGRAPHY_DESKTOP_OK' -or
-                $wordEvidence -notcontains 'WORKS_WORD_EMPHASIS_DESKTOP_OK') {
+                $wordEvidence -notcontains 'WORKS_WORD_EMPHASIS_DESKTOP_OK' -or
+                $wordEvidence -notcontains 'WORKS_WORD_PHONETIC_GUIDE_DESKTOP_OK') {
                 throw 'The native Linux Word typography template check failed.'
             }
             $wordTabsProbe = Join-Path $PSScriptRoot 'Verify-LinuxWordParagraphTabs.py'

@@ -48,6 +48,7 @@ public sealed partial class WordPageView : Control, IDisposable
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(CacheTools))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(CacheMetric))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(CharacterTools))]
+    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(PhoneticTools))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(HighlightOption))]
     public WordPageView()
     {
@@ -402,7 +403,7 @@ public sealed partial class WordPageView : Control, IDisposable
 
     private void NavigationKey(object sender, KeyEventArgs e)
     {
-        if (HandleCacheKey(e)) return;
+        if (HandleCacheKey(e) || _tools.Guide.HandleKey(e)) return;
         if (_characterPanel?.IsKeyboardFocusWithin == true) return;
         if (HasInputComposition)
         {
@@ -544,6 +545,7 @@ public sealed partial class WordPageView : Control, IDisposable
         {
             _owner = owner;
             Character = new CharacterTools(owner);
+            Guide = new PhoneticTools(owner);
             Cache = new CacheTools(owner);
             ToggleEdit = new(owner.TogglePageEditing, () => owner._editing || owner.CanBeginEditing);
             Previous = new(() => owner.BrowsePage(owner._page - 1), () => owner._page > 0);
@@ -560,6 +562,7 @@ public sealed partial class WordPageView : Control, IDisposable
         }
 
         public CharacterTools Character { get; }
+        public PhoneticTools Guide { get; }
         public CacheTools Cache { get; }
         public WorksCommand ToggleEdit { get; }
         public bool Editing => _owner._editing;

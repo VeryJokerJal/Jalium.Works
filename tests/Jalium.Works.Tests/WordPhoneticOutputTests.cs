@@ -56,7 +56,14 @@ public sealed class WordPhoneticOutputTests
         using var pdf = PdfFile.Open(artifact.Bytes);
         var page = pdf.GetPage(1);
         Assert.Equal("M", string.Concat(page.Letters.Select(letter => letter.Value)));
-        Assert.Empty(page.Paths);
+        // A clean page has a paper background path. An invisible reading must add no glyph outlines.
+        await using var reference = WordSdk.FromDocument(new(Guid.NewGuid(), [paragraph with { PhoneticGuides = [] }], new()));
+        var clean = await WordSdk.OpenPagePreviewAsync(reference);
+        var plain = await clean.RenderPageAsync(1, 1);
+        Assert.True(frame.RgbaPixels.Span.SequenceEqual(plain.RgbaPixels.Span));
+        var basePdf = await clean.RenderPdfAsync("Hidden");
+        using var baseline = PdfFile.Open(basePdf.Bytes);
+        Assert.Equal(baseline.GetPage(1).Paths.Count, page.Paths.Count);
     }
 
     [Fact]
