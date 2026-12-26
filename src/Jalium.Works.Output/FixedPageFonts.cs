@@ -102,7 +102,7 @@ public static partial class DocumentOutput
         }
 
         private FixedPageFontResolver FixedPageFonts => _fixedPageFonts ??=
-            new(token, FontAssets, culture, (snapshot.Document as TextDocument)?.FontTable);
+            new(token, FontAssets, culture, (sourceSnapshot?.Document as TextDocument)?.FontTable);
 
         private readonly record struct FontRequest(string? Family, bool Bold, bool Italic);
     }

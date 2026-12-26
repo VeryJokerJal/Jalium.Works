@@ -245,10 +245,12 @@ public static partial class DocumentOutput
         FixedPageFontCollector? FontUsage);
     private sealed record RecordedPngPage(FixedPageRecording Drawing, PngPageReceipt Receipt, uint Background, double Width, double Height);
 
-    private sealed partial class PageRenderer(DocumentSnapshot snapshot, CancellationToken token,
+    private sealed partial class PageRenderer(DocumentSnapshot? sourceSnapshot, CancellationToken token,
         DateTimeOffset? calculationTime = null, PresentationPageCache? presentationPages = null,
         CultureInfo? culture = null) : IDisposable
     {
+        // A vector-only rendering pass has no source OfficeDocument.
+        private DocumentSnapshot snapshot => sourceSnapshot ?? throw new InvalidOperationException("此页面没有源办公文档。");
         private const int PageLimit = DocumentValidation.MaximumFixedPages;
         private FixedPagePaint _paint;
         private Dictionary<(Guid Id, bool Monochrome, PictureColorAdjustments Colors), DecodedRaster>? _decodedImages;
