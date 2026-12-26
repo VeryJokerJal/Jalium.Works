@@ -1,15 +1,24 @@
 using System.Collections.Immutable;
 using System.Diagnostics.CodeAnalysis;
+using System.Globalization;
 using Jalium.UI;
 using Jalium.UI.Controls;
+using Jalium.UI.Input;
 using Jalium.Works.Engine;
 
 namespace Jalium.Works.PowerPoint;
+
+internal interface ISlideCommentComposer
+{
+    WorksCommand Send { get; }
+    WorksCommand NewThread { get; }
+}
 
 /// <summary>A template-driven surface for presentation comment threads.</summary>
 public sealed class SlideCommentsPane : Control
 {
     private FrameworkElement? _surface;
+    private TextBox? _composer;
     private static readonly DependencyPropertyKey TemplateStatePropertyKey = DependencyProperty.RegisterReadOnly(
         nameof(TemplateState), typeof(object), typeof(SlideCommentsPane), new PropertyMetadata(null));
     public static readonly DependencyProperty TemplateStateProperty = TemplateStatePropertyKey.DependencyProperty;
@@ -23,7 +32,26 @@ public sealed class SlideCommentsPane : Control
         _surface?.ClearValue(DataContextProperty);
         base.OnApplyTemplate();
         _surface = GetTemplateChild("PART_CommentsSurface") as FrameworkElement;
+        _composer = GetTemplateChild("PART_CommentBody") as TextBox;
         if (_surface is not null) _surface.DataContext = TemplateState;
+    }
+
+    internal void FocusComposer() => _composer?.Focus();
+
+    protected override void OnPreviewKeyDown(KeyEventArgs e)
+    {
+        base.OnPreviewKeyDown(e);
+        if (e.Handled || _composer?.IsKeyboardFocusWithin != true || TemplateState is not ISlideCommentComposer editor) return;
+        if (e.Key == Key.Enter && e.KeyboardModifiers == ModifierKeys.Control)
+        {
+            e.Handled = true;
+            editor.Send.Execute(null);
+        }
+        else if (e.Key == Key.Escape && e.KeyboardModifiers == ModifierKeys.None && editor.NewThread.CanExecute(null))
+        {
+            e.Handled = true;
+            editor.NewThread.Execute(null);
+        }
     }
 
     internal void SetTemplateState(object? state)
@@ -35,12 +63,13 @@ public sealed class SlideCommentsPane : Control
 
 public partial class PowerPointEditor
 {
-    private sealed class SlideCommentTools : Bindable
+    private sealed class SlideCommentTools : Bindable, ISlideCommentComposer
     {
         private readonly PowerPointEditor _owner;
         private bool _open;
         private int _scope;
-        private Guid? _replyTo;
+        private Guid? _replyThread, _replyTo;
+        private bool _pendingOnly;
         private string _author = "本地审阅者", _body = "", _summary = "", _target = "";
         private CommentRow[] _rows = [];
 
@@ -52,7 +81,13 @@ public partial class PowerPointEditor
             Send = new(SendComment, () => owner.CanEdit && owner.CurrentSlide is not null &&
                 !string.IsNullOrWhiteSpace(Body) && SlideComments.ValidText(Author.Trim(), SlideComments.MaximumAuthor) &&
                 !string.IsNullOrWhiteSpace(Author));
-            NewThread = new(() => { _replyTo = null; Refresh(); }, () => _replyTo is not null);
+            NewThread = new(() => SelectReply(null, null), () => _replyThread is not null);
+            TogglePending = new(() =>
+            {
+                _pendingOnly = !_pendingOnly;
+                Notify(nameof(PendingOnly));
+                Refresh();
+            });
         }
 
         public bool IsOpen => _open;
@@ -60,6 +95,12 @@ public partial class PowerPointEditor
         public Visibility EditorVisibility => UiState.Visible(_owner.CanEdit);
         public WorksCommand Send { get; }
         public WorksCommand NewThread { get; }
+        public WorksCommand Dismiss => _owner._tools.ToggleCommentsCommand;
+        public WorksCommand TogglePending { get; }
+        public bool PendingOnly => _pendingOnly;
+        public Visibility EmptyVisibility => UiState.Visible(_rows.Length == 0);
+        public string EmptyHint => _pendingOnly ? "没有待处理的批注" : _owner.CanEdit
+            ? "选中对象或幻灯片，在下方写批注。" : "此范围内暂无批注。";
         public string[] Scopes { get; } = ["当前幻灯片", "所有幻灯片"];
         public int Scope
         {
@@ -67,7 +108,6 @@ public partial class PowerPointEditor
             set
             {
                 if (value is < 0 or > 1 || !Set(ref _scope, value)) return;
-                _replyTo = null;
                 Refresh();
             }
         }
@@ -75,9 +115,9 @@ public partial class PowerPointEditor
         public string Body { get => _body; set { if (Set(ref _body, value)) Send.Requery(); } }
         public string Summary { get => _summary; private set => Set(ref _summary, value); }
         public string Target { get => _target; private set => Set(ref _target, value); }
-        public string SendLabel => _replyTo is null ? "添加批注" : "发送回复";
+        public string SendLabel => _replyThread is null ? "添加批注" : "发送回复";
         public CommentRow[] Rows => _rows;
-        public Visibility NewThreadVisibility => UiState.Visible(_replyTo is not null);
+        public Visibility NewThreadVisibility => UiState.Visible(_replyThread is not null);
 
         internal void Open()
         {
@@ -90,7 +130,9 @@ public partial class PowerPointEditor
             if (Set(ref _open, false, nameof(IsOpen))) Notify(nameof(Visibility));
             if (resetDraft)
             {
-                _replyTo = null;
+                _replyThread = _replyTo = null;
+                if (Set(ref _pendingOnly, false, nameof(PendingOnly))) Notify(nameof(EmptyHint));
+                Set(ref _scope, 0, nameof(Scope));
                 Body = "";
                 _rows = [];
                 Notify(nameof(Rows));
@@ -102,9 +144,13 @@ public partial class PowerPointEditor
             if (!IsOpen || _owner._document is not { } deck || _owner.CurrentSlide is not { } current) return;
             var slides = deck.Slides.Select((slide, index) => (slide, Number: index + 1)).ToDictionary(item => item.slide.Id);
             var threads = Scope == 0 ? deck.CommentThreads.Where(item => item.Anchor.SlideId == current.Id).ToImmutableArray() : deck.CommentThreads;
-            if (_replyTo is { } selected && !threads.Any(thread => thread.Id == selected)) _replyTo = null;
             int resolved = threads.Count(thread => thread.Resolved);
             Summary = threads.IsEmpty ? "暂无批注" : $"{threads.Length - resolved} 待处理 · {resolved} 已解决";
+            if (_pendingOnly) threads = [.. threads.Where(thread => !thread.Resolved)];
+            var recipient = _replyThread is { } selected
+                ? threads.FirstOrDefault(thread => thread.Id == selected)?.Messages.FirstOrDefault(message => message.Id == _replyTo)
+                : null;
+            if (recipient is null) _replyThread = _replyTo = null;
             _rows = threads.Select(thread =>
             {
                 var anchor = thread.Anchor;
@@ -114,15 +160,23 @@ public partial class PowerPointEditor
                 string place = hasSlide ? $"第 {location.Number} 张" : "所在页已删除";
                 if (anchor.ObjectId is not null)
                     place += targetShape is null ? " · 对象已移除" : " · " + ObjectCaption(targetShape, anchor.ObjectLabel);
-                return new CommentRow(thread, place, anchor.ObjectLabel, _replyTo == thread.Id,
-                    new(() => Locate(thread), () => hasSlide), new(() => { _replyTo = thread.Id; Refresh(); }, () => _owner.CanEdit),
+                var messages = thread.Messages.ToDictionary(message => message.Id);
+                var rows = thread.Messages.Select(message =>
+                {
+                    var quoted = message.ReplyTo is { } parent && parent != thread.Messages[0].Id ? messages.GetValueOrDefault(parent) : null;
+                    return new MessageRow(message, quoted, _replyTo == message.Id,
+                        new(() => SelectReply(thread.Id, message.Id), () => _owner.CanEdit));
+                }).ToArray();
+                return new CommentRow(thread, place, rows, _replyThread == thread.Id,
+                    new(() => Locate(thread), () => hasSlide), rows[0].Reply,
                     new(() => Apply(new SetSlideCommentResolved(thread.Id, !thread.Resolved)), () => _owner.CanEdit),
                     new(() => Apply(new DeleteSlideComment(thread.Id)), () => _owner.CanEdit));
             }).ToArray();
-            Target = _replyTo is { } threadId
-                ? $"回复 {threads.First(thread => thread.Id == threadId).Messages[0].Author}"
-                : _owner.SelectedObject is { } shape ? $"批注 · {ObjectCaption(shape, "")}" : "批注 · 当前幻灯片";
+            Target = recipient is not null ? $"回复 {recipient.Author}" :
+                _owner.SelectedObject is { } shape ? $"批注 · {ObjectCaption(shape, "")}" : "批注 · 当前幻灯片";
             Notify(nameof(Rows));
+            Notify(nameof(EmptyVisibility));
+            Notify(nameof(EmptyHint));
             Notify(nameof(SendLabel));
             Notify(nameof(EditorVisibility));
             Notify(nameof(NewThreadVisibility));
@@ -130,13 +184,23 @@ public partial class PowerPointEditor
             NewThread.Requery();
         }
 
+        private void SelectReply(Guid? thread, Guid? message)
+        {
+            _replyThread = thread;
+            _replyTo = message;
+            Refresh();
+            _owner._commentsPane?.FocusComposer();
+        }
+
         private void SendComment()
         {
             if (_owner.CurrentSlide is not { } slide) return;
             var message = PowerPointSdk.CommentMessage(Author, Body);
-            DocumentEdit edit = _replyTo is { } threadId ? new ReplyToSlideComment(threadId, message)
+            DocumentEdit edit = _replyThread is { } threadId ? new ReplyToSlideComment(threadId, message with { ReplyTo = _replyTo })
                 : new AddSlideComment(Guid.NewGuid(), slide.Id, _owner.SelectedObject?.Id, message);
-            if (Apply(edit)) Body = "";
+            if (!Apply(edit)) return;
+            Body = "";
+            if (_replyThread is not null) SelectReply(null, null);
         }
 
         private bool Apply(DocumentEdit edit) => _owner.TryCommitInput() && _owner.Execute(edit);
@@ -167,22 +231,37 @@ public partial class PowerPointEditor
             };
         }
 
-        public sealed class CommentRow(SlideCommentThread thread, string place, string originalLabel, bool selected,
+        public sealed class CommentRow(SlideCommentThread thread, string place, MessageRow[] messages, bool selected,
             WorksCommand locate, WorksCommand reply, WorksCommand resolve, WorksCommand delete)
         {
             public string Place => place;
-            public string OriginalLabel => originalLabel;
             public string State => thread.Resolved ? "已解决" : "待处理";
+            public Visibility PendingVisibility => UiState.Visible(!thread.Resolved);
+            public Visibility ResolvedVisibility => UiState.Visible(thread.Resolved);
             public string ResolveLabel => thread.Resolved ? "重新打开" : "解决";
             public bool Selected => selected;
-            public MessageRow[] Messages { get; } = thread.Messages.Select(message =>
-                new MessageRow(message.Author, message.Body, message.CreatedAt?.ToLocalTime().ToString("MM-dd HH:mm") ?? "")).ToArray();
+            public MessageRow[] Messages => messages;
             public WorksCommand Locate => locate;
             public WorksCommand Reply => reply;
             public WorksCommand Resolve => resolve;
             public WorksCommand Delete => delete;
         }
 
-        public sealed record MessageRow(string Author, string Body, string Date);
+        public sealed class MessageRow(SlideCommentMessage message, SlideCommentMessage? quoted, bool selected, WorksCommand reply)
+        {
+            private readonly DateTimeOffset? _time = message.CreatedAt?.ToLocalTime();
+            public string Author => message.Author;
+            public string Body => message.Body;
+            public string Initial => StringInfo.GetNextTextElement(string.IsNullOrEmpty(message.Initials) ? message.Author : message.Initials);
+            public string Date => _time?.ToString(_time.Value.Date == DateTime.Today ? "t" : "g", CultureInfo.CurrentCulture) ?? "";
+            public string Timestamp => _time?.ToString("f", CultureInfo.CurrentCulture) ?? "";
+            public string QuotedText => quoted is null ? "" : $"{quoted.Author}　{quoted.Body}";
+            public string ReplyName => $"回复 {message.Author} 的消息";
+            public bool Selected => selected;
+            public Visibility RootVisibility => UiState.Visible(message.ReplyTo is null);
+            public Visibility ReplyVisibility => UiState.Visible(message.ReplyTo is not null);
+            public Visibility QuoteVisibility => UiState.Visible(quoted is not null);
+            public WorksCommand Reply => reply;
+        }
     }
 }

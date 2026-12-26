@@ -239,18 +239,32 @@ public partial class WorksWindow
             "enable the modern reply command");
         Find<WorkButton>(modernPane, button => button.Content is "回复" && button.IsEnabled)!.PerformClick();
         const string modernReply = "已复核这项数据。";
-        LifetimePart<TextBox>(modernPane, "PART_CommentBody")!.SetCurrentValue(TextBox.TextProperty, modernReply);
+        var composer = LifetimePart<TextBox>(modernPane, "PART_CommentBody")!;
+        await WaitAsync(() => composer.IsKeyboardFocusWithin, "move focus into the reply editor");
+        composer.SetCurrentValue(TextBox.TextProperty, modernReply);
         await WaitAsync(() => LifetimePart<WorkButton>(modernPane, "PART_SendComment") is { IsEnabled: true, Content: "发送回复" },
             "enter the modern reply");
-        LifetimePart<WorkButton>(modernPane, "PART_SendComment")!.PerformClick();
+        await SendClipboardShortcutAsync("Escape");
+        await WaitAsync(() => composer.Text == modernReply && composer.IsKeyboardFocusWithin &&
+            LifetimePart<WorkButton>(modernPane, "PART_SendComment") is { Content: "添加批注" },
+            "leave reply mode without losing the review draft");
+        await WaitAsync(() => Find<WorkButton>(modernPane, button => button.Content is "引用回复" && button.IsEnabled) is not null,
+            "find the reply to the imported message");
+        Find<WorkButton>(modernPane, button => button.Content is "引用回复" && button.IsEnabled)!.PerformClick();
+        await WaitAsync(() => composer.IsKeyboardFocusWithin && composer.Text == modernReply &&
+            LifetimePart<WorkButton>(modernPane, "PART_SendComment") is { IsEnabled: true, Content: "发送回复" },
+            "target the imported reply");
+        await SendClipboardShortcutAsync("ctrl+Return");
         await WaitAsync(() => modernTab.Session.Snapshot.Document is PresentationDocument deck &&
-            deck.CommentThreads is [{ Resolved: false, Messages.Length: 3 }], "commit the modern reply");
+            deck.CommentThreads is [{ Resolved: false, Messages.Length: 3 } review] &&
+            review.Messages[2].ReplyTo == review.Messages[1].Id && composer.Text == "", "commit the nested modern reply");
         if (!await _model.SaveAsync(modernTab, saveAs: false) || modernTab.Session.IsDirty)
             throw new InvalidOperationException("The modern reply did not save into the original PPTX.");
         await using (var saved = await PowerPointSdk.OpenAsync(modernPath))
         {
             var modern = PowerPointSdk.GetCommentThreads(saved).Single();
-            if (modern.Resolved || modern.Anchor.ObjectId != textBox.Id || modern.Messages[2].Body != modernReply)
+            if (modern.Resolved || modern.Anchor.ObjectId != textBox.Id || modern.Messages[2].Body != modernReply ||
+                modern.Messages[2].ReplyTo != modern.Messages[1].Id)
                 throw new InvalidOperationException("The current PPTX lost the modern review state, anchor or reply.");
         }
         Console.WriteLine("WORKS_NATIVE_MODERN_PRESENTATION_REVIEW_DESKTOP_OK");
@@ -265,6 +279,14 @@ public partial class WorksWindow
         await WaitAsync(() => modernTab.Session.Snapshot.Document is PresentationDocument deck &&
             deck.CommentThreads is [{ Resolved: false }, { Resolved: true } copied] && copied.Anchor.SlideId == deck.Slides[1].Id,
             "resolve only the copied review");
+        var pending = LifetimePart<WorkButton>(modernPane, "PART_PendingOnly")!;
+        pending.PerformClick();
+        await WaitAsync(() => pending.IsCurrent && Find<TextBlock>(modernPane, label => label.Text == "没有待处理的批注") is not null,
+            "filter the resolved thread on the copied slide");
+        pending.PerformClick();
+        await WaitAsync(() => !pending.IsCurrent && Find<WorkButton>(modernPane, button => button.Content is "重新打开") is not null,
+            "restore the resolved thread");
+        Console.WriteLine("WORKS_PRESENTATION_REVIEW_KEYBOARD_OK");
         if (!await _model.SaveAsync(modernTab, saveAs: false) || modernTab.Session.IsDirty)
             throw new InvalidOperationException("Saving the modern review copy changed the source location.");
         await using (var saved = await PowerPointSdk.OpenAsync(modernPath))
@@ -274,7 +296,7 @@ public partial class WorksWindow
             var copiedReview = PowerPointSdk.GetCommentThreads(saved, slides[1].Id).Single();
             if (sourceReview.Resolved || !copiedReview.Resolved || sourceReview.Id == copiedReview.Id ||
                 copiedReview.Anchor.ObjectId != slides[1].Objects.Single().Id || copiedReview.Anchor.ObjectId == textBox.Id ||
-                copiedReview.Messages[2].Body != modernReply || copiedReview.Messages[2].ReplyTo != copiedReview.Messages[0].Id)
+                copiedReview.Messages[2].Body != modernReply || copiedReview.Messages[2].ReplyTo != copiedReview.Messages[1].Id)
                 throw new InvalidOperationException("Duplicating the reviewed slide lost its independent object, reply or state.");
         }
         Console.WriteLine("WORKS_NATIVE_MODERN_REVIEW_COPY_DESKTOP_OK");

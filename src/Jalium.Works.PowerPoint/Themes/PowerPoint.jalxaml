@@ -403,36 +403,86 @@
     </Setter>
   </Style>
 
+  <Style x:Key="Works.SlideCommentItem" TargetType="{x:Type ListBoxItem}">
+    <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+    <Setter Property="Padding" Value="0" />
+    <Setter Property="Template">
+      <ControlTemplate TargetType="{x:Type ListBoxItem}">
+        <Border x:Name="Frame" BorderBrush="Transparent" BorderThickness="1" Background="Transparent"
+                CornerRadius="6" Padding="3,1" Margin="0,2,2,3">
+          <ContentPresenter Content="{TemplateBinding Content}" ContentTemplate="{TemplateBinding ContentTemplate}"
+                            HorizontalAlignment="Stretch" />
+        </Border>
+        <ControlTemplate.Triggers>
+          <Trigger Property="IsKeyboardFocused" Value="True">
+            <Setter TargetName="Frame" Property="BorderBrush" Value="{DynamicResource Works.Focus}" />
+          </Trigger>
+        </ControlTemplate.Triggers>
+      </ControlTemplate>
+    </Setter>
+  </Style>
+
   <DataTemplate x:Key="Works.SlideCommentMessage">
-    <StackPanel Margin="0,4,0,8">
-      <DockPanel LastChildFill="True">
-        <TextBlock DockPanel.Dock="Right" Style="{StaticResource Works.SecondaryText}" Text="{Binding Date}"
-                   Margin="6,0,0,0" VerticalAlignment="Center" />
-        <TextBlock Style="{StaticResource Works.BodyText}" Text="{Binding Author}" FontWeight="SemiBold"
-                   TextTrimming="CharacterEllipsis" ToolTip="{Binding Author}" />
-      </DockPanel>
-      <TextBlock Style="{StaticResource Works.BodyText}" Text="{Binding Body}" TextWrapping="Wrap" Margin="0,4,0,0" />
-    </StackPanel>
+    <Grid Margin="0,0,0,6">
+      <Grid.ColumnDefinitions><ColumnDefinition Width="30" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+      <Border Width="24" Height="24" CornerRadius="12" Background="{DynamicResource Works.Selection}"
+              HorizontalAlignment="Left" VerticalAlignment="Top" Visibility="{Binding RootVisibility}">
+        <TextBlock Text="{Binding Initial}" FontWeight="SemiBold" Foreground="{DynamicResource Works.Accent}"
+                   HorizontalAlignment="Center" VerticalAlignment="Center" FontSize="12" />
+      </Border>
+      <Border Width="2" CornerRadius="1" Background="{DynamicResource Works.Line}" Margin="11,0,0,0"
+              HorizontalAlignment="Left" Visibility="{Binding ReplyVisibility}" />
+      <StackPanel Grid.Column="1">
+        <DockPanel LastChildFill="True" MinHeight="23">
+          <sdk:WorkButton DockPanel.Dock="Right" Content="引用回复" Command="{Binding Reply}" Height="25"
+                          Foreground="{DynamicResource Works.Accent}" Padding="4,0" FontSize="12"
+                          IsCurrent="{Binding Selected}" Visibility="{Binding ReplyVisibility}"
+                          ToolTip="{Binding ReplyName}" AccessibleName="{Binding ReplyName}" />
+          <TextBlock DockPanel.Dock="Right" Style="{StaticResource Works.SecondaryText}" Text="{Binding Date}"
+                     ToolTip="{Binding Timestamp}" FontSize="11" Margin="6,0,3,0" VerticalAlignment="Center" />
+          <TextBlock Style="{StaticResource Works.BodyText}" Text="{Binding Author}" FontWeight="SemiBold"
+                     VerticalAlignment="Center" TextTrimming="CharacterEllipsis" ToolTip="{Binding Author}" />
+        </DockPanel>
+        <Border Background="{DynamicResource Works.Paper}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="2,0,0,0"
+                Padding="7,3" Margin="0,1,0,4" Visibility="{Binding QuoteVisibility}">
+          <TextBlock Text="{Binding QuotedText}" ToolTip="{Binding QuotedText}" TextTrimming="CharacterEllipsis"
+                     Style="{StaticResource Works.SecondaryText}" />
+        </Border>
+        <TextBlock Style="{StaticResource Works.BodyText}" Text="{Binding Body}" TextWrapping="Wrap" Margin="0,2,0,1" />
+      </StackPanel>
+    </Grid>
   </DataTemplate>
 
   <DataTemplate x:Key="Works.SlideCommentThread">
-    <Border Background="{DynamicResource Works.Paper}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="1"
-            CornerRadius="8" Padding="8,7" Margin="0,0,0,7">
+    <Border BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,0,0,1" Padding="0,3,0,8">
       <StackPanel>
-        <DockPanel LastChildFill="True" Margin="0,0,0,4">
-          <TextBlock DockPanel.Dock="Right" Style="{StaticResource Works.SecondaryText}" Text="{Binding State}" Margin="6,0,0,0" />
+        <DockPanel LastChildFill="True" Margin="0,0,0,9">
+          <Border DockPanel.Dock="Right" CornerRadius="4" Background="{DynamicResource Works.WarnTint}" Padding="6,2"
+                  Visibility="{Binding PendingVisibility}" Margin="6,0,0,0">
+            <TextBlock Style="{StaticResource Works.GroupLabel}" Text="{Binding State}" Foreground="{DynamicResource Works.Warn}" />
+          </Border>
+          <Border DockPanel.Dock="Right" CornerRadius="4" Background="{DynamicResource Works.GreenTint}" Padding="6,2"
+                  Visibility="{Binding ResolvedVisibility}" Margin="6,0,0,0">
+            <TextBlock Style="{StaticResource Works.GroupLabel}" Text="{Binding State}" Foreground="{DynamicResource Works.Green}" />
+          </Border>
           <TextBlock Style="{StaticResource Works.GroupLabel}" Text="{Binding Place}" TextTrimming="CharacterEllipsis"
-                     ToolTip="{Binding OriginalLabel}" />
+                     ToolTip="{Binding Place}" VerticalAlignment="Center" />
         </DockPanel>
-        <ItemsControl ItemsSource="{Binding Messages}" ItemTemplate="{StaticResource Works.SlideCommentMessage}" />
-        <WrapPanel>
-          <sdk:WorkButton Content="定位" Command="{Binding Locate}" Height="27" Padding="5,0"
-                          automation:AutomationProperties.Name="定位批注目标" />
-          <sdk:WorkButton Content="回复" Command="{Binding Reply}" IsCurrent="{Binding Selected}" Height="27" Padding="5,0" />
-          <sdk:WorkButton Content="{Binding ResolveLabel}" Command="{Binding Resolve}" Height="27" Padding="5,0" />
-          <sdk:WorkButton Content="删除" Command="{Binding Delete}" Height="27" Padding="5,0"
-                          automation:AutomationProperties.Name="删除批注线程" />
-        </WrapPanel>
+        <ItemsControl ItemsSource="{Binding Messages}" ItemTemplate="{StaticResource Works.SlideCommentMessage}"
+                      HorizontalContentAlignment="Stretch" />
+        <Grid Margin="0,2,0,0">
+          <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="*" /><ColumnDefinition Width="*" />
+            <ColumnDefinition Width="1.46*" /><ColumnDefinition Width="*" />
+          </Grid.ColumnDefinitions>
+          <sdk:WorkButton Content="定位" Command="{Binding Locate}" Height="28" Padding="3,0" AccessibleName="定位批注目标" />
+          <sdk:WorkButton Grid.Column="1" Content="回复" Command="{Binding Reply}" IsCurrent="{Binding Selected}" Height="28"
+                          Padding="3,0" AccessibleName="回复这条批注" />
+          <sdk:WorkButton Grid.Column="2" Content="{Binding ResolveLabel}" Command="{Binding Resolve}" Height="28"
+                          Padding="3,0" AccessibleName="{Binding ResolveLabel}" />
+          <sdk:WorkButton Grid.Column="3" Content="删除" Command="{Binding Delete}" Height="28" Padding="3,0"
+                          Foreground="{DynamicResource Works.Red}" AccessibleName="删除批注线程" />
+        </Grid>
       </StackPanel>
     </Border>
   </DataTemplate>
@@ -440,35 +490,54 @@
   <Style TargetType="{x:Type works:SlideCommentsPane}">
     <Setter Property="Template">
       <ControlTemplate TargetType="{x:Type works:SlideCommentsPane}">
-        <Grid x:Name="PART_CommentsSurface" Margin="12,14,12,12">
+        <Grid x:Name="PART_CommentsSurface" Margin="12,8,12,10">
           <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="*" /><RowDefinition Height="Auto" /></Grid.RowDefinitions>
-          <StackPanel Margin="0,0,0,9">
-            <TextBlock Style="{StaticResource Works.SectionTitle}" Text="审阅批注" FontSize="17" />
-            <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Summary}" Margin="0,5,0,8" />
-            <ComboBox ItemsSource="{Binding Scopes}" SelectedIndex="{Binding Scope, Mode=TwoWay}"
-                      Height="30" automation:AutomationProperties.Name="批注范围" />
+          <StackPanel Margin="0,0,0,4">
+            <DockPanel LastChildFill="True">
+              <sdk:WorkButton DockPanel.Dock="Right" Style="{StaticResource Works.IconButton}" Icon="&#xE711;" Command="{Binding Dismiss}"
+                              ToolTip="关闭批注" AccessibleName="关闭批注" Height="30" Width="30" Margin="6,0,0,0" />
+              <ComboBox x:Name="PART_CommentScope" DockPanel.Dock="Right" ItemsSource="{Binding Scopes}" SelectedIndex="{Binding Scope, Mode=TwoWay}"
+                        Width="142" Height="30" automation:AutomationProperties.Name="批注范围" />
+              <TextBlock Style="{StaticResource Works.SectionTitle}" Text="审阅批注" FontSize="17" VerticalAlignment="Center" />
+            </DockPanel>
+            <DockPanel LastChildFill="True" Margin="0,3,0,0">
+              <sdk:WorkButton x:Name="PART_PendingOnly" DockPanel.Dock="Right" Content="仅待处理" Command="{Binding TogglePending}"
+                              IsCurrent="{Binding PendingOnly}" Padding="9,0" Height="27" FontSize="12" AccessibleName="只显示待处理的批注" />
+              <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Summary}" VerticalAlignment="Center" />
+            </DockPanel>
           </StackPanel>
-          <ListBox Grid.Row="1" ItemsSource="{Binding Rows}" ItemTemplate="{StaticResource Works.SlideCommentThread}"
-                   Background="Transparent" BorderThickness="0" HorizontalContentAlignment="Stretch"
-                   ScrollViewer.HorizontalScrollBarVisibility="Disabled" automation:AutomationProperties.Name="幻灯片批注线程">
-            <ListBox.ItemsPanel><ItemsPanelTemplate><VirtualizingStackPanel /></ItemsPanelTemplate></ListBox.ItemsPanel>
-          </ListBox>
-          <Border Grid.Row="2" Background="{DynamicResource Works.Paper}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="1"
-                  CornerRadius="8" Padding="8" Margin="0,9,0,0" Visibility="{Binding EditorVisibility}">
+          <Grid Grid.Row="1">
+            <ListBox x:Name="PART_CommentThreads" ItemsSource="{Binding Rows}" ItemTemplate="{StaticResource Works.SlideCommentThread}"
+                     ItemContainerStyle="{StaticResource Works.SlideCommentItem}" Background="Transparent" BorderThickness="0" Padding="0"
+                     HorizontalContentAlignment="Stretch" ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                     ScrollViewer.VerticalScrollBarVisibility="Auto" automation:AutomationProperties.Name="幻灯片批注线程">
+              <ListBox.ItemsPanel><ItemsPanelTemplate><VirtualizingStackPanel /></ItemsPanelTemplate></ListBox.ItemsPanel>
+            </ListBox>
+            <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding EmptyHint}" TextWrapping="Wrap"
+                       HorizontalAlignment="Center" VerticalAlignment="Center" Margin="8,4" Visibility="{Binding EmptyVisibility}" />
+          </Grid>
+          <Border Grid.Row="2" BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,1,0,0"
+                  Padding="0,7,0,0" Margin="0,4,0,0" Visibility="{Binding EditorVisibility}">
             <StackPanel>
-              <TextBlock Style="{StaticResource Works.GroupLabel}" Text="{Binding Target}" Margin="0,0,0,5"
-                         TextTrimming="CharacterEllipsis" ToolTip="{Binding Target}" />
-              <TextBox x:Name="PART_CommentAuthor" Style="{StaticResource Works.Field}" Height="28" MaxLength="255"
-                       Text="{Binding Author, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" PlaceholderText="作者"
-                       automation:AutomationProperties.Name="批注作者" />
-              <TextBox x:Name="PART_CommentBody" Style="{StaticResource Works.Field}" Height="68" MaxLength="8192" Margin="0,5,0,6"
-                       Text="{Binding Body, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" PlaceholderText="写下审阅意见"
-                       AcceptsReturn="True" VerticalContentAlignment="Top" TextWrapping="Wrap" Padding="6"
-                       automation:AutomationProperties.Name="批注内容" />
-              <WrapPanel>
-                <sdk:WorkButton x:Name="PART_SendComment" Style="{StaticResource Works.Primary}" Content="{Binding SendLabel}" Command="{Binding Send}" Height="30" />
-                <sdk:WorkButton Content="新建批注" Command="{Binding NewThread}" Visibility="{Binding NewThreadVisibility}" Height="30" />
-              </WrapPanel>
+              <DockPanel LastChildFill="True" Margin="0,0,0,5">
+                <TextBox x:Name="PART_CommentAuthor" DockPanel.Dock="Right" Width="116" Style="{StaticResource Works.Field}"
+                         Height="28" MaxLength="255" Margin="8,0,0,0" Text="{Binding Author, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                         PlaceholderText="作者姓名…" automation:AutomationProperties.Name="批注作者" />
+                <TextBlock Style="{StaticResource Works.GroupLabel}" Text="{Binding Target}" VerticalAlignment="Center"
+                           TextTrimming="CharacterEllipsis" ToolTip="{Binding Target}" />
+              </DockPanel>
+              <TextBox x:Name="PART_CommentBody" Style="{StaticResource Works.Field}" Height="54" MaxLength="8192"
+                       Text="{Binding Body, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" PlaceholderText="写下审阅意见…"
+                       AcceptsReturn="True" VerticalContentAlignment="Top" TextWrapping="Wrap" Padding="7,5"
+                       automation:AutomationProperties.Name="批注内容，按 Ctrl 加回车发送" />
+              <DockPanel LastChildFill="True" Margin="0,6,0,0">
+                <sdk:WorkButton x:Name="PART_SendComment" DockPanel.Dock="Right" Style="{StaticResource Works.Primary}"
+                                Content="{Binding SendLabel}" AccessibleName="{Binding SendLabel}" Command="{Binding Send}" Height="30" />
+                <sdk:WorkButton x:Name="PART_ExitReply" DockPanel.Dock="Right" Content="取消回复" Command="{Binding NewThread}"
+                                ToolTip="退出回复并保留草稿 (Esc)" Visibility="{Binding NewThreadVisibility}" Margin="0,0,4,0" Height="30" />
+                <TextBlock Style="{StaticResource Works.SecondaryText}" Text="Ctrl + Enter 发送" VerticalAlignment="Center"
+                           FontSize="11" TextTrimming="CharacterEllipsis" />
+              </DockPanel>
             </StackPanel>
           </Border>
         </Grid>
