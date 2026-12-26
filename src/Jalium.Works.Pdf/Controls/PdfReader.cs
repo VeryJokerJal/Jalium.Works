@@ -174,6 +174,7 @@ public partial class PdfReader : DocumentPane
         _copy.Cancel();
         ResetTextSelection();
         DismissAnnotations();
+        _readOnlySearchReview = false;
         ResetForms();
         DismissContentEdit();
         ResetOcr();
@@ -265,6 +266,7 @@ public partial class PdfReader : DocumentPane
         if (page < 0 || page >= (printed?.Count ?? pdf?.PageCount ?? 0))
             return;
         if (_pendingTextHit is { PageNumber: int target } && target != page + 1) _pendingTextHit = null;
+        if (_pendingAnnotationHit is { Location.PageNumber: int mark } && mark != page + 1) _pendingAnnotationHit = null;
         using var request = _render.Begin();
         if (request is null) return;
         var preview = PreviewRequest();
@@ -353,6 +355,7 @@ public partial class PdfReader : DocumentPane
         _tools.PageCount = $"/  {count}";
         SetStatus(count == 0 ? "" : $"第 {_page + 1} / {count} 页");
         _navigationPane?.SetActivePage(_page + 1);
+        OpenPendingAnnotation();
         RefreshAnnotations();
         RefreshOcr();
         RefreshRedaction();

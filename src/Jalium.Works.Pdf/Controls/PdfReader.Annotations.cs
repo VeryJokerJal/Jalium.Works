@@ -83,6 +83,7 @@ public partial class PdfReader
             image.LostMouseCapture += LoseAnnotationGesture;
         }
         _annotationPage = 0;
+        OpenPendingAnnotation();
         RefreshAnnotations();
         _tools.AnnotationPartChanged();
     }
@@ -112,6 +113,7 @@ public partial class PdfReader
 
     private void DismissAnnotations()
     {
+        _pendingAnnotationHit = null;
         CancelReviewPlacement();
         _tools.AnnotationsVisible = false;
         _annotationRead.Cancel();
@@ -162,13 +164,35 @@ public partial class PdfReader
         try
         {
             var data = await PdfAnnotationFile.ReadAsync(source, page, request.Token).ConfigureAwait(false);
-            await UiState.PublishAsync(Dispatcher, request, () => _annotationPane?.ShowPage(data)).ConfigureAwait(false);
+            await UiState.PublishAsync(Dispatcher, request, () =>
+            {
+                if (!ReferenceEquals(source, _model) || page != CurrentPageNumber || _annotationPane is not { } pane) return;
+                var navigation = _pendingAnnotationHit;
+                if (_readOnlySearchReview || navigation is not null)
+                {
+                    // Use the same visible threads as the service, including when returning to the page list.
+                    data = new(page, false, [.. PdfReviewMessages.Project(navigation?.DocumentId ?? source.Id, data)
+                        .Select(row => row.Annotation with { CanEdit = false, CanReply = false })]);
+                }
+                pane.ShowPage(data, _readOnlySearchReview || navigation is not null);
+                if (navigation is null) return;
+                if (PdfReviewMessages.Resolve(source.Id, navigation, data) is not { } hit)
+                {
+                    CancelAnnotationHit();
+                    return;
+                }
+                _pendingAnnotationHit = null;
+                pane.ShowMatch(hit, navigation.Location.Start);
+                var box = hit.Annotation.Bounds;
+                VisitDestination(this, new PdfPageDestination(page, Math.Max(0, box.Left - .12), Math.Max(0, box.Top - .15)));
+            }).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (request.Token.IsCancellationRequested) { }
         catch (Exception error) when (error is not OutOfMemoryException)
         {
             await UiState.PublishAsync(Dispatcher, request, () =>
             {
+                CancelAnnotationHit();
                 _annotationPane?.ShowStatus("无法读取此页批注。");
                 Report?.Invoke(error.Message);
             }).ConfigureAwait(false);

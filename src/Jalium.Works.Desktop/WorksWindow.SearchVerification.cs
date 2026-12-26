@@ -240,6 +240,30 @@ public partial class WorksWindow
                 "highlight the exact search target on PDF page two");
             Console.WriteLine("WORKS_SEARCH_PDF_PAGE_OK");
 
+            Width = 1010;
+            Height = 676;
+            var annotated = await Pdf.PdfAnnotationFile.EditAsync(reportModel, new Pdf.PdfAnnotationEdit.Add(2,
+                new(Pdf.PdfAnnotationKind.Highlight, new(.028, .08, .138, .15), "请复核年度预算。", "许岚")), CancellationToken.None);
+            var mark = (await Pdf.PdfAnnotationFile.ReadAsync(annotated, 2, CancellationToken.None)).Annotations.Single();
+            var reviewed = await Pdf.PdfAnnotationFile.EditAsync(annotated,
+                new Pdf.PdfAnnotationEdit.Reply(mark.Address, target, "陈思远"), CancellationToken.None);
+            using var reviewedBytes = new MemoryStream(reviewed.Bytes.ToArray(), writable: false);
+            var reviewedSession = await DocumentStore.OpenAsync(reviewedBytes, "预算审阅.pdf", readOnly: true);
+            var remotePdfId = Guid.NewGuid();
+            var pageNotes = await Pdf.PdfAnnotationFile.ReadAsync(reviewed, 2, CancellationToken.None);
+            var pdfReply = Pdf.PdfReviewMessages.Project(remotePdfId, pageNotes).Single(item => item.Annotation.ReplyTo.HasValue);
+            await OpenResult(reviewedSession, DocumentKind.Pdf, new(RemoteSearchLocationKind.PdfAnnotation, pdfReply.MessageId,
+                pdfReply.ThreadId, Start: 2, Length: 2) { PageNumber = 2 }, remotePdfId);
+            await Until(() => _model.ActiveTab is { Session.IsReadOnly: true, Editor: Pdf.PdfReader view } &&
+                view.CapturePresenceLocation() is RemotePagePresence { PageNumber: 2 } &&
+                Part<Border>(view, "PART_AnnotationCue") is { IsVisible: true, ActualWidth: > 0, ActualHeight: > 0 } &&
+                Part<Pdf.PdfAnnotationPane>(view, "PART_PdfAnnotations") is { IsVisible: true } comments &&
+                Part<TextBox>(comments, "PART_ReviewText") is { IsReadOnly: true, IsVisible: true, SelectionStart: 2, SelectionLength: 2 } reply &&
+                reply.Text == target && VisibleText(comments, "匹配的回复") && VisibleText(comments, "请复核年度预算。") &&
+                Find(comments, "保存批注副本") is null, "show the exact read-only PDF reply and its page marker");
+            Console.WriteLine("WORKS_SEARCH_PDF_ANNOTATION_OK");
+            (Width, Height) = originalSize;
+
             _model.RemoteFilesCommand.Execute(null);
             await Until(() => panel.IsVisible, "return to search");
             service.SearchUnavailable = true;
@@ -367,7 +391,7 @@ public partial class WorksWindow
                 if (button.IsEnabled) throw new InvalidOperationException("A tab navigation button stayed enabled at its limit.");
             }
 
-            async Task OpenResult(DocumentSession model, DocumentKind kind, RemoteSearchLocation target)
+            async Task OpenResult(DocumentSession model, DocumentKind kind, RemoteSearchLocation target, Guid? remoteId = null)
             {
                 _model.RemoteFilesCommand.Execute(null);
                 await Until(() => ReferenceEquals(files, _model.CurrentContent), "file space navigation");
@@ -377,7 +401,7 @@ public partial class WorksWindow
                 var revision = version with { ModelId = model.Snapshot.Document.Id, Bytes = data.Length,
                     Sha256 = Convert.ToHexString(SHA256.HashData(data.ToArray())), Format = format,
                     Name = kind == DocumentKind.Pdf ? "预算审阅.pdf" : $"{kind}.jwork" };
-                var snapshot = new RemoteDocument(Guid.NewGuid(), revision.Name, kind, RemoteDocumentRole.Reader, revision, []);
+                var snapshot = new RemoteDocument(remoteId ?? Guid.NewGuid(), revision.Name, kind, RemoteDocumentRole.Reader, revision, []);
                 data.Position = 0;
                 await _model.OpenSearchSnapshotAsync(files, data, snapshot,
                     new(snapshot.Id, revision.Revision, revision.ModelId, target), CancellationToken.None);

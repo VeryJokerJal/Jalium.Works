@@ -7,8 +7,10 @@ namespace Jalium.Works.Pdf;
 public partial class PdfReader : IWorksPresenceSurface
 {
     private RemoteSearchLocation? _pendingTextHit;
+    private RemoteSearchNavigation? _pendingAnnotationHit;
+    private bool _readOnlySearchReview;
 
-    /// <summary>Queue a resolved page match while the read-only PDF opens, then locate it using the reader's own geometry.</summary>
+    /// <summary>Queue resolved page text or a visible discussion while the verified PDF opens.</summary>
     public bool SelectSearchResult(RemoteSearchNavigation navigation)
     {
         ArgumentNullException.ThrowIfNull(navigation);
@@ -16,9 +18,21 @@ public partial class PdfReader : IWorksPresenceSurface
             _model?.Id != navigation.ModelId || navigation.ToEditorLocation() is not RemotePagePresence page ||
             _pdf is { } loaded && (page.PageNumber > loaded.PageCount ||
                 _access is not { Info.IsEncrypted: false, Info.MayExtract: true })) return false;
+        if (_tools.AnnotationsVisible && _annotationPane?.IsEditing == true) return false;
+        DismissAnnotations();
         _search.Cancel();
         _tools.ClearSearchResults();
         _restoredView = null;
+        _readOnlySearchReview = Session?.IsReadOnly == true;
+        if (navigation.Location.Kind == RemoteSearchLocationKind.PdfAnnotation)
+        {
+            _pendingTextHit = null;
+            _pendingAnnotationHit = navigation;
+            if (_pdf is null) return true;
+            SelectReviewPage(page.PageNumber);
+            OpenPendingAnnotation();
+            return true;
+        }
         _pendingTextHit = navigation.Location;
         if (_pdf is null) return true;
         SelectReviewPage(page.PageNumber);
@@ -29,10 +43,30 @@ public partial class PdfReader : IWorksPresenceSurface
 
     private int OpeningPage(int pageCount)
     {
+        if (_pendingAnnotationHit is { Location.PageNumber: int pageNumber })
+        {
+            if (pageNumber <= pageCount && _access is { Info.IsEncrypted: false, Info.MayExtract: true })
+                return pageNumber - 1;
+            CancelAnnotationHit();
+        }
         if (_pendingTextHit is { PageNumber: int page } && page <= pageCount &&
             _access is { Info.IsEncrypted: false, Info.MayExtract: true }) return page - 1;
         if (_pendingTextHit is not null) CancelTextHit();
         return PageForView(pageCount);
+    }
+
+    private void OpenPendingAnnotation()
+    {
+        if (_pendingAnnotationHit?.Location.PageNumber != CurrentPageNumber || _annotationPane is null || _pdf is null) return;
+        if (!_tools.AnnotationsVisible) ToggleAnnotations();
+        else RefreshAnnotations();
+    }
+
+    private void CancelAnnotationHit()
+    {
+        if (_pendingAnnotationHit is null) return;
+        _pendingAnnotationHit = null;
+        Report?.Invoke("此页无法核对原批注，请重新搜索。");
     }
 
     private bool RevealTextHit(PdfTextPage page)

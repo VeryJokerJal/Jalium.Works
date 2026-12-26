@@ -6,6 +6,7 @@ using Jalium.UI.Controls;
 namespace Jalium.Works.Pdf;
 
 /// <summary>A template-driven viewer and editor for annotations on the current PDF page.</summary>
+[TemplatePart(Name = "PART_ReviewText", Type = typeof(TextBox))]
 public sealed class PdfAnnotationPane : Control
 {
     private readonly AnnotationTools _tools;
@@ -37,7 +38,19 @@ public sealed class PdfAnnotationPane : Control
     internal event EventHandler<PdfAnnotationEdit>? SaveRequested;
     internal PdfAnnotationKind? Placement => _tools.Placement;
 
-    internal void ShowPage(PdfPageAnnotations data) => _tools.ShowPage(data);
+    internal bool IsEditing => _tools.IsEditing;
+    internal void ShowPage(PdfPageAnnotations data, bool readOnlyReview = false) => _tools.ShowPage(data, readOnlyReview);
+    internal void ShowMatch(PdfAnnotationMatch match, int start)
+    {
+        _tools.ShowMatch(match);
+        Dispatcher.BeginInvoke(() =>
+        {
+            if (!_tools.IsShowing(match.Annotation) || GetTemplateChild("PART_ReviewText") is not TextBox { IsVisible: true } field ||
+                field.Text != match.Annotation.Contents) return;
+            field.Focus();
+            field.Select(start, match.MatchedText.Length);
+        });
+    }
     internal void SetBusy(bool busy) => _tools.Busy = busy;
     internal void ShowStatus(string status) => _tools.Status = status;
     internal void Reset() => _tools.Reset();
@@ -112,7 +125,14 @@ public sealed class PdfAnnotationPane : Control
                 Select(value.Value);
             }
         }
-        public Visibility ComposeVisibility => UiState.Visible(_composing);
+        internal bool IsEditing => _busy || _draft is not null || _selected is { CanEdit: true };
+        internal bool IsShowing(PdfAnnotation annotation) => ReferenceEquals(_selected, annotation);
+        public Visibility ComposeVisibility => UiState.Visible(_composing && !TextIsReadOnly);
+        public Visibility ReviewVisibility => UiState.Visible(_composing && TextIsReadOnly);
+        public Visibility QuoteVisibility => UiState.Visible(Quote.Length != 0);
+        public string Quote { get; private set; } = "";
+        public string ReviewAuthor => string.IsNullOrWhiteSpace(_author) ? "未署名" : _author;
+        public string AuthorInitial => System.Globalization.StringInfo.GetNextTextElement(ReviewAuthor.TrimStart());
         public Visibility ReadVisibility => UiState.Visible(!_composing);
         public Visibility StatusVisibility => UiState.Visible(_status.Length > 0);
         public Visibility ToolbarVisibility => UiState.Visible(_canEdit);
@@ -134,7 +154,7 @@ public sealed class PdfAnnotationPane : Control
 
         private bool CanStart() => _canEdit && !_busy;
 
-        internal void ShowPage(PdfPageAnnotations page)
+        internal void ShowPage(PdfPageAnnotations page, bool readOnlyReview)
         {
             ClearComposition();
             _pageNumber = page.PageNumber;
@@ -145,8 +165,14 @@ public sealed class PdfAnnotationPane : Control
             Notify(nameof(Rows));
             Notify(nameof(ToolbarVisibility));
             Requery();
-            Status = !page.CanEdit ? "当前文件的签名或认证权限保留。可以查看批注。" :
-                _rows.IsEmpty ? "本页还没有批注。" : "";
+            Status = _rows.IsEmpty ? "本页还没有批注。" :
+                !page.CanEdit && !readOnlyReview ? "当前文件的签名或认证权限保留。可以查看批注。" : "";
+        }
+
+        internal void ShowMatch(PdfAnnotationMatch match)
+        {
+            Select(match.Annotation, match.Root);
+            Title = match.Annotation.ReplyTo.HasValue ? "匹配的回复" : "匹配的批注";
         }
 
         internal void Reset()
@@ -185,7 +211,7 @@ public sealed class PdfAnnotationPane : Control
             _owner.CueChanged?.Invoke(_owner, draft.Bounds);
         }
 
-        private void Select(PdfAnnotation item)
+        private void Select(PdfAnnotation item, PdfAnnotation? root = null)
         {
             Placement = null;
             _draft = null;
@@ -194,6 +220,9 @@ public sealed class PdfAnnotationPane : Control
             Title = item.ReplyTo.HasValue ? "批注回复" : KindText(item.Kind);
             Contents = item.Contents;
             Author = item.Author;
+            Quote = item.ReplyTo.HasValue
+                ? (root ?? _rows.FirstOrDefault(row => row.Value.Address == item.ReplyTo)?.Value)?.Contents.Trim() ?? ""
+                : "";
             SetComposition(true);
             Status = "";
             _owner.CueChanged?.Invoke(_owner, item.Bounds);
@@ -217,6 +246,7 @@ public sealed class PdfAnnotationPane : Control
         {
             _draft = null;
             _selected = null;
+            Quote = "";
             Set(ref _selectedRow, null, nameof(SelectedRow));
             _isReply = false;
             Placement = null;
@@ -230,6 +260,11 @@ public sealed class PdfAnnotationPane : Control
         {
             _composing = visible;
             Notify(nameof(ComposeVisibility));
+            Notify(nameof(ReviewVisibility));
+            Notify(nameof(QuoteVisibility));
+            Notify(nameof(Quote));
+            Notify(nameof(ReviewAuthor));
+            Notify(nameof(AuthorInitial));
             Notify(nameof(ReadVisibility));
             Notify(nameof(TextIsReadOnly));
             Requery();

@@ -101,6 +101,34 @@
                        ItemTemplate="{StaticResource Works.PdfAnnotationRow}" ItemContainerStyle="{StaticResource Works.PdfAnnotationItem}"
                        ItemsSource="{Binding Rows}" SelectedItem="{Binding SelectedRow, Mode=TwoWay}"
                        automation:AutomationProperties.Name="批注列表" />
+              <DockPanel LastChildFill="True" Visibility="{Binding ReviewVisibility}">
+                <DockPanel DockPanel.Dock="Top" Margin="0,0,0,15">
+                  <sdk:WorkButton DockPanel.Dock="Right" Command="{Binding CancelCommand}" Content="返回列表"
+                                  AccessibleName="返回本页批注列表" Height="29" Padding="9,0" />
+                  <TextBlock Style="{StaticResource Works.BodyText}" Foreground="{DynamicResource Works.Accent}"
+                             Text="{Binding Title}" VerticalAlignment="Center" FontWeight="SemiBold" />
+                </DockPanel>
+                <Border DockPanel.Dock="Top" Background="{DynamicResource Works.Paper}" BorderBrush="{DynamicResource Works.Line}"
+                        BorderThickness="3,0,0,0" Padding="11,8" Margin="0,0,0,15" Visibility="{Binding QuoteVisibility}">
+                  <StackPanel>
+                    <TextBlock Style="{StaticResource Works.SecondaryText}" Text="原批注" />
+                    <TextBlock Style="{StaticResource Works.BodyText}" Text="{Binding Quote}" ToolTip="{Binding Quote}"
+                               TextTrimming="CharacterEllipsis" Margin="0,4,0,0" />
+                  </StackPanel>
+                </Border>
+                <DockPanel DockPanel.Dock="Top" Margin="0,0,0,9">
+                  <Border Width="30" Height="30" CornerRadius="15" Background="{DynamicResource Works.Selection}"
+                          DockPanel.Dock="Left" Margin="0,0,9,0">
+                    <TextBlock Text="{Binding AuthorInitial}" FontWeight="SemiBold" Foreground="{DynamicResource Works.Accent}"
+                               HorizontalAlignment="Center" VerticalAlignment="Center" />
+                  </Border>
+                  <TextBlock Style="{StaticResource Works.BodyText}" Text="{Binding ReviewAuthor}" TextTrimming="CharacterEllipsis"
+                             FontWeight="SemiBold" VerticalAlignment="Center" />
+                </DockPanel>
+                <TextBox x:Name="PART_ReviewText" Style="{StaticResource Works.Field}" IsReadOnly="True" Text="{Binding Contents, Mode=OneWay}"
+                         TextWrapping="Wrap" AcceptsReturn="True" VerticalContentAlignment="Top" Padding="10,9"
+                         VerticalAlignment="Top" MinHeight="96" MaxHeight="320" automation:AutomationProperties.Name="只读批注内容" />
+              </DockPanel>
               <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Visibility="{Binding ComposeVisibility}">
                 <StackPanel>
                   <DockPanel Margin="0,0,0,9">
@@ -1059,7 +1087,7 @@
                       <ItemsControl IsHitTestVisible="False" ItemsSource="{Binding TextSelectionCues}" ItemTemplate="{StaticResource Works.PdfTextSelectionCue}">
                         <ItemsControl.ItemsPanel><ItemsPanelTemplate><Grid /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
                       </ItemsControl>
-                      <Border IsHitTestVisible="False" HorizontalAlignment="Left" VerticalAlignment="Top" BorderThickness="2"
+                      <Border x:Name="PART_AnnotationCue" IsHitTestVisible="False" HorizontalAlignment="Left" VerticalAlignment="Top" BorderThickness="2"
                               BorderBrush="{DynamicResource Works.PdfReadingFocus}" Background="#26479170" CornerRadius="2"
                               Visibility="{Binding AnnotationCueVisibility}" Margin="{Binding AnnotationCueMargin}"
                               Width="{Binding AnnotationCueWidth}" Height="{Binding AnnotationCueHeight}" />
