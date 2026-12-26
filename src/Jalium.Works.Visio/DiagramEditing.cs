@@ -50,7 +50,20 @@ public static partial class VisioSdk
         var page = Page(document, pageId);
         var old = page.Shapes.FirstOrDefault(item => item.Id == shape.Id);
         if (old == shape) return document;
-        return WithPage(document, page with { Shapes = old is null ? page.Shapes.Add(shape) : page.Shapes.Replace(old, shape) });
+        if (old is not null && old.SheetId != 0 && shape.SheetId != old.SheetId)
+            throw new InvalidOperationException("已分配的形状编号不能更改。");
+        int last = page.LastSheetId;
+        if (old is null)
+        {
+            if (!page.Shapes.IsEmpty) last = Math.Max(last, page.Shapes.Max(item => item.SheetId));
+            if (shape.SheetId == 0) shape = shape with { SheetId = checked(last + 1) };
+            else if (shape.SheetId <= last) throw new InvalidOperationException("请指定未使用的新编号，或使用零自动分配。");
+        }
+        return WithPage(document, page with
+        {
+            LastSheetId = Math.Max(last, shape.SheetId),
+            Shapes = old is null ? page.Shapes.Add(shape) : page.Shapes.Replace(old, shape)
+        });
     }
 
     public static DiagramDocument WithConnector(DiagramDocument document, Guid pageId, DiagramConnector connector)
@@ -86,10 +99,16 @@ public static partial class VisioSdk
             ?? throw new ArgumentException("待移动的形状不存在。", nameof(shapeId));
         var b = Resolve(shape, document.Masters.First(master => master.Id == shape.MasterId)).Bounds;
         var area = keepInLane && !shape.IsContainer ? LaneArea(document, page)(b) : new(0, 0, page.Width, page.Height);
+        var next = MoveBounds(b, area, position, snap);
+        return WithShape(document, pageId, shape with { X = next.X, Y = next.Y });
+    }
+
+    internal static DiagramBounds MoveBounds(DiagramBounds b, DiagramBounds area, DiagramPoint position, double snap)
+    {
         double Snap(double coordinate) => snap == 0 ? coordinate : Math.Round(coordinate / snap, MidpointRounding.AwayFromZero) * snap;
         double x = Math.Clamp(Snap(position.X), area.X, Math.Max(area.X, area.Right - b.Width));
         double y = Math.Clamp(Snap(position.Y), area.Y, Math.Max(area.Y, area.Bottom - b.Height));
-        return WithShape(document, pageId, shape with { X = x, Y = y });
+        return b with { X = x, Y = y };
     }
 
     /// <summary>Aligns all selected figures against the first selected figure, preserving lane membership.</summary>
@@ -131,7 +150,7 @@ public static partial class VisioSdk
         return changed ? WithPage(document, page with { Shapes = updated.ToImmutable() }) : document;
     }
 
-    private static Func<DiagramBounds, DiagramBounds> LaneArea(DiagramDocument doc, DiagramPage page)
+    internal static Func<DiagramBounds, DiagramBounds> LaneArea(DiagramDocument doc, DiagramPage page)
     {
         var full = new DiagramBounds(0, 0, page.Width, page.Height);
         if (page.Shapes.All(shape => !shape.IsContainer)) return _ => full;

@@ -15,6 +15,7 @@ public sealed partial class VisioWorkspace
         internal double Zoom { get; } = zoom;
         internal DiagramMaster Master { get; } = master;
         internal DiagramFigure? Figure { get; } = figure;
+        internal DiagramBounds? Allowed { get; set; }
         internal bool Active { get; set; }
     }
 
@@ -36,6 +37,13 @@ public sealed partial class VisioWorkspace
             }
             if (v is WorkButton { DataContext: DrawingItem { Figure: { } f } node })
             {
+                if (!view.Connecting && !node.Locked && e.ClickCount == 2)
+                {
+                    view.Select(f.Shape.Id);
+                    EditLabel();
+                    e.Handled = true;
+                    return;
+                }
                 if (!view.Connecting && !node.Locked)
                     drag = new(point, Session.Current.Revision, view.Factor, f.Master, f);
                 return;
@@ -78,7 +86,8 @@ public sealed partial class VisioWorkspace
         if (move.Figure is { } f)
         {
             var target = new DiagramPoint(f.Bounds.X + (p.X - move.Start.X) / move.Zoom, f.Bounds.Y + (p.Y - move.Start.Y) / move.Zoom);
-            return view.PreviewMove(f, target);
+            move.Allowed ??= VisioSdk.LaneArea(Session.Current, view.Scene!.Page)(f.Bounds);
+            return VisioSdk.MoveBounds(f.Bounds, move.Allowed.Value, target, view.ShowGrid ? 8 : 0);
         }
         double width = move.Master.Width, height = move.Master.Height;
         if (width > view.Scene!.Page.Width || height > view.Scene.Page.Height) return null;
@@ -126,6 +135,12 @@ public sealed partial class VisioWorkspace
         view.Message = "已取消拖动";
     }
 
+    private void EditLabel()
+    {
+        if (!view.ShowInspector) view.Invoke("Inspector");
+        if (GetTemplateChild("PART_Label") is TextBox label) { label.Focus(); label.SelectAll(); }
+    }
+
     protected override void OnPreviewKeyDown(KeyEventArgs e)
     {
         base.OnPreviewKeyDown(e);
@@ -158,8 +173,7 @@ public sealed partial class VisioWorkspace
         }
         else if (onPaper && e.KeyboardModifiers == ModifierKeys.None && e.Key == Key.F2)
         {
-            if (!view.ShowInspector) view.Invoke("Inspector");
-            if (GetTemplateChild("PART_Label") is TextBox label) { label.Focus(); label.SelectAll(); }
+            EditLabel();
             e.Handled = true;
         }
         else if (onPaper && view.HandleKey(e.Key, e.KeyboardModifiers))
@@ -183,17 +197,6 @@ public sealed partial class VisioWorkspace
             if (drop == bounds) return;
             drop = bounds;
             Changed(nameof(Ghost), nameof(GhostLeft), nameof(GhostTop), nameof(GhostWidth), nameof(GhostHeight));
-        }
-
-        internal DiagramBounds? PreviewMove(DiagramFigure figure, DiagramPoint at)
-        {
-            try
-            {
-                var draft = VisioSdk.Move(Document, pageId, figure.Shape.Id, at, ShowGrid ? 8 : 0);
-                var shape = VisioSdk.Page(draft, pageId).Shapes.Single(s => s.Id == figure.Shape.Id);
-                return figure.Bounds with { X = shape.X, Y = shape.Y };
-            }
-            catch (Exception e) when (Expected(e)) { return null; }
         }
 
         internal void Escape()

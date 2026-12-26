@@ -201,7 +201,7 @@ public sealed partial class VisioWorkspace
             var id = Guid.NewGuid();
             var node = source is null
                 ? new DiagramShape(id, layerId, master.Id, 0, 0, master.Name)
-                : source with { Id = id, LayerId = layerId };
+                : source with { Id = id, LayerId = layerId, SheetId = 0 };
             var bounds = VisioSdk.Resolve(node, master).Bounds;
             if (bounds.Width > Page.Width || bounds.Height > Page.Height) { Message = "该形状大于页面。"; return; }
             if (cursor is { } point)

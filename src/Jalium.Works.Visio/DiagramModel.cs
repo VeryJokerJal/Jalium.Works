@@ -36,6 +36,10 @@ public sealed record DiagramLayer(Guid Id, string Name, bool Visible = true, boo
 /// <summary>Only values supplied by the instance override its master. Null resets the corresponding property.</summary>
 public sealed record DiagramShape(Guid Id, Guid LayerId, Guid MasterId, double X, double Y, string Label)
 {
+    /// <summary>Stable page-local number for Sheet.n! references. Zero denotes an unnumbered imported instance.</summary>
+    public int SheetId { get; init; }
+    public string? WidthFormula { get; init; }
+    public string? HeightFormula { get; init; }
     public double? Width { get; init; }
     public double? Height { get; init; }
     public string? Fill { get; init; }
@@ -62,6 +66,7 @@ public sealed record DiagramConnector(Guid Id, Guid LayerId, DiagramEndpoint Fro
 public sealed record DiagramPage(Guid Id, string Name, double Width, double Height,
     ImmutableArray<DiagramLayer> Layers, ImmutableArray<DiagramShape> Shapes, ImmutableArray<DiagramConnector> Connectors)
 {
+    public int LastSheetId { get; init; }
     public double Scale { get; init; } = 1;
     public DiagramPaper Paper { get; init; } = new();
     public double Millimeters(double points) => points * Scale * 25.4 / 72;

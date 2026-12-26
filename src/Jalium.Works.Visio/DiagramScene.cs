@@ -10,7 +10,12 @@ public static partial class VisioSdk
     {
         if (!Enum.IsDefined(target)) throw new ArgumentOutOfRangeException(nameof(target));
         Validate(document, token);
-        var page = Page(document, pageId);
+        return CreateScene(document, Page(document, pageId), target, token);
+    }
+
+    private static DiagramScene CreateScene(DiagramDocument document, DiagramPage page, DiagramTarget target, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
         var layers = page.Layers.Where(layer => layer.Visible && (target != DiagramTarget.Print || layer.Printable))
             .Select(layer => layer.Id).ToHashSet();
         var masters = document.Masters.ToDictionary(master => master.Id);

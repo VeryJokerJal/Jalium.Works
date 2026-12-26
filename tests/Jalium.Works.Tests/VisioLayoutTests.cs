@@ -107,11 +107,12 @@ public sealed class VisioLayoutTests
         var doc = VisioSdk.Create("验证", DiagramTemplate.Flowchart);
         var p = doc.Pages[0];
         var duplicate = p.Connectors[0] with { Id = Guid.NewGuid() };
-        var extra = p.Shapes[0] with { Id = Guid.NewGuid() };
+        var extra = p.Shapes[0] with { Id = Guid.NewGuid(), SheetId = 0, Label = new string('形', 100) };
         var draft = VisioSdk.WithShape(VisioSdk.WithConnector(doc, p.Id, duplicate), p.Id, extra);
         var issues = VisioSdk.Inspect(draft, p.Id);
         Assert.Contains(issues, issue => issue.TargetId == duplicate.Id && issue.Code == "DUPLICATE_CONNECTION");
         Assert.Contains(issues, issue => issue.TargetId == extra.Id && issue.Code == "DISCONNECTED");
         Assert.Contains(issues, issue => issue.TargetId == extra.Id && issue.Code == "OVERLAP");
+        Assert.Contains(issues, issue => issue.TargetId == extra.Id && issue.Code == "LABEL_CLIPPED");
     }
 }

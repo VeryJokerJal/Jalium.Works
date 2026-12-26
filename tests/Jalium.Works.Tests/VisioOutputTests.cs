@@ -8,6 +8,10 @@ namespace Jalium.Works.Tests;
 public sealed class VisioOutputTests
 {
     [Fact]
+    public async Task PublicHeadlessDrawingExampleRunsWithoutAnEditor() =>
+        Assert.Equal(0, await VisioDrawingExample.VerifyAsync(default));
+
+    [Fact]
     public void SvgKeepsTextAsDataIncludesTheJumpAndOmitsNonprintingLayers()
     {
         var doc = VisioSdk.Create("打印");
@@ -50,7 +54,7 @@ public sealed class VisioOutputTests
         var p = doc.Pages[0];
         var org = doc.Pages[1];
         var hidden = new DiagramLayer(Guid.NewGuid(), "工作区", Visible: false);
-        var privateItem = p.Shapes[0] with { Id = Guid.NewGuid(), LayerId = hidden.Id, Label = "Private" };
+        var privateItem = p.Shapes[0] with { Id = Guid.NewGuid(), SheetId = 0, LayerId = hidden.Id, Label = "Private" };
         doc = doc with
         {
             Revision = 8,

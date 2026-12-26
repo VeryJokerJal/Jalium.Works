@@ -29,7 +29,7 @@ public static partial class VisioSdk
             masters.Add(master.Id, master);
         }
         names.Clear();
-        long total = 0, text = 0;
+        long total = 0, text = 0, cells = 0, formulas = 0;
         foreach (var page in document.Pages)
         {
             token.ThrowIfCancellationRequested();
@@ -53,6 +53,8 @@ public static partial class VisioSdk
                 Check(layerNames.Add(layer.Name), "同一页的图层名称不能重复。");
                 layers.Add(layer.Id);
             }
+            Check(page.LastSheetId >= 0, "图示形状编号无效。");
+            var numbers = new HashSet<int>();
             var shapes = new HashSet<Guid>();
             foreach (var shape in page.Shapes)
             {
@@ -60,6 +62,9 @@ public static partial class VisioSdk
                 Check(shape is not null && layers.Contains(shape.LayerId), "找不到形状所属的图层。");
                 Id(shape.Id);
                 shapes.Add(shape.Id);
+                Check(shape.SheetId >= 0 && (shape.SheetId == 0 || numbers.Add(shape.SheetId)), "图示形状编号重复或无效。");
+                if (shape.WidthFormula is { } widthFormula) Formula(widthFormula);
+                if (shape.HeightFormula is { } heightFormula) Formula(heightFormula);
                 Check(masters.TryGetValue(shape.MasterId, out var master), "找不到引用的母形状。");
                 var b = Resolve(shape, master).Bounds;
                 Size(b.Width, b.Height);
@@ -67,7 +72,8 @@ public static partial class VisioSdk
                 Check((shape.Fill is null || Color(shape.Fill)) && (shape.Ink is null || Color(shape.Ink)) &&
                     (shape.Stroke is null || Color(shape.Stroke)), "形状颜色应使用 #RRGGBB。");
                 Value(shape.Label, 2048);
-                Check(!shape.Fields.IsDefault && shape.Fields.Length <= 64, "形状数据字段过多。");
+                Check(!shape.Fields.IsDefault && shape.Fields.Length <= 64 && (cells += shape.Fields.Length) <= 65536,
+                    "形状数据字段过多。");
                 if (shape.Fields.IsEmpty) continue;
                 var fields = Names();
                 foreach (var field in shape.Fields)
@@ -75,7 +81,7 @@ public static partial class VisioSdk
                     Check(field is not null && fields.Add(field.Name), "形状数据字段名称重复。");
                     Name(field.Name);
                     Value(field.Value, 2048);
-                    if (field.Formula is { } formula) Value(formula, 512);
+                    if (field.Formula is { } formula) Formula(formula);
                 }
             }
             foreach (var edge in page.Connectors)
@@ -95,6 +101,11 @@ public static partial class VisioSdk
 
         static HashSet<string> Names() => new(StringComparer.OrdinalIgnoreCase);
         void Id(Guid id) => Check(id != Guid.Empty && ids.Add(id), "图示中的标识为空或重复。");
+        void Formula(string value)
+        {
+            Check(++formulas <= 16384, "图示中的公式数量超出限制。");
+            Value(value, 512);
+        }
         void Value(string value, int limit)
         {
             Check(value is not null && value.Length <= limit && (text += value.Length) <= 2_000_000, "图示文字超出容量。");

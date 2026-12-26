@@ -98,7 +98,11 @@ public sealed class DiagramSession
             if (draft == before) return before;
             var next = (draft ?? history![^1]) with { Revision = checked(before.Revision + 1) };
             VisioSdk.Validate(next, token);
-            if (draft is not null) VisioSdk.CheckLocks(before, next);
+            if (draft is not null)
+            {
+                next = VisioSdk.Calculate(next, token).Draft;
+                VisioSdk.CheckLocks(before, next);
+            }
             if (StoragePath is not null)
                 _digest = await DiagramStore.WriteAsync(StoragePath, next, _digest, token).ConfigureAwait(false);
 

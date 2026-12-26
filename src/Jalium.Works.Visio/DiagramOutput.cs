@@ -102,7 +102,7 @@ public static partial class VisioSdk
             Validate(document, token);
             var pages = document.Pages.Select(page =>
                 new VectorPage(page.Paper.Width, page.Paper.Height, (canvas, label) =>
-                    DrawPage(GetScene(document, page.Id, DiagramTarget.Print, token), canvas, label, token)));
+                    DrawPage(CreateScene(document, page, DiagramTarget.Print, token), canvas, label, token)));
             return DocumentOutput.RenderVectorPdf(document.Id, document.Name, document.Revision, pages, settings, token);
         }, token);
     }

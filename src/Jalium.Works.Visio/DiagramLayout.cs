@@ -14,6 +14,11 @@ public static partial class VisioSdk
     {
         var scene = GetScene(document, pageId, token: token);
         var issues = scene.Issues.ToBuilder();
+        var members = scene.Figures.Select(f => f.Shape.Id).ToHashSet();
+        issues.AddRange(Calculate(document, token).Issues.Where(issue => members.Contains(issue.TargetId)));
+        foreach (var artwork in DiagramArtwork.Build(scene, token))
+            if (artwork.Labels.Any(label => label.Truncated))
+                issues.Add(new("LABEL_CLIPPED", artwork.Id, "显示文字超出可用空间，请缩短文字或扩大形状。"));
         var connected = new HashSet<Guid>();
         var pairs = new HashSet<(DiagramEndpoint, DiagramEndpoint)>();
         foreach (var route in scene.Routes)

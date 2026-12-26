@@ -111,6 +111,7 @@ public static partial class VisioSdk
 
         return new(Guid.NewGuid(), name, 940, 516, template == DiagramTemplate.Swimlane ? [lane, layer] : [layer], [.. nodes], [.. lines])
         {
+            LastSheetId = nodes.Count,
             Scale = template == DiagramTemplate.FloorPlan ? 50 : 1
         };
 
@@ -120,7 +121,7 @@ public static partial class VisioSdk
             var master = masters.FirstOrDefault(item => item.Symbol == kind)
                 ?? throw new InvalidOperationException("此模板缺少对应的母形状。");
             var shape = new DiagramShape(Guid.NewGuid(), background ? lane.Id : layer.Id, master.Id, x, y, label)
-                { Width = width, Height = height, Fill = fill, IsContainer = background && label.Length == 0 };
+                { SheetId = nodes.Count + 1, Width = width, Height = height, Fill = fill, IsContainer = background && label.Length == 0 };
             nodes.Add(shape);
             return shape.Id;
         }

@@ -470,6 +470,12 @@ JALIUM_WORKS_VERIFY_COMMANDS=restart "$1"
         $projectEvidence -notcontains 'WORKS_PROJECT_MIGRATION_OK') {
         throw 'The native Project schedule verification failed.'
     }
+    $diagramEvidence = & $sample '--verify-diagram'
+    $diagramExitCode = $LASTEXITCODE
+    $diagramEvidence | Out-Host
+    if ($diagramExitCode -ne 0 -or $diagramEvidence -notcontains 'WORKS_VISIO_SDK_OK') {
+        throw 'The native diagram SDK verification failed.'
+    }
     $showEvidence = & $sample '--verify-presentation-protection'
     $showExitCode = $LASTEXITCODE
     $showEvidence | Out-Host

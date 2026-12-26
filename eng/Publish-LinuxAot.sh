@@ -79,6 +79,7 @@ if [[ $(printf '%s\n' 0.38.0 "$version" | sort -V | head -n 1) == 0.38.0 ]]; the
 fi
 if [[ $(printf '%s\n' 0.39.0 "$version" | sort -V | head -n 1) == 0.39.0 ]]; then
     env -u DISPLAY -u WAYLAND_DISPLAY "$sample" --verify-project-schedule | grep -Fxq WORKS_PROJECT_SCHEDULE_OK
+    env -u DISPLAY -u WAYLAND_DISPLAY "$sample" --verify-diagram | grep -Fxq WORKS_VISIO_SDK_OK
 fi
 if [[ -n "${JALIUM_WORKS_VERAPDF_JAR:-}" ]]; then
     "$sample" --pdf-tagged-sample "$proof/pdf-tagged" > "$proof/pdf-tagged.txt"
