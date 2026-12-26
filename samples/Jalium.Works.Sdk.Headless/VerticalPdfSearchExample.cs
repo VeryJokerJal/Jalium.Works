@@ -32,6 +32,11 @@ internal static class VerticalPdfSearchExample
             var textPage = await PdfSdk.ReadTextPageAsync(session, 1, cancellationToken: token);
             if (!textPage.HasText || textPage.GlyphCount != 6)
                 throw new InvalidDataException("The PDF selection layer did not expose all visible vertical glyphs.");
+            var index = await PdfSdk.ReadTextIndexAsync(session, cancellationToken: token);
+            if (index.Incomplete || index.DocumentId != document.Id || index.Pages.Single() is not
+                    { PageNumber: 1, Text: "中文書\n書中文" } indexed || indexed.Text != textPage.Text ||
+                textPage.SelectText(1, 5) is not { Text: "文書\n書中", Bounds.Length: 2 })
+                throw new InvalidDataException("Indexed vertical text no longer maps to the two visible columns.");
             var first = textPage.Select(0, 0).Bounds.Single();
             if (textPage.HitTest(first.X + first.Width / 2, first.Y + first.Height / 2) != 0)
                 throw new InvalidDataException("The normalized glyph position did not hit the first character.");
@@ -51,6 +56,7 @@ internal static class VerticalPdfSearchExample
         }
         Console.WriteLine("WORKS_PDF_VERTICAL_CJK_OK: copied and recovered vertical CJK text and located its cropped, rotated glyphs.");
         Console.WriteLine("WORKS_PDF_TEXT_SELECTION_OK");
+        Console.WriteLine("WORKS_PDF_TEXT_INDEX_OK");
     }
 
     internal static ImmutableArray<byte> CreatePdf(bool mappedEncoding, bool rotatedAndCropped = false,

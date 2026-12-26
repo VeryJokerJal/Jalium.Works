@@ -229,12 +229,15 @@ PDF 到 DOCX 的任务使用 `format=Docx&allowLoss=true`，从文字层生成�
 | `TextComment`、`SlideComment` | 消息 ID | 线程 ID | 无 |
 | `WorksheetComment` | 消息 ID | 工作表 ID | `row` 和 `column` 从 0 开始 |
 | `WorksheetNote` | 备注 ID | 工作表 ID | `row` 和 `column` 从 0 开始 |
+| `PdfPageText` | PDF 模型 ID | 无 | `pageNumber` 从 1 开始，`start` 从本页的 0 开始 |
+
+查询未加密 PDF 正文时，传 `"includePdfText": true`，并将 `field` 设为 `Content` 或省略。服务按页返回首处命中。未启用该选项的客户端只会收到 PDF 文件名结果。页码对应原文件，跳过无文字层的页面时保留原页码。索引不执行 OCR，也不会尝试解锁受保护的文件。单页最多索引 32,768 个 UTF-16 代码单元。
 
 服务先按租户、访问权和回收站状态筛选候选文档，再建立索引。生成响应前重新核对权限、版本和名称。只有仍然可见的结果才影响摘要、`hasMore` 和 `incomplete`。修订在查询期间变化时，服务跳过旧版本。客户端打开结果前须调用 `POST /v1/documents/{id}/search/resolve` 并提交该结果的 `revision` 和 `location`。失去读取权后，旧定位请求返回 404。定位响应本身不授予下载权限。
 
 索引单独使用两个并发名额。同一修订已有解析任务、名额用完、正文读取失败或超出预算时，服务可继续匹配文件名。一次查询给新索引分配约 12 秒，单份冷启动解析在 3 秒后请求取消。读取失败的修订先等待 5 秒，再由后续查询尝试恢复。等待时间逐次翻倍，最长 1 分钟。新修订有独立的恢复状态。
 
-`incomplete: true` 表示授权范围内有内容未参与检索，也可能是 PDF 仅有名称或索引达到字段、字符上限。此时不能凭零条命中判定文档内没有该词。暂时无法核实正文位置时，服务返回 HTTP 503 和 `SEARCH_INCOMPLETE`。可以稍后重新搜索。 [桌面控件与 SDK](SDK.md#全文搜索与结果定位)
+`incomplete: true` 表示授权范围内有内容未参与检索，原因可能是未启用 PDF 正文、某页无法提取文字或索引达到字段、字符上限。此时不能凭零条命中判定文档内没有该词。暂时无法核实正文位置时，服务返回 HTTP 503 和 `SEARCH_INCOMPLETE`。可以稍后重新搜索。 [桌面控件与 SDK](SDK.md#全文搜索与结果定位)
 
 ## 文件共享链接
 

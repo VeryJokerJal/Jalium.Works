@@ -2544,6 +2544,27 @@ var page = await documents.SearchAsync(query, token);
 
 三个编辑器都提供 `SelectCommentSearchResult(navigation)`。它会定位到具体消息，保留当前权限，无法安全切换时返回 `false`。工作表批注还可用 `ToEditorLocation()` 取得单元格坐标。自定义 Word 模板应保留 `PART_CommentThreads` 和 `PART_CommentMessages`，便于滚动到匹配的回复。
 
+要查 PDF 页内文字，设置 `IncludePdfText = true`。桌面搜索控件默认启用该选项。搜索结果的 `Location.Kind` 为 `PdfPageText`，`PageNumber` 从 1 开始。对已复核的修订调用 `PdfReader.SelectSearchResult(navigation)`，阅读器在页面加载后用本次渲染的文字坐标显示高亮。只需页码时可用 `ToEditorLocation()` 获取 `RemotePagePresence`。
+
+本地无窗口程序可在同一会话修订中读取索引和定位框。下例按页查找“预算”，并取得首次命中的高亮区域。
+
+```csharp
+var index = await PdfSdk.ReadTextIndexAsync(session, cancellationToken: token);
+foreach (var page in index.Pages)
+{
+    int start = page.Text.IndexOf("预算", StringComparison.Ordinal);
+    if (start < 0) continue;
+    var layer = await PdfSdk.ReadTextPageAsync(session, page.PageNumber,
+        revision: index.Revision, cancellationToken: token);
+    var selection = layer.SelectText(start, "预算".Length);
+    if (selection is null) continue;
+    Console.WriteLine($"第 {page.PageNumber} 页，共 {selection.Bounds.Length} 处高亮区域");
+    break;
+}
+```
+
+`PdfTextPage.Text` 使用换行符 `\n` 连接各行。偏移与长度均按该字符串的 UTF-16 代码单元计算。范围超界、切断组合字符或没有可见字形时，`SelectText` 返回 `null`。索引只读取未加密 PDF 的可选文字，最多检查前 256 页，预算为 25 万个字形和 100 万个 UTF-16 代码单元。未收录所有页面时 `Incomplete` 为 `true`。扫描件须另行识别文字。
+
 若仅在延迟加载的 JALXAML 模板里声明搜索控件，Native AOT 宿主应在实际执行的宿主构造函数上加 `[DynamicDependency(DynamicallyAccessedMemberTypes.PublicParameterlessConstructor, typeof(WorksDocumentSearch))]`。该特性位于 `System.Diagnostics.CodeAnalysis`。直接用示例中的 `new WorksDocumentSearch` 创建控件时已保留这个入口。控件自身会保留默认模板依赖的按钮、图标、列表和绑定属性。
 
 ### 服务故障与恢复状态
