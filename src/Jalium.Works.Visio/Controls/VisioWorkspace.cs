@@ -28,6 +28,7 @@ public sealed partial class VisioWorkspace : Control, IDisposable
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(Caption))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(Choice))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(TemplateCard))]
+    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(ThreadItem))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(LayerItem))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(Swatch))]
     public VisioWorkspace()
@@ -182,9 +183,9 @@ public sealed partial class VisioWorkspace : Control, IDisposable
         public bool Fitted => fit;
         public bool Connecting { get; private set; }
         public bool ShowGrid { get; private set; } = true;
-        public bool ShowInspector => inspector;
+        public bool ShowInspector => inspector && !reviewing;
         public bool ShowPalette => palette;
-        public Visibility Inspector => Visible(inspector);
+        public Visibility Inspector => Visible(ShowInspector);
         public Visibility Stencil => Visible(palette);
         public Visibility LongTitle => Visible(!compact);
         public Visibility Empty => Visible(Scene is { Figures.Length: 0 });
@@ -214,6 +215,10 @@ public sealed partial class VisioWorkspace : Control, IDisposable
         internal void Attach(DiagramSession session)
         {
             Session = session;
+            initial = session.Current;
+            reviewing = differences = false;
+            inspector = !compact;
+            Changed(nameof(ReviewOpen), nameof(ReviewPanel), nameof(ShowInspector), nameof(Inspector));
             pageId = session.Current.Pages[0].Id;
             fit = true;
             ResetTool();
@@ -227,7 +232,8 @@ public sealed partial class VisioWorkspace : Control, IDisposable
         }
 
         private void StateChanged() => Changed(nameof(Ready), nameof(Editable), nameof(CanUndo), nameof(CanRedo),
-            nameof(Busy), nameof(Dirty), nameof(CanApply), nameof(CanDelete), nameof(CanChange), nameof(CanEditField), nameof(CanBind), nameof(DraftActions));
+            nameof(Busy), nameof(Dirty), nameof(CanApply), nameof(CanDelete), nameof(CanChange), nameof(CanEditField), nameof(CanBind), nameof(CanPost),
+            nameof(CanMerge), nameof(DraftActions));
 
         internal void Resize(double width, double availableWidth, double availableHeight)
         {
@@ -235,7 +241,7 @@ public sealed partial class VisioWorkspace : Control, IDisposable
             {
                 compact = width < 1080;
                 if (!Dirty) inspector = !compact;
-                Changed(nameof(LongTitle), nameof(PaletteWidth), nameof(InspectorWidth), nameof(Inspector), nameof(ShowInspector));
+                Changed(nameof(LongTitle), nameof(PaletteWidth), nameof(ReviewWidth), nameof(InspectorWidth), nameof(Inspector), nameof(ShowInspector));
             }
             viewportWidth = availableWidth;
             viewportHeight = availableHeight;
@@ -266,6 +272,7 @@ public sealed partial class VisioWorkspace : Control, IDisposable
             if (Figure is null && Route is null) Selected = null;
             Draw();
             ReadInspector();
+            ResetReview();
             Message = notice;
             Changed(nameof(Title), nameof(Stats), nameof(Scale), nameof(Empty), nameof(Pages), nameof(PageTitle), nameof(Layers), nameof(Palette));
             StateChanged();
@@ -282,7 +289,7 @@ public sealed partial class VisioWorkspace : Control, IDisposable
         private bool Guard()
         {
             if (!Ready) return false;
-            if (Dirty) Message = "请先应用或取消右侧的更改。";
+            if (Dirty) Message = reviewing ? "请先发布或取消当前批注。" : "请先应用或取消右侧的更改。";
             return !Dirty;
         }
     }

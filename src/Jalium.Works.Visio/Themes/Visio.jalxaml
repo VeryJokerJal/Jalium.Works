@@ -68,6 +68,9 @@
           <Path Data="{Binding Detail}" Stroke="{Binding Rule}" StrokeThickness="{Binding StrokeWidth}" Stretch="None"
                 StrokeStartLineCap="Round" StrokeEndLineCap="Round" IsHitTestVisible="False" />
           <sdk:WorkItemsControl ItemsSource="{Binding Labels}" Style="{StaticResource Visio.Labels}" />
+          <Border BorderBrush="#8662E8" BorderThickness="2.5" CornerRadius="6" Visibility="{Binding Marker}" IsHitTestVisible="False" />
+          <Ellipse Width="9" Height="9" Fill="#603BD4" Stroke="White" StrokeThickness="1" Visibility="{Binding Marker}"
+                   IsHitTestVisible="False" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,3,4,0" />
           <Border x:Name="Selection" BorderBrush="#6051DB" BorderThickness="1.5" Margin="0" CornerRadius="5"
                   Opacity="0" IsHitTestVisible="False" />
           <Grid x:Name="Ports" Margin="0" Opacity="0" IsHitTestVisible="False">
@@ -97,6 +100,7 @@
   </DataTemplate>
   <DataTemplate x:Key="Visio.Connection">
     <Grid Width="{Binding Width}" Height="{Binding Height}" IsHitTestVisible="False">
+      <Path Data="{Binding Outline}" StrokeThickness="7" Stroke="#666544E6" Stretch="None" Visibility="{Binding Marker}" />
       <Path Data="{Binding Outline}" StrokeThickness="6" Stroke="#506250E6" Stretch="None">
         <Path.Style>
           <Style TargetType="Path">
@@ -173,6 +177,29 @@
       </StackPanel>
     </sdk:WorkButton>
   </DataTemplate>
+  <DataTemplate x:Key="Visio.Thread">
+    <Border BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,0,0,1" Padding="0,10,0,12">
+      <StackPanel>
+        <sdk:WorkButton Style="{StaticResource Visio.Tool}" Padding="0" Height="26" HorizontalContentAlignment="Left"
+                        Command="{Binding Select}" AccessibleName="{Binding Name}" ToolTip="在画布上定位">
+          <TextBlock Text="{Binding Name}" Style="{StaticResource Works.BodyText}" FontSize="13" FontWeight="SemiBold"
+                     Foreground="{DynamicResource Works.TabActive}" TextTrimming="CharacterEllipsis" />
+        </sdk:WorkButton>
+        <TextBlock Text="{Binding Header}" Style="{StaticResource Works.SecondaryText}" FontSize="12" Margin="0,2,0,7" TextTrimming="CharacterEllipsis" />
+        <TextBlock Text="{Binding Text}" Style="{StaticResource Works.BodyText}" FontSize="13" TextWrapping="Wrap" />
+        <Border Visibility="{Binding HasReplies}" BorderThickness="2,0,0,0" BorderBrush="{DynamicResource Works.Line}"
+                Padding="10,0,0,0" Margin="3,10,0,3">
+          <TextBlock Text="{Binding Replies}" Style="{StaticResource Works.SecondaryText}" FontSize="13" TextWrapping="Wrap" />
+        </Border>
+        <StackPanel Orientation="Horizontal" Margin="0,8,0,0">
+          <sdk:WorkButton Style="{StaticResource Visio.Tool}" Command="{Binding Reply}" Visibility="{Binding CanReply}"
+                          Content="回复" AccessibleName="回复批注" Height="28" Padding="7,0" />
+          <sdk:WorkButton Style="{StaticResource Visio.Tool}" Command="{Binding Resolve}" Content="{Binding Resolution}"
+                          AccessibleName="{Binding Resolution}" Height="28" Padding="7,0" />
+        </StackPanel>
+      </StackPanel>
+    </Border>
+  </DataTemplate>
   <DataTemplate x:Key="Visio.Color">
     <sdk:WorkButton Style="{StaticResource Visio.Tool}" Width="28" Height="28" Margin="1,0" Padding="3"
                     Command="{Binding Select}" AccessibleName="{Binding Name}" ToolTip="{Binding Name}">
@@ -239,6 +266,8 @@
                                   Content="检查" IsEnabled="{Binding Editable}" />
                   <sdk:WorkButton x:Name="PART_InspectorToggle" Style="{StaticResource Visio.Tool}" Command="{Binding Action}"
                                   CommandParameter="Inspector" Content="属性" IsCurrent="{Binding ShowInspector}" />
+                  <sdk:WorkButton x:Name="PART_Review" Style="{StaticResource Visio.Tool}" Command="{Binding Action}"
+                                  CommandParameter="Review" Content="评审" IsCurrent="{Binding ReviewOpen}" ToolTip="批注和差异  Ctrl+Alt+M" />
                 </StackPanel>
               </DockPanel>
             </Border>
@@ -275,6 +304,80 @@
                   <sdk:WorkItemsControl x:Name="PART_Palette" ItemsSource="{Binding Palette}" ItemTemplate="{StaticResource Visio.StencilItem}"
                                         automation:AutomationProperties.Name="形状模具" />
                 </ScrollViewer>
+              </DockPanel>
+            </Border>
+            <Border DockPanel.Dock="Right" Width="{Binding ReviewWidth}" Visibility="{Binding ReviewPanel}" Padding="14,14,14,8"
+                    Background="{DynamicResource Works.Surface}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="1,0,0,0">
+              <DockPanel>
+                <DockPanel DockPanel.Dock="Top" Margin="0,0,0,9">
+                  <sdk:WorkButton DockPanel.Dock="Right" Style="{StaticResource Visio.Icon}" Width="30" Height="30"
+                                  Icon="&#xE711;" AccessibleName="关闭评审" Command="{Binding Action}" CommandParameter="Review" />
+                  <TextBlock Text="{Binding ReviewTitle}" Style="{StaticResource Works.SectionTitle}" FontSize="16" VerticalAlignment="Center" />
+                </DockPanel>
+                <UniformGrid DockPanel.Dock="Top" Columns="2" Rows="1" IsEnabled="{Binding Editable}" Margin="0,0,0,6">
+                  <sdk:WorkButton x:Name="PART_Threads" Style="{StaticResource Visio.Tool}" Content="批注" Command="{Binding Action}"
+                                  CommandParameter="Threads" IsCurrent="{Binding ShowThreads}" />
+                  <sdk:WorkButton x:Name="PART_Changes" Style="{StaticResource Visio.Tool}" Content="更改" Command="{Binding Action}"
+                                  CommandParameter="Changes" IsCurrent="{Binding ShowDifferences}" />
+                </UniformGrid>
+                <Grid>
+                  <DockPanel Visibility="{Binding ThreadsPanel}">
+                    <StackPanel DockPanel.Dock="Bottom" IsEnabled="{Binding Ready}">
+                      <Border Height="1" Background="{DynamicResource Works.Line}" Margin="0,7,0,8" />
+                      <DockPanel Margin="0,0,0,6">
+                        <TextBox x:Name="PART_Author" DockPanel.Dock="Right" Width="72" Style="{StaticResource Visio.Field}" MaxLength="128"
+                                 Text="{Binding CommentAuthor, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                 automation:AutomationProperties.Name="批注署名" ToolTip="本地批注署名" />
+                        <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding CommentAnchor}" FontSize="12" VerticalAlignment="Center"
+                                   Margin="0,0,6,0" TextTrimming="CharacterEllipsis" />
+                      </DockPanel>
+                      <TextBox x:Name="PART_Comment" Style="{StaticResource Visio.Field}" MaxLength="4096" Height="72" AcceptsReturn="True" TextWrapping="Wrap"
+                               Text="{Binding CommentText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" automation:AutomationProperties.Name="批注内容" />
+                      <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,9,0,4">
+                        <sdk:WorkButton Style="{StaticResource Visio.Tool}" Command="{Binding Action}" CommandParameter="Cancel"
+                                        Content="取消" Visibility="{Binding CancelComment}" Margin="0,0,6,0" />
+                        <sdk:WorkButton x:Name="PART_Post" Style="{StaticResource Works.Primary}" Command="{Binding Action}" CommandParameter="Post"
+                                        Content="添加批注" Height="32" ToolTip="写入当前图示  Ctrl+Enter" IsEnabled="{Binding CanPost}" />
+                      </StackPanel>
+                    </StackPanel>
+                    <ScrollViewer HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
+                      <StackPanel>
+                        <TextBlock Text="选中形状或连线后添加批注。点画布空白处可批注整页。" Visibility="{Binding NoThreads}"
+                                   Style="{StaticResource Works.SecondaryText}" TextWrapping="Wrap" Margin="0,13,0,10" />
+                        <sdk:WorkItemsControl ItemsSource="{Binding Threads}" ItemTemplate="{StaticResource Visio.Thread}" IsEnabled="{Binding Editable}"
+                                              automation:AutomationProperties.Name="当前页批注" />
+                      </StackPanel>
+                    </ScrollViewer>
+                  </DockPanel>
+                  <DockPanel Visibility="{Binding DifferencePanel}" IsEnabled="{Binding Editable}">
+                    <StackPanel DockPanel.Dock="Bottom">
+                      <StackPanel Visibility="{Binding PendingReview}">
+                        <sdk:WorkButton x:Name="PART_Positions" Style="{StaticResource Visio.Tool}" Content="允许移动形状"
+                                        Command="{Binding Action}" CommandParameter="Positions" IsCurrent="{Binding AllowPositions}"
+                                        ToolTip="默认仅合并批注，选中后也可合并位置更改" />
+                        <UniformGrid Columns="2" Rows="1" Margin="0,7,0,3">
+                          <sdk:WorkButton Style="{StaticResource Visio.Tool}" Command="{Binding Action}" CommandParameter="DiscardPlan" Content="取消预览" />
+                          <sdk:WorkButton x:Name="PART_Merge" Style="{StaticResource Works.Primary}" Height="32" Command="{Binding Action}"
+                                          CommandParameter="Merge" Content="合并" IsEnabled="{Binding CanMerge}" />
+                        </UniformGrid>
+                      </StackPanel>
+                      <Border Height="1" Background="{DynamicResource Works.Line}" Margin="0,9,0,8" />
+                      <UniformGrid Columns="2" Rows="1" Margin="0,0,0,5">
+                        <sdk:WorkButton Style="{StaticResource Works.Outline}" Height="32" Margin="0,0,4,0" Padding="4,0"
+                                        Content="导出评审页" Command="{Binding Action}" CommandParameter="ReviewCopy" />
+                        <sdk:WorkButton Style="{StaticResource Works.Outline}" Height="32" Margin="4,0,0,0" Padding="4,0"
+                                        Content="导入评审" Command="{Binding Action}" CommandParameter="LoadReview" />
+                      </UniformGrid>
+                      <TextBlock Style="{StaticResource Works.SecondaryText}" Text="仅导出本页可打印对象。保留原件，将副本交给对方。导入时依次选择原件和返回文件。"
+                                 TextWrapping="Wrap" FontSize="12" Margin="1,3,1,5" />
+                    </StackPanel>
+                    <TextBlock DockPanel.Dock="Top" Text="{Binding DifferenceStatus}" Style="{StaticResource Visio.Label}" />
+                    <ScrollViewer HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
+                      <sdk:WorkItemsControl x:Name="PART_Differences" ItemsSource="{Binding Differences}" ItemTemplate="{StaticResource Visio.Warning}"
+                                            automation:AutomationProperties.Name="图示差异" />
+                    </ScrollViewer>
+                  </DockPanel>
+                </Grid>
               </DockPanel>
             </Border>
             <Border DockPanel.Dock="Right" Width="{Binding InspectorWidth}" Visibility="{Binding Inspector}"

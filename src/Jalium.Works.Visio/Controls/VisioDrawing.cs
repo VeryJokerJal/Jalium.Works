@@ -71,6 +71,9 @@ public sealed partial class VisioWorkspace
         public Brush? Rule { get; }
         public Caption[] Labels { get; }
         public WorksCommand Select { get; }
+        private bool marked;
+        public bool Marked { get => marked; set { if (Set(ref marked, value)) Notify(nameof(Marker)); } }
+        public Visibility Marker => Visible(marked);
         private bool selected;
         public bool Selected { get => selected; set => Set(ref selected, value); }
 
@@ -143,6 +146,7 @@ public sealed partial class VisioWorkspace
             Nodes = figures.Where(f => !f.Figure!.Shape.IsContainer).ToArray();
             Lines = Scene.Routes.Select(route => new DrawingItem(this, DiagramArtwork.Edge(route, Page), zoom,
                 new(0, 0, Page.Width, Page.Height), null, hidden.Contains(route.Connector.LayerId))).ToArray();
+            MarkObjects();
             var grid = new StringBuilder();
             double step = 24 * zoom;
             while (step < 14) step *= 2;
@@ -185,7 +189,8 @@ public sealed partial class VisioWorkspace
             Selected = id;
             foreach (var item in Nodes.Concat(Lines)) item.Selected = item.Id == id;
             ReadInspector();
-            if (Selected is not null && !compact) SetInspector(true);
+            if (reviewing) CancelPost();
+            else if (Selected is not null && !compact) SetInspector(true);
             if (Route is not null) Message = "已选择连线，可编辑名称、连接点和折点";
         }
 

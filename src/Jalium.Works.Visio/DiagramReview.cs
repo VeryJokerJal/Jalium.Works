@@ -7,7 +7,7 @@ public sealed record DiagramComment(Guid Id, Guid TargetId, string Author, strin
 
 public enum DiagramReviewAccess { CommentsOnly, CommentsAndPositions }
 public enum DiagramChangeKind { Added, Removed, Moved, Modified, Comment }
-public sealed record DiagramDifference(Guid PageId, Guid TargetId, DiagramChangeKind Kind);
+public sealed record DiagramDifference(Guid PageId, Guid TargetId, DiagramChangeKind Kind, Guid? CommentId = null);
 public sealed record DiagramReviewPlan(DiagramDocument Draft, ImmutableArray<DiagramDifference> Changes,
     ImmutableArray<DiagramIssue> Conflicts)
 {
@@ -199,7 +199,7 @@ public static partial class VisioSdk
                 continue;
             }
             comments.Add(comment);
-            planned.Add(new(local.Id, comment.TargetId, DiagramChangeKind.Comment));
+            planned.Add(new(local.Id, comment.TargetId, DiagramChangeKind.Comment, comment.Id));
         }
         if (conflicts.Count != 0 || planned.Count == 0) return new(current, [], conflicts.ToImmutable());
         var draft = WithPage(current, local with

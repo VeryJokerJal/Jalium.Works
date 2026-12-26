@@ -18,11 +18,18 @@ public sealed partial class VisioWorkspace
                 if (!Ready) return;
                 switch (action)
                 {
-                    case "Cancel": ReadInspector(); Message = "已取消修改"; return;
-                    case "Apply": if (CanApply) ApplyInspector(); return;
+                    case "Cancel":
+                        if (reviewing) CancelPost(); else ReadInspector();
+                        Message = "已取消修改";
+                        return;
+                    case "Apply":
+                        if (reviewing) Post(); else if (CanApply) ApplyInspector();
+                        return;
+                    case "Post": Post(); return;
                     case "Inspector":
-                        if (Dirty && inspector) { Message = "请先应用或取消当前编辑。"; return; }
-                        SetInspector(!inspector);
+                        if (!Guard()) return;
+                        if (reviewing) { OpenReview(false); SetInspector(true); }
+                        else SetInspector(!inspector);
                         return;
                     case "Palette":
                         palette = !palette;
@@ -41,6 +48,15 @@ public sealed partial class VisioWorkspace
                 {
                     case "Undo" when CanUndo: Change(() => Session!.UndoAsync(Document.Revision, token), Selected, "已撤销"); break;
                     case "Redo" when CanRedo: Change(() => Session!.RedoAsync(Document.Revision, token), Selected, "已重做"); break;
+                    case "Review": OpenReview(!reviewing); break;
+                    case "Comment": OpenReview(true); owner.FocusComment(); break;
+                    case "Threads": OpenReview(true); break;
+                    case "Changes": OpenReview(true, true); break;
+                    case "ReviewCopy": PickFile(action); break;
+                    case "LoadReview": ChooseReview(); break;
+                    case "DiscardPlan": ClearPlan(); ReadReview(); break;
+                    case "Positions": TogglePositions(); break;
+                    case "Merge": MergeReview(); break;
                     case "Properties": ShowProperties(false); break;
                     case "Data": ShowProperties(true); break;
                     case "NewField": ShowProperties(true, -1); break;
@@ -340,11 +356,14 @@ public sealed partial class VisioWorkspace
                     return;
                 }
                 string extension = action switch { "Svg" => "svg", "Pdf" => "pdf", _ => "jdiagram" };
-                string description = action switch { "Svg" => "当前页矢量图", "Pdf" => "全部打印页面", _ => "可编辑图示" };
+                string description = action switch
+                {
+                    "Svg" => "当前页矢量图", "Pdf" => "全部打印页面", "ReviewCopy" => "评审页原件", _ => "可编辑图示"
+                };
                 string title = string.Concat(Document.Name.Where(ch => !Path.GetInvalidFileNameChars().Contains(ch)));
                 var save = new Microsoft.Win32.SaveFileDialog
                 {
-                    Title = "导出" + description, FileName = title + "." + extension,
+                    Title = "导出" + description, FileName = (action == "ReviewCopy" ? "图示评审" : title) + "." + extension,
                     Filter = $"{description}|*.{extension}"
                 };
                 if (save.ShowDialog(window) != true) return;
@@ -360,6 +379,10 @@ public sealed partial class VisioWorkspace
                 {
                     case "Svg": await VisioSdk.ExportSvgAsync(Document, pageId, path, token: token); break;
                     case "Pdf": await VisioSdk.ExportPdfAsync(Document, path, token: token); break;
+                    case "ReviewCopy":
+                        await VisioSdk.SaveCopyAsync(VisioSdk.CreateReviewCopy(Document, pageId, token), path, token: token);
+                        Message = "已导出评审页。请保留原件，并把另一份副本交给评审人。";
+                        return;
                     default: await VisioSdk.SaveCopyAsync(Document, path, token: token); break;
                 }
                 Message = "已导出 " + Path.GetFileName(path);

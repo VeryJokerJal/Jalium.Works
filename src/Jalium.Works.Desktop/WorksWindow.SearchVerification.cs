@@ -597,6 +597,44 @@ public partial class WorksWindow
                 Part<WorkButton>(drawing, "PART_Undo")!.PerformClick();
                 await Until(() => !drawing.IsSaving && Budget().Fields[1].Link?.Source == "进度.csv", "undo unlink");
                 Console.WriteLine("WORKS_VISIO_TABLE_OK");
+                Part<WorkButton>(drawing, "PART_Review")!.PerformClick();
+                var comment = Part<TextBox>(drawing, "PART_Comment")!;
+                await Until(() => comment.IsVisible && comment.ActualWidth > 120, "open diagram review");
+                Part<TextBox>(drawing, "PART_Author")!.Text = "陈程";
+                comment.Text = "请补上本季度的预算明细。";
+                await Until(() => drawing.HasUnappliedChanges && Part<WorkButton>(drawing, "PART_Post")!.IsEnabled, "diagram comment draft");
+                Part<WorkButton>(drawing, "PART_Post")!.PerformClick();
+                await Until(() => !drawing.IsSaving && Find(drawing, "回复批注") is not null, "post a diagram comment");
+                Find(drawing, "回复批注")!.PerformClick();
+                await Until(() => comment.IsKeyboardFocused, "focus a diagram reply");
+                Part<TextBox>(drawing, "PART_Author")!.Text = "何雨";
+                comment.Text = "已与采购清单核对。";
+                await Until(() => drawing.HasUnappliedChanges, "draft a diagram reply");
+                if (OperatingSystem.IsLinux()) await SendVerificationKeysAsync("ctrl+Return");
+                else Part<WorkButton>(drawing, "PART_Post")!.PerformClick();
+                await Until(() => !drawing.IsSaving && session.Current.Pages[0].Comments.Length == 2, "post a diagram reply");
+                var discussion = session.Current.Pages[0].Comments;
+                if (discussion[0].TargetId != basis.Id || discussion[1].ReplyTo != discussion[0].Id)
+                    throw new InvalidOperationException("Thread is incorrectly anchored.");
+                Find(drawing, "解决")!.PerformClick();
+                await Until(() => !drawing.IsSaving && Find(drawing, "重新打开") is not null, "resolve a diagram comment");
+                Part<WorkButton>(drawing, "PART_Changes")!.PerformClick();
+                var issuedCopy = Jalium.Works.Visio.VisioSdk.CreateReviewCopy(session.Current, starter.Id);
+                var other = starter.Shapes[0];
+                var returnedCopy = Jalium.Works.Visio.VisioSdk.Move(issuedCopy, starter.Id, other.Id, new(48, 144));
+                returnedCopy = Jalium.Works.Visio.VisioSdk.AddComment(returnedCopy, starter.Id, other.Id, "苏雪", "建议提前发起申请。", DateTimeOffset.UtcNow);
+                drawing.PreviewReview(issuedCopy, returnedCopy);
+                var merge = Part<WorkButton>(drawing, "PART_Merge")!;
+                await Until(() => merge.IsVisible && !merge.IsEnabled, "block ungranted movement in a review");
+                Part<WorkButton>(drawing, "PART_Positions")!.PerformClick();
+                await Until(() => merge.IsEnabled, "authorize diagram positions");
+                merge.PerformClick();
+                await Until(() => !drawing.IsSaving && session.Current.Pages[0].Comments.Length == 3 &&
+                    session.Current.Pages[0].Shapes[0].X == 48, "merge authorized positions and comments");
+                Part<WorkButton>(drawing, "PART_Undo")!.PerformClick();
+                await Until(() => !drawing.IsSaving && session.Current.Pages[0].Comments.Length == 2 &&
+                    session.Current.Pages[0].Shapes[0].X == other.X, "undo the complete diagram review");
+                Console.WriteLine("WORKS_VISIO_REVIEW_OK");
                 var reopened = await Jalium.Works.Visio.VisioSdk.OpenAsync(session.StoragePath!);
                 if (!Jalium.Works.Visio.VisioSdk.Serialize(reopened.Current).SequenceEqual(Jalium.Works.Visio.VisioSdk.Serialize(session.Current)))
                     throw new InvalidOperationException("Diagram storage differs from the visible revision.");

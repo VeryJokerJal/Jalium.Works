@@ -184,6 +184,12 @@ public sealed partial class VisioWorkspace
             e.Handled = true;
             return;
         }
+        if (e.KeyboardModifiers == (ModifierKeys.Control | ModifierKeys.Alt) && e.Key == Key.M)
+        {
+            if (!view.Dirty) view.Invoke("Comment");
+            e.Handled = true;
+            return;
+        }
         if (e.KeyboardModifiers == ModifierKeys.Control && e.Key == Key.Enter && view.Dirty)
         {
             view.Invoke("Apply");
@@ -232,8 +238,9 @@ public sealed partial class VisioWorkspace
 
         internal void Escape()
         {
-            if (Dirty) Invoke("Cancel");
+            if (Dirty || reply is not null) Invoke("Cancel");
             else if (mode.Length != 0 || Connecting || placingBend) { ResetTool(); Message = "已取消操作"; }
+            else if (reviewing) OpenReview(false);
             else Select(null);
         }
 

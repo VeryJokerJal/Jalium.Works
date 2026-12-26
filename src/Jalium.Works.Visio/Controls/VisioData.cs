@@ -19,7 +19,7 @@ public sealed partial class VisioWorkspace
     {
         private DiagramTable? table;
         private string search = "", sourceKey = "", sourceColumn = "", destination = "";
-        private string low = "", high = "";
+        private string low = "", upperThreshold = "";
         private bool inverse;
         public Visibility TablePanel => Visible(mode == "Table");
         public Visibility IndicatorPanel => Visible(mode == "Indicator");
@@ -54,7 +54,7 @@ public sealed partial class VisioWorkspace
             ? "同名字段已存在，请换一个字段名" :
             table.TryGetValue(sourceKey, sourceColumn, out var value) ? $"{sourceKey}    ·    {sourceColumn} = {value}" : "请选择有效的列";
         public string Low { get => low; set => Set(ref low, value ?? ""); }
-        public string HighLimit { get => high; set => Set(ref high, value ?? ""); }
+        public string HighLimit { get => upperThreshold; set => Set(ref upperThreshold, value ?? ""); }
         public bool Inverse
         {
             get => inverse;
