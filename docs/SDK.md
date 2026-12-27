@@ -579,6 +579,29 @@ Exchange、Microsoft Graph、OAuth2 授权及令牌刷新流程、服务器文�
 
 改期时用 `RescheduleSeriesId` 和 `ExpectedRevision` 指定原会议。搜索会排除该会议占用的时段。成功提交后保留 UID，更新邀请序号，旧版本的回复不再适用。当前支持本地单次会议，不发送外部邀请，不保证远端房间预订。手动导入的 ICS 不提供发件人身份认证。默认外观由 `CalendarMeetingPlanner` 的 Jalium 模板提供，宿主可替换 `Themes/Calendar.jalxaml`。
 
+### 线上会议与加入链接
+
+在「日历 → 会议排期」保存一场单次会议，打开详情并选择「添加线上会议」。确认组织者、主题和起止时间后创建链接。只有已同步的会议才提供复制操作。请自行向参会者分发链接。默认适配器创建独立的 Teams 会议，不会创建 Outlook 事件、预订远端会议室或发送邀请。
+
+内置 `MicrosoftGraphMeetingProvider` 使用全球云的 Microsoft Graph v1.0。请用已获授权的工作或学校账号，提供本次操作的短期委托访问令牌。日历通过 [读取当前用户](https://learn.microsoft.com/en-us/graph/api/user-get?view=graph-rest-1.0) 核对组织者邮箱或登录名，所需权限为 `User.Read` 和 `OnlineMeetings.ReadWrite`。输入框在提交或退出时清空。令牌不会写入日历文件。默认模板不提供交互式登录，宿主可以给 `CalendarWorkspace.OnlineMeetingProvider` 提供自己的账号服务。
+
+| 日历状态 | 如何处理 |
+| --- | --- |
+| 待确认 | 首次提交前先保存账号、服务和外部标识。网络中断后，用原账号按同一标识调用 [createOrGet](https://learn.microsoft.com/en-us/graph/api/onlinemeeting-createorget?view=graph-rest-1.0)。远端返回旧时间时再更新同一场会议。 |
+| 已同步 | 复制加入链接。重复调用 `SyncOnlineMeetingAsync` 不访问网络。只改备注、会议室或人员不会触发线上变更。 |
+| 待更新 | 主题或时间变更后，打开「线上待处理」确认。服务先核对远端标识，再向[原会议提交变更](https://learn.microsoft.com/en-us/graph/api/onlinemeeting-update?view=graph-rest-1.0)。同步期间的新排期、取消和人员回复都会保留。 |
+| 待删除 | 取消本地会议会立即释放本地时段。确认[删除线上会议](https://learn.microsoft.com/en-us/graph/api/onlinemeeting-delete?view=graph-rest-1.0)后才移除关联。也可以单独删除链接并保留本地会议。创建结果未知时，只有明确同意找回或创建后删除才会继续。 |
+
+```csharp
+// meeting 为 ScheduleMeetingAsync 成功返回的 Series。token 为 CancellationToken。
+var provider = new MicrosoftGraphMeetingProvider(accessToken);
+var synced = await calendar.SyncOnlineMeetingAsync(meeting.Id, meeting.Revision, provider, token);
+if (synced.OnlineMeeting is { State: CalendarOnlineMeetingState.Ready } link)
+    ShowJoinLink(link.JoinUrl!);
+```
+
+调用方应在失败后重新读取日历快照，按最新修订重试。服务必须为同一账号和外部标识提供幂等创建，并在更新及删除时校验所属关系。日历文件包含加入链接和组织者标识，请像保护日程内容一样限制访问。参见 [离线 SDK 示例](../samples/Jalium.Works.Sdk.Headless/CalendarOnlineMeetingExample.cs) 和 [模拟 Graph 协议测试](../tests/Jalium.Works.Tests/CalendarOnlineMeetingTests.cs)。这两组检查不会连接真实租户。
+
 ### 收件规则和自动回复
 
 在 `MailWorkspace` 中选择一封邮件，打开「收件规则」。左侧是执行顺序，窄窗口点选一条后进入编辑。按 `Ctrl+S` 保存，`Alt+↑`、`Alt+↓` 调整已保存规则的顺序，`Esc` 返回。切换或退出前会询问是否放弃未保存的编辑。模拟会包含当前编辑，只有「应用到本封」会在确认后对旧邮件执行已保存的本机规则。

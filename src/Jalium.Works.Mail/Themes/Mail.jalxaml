@@ -133,7 +133,7 @@
       <ControlTemplate TargetType="{x:Type mail:MailCredentialPrompt}">
         <StackPanel MinWidth="320" MaxWidth="420">
           <TextBlock Style="{StaticResource Works.BodyText}" Text="{TemplateBinding Message}" TextWrapping="Wrap" LineHeight="23" />
-          <PasswordBox x:Name="PART_MailCredential" Height="39" Padding="10,5" MaxLength="16384" Margin="0,12,0,0"
+          <PasswordBox x:Name="PART_MailCredential" Height="39" Style="{StaticResource Works.Secret}" MaxLength="16384" Margin="0,12,0,0"
                        automation:AutomationProperties.Name="邮箱凭证" />
           <TextBlock Style="{StaticResource Works.SecondaryText}" Foreground="{DynamicResource Works.Red}" Text="{TemplateBinding Error}"
                      TextWrapping="Wrap" Margin="0,7,0,0" />

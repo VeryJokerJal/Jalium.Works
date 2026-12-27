@@ -53,30 +53,7 @@
       <ControlTemplate TargetType="{x:Type sdk:WorkButton}"><Border Background="Transparent" /></ControlTemplate>
     </Setter>
   </Style>
-  <Style x:Key="Notes.Secret" TargetType="{x:Type PasswordBox}">
-    <Setter Property="Height" Value="37" />
-    <Setter Property="Padding" Value="9,0" />
-    <Setter Property="Background" Value="{DynamicResource Works.Surface}" />
-    <Setter Property="Foreground" Value="{DynamicResource Works.Ink}" />
-    <Setter Property="BorderBrush" Value="{DynamicResource Works.Line}" />
-    <Setter Property="BorderThickness" Value="1" />
-    <Setter Property="CornerRadius" Value="7" />
-    <Setter Property="VerticalContentAlignment" Value="Center" />
-    <Setter Property="CaretBrush" Value="{DynamicResource Works.Ink}" />
-    <Setter Property="SelectionBrush" Value="{DynamicResource Works.Selection}" />
-    <Setter Property="Template">
-      <ControlTemplate TargetType="{x:Type PasswordBox}">
-        <Grid>
-          <Border x:Name="PART_Border" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
-                  BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="{TemplateBinding CornerRadius}" IsHitTestVisible="False" />
-          <PasswordBoxView x:Name="PART_TextView" Owner="{Binding RelativeSource={RelativeSource TemplatedParent}}" />
-        </Grid>
-        <ControlTemplate.Triggers>
-          <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="PART_Border" Property="BorderBrush" Value="{DynamicResource Works.Focus}" /></Trigger>
-        </ControlTemplate.Triggers>
-      </ControlTemplate>
-    </Setter>
-  </Style>
+  <Style x:Key="Notes.Secret" TargetType="{x:Type PasswordBox}" BasedOn="{StaticResource Works.Secret}" />
   <DataTemplate x:Key="Notes.TypeChoice">
     <sdk:WorkButton Style="{StaticResource Works.GroupingChoice}" Content="{Binding Label}" Height="39"
                     Command="{Binding Select}" IsCurrent="{Binding Current}" AccessibleName="{Binding Label}" />

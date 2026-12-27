@@ -500,6 +500,31 @@
     </Setter>
   </Style>
 
+  <Style x:Key="Works.Secret" TargetType="{x:Type PasswordBox}">
+    <Setter Property="Height" Value="37" />
+    <Setter Property="Padding" Value="9,0" />
+    <Setter Property="Background" Value="{DynamicResource Works.Surface}" />
+    <Setter Property="Foreground" Value="{DynamicResource Works.Ink}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource Works.Line}" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="CornerRadius" Value="7" />
+    <Setter Property="VerticalContentAlignment" Value="Center" />
+    <Setter Property="CaretBrush" Value="{DynamicResource Works.Ink}" />
+    <Setter Property="SelectionBrush" Value="{DynamicResource Works.Selection}" />
+    <Setter Property="Template">
+      <ControlTemplate TargetType="{x:Type PasswordBox}">
+        <Grid>
+          <Border x:Name="PART_Border" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
+                  BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="{TemplateBinding CornerRadius}" IsHitTestVisible="False" />
+          <PasswordBoxView x:Name="PART_TextView" Owner="{Binding RelativeSource={RelativeSource TemplatedParent}}" />
+        </Grid>
+        <ControlTemplate.Triggers>
+          <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="PART_Border" Property="BorderBrush" Value="{DynamicResource Works.Focus}" /></Trigger>
+        </ControlTemplate.Triggers>
+      </ControlTemplate>
+    </Setter>
+  </Style>
+
   <Style x:Key="Works.Field" TargetType="TextBox">
     <Setter Property="FontFamily" Value="Segoe UI" />
     <Setter Property="FontSize" Value="13" />

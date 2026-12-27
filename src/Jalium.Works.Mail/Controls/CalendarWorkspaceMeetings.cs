@@ -42,6 +42,7 @@ public sealed partial class CalendarWorkspace
         {
             "accept" => "复核当前忙闲后，接受这个本地会议室请求。",
             "decline" => "拒绝将释放会议室时段，会议会保留在组织者的日历。",
+            _ when SelectedSeries?.OnlineMeeting is not null => "将释放本地时段。线上会议仍需在「线上待处理」中确认删除。",
             _ => "取消本地会议并释放参与者和会议室时段。不会向外部发送通知。"
         };
         public string Attendance
@@ -83,7 +84,7 @@ public sealed partial class CalendarWorkspace
 
         private void UpdateMeetingDetails()
         {
-            Changed(nameof(AgendaPane), nameof(InspectVisibility), nameof(ReturnVisibility), nameof(Attendance),
+            Changed(nameof(AgendaPane), nameof(InspectVisibility), nameof(ReturnVisibility), nameof(Attendance), nameof(OpenOnlineLabel),
                 nameof(AttendanceVisibility), nameof(RoomRequestVisibility), nameof(RoomState), nameof(RoomVisibility),
                 nameof(RejectedVisibility), nameof(MeetingVisibility), nameof(ConfirmationVisibility), nameof(ConfirmLabel), nameof(ConfirmText));
         }
@@ -105,7 +106,9 @@ public sealed partial class CalendarWorkspace
             }
             var key = new CalendarOccurrenceKey(booked.Id, booked.Segments[0].FromDate);
             await _owner.OpenOccurrenceAsync(key, _owner._lifetime.Token);
-            Status = booked.Participants.Any(p => p is { Role: CalendarParticipantRole.Resource, Response: CalendarResponse.NeedsAction })
+            Status = booked.OnlineMeeting?.State == CalendarOnlineMeetingState.UpdatePending
+                ? "本地排期已保存，请确认更新线上会议。" :
+                booked.Participants.Any(p => p is { Role: CalendarParticipantRole.Resource, Response: CalendarResponse.NeedsAction })
                 ? "会议已保存到本地，会议室待回复。" : "已在本地日历安排会议，未发送外部邀请。";
             _owner.FocusCalendar("Reschedule");
         }
@@ -135,7 +138,12 @@ public sealed partial class CalendarWorkspace
                 if (!_owner._disposed) await RefreshAsync();
             }
             Status = action switch { "accept" => "本地会议室已接受。", "decline" => "已拒绝请求并释放会议室。", _ => "本地会议已取消。" };
-            _owner.FocusCalendar(action == "cancel" ? "OpenPlanner" : "Reschedule");
+            if (action == "cancel" && series.OnlineMeeting is not null)
+            {
+                Status = "本地会议已取消，请在「线上待处理」中删除线上会议。";
+                _owner.FocusCalendar("OnlineQueue");
+            }
+            else _owner.FocusCalendar(action == "cancel" ? "OpenPlanner" : "Reschedule");
         }
     }
 }

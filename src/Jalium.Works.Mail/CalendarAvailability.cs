@@ -87,8 +87,11 @@ public sealed partial class CalendarWorkspaceSession
             }
         }
         var versions = state.Versions.ToDictionary(v => (v.CalendarId, v.Uid));
+        var onlineKeys = new HashSet<Guid>();
+        var remoteIds = new HashSet<(string, string, string)>();
         foreach (var series in state.Events)
         {
+            CalendarOnlineValidation.Validate(series, onlineKeys, remoteIds);
             if (series.Meeting is not { } links) continue;
             if (links.Required.IsDefault || links.Optional.IsDefault || links.MinimumSeats is < 0 or > 10000 ||
                 series.Participants.IsDefault || series.Segments.Length != 1 || series.Segments[0].Schedule.Recurrence is not null ||

@@ -15,6 +15,7 @@ public static partial class CalendarSdk
 /// <summary>A lookless local calendar. Set StoragePath to the mailbox directory before loading.</summary>
 [TemplatePart(Name = "PART_EditorSurface", Type = typeof(FrameworkElement))]
 [TemplatePart(Name = "PART_MeetingPlanner", Type = typeof(CalendarMeetingPlanner))]
+[TemplatePart(Name = "PART_OnlineToken", Type = typeof(PasswordBox))]
 public sealed partial class CalendarWorkspace : Control, IDisposable
 {
     public static readonly DependencyProperty StoragePathProperty = DependencyProperty.Register(nameof(StoragePath), typeof(string),
@@ -61,6 +62,7 @@ public sealed partial class CalendarWorkspace : Control, IDisposable
         base.OnApplyTemplate();
         _surface = GetTemplateChild("PART_EditorSurface") as FrameworkElement;
         if (_surface is not null) _surface.DataContext = TemplateState;
+        _onlineToken = GetTemplateChild("PART_OnlineToken") as PasswordBox;
         ConnectPlanner();
     }
 
@@ -83,6 +85,8 @@ public sealed partial class CalendarWorkspace : Control, IDisposable
         var current = await session.GetEventAsync(key, ViewerTimeZone, linked.Token);
         if (current is not null && _view.Planner.IsOpen && !_view.Planner.TryRevealCalendar()) return false;
         if (current is null) return false;
+        if (_view.OnlineRunning) return false;
+        if (_view.OnlineOpen) _view.CloseOnline();
         await _view.RevealAsync(current.Occurrence);
         return true;
     }
@@ -93,6 +97,8 @@ public sealed partial class CalendarWorkspace : Control, IDisposable
         _disposed = true;
         Loaded -= Load;
         DisconnectPlanner();
+        OnlineMeetingProvider = null;
+        _view.CloseOnline();
         _lifetime.Cancel();
         if (_surface is not null) _surface.ClearValue(DataContextProperty);
         _lifetime.Dispose();
@@ -142,6 +148,17 @@ public sealed partial class CalendarWorkspace : Control, IDisposable
         {
             _owner = owner;
             Planner = new PlannerState(owner, LeavePlannerAsync);
+            Planner.PropertyChanged += (_, args) =>
+            {
+                if (args.PropertyName == nameof(Planner.CalendarVisibility)) Notify(nameof(CalendarPageVisibility));
+            };
+            OpenOnline = Command(() => ShowOnline(false));
+            NextOnline = Command(() => ShowOnline(true));
+            OnlineBack = Command(LeaveOnline);
+            OnlineRemove = Command(RequestOnlineDeletion);
+            OnlineSubmit = Command(SubmitOnlineAsync);
+            OnlineCopy = Command(CopyOnlineLink);
+            OnlineStop = new WorksCommand(() => _onlineCall?.Cancel());
             OpenPlanner = Command(() => OpenPlannerAsync(false));
             Reschedule = Command(() => OpenPlannerAsync(true));
             CancelMeeting = Command(() => RequestMeetingAction("cancel"));
@@ -179,7 +196,7 @@ public sealed partial class CalendarWorkspace : Control, IDisposable
         public string[] RecurrenceChoices { get; } = ["仅一次", "每天", "每周", "每月", "每年"];
         public string RangeLabel { get; private set; } = "";
         public string Zone { get => _zone; set => Set(ref _zone, value); }
-        public string Status { get => _status; private set => Set(ref _status, value); }
+        public string Status { get => _status; private set { if (Set(ref _status, value)) Notify(nameof(OnlineStatusVisibility)); } }
         public string Title { get => _title; set => Set(ref _title, value); }
         public string EventDate { get => _eventDate; set => Set(ref _eventDate, value); }
         public string Start { get => _start; set => Set(ref _start, value); }
@@ -213,6 +230,7 @@ public sealed partial class CalendarWorkspace : Control, IDisposable
             var displayed = await session.GetOccurrencesAsync(screen, _owner.ViewerTimeZone, selected, token);
             if (generation != _refreshGeneration || _owner._disposed) return;
             _series = snapshot.Events.ToDictionary(value => value.Id);
+            RefreshOnline();
             _localSeries = snapshot.Events.Where(value => value.Organizer is null && !value.IsCancelled).Select(value => value.Id).ToHashSet();
             Zone = _owner.ViewerTimeZone;
             RangeLabel = _mode == CalendarViewMode.Day ? range.Start.ToString("yyyy 年 M 月 d 日", CultureInfo.InvariantCulture) :

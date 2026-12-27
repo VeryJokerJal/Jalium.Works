@@ -92,7 +92,8 @@ public sealed partial class CalendarWorkspaceSession
             {
                 (next, series) = Replace(next, previous, previous with
                 {
-                    Segments = [For(schedule)], Organizer = owner.Profile.Address, Participants = people, Meeting = links
+                    Segments = [For(schedule)], Organizer = owner.Profile.Address, Participants = people, Meeting = links,
+                    OnlineMeeting = RescheduledOnlineMeeting(previous, schedule)
                 });
             }
             return (next, new(waiting ? CalendarMeetingOutcome.AwaitingRoom : CalendarMeetingOutcome.Scheduled, slot, series));
@@ -130,7 +131,11 @@ public sealed partial class CalendarWorkspaceSession
             var series = FindMeeting(state, seriesId, expectedRevision);
             var version = state.Versions.Single(v => v.CalendarId == series.CalendarId && v.Uid == series.Uid);
             var next = state with { Versions = state.Versions.Replace(version, version with { Cancelled = true, Stamp = DateTimeOffset.UtcNow }) };
-            return Replace(next, series, series with { IsCancelled = true });
+            return Replace(next, series, series with
+            {
+                IsCancelled = true,
+                OnlineMeeting = series.OnlineMeeting is { } link ? link with { State = CalendarOnlineMeetingState.DeletePending } : null
+            });
         }, cancellationToken);
 
     private static CalendarSeries FindMeeting(CalendarStoreState state, Guid seriesId, long revision)
@@ -164,6 +169,9 @@ public sealed partial class CalendarWorkspaceSession
             {
                 Existing = FindMeeting(state, id, search.ExpectedRevision!.Value);
                 if (Existing.CalendarId != search.OrganizerCalendarId) throw new InvalidOperationException("不能更改会议组织者。");
+                if (Existing.OnlineMeeting is not null && !string.Equals(Existing.Organizer, GetCalendar(state, search.OrganizerCalendarId)
+                    .Availability?.Address, StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidOperationException("请使用原组织者安排线上会议。");
             }
             var ids = new HashSet<Guid>();
             People = [Timeline(search.OrganizerCalendarId, CalendarParticipantRole.Required),

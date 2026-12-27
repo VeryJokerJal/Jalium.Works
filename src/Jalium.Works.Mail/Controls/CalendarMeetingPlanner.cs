@@ -57,6 +57,8 @@ public sealed partial class CalendarWorkspace
 
     private void DisconnectPlanner()
     {
+        if (_onlineToken is not null) _onlineToken.Password = "";
+        _onlineToken = null;
         SizeChanged -= ResizeCalendar;
         PreviewKeyDown -= CalendarKeys;
         _planner?.Connect(null);
@@ -71,6 +73,9 @@ public sealed partial class CalendarWorkspace
         var planner = _view.Planner;
         WorksCommand? command = e.Key switch
         {
+            Key.Escape when _view.OnlineRunning => _view.OnlineStop,
+            Key.Escape when _view.OnlineOpen => _view.OnlineBack,
+            Key.Escape when _view.HasConfirmation => _view.KeepMeeting,
             Key.Escape when planner.IsOpen => planner.Back,
             Key.Enter when planner.IsOpen && e.IsControlDown => planner.ProfileOpen ? planner.SaveProfile : planner.Search,
             Key.Escape when _view.CompactDetails => _view.ReturnToAgenda,
@@ -85,6 +90,10 @@ public sealed partial class CalendarWorkspace
     {
         if (_disposed) return;
         if (_view.Planner.IsOpen) _planner?.FocusField(name);
-        else if (GetTemplateChild("PART_" + name) is Control { IsVisible: true, IsEnabled: true } field) field.Focus();
+        else if (GetTemplateChild("PART_" + name) is Control { IsVisible: true, IsEnabled: true } field)
+        {
+            field.Focus();
+            field.BringIntoView();
+        }
     });
 }

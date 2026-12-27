@@ -392,7 +392,7 @@
       <ControlTemplate TargetType="{x:Type mail:CalendarWorkspace}">
         <Grid x:Name="PART_EditorSurface" Background="{DynamicResource Works.Paper}">
           <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="*" /><RowDefinition Height="Auto" /></Grid.RowDefinitions>
-          <Border Grid.Row="0" Visibility="{Binding Planner.CalendarVisibility}" Padding="14,8" Background="{DynamicResource Works.Surface}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,0,0,1">
+          <Border Grid.Row="0" Visibility="{Binding CalendarPageVisibility}" Padding="14,8" Background="{DynamicResource Works.Surface}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,0,0,1">
             <WrapPanel HorizontalSpacing="6" VerticalSpacing="5">
               <TextBlock Style="{StaticResource Works.SectionTitle}" FontSize="20" Text="日历" VerticalAlignment="Center" Margin="0,0,10,0" />
               <sdk:WorkButton Style="{StaticResource Works.Primary}" Content="新建日程" Icon="&#xE710;" Command="{Binding NewEvent}" Height="34" />
@@ -402,6 +402,8 @@
                   <TextBlock Style="{StaticResource Works.BodyText}" Text="会议排期" VerticalAlignment="Center" Margin="7,0,0,0" />
                 </StackPanel>
               </sdk:WorkButton>
+              <sdk:WorkButton x:Name="PART_OnlineQueue" Content="{Binding OnlineQueueLabel}" Command="{Binding NextOnline}" AccessibleName="{Binding OnlineQueueLabel}"
+                              Visibility="{Binding QueueVisibility}" Height="34" Foreground="{DynamicResource Works.Warn}" />
               <sdk:WorkButton Style="{StaticResource Works.Outline}" Content="导入 ICS" Command="{Binding Import}" Height="34" />
               <sdk:WorkItemsControl ItemsSource="{Binding Modes}" ItemTemplate="{StaticResource Calendar.Mode}" Margin="7,1,0,0">
                 <sdk:WorkItemsControl.ItemsPanel><ItemsPanelTemplate><StackPanel Orientation="Horizontal" /></ItemsPanelTemplate></sdk:WorkItemsControl.ItemsPanel>
@@ -409,7 +411,7 @@
             </WrapPanel>
           </Border>
 
-          <Grid Grid.Row="1" Visibility="{Binding Planner.CalendarVisibility}">
+          <Grid Grid.Row="1" Visibility="{Binding CalendarPageVisibility}">
             <Grid.ColumnDefinitions><ColumnDefinition Width="Auto" /><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
             <Border Grid.Column="0" Width="175" Visibility="{Binding SideVisibility}" Background="{DynamicResource Works.Rail}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,0,1,0" Padding="11,14">
               <StackPanel>
@@ -474,7 +476,14 @@
                     <TextBlock Style="{StaticResource Works.SectionTitle}" FontSize="16" Text="{Binding RoomState}" TextWrapping="Wrap" />
                     <TextBlock Style="{StaticResource Works.BodyText}" Foreground="{DynamicResource Works.Red}" Text="请重新选择会议室或调整时间。" TextWrapping="Wrap" Visibility="{Binding RejectedVisibility}" Margin="0,4,0,0" />
                   </StackPanel>
-                  <TextBlock Style="{StaticResource Works.BodyText}" Text="{Binding Attendance}" TextWrapping="Wrap" Margin="0,12,0,0" Visibility="{Binding AttendanceVisibility}" />
+                  <TextBlock Style="{StaticResource Works.BodyText}" Text="{Binding Attendance}" TextWrapping="Wrap" Margin="0,12,0,0" LineHeight="23" Visibility="{Binding AttendanceVisibility}" />
+                  <sdk:WorkButton x:Name="PART_OpenOnline" Command="{Binding OpenOnline}" AccessibleName="{Binding OpenOnlineLabel}" HorizontalAlignment="Left"
+                                  Margin="0,14,0,0" Style="{StaticResource Works.Outline}" Height="35" Visibility="{Binding MeetingVisibility}">
+                    <StackPanel Orientation="Horizontal">
+                      <Path Data="M1,3 L12,3 L12,13 L1,13 Z M12,6 L17,3 L17,13 L12,10" Stroke="{DynamicResource Works.Accent}" StrokeThickness="1.45" Width="19" Height="16" VerticalAlignment="Center" />
+                      <TextBlock Text="{Binding OpenOnlineLabel}" Style="{StaticResource Works.BodyText}" Margin="8,0,0,0" />
+                    </StackPanel>
+                  </sdk:WorkButton>
                   <WrapPanel Visibility="{Binding RoomRequestVisibility}" HorizontalSpacing="5" VerticalSpacing="5" Margin="0,13,0,0">
                     <sdk:WorkButton x:Name="PART_AcceptRoom" Command="{Binding AcceptRoom}" Content="接受申请" AccessibleName="接受本地会议室申请" Style="{StaticResource Works.Outline}" />
                     <sdk:WorkButton x:Name="PART_DeclineRoom" Command="{Binding DeclineRoom}" Content="拒绝申请" AccessibleName="拒绝本地会议室申请" />
@@ -548,7 +557,83 @@
             </Border>
           </Grid>
           <mail:CalendarMeetingPlanner x:Name="PART_MeetingPlanner" Grid.RowSpan="3" Visibility="{Binding Planner.PlannerVisibility}" />
-          <Border Grid.Row="2" Visibility="{Binding Planner.CalendarVisibility}" Background="{DynamicResource Works.Surface}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,1,0,0" Padding="12,4">
+          <Grid Grid.RowSpan="3" Visibility="{Binding OnlineVisibility}" Background="{DynamicResource Works.Paper}">
+            <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="*" /></Grid.RowDefinitions>
+            <Border BorderThickness="0,0,0,1" BorderBrush="{DynamicResource Works.Line}" Background="{DynamicResource Works.Surface}" Padding="12,9">
+              <WrapPanel HorizontalSpacing="14" VerticalSpacing="4" IsEnabled="{Binding OnlineIdle}">
+                <sdk:WorkButton x:Name="PART_OnlineBack" Command="{Binding OnlineBack}" AccessibleName="{Binding OnlineBackLabel}" ToolTip="返回 (Esc)" Padding="8,0">
+                  <StackPanel Orientation="Horizontal">
+                    <Path Data="M8,1 L2,7 L8,13 M2,7 L15,7" Stroke="{DynamicResource Works.Accent}" StrokeThickness="1.6" Width="16" Height="15" VerticalAlignment="Center" />
+                    <TextBlock Style="{StaticResource Works.BodyText}" Text="{Binding OnlineBackLabel}" Foreground="{DynamicResource Works.Accent}" Margin="7,0,0,0" />
+                  </StackPanel>
+                </sdk:WorkButton>
+                <TextBlock Style="{StaticResource Works.SectionTitle}" Text="线上会议" FontSize="18" VerticalAlignment="Center" />
+                <sdk:WorkButton x:Name="PART_NextOnline" Command="{Binding NextOnline}" Visibility="{Binding NextOnlineVisibility}"
+                                Content="下一项待处理" Style="{StaticResource Works.Outline}" />
+              </WrapPanel>
+            </Border>
+            <ScrollViewer Grid.Row="1" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
+              <StackPanel MaxWidth="650" Margin="13,23,13,25">
+                <Border Background="{DynamicResource Works.Surface}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="1" CornerRadius="14">
+                  <StackPanel>
+                    <Border BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,0,0,1" Padding="21,21,21,19">
+                      <StackPanel>
+                        <DockPanel LastChildFill="True">
+                          <Border DockPanel.Dock="Left" CornerRadius="10" Background="{DynamicResource Works.GreenTint}" Width="42" Height="42" Margin="0,0,12,0">
+                            <Path Data="M4,4 L14,4 Q16,4 16,6 L16,16 Q16,18 14,18 L4,18 Q2,18 2,16 L2,6 Q2,4 4,4 Z M16,9 L23,5 L23,17 L16,13"
+                                  Stroke="{DynamicResource Works.Accent}" StrokeThickness="1.7" Width="25" Height="22" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                          </Border>
+                          <Border DockPanel.Dock="Right" Background="{DynamicResource Works.Rail}" Padding="10,5" CornerRadius="13" VerticalAlignment="Center" Margin="6,0,0,0">
+                            <TextBlock Style="{StaticResource Works.SecondaryText}" Foreground="{DynamicResource Works.Ink}" FontWeight="SemiBold" Text="{Binding OnlineBadge}" />
+                          </Border>
+                          <TextBlock Style="{StaticResource Works.BodyText}" FontSize="16" FontWeight="SemiBold" Text="{Binding OnlineService}" VerticalAlignment="Center" TextWrapping="Wrap" />
+                        </DockPanel>
+                        <TextBlock Style="{StaticResource Works.SectionTitle}" FontSize="23" Text="{Binding OnlineTitle}" TextWrapping="Wrap" Margin="0,20,0,7" />
+                        <TextBlock Style="{StaticResource Works.BodyText}" Text="{Binding OnlineWhen}" TextWrapping="Wrap" />
+                        <DockPanel LastChildFill="True" Margin="0,9,0,0">
+                          <TextBlock DockPanel.Dock="Left" Style="{StaticResource Works.SecondaryText}" Text="组织者" Margin="0,0,9,0" />
+                          <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding OnlineHost}" TextWrapping="Wrap" />
+                        </DockPanel>
+                      </StackPanel>
+                    </Border>
+                    <StackPanel Margin="21,19,21,21">
+                      <StackPanel IsEnabled="{Binding OnlineIdle}">
+                        <StackPanel Visibility="{Binding OnlineCopyVisibility}">
+                          <TextBlock Style="{StaticResource Works.GroupLabel}" Text="加入链接" Margin="0,0,0,7" />
+                          <TextBox x:Name="PART_OnlineLink" IsReadOnly="True" Style="{StaticResource Works.Field}" Height="39"
+                                   Text="{Binding OnlineUrl, Mode=OneWay}" automation:AutomationProperties.Name="已同步的线上会议加入链接" Margin="0,0,0,11" />
+                        </StackPanel>
+                        <TextBlock Style="{StaticResource Works.BodyText}" LineHeight="22" Text="{Binding OnlineExplanation}" TextWrapping="Wrap" />
+                        <StackPanel Visibility="{Binding OnlineTokenVisibility}" Margin="0,18,0,0">
+                          <TextBlock Style="{StaticResource Works.GroupLabel}" Text="Microsoft Graph 访问令牌" Margin="0,0,0,6" />
+                          <PasswordBox x:Name="PART_OnlineToken" Height="39" Style="{StaticResource Works.Secret}" MaxLength="32768"
+                                       automation:AutomationProperties.Name="仅本次使用的 Microsoft Graph 组织账号访问令牌" />
+                          <TextBlock Style="{StaticResource Works.SecondaryText}" Text="仅本次使用。请使用工作或学校账号，需授予 User.Read 和 OnlineMeetings.ReadWrite 委托权限。"
+                                     TextWrapping="Wrap" LineHeight="20" Margin="0,7,0,0" />
+                        </StackPanel>
+                        <WrapPanel HorizontalSpacing="9" VerticalSpacing="7" Margin="0,19,0,0" Visibility="{Binding OnlineActionVisibility}">
+                          <sdk:WorkButton x:Name="PART_OnlineSubmit" Command="{Binding OnlineSubmit}" Content="{Binding OnlineAction}" AccessibleName="{Binding OnlineAction}"
+                                          Visibility="{Binding OnlineRequestVisibility}" Style="{StaticResource Works.Primary}" Height="37" Padding="17,0" />
+                          <sdk:WorkButton x:Name="PART_OnlineCopy" Command="{Binding OnlineCopy}" Content="复制加入链接" Visibility="{Binding OnlineCopyVisibility}"
+                                          Style="{StaticResource Works.Primary}" Height="37" Padding="17,0" />
+                          <sdk:WorkButton x:Name="PART_OnlineRemove" Command="{Binding OnlineRemove}" Content="删除线上会议" Visibility="{Binding OnlineDeleteVisibility}"
+                                          Foreground="{DynamicResource Works.Red}" Height="37" />
+                        </WrapPanel>
+                      </StackPanel>
+                      <Border Background="{DynamicResource Works.Rail}" Margin="0,15,0,0" Padding="12,10" CornerRadius="7" Visibility="{Binding OnlineStatusVisibility}">
+                        <StackPanel>
+                          <TextBlock Style="{StaticResource Works.BodyText}" Text="{Binding Status}" TextWrapping="Wrap" />
+                          <sdk:WorkButton x:Name="PART_OnlineStop" Command="{Binding OnlineStop}" Content="停止等待" ToolTip="停止等待 (Esc)" Style="{StaticResource Works.Outline}"
+                                          HorizontalAlignment="Left" Margin="0,8,0,0" Visibility="{Binding OnlineStopVisibility}" />
+                        </StackPanel>
+                      </Border>
+                    </StackPanel>
+                  </StackPanel>
+                </Border>
+              </StackPanel>
+            </ScrollViewer>
+          </Grid>
+          <Border Grid.Row="2" Visibility="{Binding CalendarPageVisibility}" Background="{DynamicResource Works.Surface}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,1,0,0" Padding="12,4">
             <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Status}" TextTrimming="CharacterEllipsis" Height="17" />
           </Border>
         </Grid>

@@ -71,6 +71,9 @@ public sealed record CalendarSeries(Guid Id, Guid CalendarId, string Uid, long R
 
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public CalendarMeetingLinks? Meeting { get; init; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public CalendarOnlineMeeting? OnlineMeeting { get; init; }
 }
 
 public readonly record struct CalendarOccurrenceKey(Guid SeriesId, DateOnly OriginalDate);
