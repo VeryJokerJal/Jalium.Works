@@ -426,6 +426,7 @@ JALIUM_WORKS_VERIFY_COMMANDS=restart "$1"
         $sampleEvidence -notcontains 'WORKS_WORD_PHONETIC_GUIDE_SDK_OK' -or
         $sampleEvidence -notcontains 'WORKS_WORD_SPEECH_OK' -or
         $sampleEvidence -notcontains 'WORKS_WORD_INK_OK' -or
+        $sampleEvidence -notcontains 'WORKS_MAIL_RULES_OK' -or
         $sampleEvidence -notcontains 'WORKS_PPT_CAPTIONS_OK' -or
         $sampleEvidence -notcontains 'WORKS_PPT_VIDEO_OK' -or
         $sampleEvidence -notcontains 'WORKS_PPT_DIAGRAM_OK' -or

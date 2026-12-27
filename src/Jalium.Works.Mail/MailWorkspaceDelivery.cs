@@ -41,6 +41,7 @@ public sealed partial class MailWorkspaceSession
     public async Task RemoveAccountAsync(Guid accountId, CancellationToken cancellationToken = default)
     {
         await using var connection = await AcquireSyncAsync(accountId, cancellationToken).ConfigureAwait(false);
+        await using var rulesLock = await AcquireRuleBookAsync(cancellationToken).ConfigureAwait(false);
         await using var handle = await AcquireAsync(cancellationToken).ConfigureAwait(false);
         var state = await ReadAsync(cancellationToken).ConfigureAwait(false);
         var account = FindAccount(state, accountId);
@@ -49,6 +50,9 @@ public sealed partial class MailWorkspaceSession
         await WriteAsync(state with
         {
             Revision = Next(state.Revision), Accounts = state.Accounts.Remove(account),
+            Rules = state.Rules.RemoveAll(rule => rule.AccountId == accountId),
+            RuleRevision = state.Rules.Any(rule => rule.AccountId == accountId) ? Next(state.RuleRevision) : state.RuleRevision,
+            Deployments = state.Deployments.RemoveAll(plan => plan.AccountId == accountId),
             InboxCursors = state.InboxCursors.RemoveAll(item => item.AccountId == accountId)
         }, cancellationToken).ConfigureAwait(false);
     }

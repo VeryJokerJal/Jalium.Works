@@ -67,11 +67,20 @@ public sealed partial class MailWorkspaceSession
             throw new InvalidDataException("本地邮箱已达到 500 封邮件或 512 MB 的上限。");
 
         var item = new MailItem(id, folder, false, false, [], DateTimeOffset.UtcNow);
+        var entry = ProcessNewMessage(state, new(item, data.Length), message);
         string path = MessagePath(id);
         await MailLocalFiles.WriteAtomicAsync(path, (file, token) => file.WriteAsync(data.AsMemory(), token).AsTask(), cancellationToken).ConfigureAwait(false);
-        await WriteAsync(state with { Revision = Next(state.Revision), Messages = state.Messages.Add(new(item, data.Length)) },
-            cancellationToken).ConfigureAwait(false);
-        return new(item, Remember(id, message));
+        try
+        {
+            await WriteAsync(state with { Revision = Next(state.Revision), Messages = state.Messages.Add(entry) },
+                cancellationToken).ConfigureAwait(false);
+        }
+        catch
+        {
+            File.Delete(path);
+            throw;
+        }
+        return new(entry.Item, Remember(id, message));
     }
 
     public async Task<MailConversationItem> GetMessageAsync(string id, CancellationToken cancellationToken = default)
@@ -257,6 +266,7 @@ public sealed partial class MailWorkspaceSession
                 ValidateDraft(draft);
             }
             ValidateDeliveryState(state);
+            ValidateRuleState(state);
             return state;
         }
         catch (JsonException error) { throw new InvalidDataException("本地邮箱索引无法读取。", error); }
@@ -333,10 +343,17 @@ public sealed partial class MailWorkspaceSession
     }
 }
 
-internal sealed record MailStoreEntry(MailItem Item, int Size, string? Digest = null, RemoteMailReference? Remote = null);
+internal sealed record MailStoreEntry(MailItem Item, int Size, string? Digest = null, RemoteMailReference? Remote = null)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public MailRuleReceipt? RuleReceipt { get; init; }
+}
 internal sealed record MailStoreState(int Schema, long Revision, ImmutableArray<MailStoreEntry> Messages, ImmutableArray<MailDraft> Drafts)
 {
     public ImmutableArray<MailAccount> Accounts { get; init; } = [];
+    public long RuleRevision { get; init; }
+    public ImmutableArray<MailRule> Rules { get; init; } = [];
+    public ImmutableArray<MailRuleDeployment> Deployments { get; init; } = [];
     public ImmutableArray<MailOutboxEntry> Outbox { get; init; } = [];
     public ImmutableArray<MailInboxCursor> InboxCursors { get; init; } = [];
     public ImmutableArray<MailOutboxItem> RecordedSubmissions { get; init; } = [];

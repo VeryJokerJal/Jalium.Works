@@ -563,6 +563,35 @@ SMTP 回执缺失时发件箱进入 `DeliveryUnknown`。服务器支持发现已
 
 Exchange、Microsoft Graph、OAuth2 授权及令牌刷新流程、服务器文件夹的双向同步待扩展。 [交付范围](DeliveryProfile.md)
 
+### 收件规则和自动回复
+
+在 `MailWorkspace` 中选择一封邮件，打开「收件规则」。左侧是执行顺序，窄窗口点选一条后进入编辑。按 `Ctrl+S` 保存，`Alt+↑`、`Alt+↓` 调整已保存规则的顺序，`Esc` 返回。切换或退出前会询问是否放弃未保存的编辑。模拟会包含当前编辑，只有「应用到本封」会在确认后对旧邮件执行已保存的本机规则。
+
+| 阶段 | 生效时机 | 能力与限制 |
+| --- | --- | --- |
+| `Client` | 首次导入到本地收件箱或同步到新邮件时 | 按账户、收发件地址、主题、可见正文和非内联附件筛选。可更改本地文件夹、已读、星标及分类。重复导入不触发。 |
+| `Server` | 选定账户的邮件服务器启用脚本并收到邮件时 | 可按收发件地址和主题筛选，设置服务器文件夹、已读、星标和外出自动回复。客户端退出后仍由邮件服务器执行。 |
+
+每个邮箱工作区最多 64 条规则。地址必须完整，收件人同时检查抄送。多个条件同时满足才命中，全部留空则匹配所有新邮件。服务器移动操作要求停止后续处理。每个账户只能启用一条自动回复，可设置 1 至 30 天的重复回复间隔。服务端正文和附件筛选暂未开放。
+
+```csharp
+var mailbox = await MailSdk.OpenWorkspaceAsync(directory, token);
+var book = await mailbox.GetRulesAsync(token);
+var rule = new MailRule(Guid.NewGuid(), "项目周报", MailRuleScope.Client,
+    new(SubjectContains: "周报"), new(MailFolder.Archive, Flag: true));
+var saved = await mailbox.SaveRulesAsync(book.Rules.Add(rule), book.Revision, token);
+var preview = await mailbox.PreviewRulesAsync(messageId, cancellationToken: token);
+var history = await mailbox.GetRuleReceiptAsync(messageId, token);
+```
+
+`preview.Decisions` 说明当前规则的匹配、跳过和停止原因。`history` 保留本机上一次实际命中时的名称、效果、时间和规则版本，编辑规则不会改写该记录。要重新应用时，先取得邮箱快照，检查模拟结果并征得用户确认，再把规则版本和邮箱版本传给 `ApplyClientRulesAsync`。遇到 `MailRevisionException` 请重新加载并核对变更。
+
+**发布到服务器**　`PrepareServerRulesAsync(accountId, token)` 仅生成 [Sieve 脚本](https://www.rfc-editor.org/rfc/rfc5228.html)和所需扩展清单。用户可以导出脚本自行审核。保存草案和导出都不会连接服务器。请先核对目标文件夹名称和账户，再显式确认发布。宿主将原计划和临时凭证传给 `PublishServerRulesAsync`。默认实现连接 IMAP 同主机的 [ManageSieve](https://www.rfc-editor.org/rfc/rfc5804.html) 4190 端口，验证 STARTTLS 后才使用 PLAIN 或 XOAUTH2。主机不同或端口不开放时可手动部署导出的脚本。
+
+发布过程检查扩展、现有活动脚本和上次读回的内容，拒绝覆盖其他活动脚本或意外变化的同名脚本。写入前先请求语法检查，激活后读回确认。协议没有跨客户端的原子更新保证。连接中断或冲突时请核对邮箱服务端的实际状态。全部停用并发布后保留未激活的脚本。移除本机账户会移除关联草案和本地发布记录，已发布的服务器规则需提前停用。
+
+[自动回复](https://www.rfc-editor.org/rfc/rfc5230.html)由服务器执行。脚本排除本人的邮件、常见列表和自动来信。模拟不发邮件，也无法判断实际投递信封、服务器去重历史或投递结果。界面显示上次确认的部署状态，尚未接入服务器逐封执行日志。可离线运行 [MailRulesExample](../samples/Jalium.Works.Sdk.Headless/MailRulesExample.cs) 检查本地回读及脚本生成。
+
 ## 来源授权与读取记录
 
 `WorksSession.SourceAccess` 把一次读取绑定到当前文档、修订和对象。它与附着在同一引擎会话上的编辑器共享。打开、排版和导出已有图片预览或工作簿缓存不请求外部来源。显式调用带来源绑定的查询预览会读取数据。

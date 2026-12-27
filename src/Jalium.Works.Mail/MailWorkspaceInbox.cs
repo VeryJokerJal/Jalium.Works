@@ -67,7 +67,7 @@ public sealed partial class MailWorkspaceSession
                 continue;
             }
             if (messages.Any(value => value.Item.Id == entry.Item.Id)) continue;
-            messages.Add(entry);
+            messages.Add(ProcessNewMessage(current, entry, mail.Message));
             additions.Add(mail);
         }
         if (messages.Count > MaximumMessages || messages.Sum(entry => (long)entry.Size) > MaximumStoredBytes)

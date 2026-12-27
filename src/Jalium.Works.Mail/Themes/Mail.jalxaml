@@ -96,7 +96,7 @@
                            PlaceholderText="imap.example.com" automation:AutomationProperties.Name="IMAP 主机" />
                   <TextBox x:Name="PART_IncomingPort" Grid.Column="1" Style="{StaticResource Mail.ComposeField}" MaxLength="5" Text="993"
                            Margin="7,0" automation:AutomationProperties.Name="IMAP 端口" />
-                  <ComboBox x:Name="PART_IncomingSecurity" Grid.Column="2" SelectedIndex="0" Height="35" automation:AutomationProperties.Name="IMAP 加密方式">
+                  <ComboBox Style="{StaticResource Works.ComboBox}" x:Name="PART_IncomingSecurity" Grid.Column="2" SelectedIndex="0" Height="35" automation:AutomationProperties.Name="IMAP 加密方式">
                     <ComboBoxItem Content="TLS" /><ComboBoxItem Content="STARTTLS" />
                   </ComboBox>
                 </Grid>
@@ -107,7 +107,7 @@
                            PlaceholderText="smtp.example.com" automation:AutomationProperties.Name="SMTP 主机" />
                   <TextBox x:Name="PART_OutgoingPort" Grid.Column="1" Style="{StaticResource Mail.ComposeField}" MaxLength="5" Text="465"
                            Margin="7,0" automation:AutomationProperties.Name="SMTP 端口" />
-                  <ComboBox x:Name="PART_OutgoingSecurity" Grid.Column="2" SelectedIndex="0" Height="35" automation:AutomationProperties.Name="SMTP 加密方式">
+                  <ComboBox Style="{StaticResource Works.ComboBox}" x:Name="PART_OutgoingSecurity" Grid.Column="2" SelectedIndex="0" Height="35" automation:AutomationProperties.Name="SMTP 加密方式">
                     <ComboBoxItem Content="TLS" /><ComboBoxItem Content="STARTTLS" />
                   </ComboBox>
                 </Grid>
@@ -115,7 +115,7 @@
             </Border>
             <DockPanel LastChildFill="False">
               <TextBlock DockPanel.Dock="Left" Style="{StaticResource Works.GroupLabel}" Text="认证方式" VerticalAlignment="Center" Margin="0,0,10,0" />
-              <ComboBox x:Name="PART_Authentication" DockPanel.Dock="Left" SelectedIndex="0" Height="34" MinWidth="180"
+              <ComboBox Style="{StaticResource Works.ComboBox}" x:Name="PART_Authentication" DockPanel.Dock="Left" SelectedIndex="0" Height="34" MinWidth="180"
                         automation:AutomationProperties.Name="邮箱认证方式">
                 <ComboBoxItem Content="密码或应用专用密码" /><ComboBoxItem Content="OAuth2 访问令牌" />
               </ComboBox>
@@ -193,25 +193,50 @@
     </Border>
   </DataTemplate>
 
+  <DataTemplate x:Key="Mail.RuleRow">
+    <sdk:WorkButton Command="{Binding Choose}" IsCurrent="{Binding IsCurrent}" AccessibleName="{Binding AccessibleName}"
+                    HorizontalContentAlignment="Stretch" Height="66" Padding="10,4" Margin="0,0,0,3">
+      <Grid>
+        <Grid.ColumnDefinitions><ColumnDefinition Width="31" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+        <TextBlock Style="{StaticResource Works.GroupLabel}" Text="{Binding Number}" Foreground="{DynamicResource Works.Accent}" Margin="0,2,0,0" />
+        <StackPanel Grid.Column="1">
+          <DockPanel LastChildFill="True">
+            <Border DockPanel.Dock="Right" Visibility="{Binding ActiveVisibility}" Background="{DynamicResource Works.Accent}"
+                    Width="7" Height="7" CornerRadius="4" Margin="6,0,0,0" VerticalAlignment="Center" ToolTip="已启用" />
+            <TextBlock DockPanel.Dock="Right" Visibility="{Binding InactiveVisibility}" Style="{StaticResource Works.SecondaryText}" Text="停用" Margin="6,0,0,0" />
+            <TextBlock Style="{StaticResource Works.BodyText}" Text="{Binding Title}" FontWeight="SemiBold" FontSize="14" TextTrimming="CharacterEllipsis" />
+          </DockPanel>
+          <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Description}" TextTrimming="CharacterEllipsis" Margin="0,5,0,0" />
+        </StackPanel>
+      </Grid>
+    </sdk:WorkButton>
+  </DataTemplate>
+
   <Style TargetType="{x:Type mail:MailWorkspace}">
     <Setter Property="Template">
       <ControlTemplate TargetType="{x:Type mail:MailWorkspace}">
         <Grid x:Name="PART_EditorSurface" Background="{DynamicResource Works.Paper}">
           <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="*" /><RowDefinition Height="Auto" /></Grid.RowDefinitions>
-          <Border Grid.Row="0" BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,0,0,1" Padding="17,10"
-                  Background="{DynamicResource Works.Surface}">
-            <DockPanel LastChildFill="False">
-              <TextBlock DockPanel.Dock="Left" Style="{StaticResource Works.SectionTitle}" FontSize="19" Text="邮件" VerticalAlignment="Center" Margin="1,0,19,0" />
-              <sdk:WorkButton DockPanel.Dock="Left" Style="{StaticResource Works.Primary}" Content="新建邮件" Icon="&#xE710;" Height="35"
-                              Command="{Binding NewDraftCommand}" Margin="0,0,7,0" automation:AutomationProperties.Name="新建邮件" />
-              <sdk:WorkButton DockPanel.Dock="Left" Style="{StaticResource Works.Outline}" Content="导入 EML" Icon="&#xE8E5;" Height="35"
-                              Command="{Binding ImportCommand}" automation:AutomationProperties.Name="导入 EML 邮件" />
-              <sdk:WorkButton DockPanel.Dock="Right" Style="{StaticResource Works.Outline}" Content="收取邮件" Icon="&#xE72C;" Height="35"
-                              Command="{Binding RefreshInboxCommand}" automation:AutomationProperties.Name="收取邮件" />
-            </DockPanel>
+          <Border Grid.Row="0" Visibility="{Binding Rules.MailVisibility}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,0,0,1"
+                  Padding="17,10" Background="{DynamicResource Works.Surface}">
+            <WrapPanel HorizontalSpacing="7" VerticalSpacing="6">
+              <TextBlock Style="{StaticResource Works.SectionTitle}" FontSize="19" Text="邮件" VerticalAlignment="Center" Margin="1,0,12,0" />
+              <sdk:WorkButton Style="{StaticResource Works.Primary}" Content="新建邮件" Icon="&#xE710;" Height="35"
+                              Command="{Binding NewDraftCommand}" AccessibleName="新建邮件" />
+              <sdk:WorkButton Style="{StaticResource Works.Outline}" Content="导入 EML" Icon="&#xE8E5;" Height="35"
+                              Command="{Binding ImportCommand}" AccessibleName="导入 EML 邮件" />
+              <sdk:WorkButton Style="{StaticResource Works.Outline}" Content="收取邮件" Icon="&#xE72C;" Height="35"
+                              Command="{Binding RefreshInboxCommand}" AccessibleName="收取邮件" />
+              <sdk:WorkButton x:Name="PART_OpenRules" Height="35" Command="{Binding OpenRulesCommand}" AccessibleName="收件规则与自动回复">
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                  <Path Data="M1,2 L17,2 L11,9 L11,15 L7,17 L7,9 Z" Stroke="{DynamicResource Works.Accent}" StrokeThickness="1.5" Width="18" Height="19" />
+                  <TextBlock Style="{StaticResource Works.BodyText}" Text="收件规则" Margin="7,0,0,0" VerticalAlignment="Center" />
+                </StackPanel>
+              </sdk:WorkButton>
+            </WrapPanel>
           </Border>
 
-          <Grid Grid.Row="1">
+          <Grid Grid.Row="1" Visibility="{Binding Rules.MailVisibility}">
             <Grid.ColumnDefinitions><ColumnDefinition Width="155" /><ColumnDefinition Width="290" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
             <Border Grid.Column="0" Background="{DynamicResource Works.Rail}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,0,1,0" Padding="10,17,10,10">
               <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
@@ -425,9 +450,213 @@
             </DockPanel>
           </Grid>
 
-          <Border Grid.Row="2" BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,1,0,0" Background="{DynamicResource Works.Surface}" Padding="14,5">
+          <Border Visibility="{Binding Rules.MailVisibility}" Grid.Row="2" BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,1,0,0" Background="{DynamicResource Works.Surface}" Padding="14,5">
             <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Status}" TextTrimming="CharacterEllipsis" Height="16" />
           </Border>
+
+          <Grid x:Name="PART_RuleSurface" Grid.RowSpan="3" Background="{DynamicResource Works.Surface}" Visibility="{Binding PanelVisibility}">
+            <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="*" /><RowDefinition Height="Auto" /></Grid.RowDefinitions>
+            <Border BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,0,0,1" Padding="14,10">
+              <WrapPanel HorizontalSpacing="14" VerticalSpacing="5">
+                <StackPanel Orientation="Horizontal">
+                  <sdk:WorkButton x:Name="PART_RuleBack" Command="{Binding Back}" AccessibleName="{Binding BackLabel}" ToolTip="返回 (Esc)" Padding="7,0">
+                    <StackPanel Orientation="Horizontal">
+                      <Path Data="M8,1 L2,7 L8,13 M2,7 L15,7" Stroke="{DynamicResource Works.Accent}" StrokeThickness="1.6" Width="16" Height="15" VerticalAlignment="Center" />
+                      <TextBlock Style="{StaticResource Works.BodyText}" Text="{Binding BackLabel}" Foreground="{DynamicResource Works.Accent}" Margin="7,0,0,0" />
+                    </StackPanel>
+                  </sdk:WorkButton>
+                  <Border Background="{DynamicResource Works.Line}" Width="1" Height="19" Margin="10,0,16,0" />
+                  <TextBlock Style="{StaticResource Works.SectionTitle}" FontSize="19" Text="收件规则" VerticalAlignment="Center" />
+                </StackPanel>
+                <StackPanel Orientation="Horizontal">
+                  <sdk:WorkButton x:Name="PART_RulesClient" Command="{Binding Client}" IsCurrent="{Binding ClientCurrent}" Content="本机" AccessibleName="本机规则" MinWidth="76" />
+                  <sdk:WorkButton x:Name="PART_RulesServer" Command="{Binding Server}" IsCurrent="{Binding ServerCurrent}" Content="服务器" AccessibleName="服务器规则与自动回复" MinWidth="76" Margin="3,0,0,0" />
+                </StackPanel>
+                <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Stage}" TextTrimming="CharacterEllipsis" MaxWidth="265" VerticalAlignment="Center" />
+              </WrapPanel>
+            </Border>
+            <Grid Grid.Row="1">
+              <Grid.ColumnDefinitions><ColumnDefinition Width="Auto" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+              <Border Width="{Binding ListWidth}" Background="{DynamicResource Works.Paper}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,0,1,0"
+                      Visibility="{Binding ListVisibility}" Padding="13,15,13,12">
+                <DockPanel LastChildFill="True">
+                  <StackPanel DockPanel.Dock="Top" Margin="3,0,3,14">
+                    <WrapPanel HorizontalSpacing="6" VerticalSpacing="5">
+                      <sdk:WorkButton x:Name="PART_NewRule" Style="{StaticResource Works.Primary}" Command="{Binding Add}" Content="新建规则" Icon="&#xE710;" AccessibleName="新建收件规则" />
+                      <sdk:WorkButton x:Name="PART_RuleAway" Style="{StaticResource Works.Outline}" Command="{Binding Away}" Visibility="{Binding ServerToolsVisibility}" Content="自动回复" AccessibleName="设置外出自动回复" />
+                    </WrapPanel>
+                    <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Subtitle}" TextWrapping="Wrap" Margin="3,12,3,0" />
+                  </StackPanel>
+                  <StackPanel DockPanel.Dock="Bottom" Visibility="{Binding ServerToolsVisibility}" Margin="3,8,3,0">
+                    <Border Height="1" Background="{DynamicResource Works.Line}" />
+                    <TextBlock Style="{StaticResource Works.GroupLabel}" Text="{Binding DeliveryState}" TextWrapping="Wrap" Margin="0,12,0,8" />
+                    <WrapPanel HorizontalSpacing="4" VerticalSpacing="5">
+                      <sdk:WorkButton x:Name="PART_RulePublish" Style="{StaticResource Works.Primary}" Command="{Binding Publish}" Content="{Binding PublishLabel}" AccessibleName="{Binding PublishLabel}" Padding="9,0" />
+                      <sdk:WorkButton Command="{Binding Export}" Content="导出脚本" AccessibleName="导出 Sieve 脚本" Padding="8,0" />
+                    </WrapPanel>
+                  </StackPanel>
+                  <DockPanel DockPanel.Dock="Top" LastChildFill="True" Margin="6,0,0,6">
+                    <sdk:WorkButton DockPanel.Dock="Right" Content="重新加载" Command="{Binding Reload}" Height="30" FontSize="12" AccessibleName="重新加载已保存的规则" />
+                    <TextBlock Style="{StaticResource Works.GroupLabel}" Text="{Binding ListLabel}" VerticalAlignment="Center" />
+                  </DockPanel>
+                  <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                    <StackPanel>
+                      <sdk:WorkItemsControl x:Name="PART_RuleList" ItemsSource="{Binding Rows}" ItemTemplate="{StaticResource Mail.RuleRow}" automation:AutomationProperties.Name="执行顺序" />
+                      <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding EmptyHint}" TextWrapping="Wrap" Margin="6,10,6,0" Visibility="{Binding NoRulesVisibility}" />
+                    </StackPanel>
+                  </ScrollViewer>
+                </DockPanel>
+              </Border>
+              <Grid Grid.Column="1" Visibility="{Binding DetailVisibility}">
+                <Grid.RowDefinitions><RowDefinition Height="*" /><RowDefinition Height="Auto" /></Grid.RowDefinitions>
+                <ScrollViewer x:Name="PART_RuleScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                  <StackPanel MaxWidth="820" Margin="21,18,21,23">
+                    <StackPanel Visibility="{Binding EmptyVisibility}" Margin="0,20,0,20">
+                      <Path Data="M2,4 L36,4 L36,28 L2,28 Z M2,5 L19,18 L36,5 M2,28 L14,15 M24,15 L36,28" Stroke="{DynamicResource Works.Accent}" StrokeThickness="2" Width="40" Height="32" HorizontalAlignment="Left" />
+                      <TextBlock Style="{StaticResource Works.SectionTitle}" Text="自动整理来信" Margin="0,14,0,6" />
+                      <TextBlock Style="{StaticResource Works.BodyText}" Text="{Binding EmptyHint}" TextWrapping="Wrap" />
+                    </StackPanel>
+                    <StackPanel Visibility="{Binding FormVisibility}">
+                      <DockPanel LastChildFill="True" Margin="0,0,0,14">
+                        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Visibility="{Binding ExistingVisibility}">
+                          <sdk:WorkButton Command="{Binding MoveUp}" Content="上移" ToolTip="上移 (Alt+↑)" AccessibleName="提前执行规则" Padding="8,0" Height="32" />
+                          <sdk:WorkButton Command="{Binding MoveDown}" Content="下移" ToolTip="下移 (Alt+↓)" AccessibleName="稍后执行规则" Padding="8,0" Height="32" />
+                          <sdk:WorkButton Command="{Binding Delete}" Content="删除" AccessibleName="删除当前规则" Padding="8,0" Height="32" />
+                        </StackPanel>
+                        <TextBlock Style="{StaticResource Works.SectionTitle}" Text="{Binding EditorTitle}" VerticalAlignment="Center" />
+                      </DockPanel>
+                      <WrapPanel HorizontalSpacing="14" VerticalSpacing="12" IsEnabled="{Binding Interactive}">
+                        <StackPanel Width="{Binding FieldWidth}">
+                          <TextBlock Style="{StaticResource Works.GroupLabel}" Text="规则名称" Margin="0,0,0,5" />
+                          <TextBox x:Name="PART_RuleName" Style="{StaticResource Works.Field}" Height="36" MaxLength="80" PlaceholderText="例如  项目周报"
+                                   Text="{Binding Name, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" automation:AutomationProperties.Name="规则名称" />
+                        </StackPanel>
+                        <StackPanel Width="{Binding FieldWidth}" Visibility="{Binding ClientVisibility}">
+                          <TextBlock Style="{StaticResource Works.GroupLabel}" Text="应用于" Margin="0,0,0,5" />
+                          <ComboBox Style="{StaticResource Works.ComboBox}" x:Name="PART_RuleAccount" Height="36" ItemsSource="{Binding AccountNames}" SelectedIndex="{Binding AccountIndex, Mode=TwoWay}"
+                                    automation:AutomationProperties.Name="应用于" />
+                        </StackPanel>
+                      </WrapPanel>
+                      <Border Height="1" Background="{DynamicResource Works.Line}" Margin="0,19,0,14" />
+                      <WrapPanel HorizontalSpacing="12" VerticalSpacing="3" Margin="0,0,0,11">
+                        <TextBlock Style="{StaticResource Works.SectionTitle}" FontSize="16" Text="匹配条件" />
+                        <TextBlock Style="{StaticResource Works.SecondaryText}" Text="同时满足已填写的条件。全部留空时匹配所有新邮件。" VerticalAlignment="Center" TextWrapping="Wrap" />
+                      </WrapPanel>
+                      <WrapPanel HorizontalSpacing="14" VerticalSpacing="12" IsEnabled="{Binding Interactive}">
+                        <StackPanel Width="{Binding FieldWidth}">
+                          <TextBlock Style="{StaticResource Works.GroupLabel}" Text="发件人" Margin="0,0,0,5" />
+                          <TextBox x:Name="PART_RuleSender" Style="{StaticResource Works.Field}" Height="36" MaxLength="320" PlaceholderText="完整邮箱地址"
+                                   Text="{Binding Sender, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" automation:AutomationProperties.Name="发件人" />
+                        </StackPanel>
+                        <StackPanel Width="{Binding FieldWidth}">
+                          <TextBlock Style="{StaticResource Works.GroupLabel}" Text="收件人或抄送" Margin="0,0,0,5" />
+                          <TextBox x:Name="PART_RuleRecipient" Style="{StaticResource Works.Field}" Height="36" MaxLength="320" PlaceholderText="完整邮箱地址"
+                                   Text="{Binding Recipient, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" automation:AutomationProperties.Name="收件人或抄送" />
+                        </StackPanel>
+                        <StackPanel Width="{Binding FieldWidth}">
+                          <TextBlock Style="{StaticResource Works.GroupLabel}" Text="主题包含" Margin="0,0,0,5" />
+                          <TextBox x:Name="PART_RuleSubject" Style="{StaticResource Works.Field}" Height="36" MaxLength="256" PlaceholderText="输入关键词"
+                                   Text="{Binding Subject, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" automation:AutomationProperties.Name="主题包含" />
+                        </StackPanel>
+                        <StackPanel Width="{Binding FieldWidth}" Visibility="{Binding ClientVisibility}">
+                          <TextBlock Style="{StaticResource Works.GroupLabel}" Text="正文包含" Margin="0,0,0,5" />
+                          <TextBox x:Name="PART_RuleBody" Style="{StaticResource Works.Field}" Height="36" MaxLength="512" PlaceholderText="输入关键词"
+                                   Text="{Binding Body, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" automation:AutomationProperties.Name="正文包含" />
+                        </StackPanel>
+                        <StackPanel Width="{Binding FieldWidth}" Visibility="{Binding ClientVisibility}">
+                          <TextBlock Style="{StaticResource Works.GroupLabel}" Text="附件" Margin="0,0,0,5" />
+                          <ComboBox Style="{StaticResource Works.ComboBox}" x:Name="PART_RuleAttachment" Height="36" SelectedIndex="{Binding AttachmentIndex, Mode=TwoWay}"
+                                    automation:AutomationProperties.Name="附件">
+                            <ComboBoxItem Content="不限" /><ComboBoxItem Content="有附件" /><ComboBoxItem Content="无附件" />
+                          </ComboBox>
+                        </StackPanel>
+                      </WrapPanel>
+                      <Border Height="1" Background="{DynamicResource Works.Line}" Margin="0,19,0,14" />
+                      <WrapPanel HorizontalSpacing="12" VerticalSpacing="3" Margin="0,0,0,11">
+                        <TextBlock Style="{StaticResource Works.SectionTitle}" FontSize="16" Text="执行操作" />
+                        <TextBlock Style="{StaticResource Works.SecondaryText}" Text="可同时执行多项操作。" VerticalAlignment="Center" TextWrapping="Wrap" />
+                      </WrapPanel>
+                      <WrapPanel HorizontalSpacing="14" VerticalSpacing="12" IsEnabled="{Binding Interactive}">
+                        <StackPanel Width="{Binding FieldWidth}">
+                          <TextBlock Style="{StaticResource Works.GroupLabel}" Text="移动到" Margin="0,0,0,5" />
+                          <ComboBox Style="{StaticResource Works.ComboBox}" x:Name="PART_RuleMove" Height="36" SelectedIndex="{Binding MoveIndex, Mode=TwoWay}"
+                                    automation:AutomationProperties.Name="移动到">
+                            <ComboBoxItem Content="保留在原处" /><ComboBoxItem Content="收件箱" /><ComboBoxItem Content="归档" /><ComboBoxItem Content="垃圾邮件" /><ComboBoxItem Content="回收站" />
+                          </ComboBox>
+                        </StackPanel>
+                        <Grid Width="{Binding FieldWidth}">
+                          <StackPanel Visibility="{Binding ClientVisibility}">
+                            <TextBlock Style="{StaticResource Works.GroupLabel}" Text="添加分类" Margin="0,0,0,5" />
+                            <TextBox x:Name="PART_RuleCategory" Style="{StaticResource Works.Field}" Height="36" MaxLength="40" PlaceholderText="可选"
+                                     Text="{Binding Category, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" automation:AutomationProperties.Name="添加分类" />
+                          </StackPanel>
+                          <StackPanel Visibility="{Binding ServerVisibility}">
+                            <TextBlock Style="{StaticResource Works.GroupLabel}" Text="服务器文件夹" Margin="0,0,0,5" />
+                            <TextBox x:Name="PART_RuleFolder" Style="{StaticResource Works.Field}" Height="36" MaxLength="180" PlaceholderText="留空使用所选目标的默认名称"
+                                     Text="{Binding Folder, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" automation:AutomationProperties.Name="服务器文件夹" />
+                          </StackPanel>
+                        </Grid>
+                        <StackPanel Width="{Binding FieldWidth}">
+                          <TextBlock Style="{StaticResource Works.GroupLabel}" Text="阅读状态" Margin="0,0,0,5" />
+                          <ComboBox Style="{StaticResource Works.ComboBox}" x:Name="PART_RuleRead" Height="36" SelectedIndex="{Binding ReadIndex, Mode=TwoWay}"
+                                    automation:AutomationProperties.Name="阅读状态">
+                            <ComboBoxItem Content="不更改" /><ComboBoxItem Content="标为已读" /><ComboBoxItem Content="标为未读" />
+                          </ComboBox>
+                        </StackPanel>
+                        <StackPanel Width="{Binding FieldWidth}">
+                          <TextBlock Style="{StaticResource Works.GroupLabel}" Text="星标" Margin="0,0,0,5" />
+                          <ComboBox Style="{StaticResource Works.ComboBox}" x:Name="PART_RuleFlag" Height="36" SelectedIndex="{Binding FlagIndex, Mode=TwoWay}"
+                                    automation:AutomationProperties.Name="星标">
+                            <ComboBoxItem Content="不更改" /><ComboBoxItem Content="添加星标" /><ComboBoxItem Content="取消星标" />
+                          </ComboBox>
+                        </StackPanel>
+                      </WrapPanel>
+                      <StackPanel Visibility="{Binding ServerVisibility}" IsEnabled="{Binding Interactive}">
+                      <Border Height="1" Background="{DynamicResource Works.Line}" Margin="0,19,0,14" />
+                      <WrapPanel HorizontalSpacing="12" VerticalSpacing="3" Margin="0,0,0,11">
+                        <TextBlock Style="{StaticResource Works.SectionTitle}" FontSize="16" Text="外出自动回复" />
+                        <TextBlock Style="{StaticResource Works.SecondaryText}" Text="留空时不回复。每个邮箱只能启用一条自动回复。" VerticalAlignment="Center" TextWrapping="Wrap" />
+                      </WrapPanel>
+                        <TextBox x:Name="PART_RuleReply" Style="{StaticResource Works.Field}" Height="115" MaxLength="2048" Padding="11,9"
+                                 AcceptsReturn="True" TextWrapping="Wrap" VerticalContentAlignment="Top" VerticalScrollBarVisibility="Auto"
+                                 Text="{Binding Reply, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" PlaceholderText="输入回复正文"
+                                 automation:AutomationProperties.Name="自动回复正文" Margin="0,0,0,11" />
+                        <StackPanel HorizontalAlignment="Left" Width="{Binding FieldWidth}">
+                          <TextBlock Style="{StaticResource Works.GroupLabel}" Text="给同一发件人的最短回复间隔" Margin="0,0,0,5" />
+                          <ComboBox Style="{StaticResource Works.ComboBox}" x:Name="PART_RuleDay" Height="36" ItemsSource="{Binding DayChoices}" SelectedIndex="{Binding DayIndex, Mode=TwoWay}"
+                                    automation:AutomationProperties.Name="给同一发件人的最短回复间隔" />
+                        </StackPanel>
+                      </StackPanel>
+                      <WrapPanel HorizontalSpacing="21" VerticalSpacing="6" Margin="0,15,0,3" IsEnabled="{Binding Interactive}">
+                        <CheckBox Style="{StaticResource Works.CheckBox}" MinHeight="32" x:Name="PART_RuleEnabled" IsChecked="{Binding Enabled, Mode=TwoWay}" Content="启用规则" automation:AutomationProperties.Name="启用规则" />
+                        <CheckBox Style="{StaticResource Works.CheckBox}" MinHeight="32" x:Name="PART_RuleStop" IsChecked="{Binding Stop, Mode=TwoWay}" Content="命中后停止处理" automation:AutomationProperties.Name="命中后停止处理后续规则" />
+                      </WrapPanel>
+                    </StackPanel>
+                    <Border Visibility="{Binding SampleVisibility}" Background="{DynamicResource Works.Paper}" CornerRadius="9" Padding="14,12" Margin="0,16,0,0">
+                      <StackPanel>
+                        <TextBlock Style="{StaticResource Works.GroupLabel}" Text="{Binding SampleName}" TextTrimming="CharacterEllipsis" />
+                        <WrapPanel HorizontalSpacing="6" VerticalSpacing="5" Margin="0,9,0,0">
+                          <sdk:WorkButton x:Name="PART_RuleTest" Style="{StaticResource Works.Outline}" Command="{Binding Test}" Content="模拟执行" AccessibleName="模拟执行，包含未保存的编辑" />
+                          <sdk:WorkButton x:Name="PART_RuleApply" Command="{Binding Apply}" Visibility="{Binding ApplyVisibility}" Content="应用到本封" AccessibleName="将已保存的规则应用到当前邮件" />
+                        </WrapPanel>
+                        <TextBlock x:Name="PART_RulePreview" Style="{StaticResource Works.BodyText}" Text="{Binding Preview}" TextWrapping="Wrap" Visibility="{Binding PreviewVisibility}" Margin="0,10,0,0" />
+                      </StackPanel>
+                    </Border>
+                  </StackPanel>
+                </ScrollViewer>
+                <Border Grid.Row="1" Visibility="{Binding FormVisibility}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,1,0,0" Padding="18,10">
+                  <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                    <sdk:WorkButton x:Name="PART_RuleDiscard" Command="{Binding Discard}" Content="取消编辑" AccessibleName="撤销未保存的更改" Margin="0,0,9,0" />
+                    <sdk:WorkButton x:Name="PART_RuleSave" Command="{Binding Save}" Style="{StaticResource Works.Primary}" Content="{Binding SaveLabel}"
+                                    AccessibleName="{Binding SaveLabel}" ToolTip="保存 (Ctrl+S)" MinWidth="101" />
+                  </StackPanel>
+                </Border>
+              </Grid>
+            </Grid>
+            <Border Grid.Row="2" Background="{DynamicResource Works.Rail}" Padding="17,8" Visibility="{Binding NoticeVisibility}">
+              <TextBlock x:Name="PART_RuleNotice" Style="{StaticResource Works.BodyText}" Text="{Binding Notice}" TextWrapping="Wrap" />
+            </Border>
+          </Grid>
         </Grid>
       </ControlTemplate>
     </Setter>

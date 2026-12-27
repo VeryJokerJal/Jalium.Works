@@ -28,6 +28,8 @@ public sealed partial class MailWorkspace : Control, IDisposable
 
     static MailWorkspace() => DefaultStyleKeyProperty.OverrideMetadata(typeof(MailWorkspace), new FrameworkPropertyMetadata(typeof(MailWorkspace)));
 
+    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(RuleTools))]
+    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(RuleRow))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(MailView))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(FolderRow))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(MessageRow))]
@@ -39,6 +41,7 @@ public sealed partial class MailWorkspace : Control, IDisposable
     {
         _view = new(this);
         SetValue(TemplateStateKey, _view);
+        PreviewKeyDown += RulesKey;
         Loaded += OnLoaded;
         Unloaded += OnUnloaded;
     }
@@ -50,11 +53,13 @@ public sealed partial class MailWorkspace : Control, IDisposable
     {
         if (_surface is not null) _surface.ClearValue(DataContextProperty);
         if (_search is not null) _search.KeyDown -= SearchKey;
+        DetachRules();
         base.OnApplyTemplate();
         _surface = GetTemplateChild("PART_EditorSurface") as FrameworkElement;
         _search = GetTemplateChild("PART_MailSearch") as TextBox;
         if (_surface is not null) _surface.DataContext = TemplateState;
         if (_search is not null) _search.KeyDown += SearchKey;
+        AttachRules();
     }
 
     public async Task ImportFileAsync(string path, CancellationToken cancellationToken = default)
@@ -80,6 +85,8 @@ public sealed partial class MailWorkspace : Control, IDisposable
     {
         if (_disposed) return;
         _disposed = true;
+        PreviewKeyDown -= RulesKey;
+        DetachRules();
         Loaded -= OnLoaded;
         Unloaded -= OnUnloaded;
         if (_search is not null) _search.KeyDown -= SearchKey;

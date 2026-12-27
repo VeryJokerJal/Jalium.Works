@@ -193,7 +193,7 @@ public sealed partial class MailWorkspace
         private async Task RemoveAccountAsync()
         {
             if (ActiveAccount is not { } account ||
-                !await _owner.ConfirmDeliveryActionAsync("移除邮箱账户", $"移除 {account.Address} 的连接设置。本机缓存的邮件会保留。", "移除账户")) return;
+                !await _owner.ConfirmDeliveryActionAsync("移除邮箱账户", $"移除 {account.Address} 的连接设置和该账户的本地规则，保留缓存邮件。已发布的服务器规则仍会执行，如需停用请先在收件规则中发布停用。", "移除账户")) return;
             await Session.RemoveAccountAsync(account.Id, Token);
             _credentials.Remove(account.Id);
             if (_credentials.Count == 0) _deliveryTimer.Stop();

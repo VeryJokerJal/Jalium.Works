@@ -28,6 +28,8 @@ public sealed partial class MailWorkspace
         internal MailView(MailWorkspace owner)
         {
             _owner = owner;
+            Rules = new RuleTools(owner);
+            OpenRulesCommand = Action(OpenRulesAsync);
             _autosave = new DispatcherTimer(DispatcherPriority.Background, owner.Dispatcher) { Interval = TimeSpan.FromMilliseconds(650) };
             _autosave.Tick += SaveTick;
             _deliveryTimer = new DispatcherTimer(DispatcherPriority.Background, owner.Dispatcher) { Interval = TimeSpan.FromSeconds(4) };
@@ -364,7 +366,7 @@ public sealed partial class MailWorkspace
 
         private void Requery()
         {
-            foreach (var command in new[] { NewDraftCommand, ImportCommand, SearchCommand, ClearSearchCommand, ArchiveCommand, JunkCommand,
+            foreach (var command in new[] { OpenRulesCommand, NewDraftCommand, ImportCommand, SearchCommand, ClearSearchCommand, ArchiveCommand, JunkCommand,
                 TrashCommand, InboxCommand, ReadCommand, FlagCommand, ExportCommand, SaveDraftCommand, ExportDraftCommand, CloseDraftCommand,
                 ToggleRecipientsCommand, RememberSenderCommand, CreateTaskCommand, ToggleTaskCommand, ShowTaskCommand }) command.Requery();
             foreach (var row in Folders) row.Open.Requery();

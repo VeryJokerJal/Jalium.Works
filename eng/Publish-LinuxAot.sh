@@ -56,6 +56,7 @@ env -u DISPLAY -u WAYLAND_DISPLAY "$sample" "$proof/workbook.pdf" > "$proof/sdk-
 grep -Fq 'Reopened a DOCX link and its bookmark.' "$proof/sdk-local.txt"
 grep -Fxq WORKS_WORD_SPEECH_OK "$proof/sdk-local.txt"
 grep -Fxq WORKS_WORD_INK_OK "$proof/sdk-local.txt"
+grep -Fxq WORKS_MAIL_RULES_OK "$proof/sdk-local.txt"
 grep -Fxq WORKS_PPT_CAPTIONS_OK "$proof/sdk-local.txt"
 grep -Fxq WORKS_PPT_VIDEO_OK "$proof/sdk-local.txt"
 grep -Fxq WORKS_PPT_DIAGRAM_OK "$proof/sdk-local.txt"
