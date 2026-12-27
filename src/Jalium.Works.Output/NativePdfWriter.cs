@@ -9,8 +9,9 @@ using static Jalium.Works.Output.NativePdfSyntax;
 namespace Jalium.Works.Output;
 
 /// <summary>Writes a vector PDF from positioned page operations using only the base class library.</summary>
-internal sealed class NativePdfWriter(string title, string? subject = null)
+internal sealed class NativePdfWriter(string title, string? subject = null, PdfPressJob? press = null)
 {
+    internal PdfPressJob? Press => press;
     private readonly List<NativePdfPage> _pages = [];
     private readonly Dictionary<NativePdfFont, NativePdfFontUse> _fonts = [];
     private readonly Dictionary<NativePdfImage, int> _images = [];
@@ -24,6 +25,7 @@ internal sealed class NativePdfWriter(string title, string? subject = null)
     {
         if (_pages.Count == 1_000) throw new InvalidOperationException("The PDF exceeds the page budget.");
         var page = new NativePdfPage(this, width, height);
+        press?.AddPage(width, height);
         _pages.Add(page);
         return page;
     }
@@ -63,14 +65,25 @@ internal sealed class NativePdfWriter(string title, string? subject = null)
     {
         if (_images.TryGetValue(image, out int index)) return index;
         index = _images.Count + 1;
+        if (image.Alpha is not null) press?.ObserveOpacity(0);
         _images.Add(image, index);
         return index;
     }
 
-    internal void RegisterAlpha(byte alpha) => _alphas.Add(alpha);
+    internal void RegisterAlpha(byte alpha)
+    {
+        press?.ObserveOpacity(alpha);
+        _alphas.Add(alpha);
+    }
 
     internal int RegisterHorizontalGradient(uint left, uint right)
     {
+        press?.ObserveGradient();
+        if (press?.Options.Grayscale == true)
+        {
+            left = FixedPageColor.Grayscale(left);
+            right = FixedPageColor.Grayscale(right);
+        }
         var pair = (left, right);
         if (_horizontalGradients.TryGetValue(pair, out int resource)) return resource;
         resource = _horizontalGradients.Count + 1;
@@ -203,7 +216,9 @@ internal sealed class NativePdfWriter(string title, string? subject = null)
     private void WriteResources(NativePdfObjects pdf, int shared,
         List<(NativePdfFontUse Use, byte[] Bytes, string Name)> programs, bool archival)
     {
-        var resources = new StringBuilder("<< /Font << ");
+        var resources = new StringBuilder("<< ");
+        press?.WriteSpaces(pdf, resources);
+        resources.Append("/Font << ");
         foreach (var (font, program, name) in programs)
             resources.Append("/F").Append(font.Resource).Append(' ').Append(font.Write(pdf, program, name)).Append(" 0 R ");
         resources.Append(">> /ExtGState << ");
@@ -269,7 +284,7 @@ internal sealed class NativePdfWriter(string title, string? subject = null)
         return id;
     }
 
-    private static void WritePage(NativePdfObjects pdf, int pageId, NativePdfPage page, int pages, int shared,
+    private void WritePage(NativePdfObjects pdf, int pageId, NativePdfPage page, int pages, int shared,
         bool archival, bool transparency)
     {
         int stream = pdf.Reserve();
@@ -292,7 +307,7 @@ internal sealed class NativePdfWriter(string title, string? subject = null)
         string annotations = links.Length == 0 ? "" : $" /Annots [{References(links)}]";
         string group = transparency ? " /Group << /Type /Group /S /Transparency /CS /DeviceRGB >>" : "";
         pdf.Object(pageId, $"<< /Type /Page /Parent {pages} 0 R /MediaBox [0 0 {Number(page.Width)} {Number(page.Height)}] " +
-            $"/Resources {shared} 0 R /Contents {stream} 0 R{annotations}{group} >>");
+            $"/Resources {shared} 0 R /Contents {stream} 0 R{annotations}{group}{press?.Boxes(page.Width, page.Height)} >>");
     }
 
     private static string LinkQuadPoints(IEnumerable<NativePdfRect> areas, double pageHeight)

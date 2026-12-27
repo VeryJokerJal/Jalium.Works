@@ -222,6 +222,18 @@ internal sealed class NativePdfTextProgram(byte[] bytes, NativePdfReadBudget bud
                 RequireCount(0);
                 EndMarkedContent(markedBase);
                 return;
+            case "cs":
+            case "CS":
+                RequireCount(1);
+                _resources.VerifySeparation(Name(0));
+                _state = operation == "cs" ? _state with { FillSpot = true } : _state with { StrokeSpot = true };
+                return;
+            case "scn":
+            case "SCN":
+                RequireCount(1);
+                if (!(operation == "scn" ? _state.FillSpot : _state.StrokeSpot) || Number(0) is < 0 or > 1)
+                    throw NativePdfStructure.Invalid();
+                return;
             case "g":
             case "G":
             case "rg":
@@ -229,6 +241,7 @@ internal sealed class NativePdfTextProgram(byte[] bytes, NativePdfReadBudget bud
             case "k":
             case "K":
                 RequireCount(operation.Length == 2 ? 3 : operation is "k" or "K" ? 4 : 1);
+                _state = operation is "g" or "rg" or "k" ? _state with { FillSpot = false } : _state with { StrokeSpot = false };
                 for (int i = 0; i < _arguments.Count; i++) _ = Number(i);
                 return;
             case "gs":
@@ -815,7 +828,8 @@ internal sealed class NativePdfTextProgram(byte[] bytes, NativePdfReadBudget bud
     private enum OperandKind { Number, Name, String, Array, Dictionary }
     private readonly record struct Operand(OperandKind Kind, double Number = 0, string? Text = null, NativePdfValueRange Range = default);
     private readonly record struct TextState(NativePdfTextFont? Font, double Points, double HorizontalScale, double CharacterSpacing,
-        double WordSpacing, double Leading, double Rise, int RenderingMode = 0, bool FillVisible = true);
+        double WordSpacing, double Leading, double Rise, int RenderingMode = 0, bool FillVisible = true,
+        bool FillSpot = false, bool StrokeSpot = false);
     private readonly record struct Baseline(double X, double Y, double DirX, double DirY);
 
     private static Baseline GetBaseline(NativePdfTextMatrix matrix)

@@ -469,6 +469,130 @@
       </StackPanel>
     </Border>
   </DataTemplate>
+  <Style TargetType="{x:Type works:PdfPressSettings}">
+    <Setter Property="Template">
+      <ControlTemplate TargetType="{x:Type works:PdfPressSettings}">
+        <ScrollViewer x:Name="PART_PressSurface" MaxWidth="510" MaxHeight="510" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
+          <StackPanel Margin="2,0,5,2">
+            <DockPanel Margin="0,0,0,9">
+              <TextBlock DockPanel.Dock="Right" Style="{StaticResource Works.SecondaryText}" Text="PDF 1.7" VerticalAlignment="Center" />
+              <TextBlock Style="{StaticResource Works.BodyText}" FontWeight="SemiBold" Text="输出颜色" />
+            </DockPanel>
+            <Border CornerRadius="9" Background="{DynamicResource Works.Rail}" Padding="2">
+              <UniformGrid Columns="4">
+                <sdk:WorkButton x:Name="PART_PressRgb" Content="sRGB" AccessibleName="使用 sRGB 输出" Height="34" Margin="1" Padding="3,0"
+                                Command="{Binding Mode}" CommandParameter="Rgb" IsCurrent="{Binding Rgb}" />
+                <sdk:WorkButton x:Name="PART_PressGray" Content="灰度" AccessibleName="将整份文档转为灰度" Height="34" Margin="1" Padding="3,0"
+                                Command="{Binding Mode}" CommandParameter="Gray" IsCurrent="{Binding Gray}" />
+                <sdk:WorkButton x:Name="PART_PressSpot" Content="专色" AccessibleName="设置专色印版" Height="34" Margin="1" Padding="3,0"
+                                Command="{Binding Mode}" CommandParameter="Spot" IsCurrent="{Binding Spot}" />
+                <sdk:WorkButton x:Name="PART_PressProcess" Content="CMYK" AccessibleName="指定 CMYK 墨量" Height="34" Margin="1" Padding="3,0"
+                                Command="{Binding Mode}" CommandParameter="Process" IsCurrent="{Binding Process}" />
+              </UniformGrid>
+            </Border>
+            <Border Background="{DynamicResource Works.Paper}" BorderBrush="{DynamicResource Works.Line}"
+                    BorderThickness="1" CornerRadius="10" Padding="11,11,11,10" Margin="0,10,0,0">
+              <StackPanel>
+                <Grid>
+                  <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="32" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                  <StackPanel>
+                    <DockPanel Margin="0,0,0,5">
+                      <sdk:WorkButton x:Name="PART_PressNext" DockPanel.Dock="Right" Visibility="{Binding SampleVisibility}" Command="{Binding Next}"
+                                      Content="换色" AccessibleName="切换到下一个文档取样色" ToolTip="切换文档取样色" Height="26" Padding="5,0"
+                                      Foreground="{DynamicResource Works.Accent}" />
+                      <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding SourceLabel}" VerticalAlignment="Center" />
+                    </DockPanel>
+                    <Border x:Name="PART_PressSourceChip" Background="{Binding SourceBrush}" Height="42" CornerRadius="6"
+                            BorderBrush="{DynamicResource Works.Line}" BorderThickness="1" />
+                    <TextBox x:Name="PART_PressSource" Style="{StaticResource Works.Field}" Height="32" Margin="0,6,0,0" MaxLength="7" Padding="7,2"
+                             Text="{Binding Source, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" automation:AutomationProperties.Name="源色，井号加六位十六进制数字" />
+                  </StackPanel>
+                  <Path Grid.Column="1" Data="M1,6 L17,6 M11,1 L17,6 L11,11" Stroke="{DynamicResource Works.Secondary}" StrokeThickness="1.5"
+                        Width="18" Height="12" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="0,0,0,6" />
+                  <StackPanel Grid.Column="2">
+                    <TextBlock Style="{StaticResource Works.SecondaryText}" Text="屏幕预览" Height="26" Margin="0,0,0,5" VerticalAlignment="Center" />
+                    <Border x:Name="PART_PressOutputChip" Background="{Binding OutputBrush}" Height="42" CornerRadius="6"
+                            BorderBrush="{DynamicResource Works.Line}" BorderThickness="1" />
+                    <TextBlock Style="{StaticResource Works.BodyText}" Text="{Binding OutputHex}" Margin="0,12,0,0" FontWeight="SemiBold" />
+                  </StackPanel>
+                </Grid>
+                <TextBlock Style="{StaticResource Works.SecondaryText}" Foreground="{DynamicResource Works.Accent}"
+                           Visibility="{Binding DescriptionVisibility}" Text="{Binding Comparison}" HorizontalAlignment="Right" Margin="0,4,0,0" />
+                <TextBlock Style="{StaticResource Works.SecondaryText}" TextWrapping="Wrap" Text="{Binding Description}" Margin="0,4,0,0"
+                           Visibility="{Binding DescriptionVisibility}" LineHeight="19" />
+                <Border Background="{DynamicResource Works.WarnTint}" CornerRadius="7" Padding="10,7" Visibility="{Binding ErrorVisibility}" Margin="0,8,0,0">
+                  <TextBlock x:Name="PART_PressError" Style="{StaticResource Works.SecondaryText}" Text="{Binding Error}" Foreground="{DynamicResource Works.Warn}"
+                             TextWrapping="Wrap" LineHeight="19" automation:AutomationProperties.Name="{Binding Error}" />
+                </Border>
+              </StackPanel>
+            </Border>
+            <StackPanel Visibility="{Binding SpotVisibility}" Margin="0,11,0,0">
+              <TextBlock Style="{StaticResource Works.BodyText}" Text="专色名称" FontWeight="SemiBold" Margin="0,0,0,5" />
+              <TextBox x:Name="PART_PressSpotName" Style="{StaticResource Works.Field}" Height="34" MaxLength="80"
+                       Text="{Binding SpotName, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" automation:AutomationProperties.Name="印厂专色名称" />
+              <UniformGrid Columns="2" Margin="0,5,0,0">
+                <sdk:WorkButton x:Name="PART_PressKeep" Style="{StaticResource Works.Outline}" Content="独立印版" AccessibleName="保留专色独立印版"
+                                Command="{Binding ConvertSpot}" CommandParameter="Keep" IsCurrent="{Binding Keep}" Margin="0,1,3,1" Height="32" Padding="4,0" />
+                <sdk:WorkButton x:Name="PART_PressConvert" Style="{StaticResource Works.Outline}" Content="转为 sRGB" AccessibleName="改用 sRGB 替代色"
+                                Command="{Binding ConvertSpot}" CommandParameter="Srgb" IsCurrent="{Binding Convert}" Margin="3,1,0,1" Height="32" Padding="4,0" />
+              </UniformGrid>
+            </StackPanel>
+            <UniformGrid Columns="4" Margin="0,11,0,0" Visibility="{Binding ProcessVisibility}">
+                <StackPanel Margin="3,0">
+                  <StackPanel Orientation="Horizontal" Margin="0,0,0,4">
+                    <Border Background="#008EB8" CornerRadius="5" Width="10" Height="10" VerticalAlignment="Center" />
+                    <TextBlock Style="{StaticResource Works.SecondaryText}" Text="C %" Margin="5,0,0,0" />
+                  </StackPanel>
+                  <TextBox x:Name="PART_PressCyan" Style="{StaticResource Works.Field}" Height="33" MaxLength="6" Padding="6,2"
+                           Text="{Binding Cyan, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" automation:AutomationProperties.Name="C 青色墨量百分比" />
+                </StackPanel>
+                <StackPanel Margin="3,0">
+                  <StackPanel Orientation="Horizontal" Margin="0,0,0,4">
+                    <Border Background="#C04281" CornerRadius="5" Width="10" Height="10" VerticalAlignment="Center" />
+                    <TextBlock Style="{StaticResource Works.SecondaryText}" Text="M %" Margin="5,0,0,0" />
+                  </StackPanel>
+                  <TextBox x:Name="PART_PressMagenta" Style="{StaticResource Works.Field}" Height="33" MaxLength="6" Padding="6,2"
+                           Text="{Binding Magenta, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" automation:AutomationProperties.Name="M 品红墨量百分比" />
+                </StackPanel>
+                <StackPanel Margin="3,0">
+                  <StackPanel Orientation="Horizontal" Margin="0,0,0,4">
+                    <Border Background="#F3C738" CornerRadius="5" Width="10" Height="10" VerticalAlignment="Center" />
+                    <TextBlock Style="{StaticResource Works.SecondaryText}" Text="Y %" Margin="5,0,0,0" />
+                  </StackPanel>
+                  <TextBox x:Name="PART_PressYellow" Style="{StaticResource Works.Field}" Height="33" MaxLength="6" Padding="6,2"
+                           Text="{Binding Yellow, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" automation:AutomationProperties.Name="Y 黄色墨量百分比" />
+                </StackPanel>
+                <StackPanel Margin="3,0">
+                  <StackPanel Orientation="Horizontal" Margin="0,0,0,4">
+                    <Border Background="#28353A" CornerRadius="5" Width="10" Height="10" VerticalAlignment="Center" />
+                    <TextBlock Style="{StaticResource Works.SecondaryText}" Text="K %" Margin="5,0,0,0" />
+                  </StackPanel>
+                  <TextBox x:Name="PART_PressBlack" Style="{StaticResource Works.Field}" Height="33" MaxLength="6" Padding="6,2"
+                           Text="{Binding Black, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" automation:AutomationProperties.Name="K 黑色墨量百分比" />
+                </StackPanel>
+            </UniformGrid>
+            <UniformGrid Columns="2" Margin="0,13,0,0">
+              <StackPanel Margin="0,0,5,0">
+                <TextBlock Style="{StaticResource Works.SecondaryText}" Text="每边出血 · mm" Margin="0,0,0,5" />
+                <TextBox x:Name="PART_PressBleed" Style="{StaticResource Works.Field}" Height="34" MaxLength="7"
+                         Text="{Binding Bleed, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" automation:AutomationProperties.Name="每边出血毫米数" />
+              </StackPanel>
+              <StackPanel Margin="5,0,0,0">
+                <TextBlock Style="{StaticResource Works.SecondaryText}" Text="图片下限 · dpi" Margin="0,0,0,5" />
+                <TextBox x:Name="PART_PressDpi" Style="{StaticResource Works.Field}" Height="34" MaxLength="4"
+                         Text="{Binding Dpi, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" automation:AutomationProperties.Name="图片最低分辨率，每英寸点数" />
+              </StackPanel>
+            </UniformGrid>
+            <DockPanel Margin="0,9,0,0">
+              <Path DockPanel.Dock="Left" Data="M5,1 L5,17 M1,5 L17,5 M13,1 L13,17 M1,13 L17,13" Stroke="{DynamicResource Works.Muted}"
+                    StrokeThickness="1.2" Width="18" Height="18" Margin="0,1,7,0" VerticalAlignment="Top" />
+              <TextBlock Style="{StaticResource Works.SecondaryText}" TextWrapping="Wrap" LineHeight="19" Text="从现有页面向内裁切。出血区域需预先铺好图文。" />
+            </DockPanel>
+          </StackPanel>
+        </ScrollViewer>
+      </ControlTemplate>
+    </Setter>
+  </Style>
   <Style TargetType="{x:Type works:PdfTaggedExportSettings}">
     <Setter Property="Template">
       <ControlTemplate TargetType="{x:Type works:PdfTaggedExportSettings}">

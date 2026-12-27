@@ -113,6 +113,7 @@ public static partial class DocumentOutput
                     var printable = printColors?.Image(image) ?? image;
                     images.Add(image, encoded = new(printable.Width, printable.Height, printable.Pixels));
                 }
+                writer.Press?.ObserveImage(number, encoded, bounds, _transform);
                 page.DrawImage(encoded, new(bounds.Left, bounds.Top, bounds.Width, bounds.Height), opacity);
             }
 

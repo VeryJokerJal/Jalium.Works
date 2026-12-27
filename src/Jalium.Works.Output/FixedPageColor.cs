@@ -9,7 +9,7 @@ internal static class FixedPageColor
     internal const uint Transparent = 0;
 
     internal static uint Rgb(byte red, byte green, byte blue, byte alpha = 255) =>
-        (uint)alpha << 24 | (uint)red << 16 | (uint)green << 8 | blue;
+        new SrgbColor(red, green, blue, alpha).Argb;
 
     internal static uint Parse(string? value, uint fallback)
     {
@@ -29,12 +29,7 @@ internal static class FixedPageColor
         return expanded;
     }
 
-    internal static uint Grayscale(uint argb)
-    {
-        int red = (byte)(argb >> 16), green = (byte)(argb >> 8), blue = (byte)argb;
-        byte gray = (byte)((299 * red + 587 * green + 114 * blue) / 1000);
-        return Rgb(gray, gray, gray, (byte)(argb >> 24));
-    }
+    internal static uint Grayscale(uint argb) => SrgbColor.FromArgb(argb).Grayscale().Argb;
 
     internal static NativePdfColor Pdf(uint argb) =>
         new((byte)(argb >> 16), (byte)(argb >> 8), (byte)argb, (byte)(argb >> 24));

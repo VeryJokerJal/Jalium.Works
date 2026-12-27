@@ -268,11 +268,12 @@ public static partial class DocumentOutput
             return CreateFixedPagePdf(title, archival);
         }
 
-        internal PdfArtifact CreateFixedPagePdf(string title, bool archival, int? wordPageCount = null)
+        internal PdfArtifact CreateFixedPagePdf(string title, bool archival, int? wordPageCount = null, PdfPressJob? press = null)
         {
             using var stream = new MemoryStream();
-            var output = new NativePdfWriter(title, $"Document {snapshot.Document.Id:D}, revision {snapshot.Revision}");
-            var printColors = PrintColors();
+            var output = new NativePdfWriter(title, $"Document {snapshot.Document.Id:D}, revision {snapshot.Revision}", press);
+            var printColors = press?.Options.Grayscale == true
+                ? new PresentationPrintColorConversion(PresentationPrintColor.Grayscale, token) : PrintColors();
             if (snapshot.Document is TextDocument word)
                 _wordPdfNavigation = WordPdfNavigation.Create(word);
             var fonts = new Dictionary<ManagedOpenTypeFace, NativePdfFont>();

@@ -15,7 +15,7 @@ internal sealed record NativePdfTextSearchPage(NativePdfPageMetadata Frame, IEnu
 
 internal sealed record NativePdfTextResources(Func<string, NativePdfTextFont> Font,
     Func<string, NativePdfTextForm?> XObject, Func<string, bool?> VerifyPaint, Action<string> VerifyShading,
-    Func<string, ReadOnlyMemory<byte>> MarkedProperties);
+    Func<string, ReadOnlyMemory<byte>> MarkedProperties, Action<string> VerifySeparation);
 
 internal sealed record NativePdfTextForm(NativePdfReference Reference, byte[] Content, NativePdfBox Bounds,
     NativePdfTextMatrix Matrix, NativePdfTextResources? Resources);

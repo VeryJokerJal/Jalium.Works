@@ -447,6 +447,21 @@ public sealed partial class WorksSession : IAsyncDisposable
         long? revision = null, bool allowLoss = false, CancellationToken cancellationToken = default)
         => ExportCoreAsync(output, title, revision, allowLoss, settings ?? FixedPageSettings.Capture(), cancellationToken);
 
+    /// <summary>Prepares a press PDF and its preflight report at the requested revision, without writing a file.</summary>
+    public Task<PdfPressResult> PreparePressPdfAsync(string title, PdfPressOptions options, FixedPageSettings? settings = null,
+        long? revision = null, bool allowLoss = false, CancellationToken cancellationToken = default)
+        => Start(async token =>
+        {
+            var notices = Engine.IsPasswordProtected ? Compatibility.Add(DocumentStore.PasswordProtectionLoss) : Compatibility;
+            if (!allowLoss && notices.Any(notice => notice.Impact == CompatibilityImpact.PotentialLoss))
+                throw new CompatibilityException(new SavePreview(DocumentFormat.Pdf, notices));
+            var snapshot = GetSnapshot(revision);
+            settings ??= FixedPageSettings.Capture();
+            if (settings.WorksheetSource is null && WorksheetSource(snapshot) is { } source)
+                settings = settings with { WorksheetSource = source };
+            return await DocumentOutput.RenderPressPdfAsync(snapshot, title, options, settings, token).ConfigureAwait(false);
+        }, cancellationToken, "export");
+
     private Task<PdfArtifact> ExportCoreAsync(Stream output, string title, long? revision, bool allowLoss,
         FixedPageSettings? settings, CancellationToken cancellationToken)
         => Start(async token =>

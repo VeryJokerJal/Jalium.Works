@@ -44,12 +44,15 @@ internal static class NativePdfArchive
             new XElement(rdf + "li", new XAttribute(XNamespace.Xml + "lang", "x-default"), value)));
     }
 
+    internal static void WriteSrgbProfile(NativePdfObjects pdf, int profile) =>
+        pdf.Stream(profile, "/N 3", SrgbProfile.Value);
+
     internal static string WriteCatalogEntries(NativePdfObjects pdf, byte[] metadata)
     {
         int xml = pdf.Reserve(), intent = pdf.Reserve(), profile = pdf.Reserve();
         pdf.RawObject(xml, Encoding.ASCII.GetBytes($"<< /Type /Metadata /Subtype /XML /Length {metadata.Length} >>"),
             metadata, stream: true);
-        pdf.Stream(profile, "/N 3", SrgbProfile.Value);
+        WriteSrgbProfile(pdf, profile);
         pdf.Object(intent, $"<< /Type /OutputIntent /S /GTS_PDFA1 /OutputConditionIdentifier (sRGB IEC61966-2.1) " +
             $"/DestOutputProfile {profile} 0 R >>");
         return $" /Metadata {xml} 0 R /OutputIntents [{intent} 0 R]";

@@ -557,14 +557,12 @@ internal sealed class FixedRasterSurface
 
     private void Blend(int offset, uint color, int alpha)
     {
-        int dstFactor = _pixels[offset + 3] * (255 - alpha);
-        int combined = alpha * 255 + dstFactor;
-        _pixels[offset] = Channel((byte)(color >> 16), _pixels[offset]);
-        _pixels[offset + 1] = Channel((byte)(color >> 8), _pixels[offset + 1]);
-        _pixels[offset + 2] = Channel((byte)color, _pixels[offset + 2]);
-        _pixels[offset + 3] = (byte)((combined + 127) / 255);
-
-        byte Channel(byte source, byte dest) => (byte)((source * alpha * 255 + dest * dstFactor + combined / 2) / combined);
+        var source = new SrgbColor((byte)(color >> 16), (byte)(color >> 8), (byte)color, (byte)alpha);
+        var pixel = source.Over(new(_pixels[offset], _pixels[offset + 1], _pixels[offset + 2], _pixels[offset + 3]));
+        _pixels[offset] = pixel.Red;
+        _pixels[offset + 1] = pixel.Green;
+        _pixels[offset + 2] = pixel.Blue;
+        _pixels[offset + 3] = pixel.Alpha;
     }
 
     private void Composite(int offset, PremultipliedPixel source, double coverage)

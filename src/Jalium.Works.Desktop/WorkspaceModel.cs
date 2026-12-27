@@ -929,10 +929,13 @@ internal sealed partial class WorkspaceModel : Bindable, IDisposable
                 return;
         }
         const string formats = "PDF 文档 (*.pdf)|*.pdf|归档 PDF/A-2b (*.pdf)|*.pdf";
+        var choices = tab.Kind == DocumentKind.Text ? formats + "|带标签 PDF/UA-1 (*.pdf)|*.pdf" : formats;
+        int pressIndex = tab.Kind == DocumentKind.Text ? 4 : 3;
+        if (tab.Kind != DocumentKind.Pdf) choices += "|印前 PDF (*.pdf)|*.pdf";
         var picker = new SaveFileDialog
         {
             Title = "导出 PDF", DefaultExt = ".pdf",
-            Filter = tab.Kind == DocumentKind.Text ? formats + "|带标签 PDF/UA-1 (*.pdf)|*.pdf" : formats,
+            Filter = choices,
             InitialDirectory = DialogDirectory(tab.Session.Path)
         };
         if (picker.ShowDialog(_window) != true)
@@ -945,7 +948,9 @@ internal sealed partial class WorkspaceModel : Bindable, IDisposable
         {
             var snapshot = tab.Session.Snapshot;
             var printSource = PrintSource(snapshot, tab.Session.Path, tab.Title);
-            if (picker.FilterIndex == 3 && snapshot.Document.Kind == DocumentKind.Text)
+            if (picker.FilterIndex == pressIndex && tab.Kind != DocumentKind.Pdf)
+                await ExportPressPdfAsync(tab, snapshot, output, printSource);
+            else if (picker.FilterIndex == 3 && snapshot.Document.Kind == DocumentKind.Text)
             {
                 var options = new PdfTaggedExportSettings { LanguageTag = System.Globalization.CultureInfo.CurrentUICulture.Name };
                 var choice = await _window.ShowContentDialogAsync(new ContentDialog

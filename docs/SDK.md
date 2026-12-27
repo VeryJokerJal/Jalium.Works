@@ -4636,6 +4636,42 @@ XLSX 写入可编辑的原生 `bubbleChart` 和 `radarChart`，JWORK 保存绑�
 
 `ExcelSdk.SetSparklineGroup` 提交折线、柱形或盈亏组。每个目标单元格对应本工作簿中的一行或一列连续源数据。`GetSparkline` 返回指定修订的单格投影，`DeleteSparkline` 与 `DeleteSparklineGroup` 支持单图与整组撤销。网格和固定页面共用轴范围、特殊点与空格规则，原生 XLSX 和 JWORK 保留设置。[迷你图示例](../samples/Jalium.Works.Sdk.Headless/WorksheetSparklineExample.cs)
 
+## 色彩与印前 PDF
+
+在 Word、Excel 或 PowerPoint 中选择“导出 PDF”，文件类型选择“印前 PDF”。选择 sRGB、灰度、专色或 CMYK，核对取样色、每边出血和图片最低分辨率，再打开印前检查。桌面面板一次配置一个源色，SDK 可为同一次输出指定多项。确认保存时使用已检查的 PDF 字节。
+
+```csharp
+var options = new PdfPressOptions
+{
+    Bleed = PdfBleed.Millimeters(3),
+    MinimumImageDpi = 300,
+    SpotPolicy = PdfSpotPolicy.KeepSeparation,
+    Inks = [
+        new(new SrgbColor(36, 72, 130), new CmykInk(.8, .52, .12, .04)),
+        new(new SrgbColor(224, 104, 32), SpotName: "Sun Orange")
+    ]
+};
+var revision = session.GetSnapshot().Revision;
+var result = await session.PreparePressPdfAsync("产品手册", options, revision: revision);
+foreach (var ink in result.Report.Inks)
+    Console.WriteLine($"{ink.Mapping.Source.Hex} → {ink.Disposition} × {ink.PaintCount}");
+foreach (var notice in result.Report.Notices)
+    Console.WriteLine(notice.Message);
+// 宿主确认检查结果后可调用 await result.SaveAsync(path)。
+```
+
+无会话宿主可调用 `DocumentOutput.RenderPressPdfAsync`。导出采用 PDF 1.7，报告提供实际绘制次数、成品尺寸、字体替换与缺字、图片放置分辨率、透明度和墨色处理。PDF/X 认证、总墨量限制、叠印、印刷机 ICC 转换与实际印版校样不在此流程内。
+
+| 项目 | 处理规则 |
+| --- | --- |
+| sRGB 与透明度 | 使用嵌入的 sRGB 配置作为 PDF 的默认 RGB 色彩空间。[源覆盖合成](https://www.w3.org/TR/compositing-1/#simplealphacompositing)按编码后的通道计算。灰度使用 299、587、114 的千分比权重并保留透明度 |
+| 样本 | `DocumentOutput.GetPressColorSamples` 从有限数量的样式中提取候选颜色。报告以实际渲染为准。两个 `SrgbColor` 调用 `Compare` 可以测量最大通道偏差和相同纸色上的 ΔE76，使用 [sRGB 的 D65 白点](https://www.w3.org/TR/css-color-4/#color-conversion-code) |
+| CMYK | 匹配向量填充、描边与文字的 RGB 值，按印厂指定的四个 0 到 1 的设备墨量写入。屏幕采用简单减色近似。未匹配的颜色、图片和渐变保留 sRGB |
+| 专色 | 按名称写入 [Separation 色彩空间](https://opensource.adobe.com/dc-acrobat-sdk-docs/pdfstandards/pdfreference1.7old.pdf#page=265)，以源色作为满色调替代色。`ConvertToSrgb` 使用替代色并报告，`Reject` 停止导出。透明度与墨量分别处理 |
+| 出血 | 页面已有的图文覆盖介质框和出血框。裁切框从四边向内缩进指定的点数。示例的 3 毫米出血会将成品宽和高各缩小 6 毫米。请事先铺好边缘内容 |
+
+[无界面印前示例](../samples/Jalium.Works.Sdk.Headless/PdfPressExample.cs) 检查三种文档的色样、分色结果、出血和替代色。印前设置由 `Jalium.Works.Pdf` 中可替换模板的 `PdfPressSettings` 提供，计算和写入位于 `Jalium.Works.Output`，只依赖 Engine 和 .NET。
+
 ## 固定页面环境和字体
 
 Word 使用受支持的静态 TrueType 字体时，`ExportWithEnvironmentAsync` 和 `RenderPagePngAsync` 共用自有 Unicode 双向排序和 OpenType 整形。阿拉伯文保留跨样式连写，阿拉伯文和希伯来文的附标位置由字体表计算。`DocumentOutput.ReadPdfTextAsync` 按原文顺序读取字簇，`DocumentOutput.SearchPdfTextAsync` 返回命中页及选区。Windows 和 Linux 均验证了该流程的 Native AOT 运行。部分南亚和东南亚文字可通过 Windows DirectWrite 兼容路径整形。 [Linux Native AOT 部署](Aot.md)

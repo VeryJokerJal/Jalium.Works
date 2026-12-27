@@ -135,7 +135,23 @@ internal sealed partial class NativePdfStructure
         var verifiedShading = new HashSet<string>(StringComparer.Ordinal);
         Dictionary<string, NativePdfValueRange>? properties = null;
         var propertiesByName = new Dictionary<string, ReadOnlyMemory<byte>>(StringComparer.Ordinal);
-        return new(Font, ResolveObject, VerifyPaint, VerifyShading, MarkedProperties);
+        Dictionary<string, NativePdfValueRange>? colorSpaces = null;
+        var verifiedInks = new HashSet<string>(StringComparer.Ordinal);
+        return new(Font, ResolveObject, VerifyPaint, VerifyShading, MarkedProperties, VerifySeparation);
+
+        void VerifySeparation(string name)
+        {
+            if (verifiedInks.Contains(name)) return;
+            colorSpaces ??= ReadResourceGroup(resources, "ColorSpace");
+            var cursor = OpenPageValue(Required(colorSpaces, name), out bool indirect);
+            cursor.OpenArray();
+            if (cursor.ReadName() != "Separation" || cursor.ReadName() is "None" or "All" ||
+                cursor.ReadName() != "DeviceRGB") throw Invalid();
+            var tint = ReadDictionary(TakeExcerptValue(ref cursor));
+            if (ReadInteger(Required(tint, "FunctionType")) != 2 || !cursor.TryCloseArray()) throw Invalid();
+            FinishPageValue(ref cursor, indirect);
+            verifiedInks.Add(name);
+        }
 
         NativePdfTextFont Font(string name)
         {

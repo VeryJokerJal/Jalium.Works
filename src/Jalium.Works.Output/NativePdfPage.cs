@@ -310,8 +310,18 @@ internal sealed class NativePdfPage
     private void SetColor(NativePdfColor color, bool stroke)
     {
         _owner.RegisterAlpha(color.Alpha);
-        _commands.Append("/G").Append(color.Alpha).Append(" gs\n")
-            .Append(NativePdfSyntax.Number(color.Red / 255d)).Append(' ')
+        _commands.Append("/G").Append(color.Alpha).Append(" gs\n");
+        if (_owner.Press is { } job)
+        {
+            if (job.WriteInk(_commands, color, stroke)) return;
+            if (job.Options.Grayscale)
+            {
+                var gray = new SrgbColor(color.Red, color.Green, color.Blue).Grayscale().Red;
+                _commands.Append(NativePdfSyntax.Number(gray / 255d)).Append(stroke ? " G\n" : " g\n");
+                return;
+            }
+        }
+        _commands.Append(NativePdfSyntax.Number(color.Red / 255d)).Append(' ')
             .Append(NativePdfSyntax.Number(color.Green / 255d)).Append(' ')
             .Append(NativePdfSyntax.Number(color.Blue / 255d)).Append(stroke ? " RG\n" : " rg\n");
     }
