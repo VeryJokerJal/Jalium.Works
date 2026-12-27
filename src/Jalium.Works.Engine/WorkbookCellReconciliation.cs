@@ -59,6 +59,34 @@ internal static class WorkbookCellReconciliation
         return Apply(head, writes.ToImmutable());
     }
 
+    // Only for the in-session, cell-only undo chain, which is already in one coordinate space.
+    // A later edit to the same cell must never be erased, even if its value happens to equal the old value.
+    internal static WorkbookDocument ReplayIndependent(WorkbookDocument basis, WorkbookDocument change,
+        WorkbookDocument head, CancellationToken token)
+    {
+        if (basis.Id != head.Id || change.Id != basis.Id || basis.Coordinates?.Revision != change.Coordinates?.Revision ||
+            basis.Coordinates?.Revision != head.Coordinates?.Revision ||
+            !basis.Sheets.Select(sheet => sheet.Id).SequenceEqual(change.Sheets.Select(sheet => sheet.Id)) ||
+            !basis.Sheets.Select(sheet => sheet.Id).SequenceEqual(head.Sheets.Select(sheet => sheet.Id)))
+            throw Conflict("工作表结构已变化，无法确认编辑位置。");
+        var edits = CellChanges(basis, change, token);
+        foreach (var edit in edits)
+        {
+            token.ThrowIfCancellationRequested();
+            var prior = basis.Sheets.First(item => item.Id == edit.SheetId);
+            var now = head.Sheets.First(item => item.Id == edit.SheetId);
+            foreach (var address in edit.Values.Keys)
+            {
+                token.ThrowIfCancellationRequested();
+                if (WithoutCache(prior.Cells.GetValueOrDefault(address)) != WithoutCache(now.Cells.GetValueOrDefault(address)))
+                    throw CellConflict(now.Name, address);
+            }
+        }
+        if (edits.IsEmpty || !EqualModel(WithoutViewport(Apply(basis, edits)), WithoutViewport(change)))
+            throw Conflict("事务包含超出单元格范围的修改，无法拆分。");
+        return Apply(head, edits);
+    }
+
     internal static bool TryMove(ImmutableArray<WorkbookCoordinateStep> steps, Guid sheet, CellAddress address,
         out CellAddress destination)
     {

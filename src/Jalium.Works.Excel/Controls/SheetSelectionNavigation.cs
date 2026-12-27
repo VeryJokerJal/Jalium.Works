@@ -49,6 +49,13 @@ public partial class ExcelEditor
             _addressBox?.Focus();
             _addressBox?.SelectAll();
         }
+        else if (input.Key == Key.F7 && input.KeyboardModifiers == (ModifierKeys.Control | ModifierKeys.Shift))
+        {
+            if (!_tools.Filters.Toggle.CanExecute(null)) return false;
+            _tools.Filters.Toggle.Execute(null);
+        }
+        else if (input.Key == Key.Escape && _tools.Filters.IsOpen)
+            _tools.Filters.Dismiss();
         else if (input.Key == Key.Escape && _tools.Navigation.IsOpen)
         {
             _tools.Navigation.Close();

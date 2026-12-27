@@ -241,6 +241,7 @@ public partial class ExcelEditor : DocumentPane, ICellGridEditHost
         _formulaTarget = null;
         ObserveWorksheetTabs();
         _views.Clear();
+        _tools.Filters.ResetProfiles();
         CancelSelectionSummary();
         _tools.Navigation.Close();
         _tools.Search.Close(restoreFocus: false);
@@ -558,6 +559,7 @@ public partial class ExcelEditor : DocumentPane, ICellGridEditHost
         _tools.Navigation.Refresh();
         _tools.DataCards.Refresh();
         _tools.Embedded.Refresh();
+        RefreshViewNotice();
         if (_grid is not { } grid || ActiveSheet is not { } sheet)
         {
             ClearFormulaTarget();

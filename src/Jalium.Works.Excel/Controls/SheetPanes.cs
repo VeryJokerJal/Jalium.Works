@@ -132,6 +132,7 @@ public partial class ExcelEditor
     private void BindWorksheetPanes(Worksheet? sheet, bool reset)
     {
         var previous = _grid?.Capture();
+        _tools.Filters.Project(sheet);
         var state = sheet is not null ? WorksheetView(sheet) : WorksheetWindowState.Default;
         bool secondary = ScopedWorkbookWindowId is not null;
         var layout = HasSplitTemplate ? secondary ? state.SplitView : sheet?.SplitView : null;
@@ -170,7 +171,8 @@ public partial class ExcelEditor
                 grid.Zoom = Zoom;
                 grid.ShowFormulas = ShowFormulas;
                 grid.ReferenceStyle = ReferenceStyle;
-                grid.SetSheet(sheet, _calculation, !CanEdit, frozenPane: state.FrozenPane);
+                grid.SetSheet(_tools.Filters.ProjectedSheet ?? sheet, _calculation, !CanEdit, frozenPane: state.FrozenPane,
+                    viewRows: _tools.Filters.ProjectedRows);
                 if (restore)
                 {
                     if (view is not null) grid.Restore(PaneSelection(view, pane.Kind));

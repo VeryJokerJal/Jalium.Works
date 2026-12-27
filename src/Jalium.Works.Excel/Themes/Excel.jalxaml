@@ -1516,7 +1516,7 @@
       </ControlTemplate>
     </Setter>
   </Style>
-  <Style x:Key="Works.ValidationSelect" TargetType="{x:Type ComboBox}">
+  <Style x:Key="Works.ValidationSelect" TargetType="{x:Type ComboBox}" BasedOn="{StaticResource Works.ComboBox}">
     <Setter Property="Background" Value="{DynamicResource Works.Surface}" />
     <Setter Property="Foreground" Value="{DynamicResource Works.Ink}" />
     <Setter Property="BorderBrush" Value="{DynamicResource Works.Line}" />
@@ -1997,7 +1997,7 @@
                   <StackPanel Style="{StaticResource Works.ToolbarGroup}">
                     <sdk:WorkButton Height="30" Padding="8,0" Content="排序" IsCurrent="{Binding Sort.IsOpen}" Command="{Binding Sort.Toggle}" />
                     <sdk:WorkButton Height="30" Padding="8,0" Content="筛选" IsCurrent="{Binding Filters.IsActive}" Command="{Binding Filters.Toggle}"
-                                    AccessibleName="筛选工作表" />
+                                    AccessibleName="筛选工作表与个人视图" ToolTip="筛选与个人视图（Ctrl+Shift+F7）" />
                     <sdk:WorkButton Height="30" Padding="8,0" Content="高级筛选" IsCurrent="{Binding Filters.Advanced.Active}"
                                     Command="{Binding Filters.Advanced.Toggle}" AccessibleName="高级条件范围筛选" />
                     <sdk:WorkButton Height="30" Padding="8,0" Content="数据整理" IsCurrent="{Binding Cleanup.IsOpen}" Command="{Binding Cleanup.Toggle}" />
@@ -2064,6 +2064,12 @@
                   </StackPanel>
                 </WrapPanel>
                 <WrapPanel ItemHeight="34" Visibility="{Binding ViewTools}">
+                  <ComboBox Style="{StaticResource Works.ComboBox}" Width="104" Height="32" ToolTip="选择工作表阅读主题"
+                            Visibility="{Binding Filters.RibbonThemeVisibility}" Margin="0,0,7,0"
+                            SelectedIndex="{Binding ReadingTheme, RelativeSource={RelativeSource TemplatedParent}, Converter={StaticResource Works.DocumentReadingThemeIndex}, Mode=TwoWay}"
+                            automation:AutomationProperties.Name="工作表阅读主题">
+                    <ComboBoxItem Content="原色" /><ComboBoxItem Content="暗色" /><ComboBoxItem Content="高对比" />
+                  </ComboBox>
                   <StackPanel Style="{StaticResource Works.ToolbarGroup}">
                     <sdk:WorkButton Height="30" Padding="9,0" Content="冻结窗格" IsCurrent="{Binding FreezeOpen}"
                                     Command="{Binding ToggleFreezeCommand}" />
@@ -2144,6 +2150,14 @@
             </DockPanel>
           </Border>
           <StackPanel Grid.Row="2">
+            <Border x:Name="PART_PeerOverlap" Margin="13,3,13,4" Padding="10,6" CornerRadius="6"
+                    Background="{DynamicResource Works.Selection}" Visibility="{Binding SelectionNoticeVisibility}"
+                    automation:AutomationProperties.Name="{Binding SelectionNotice}" ToolTip="{Binding SelectionNotice}">
+              <DockPanel>
+                <sdk:WorkGlyph DockPanel.Dock="Left" Text="&#xE716;" Foreground="{DynamicResource Works.Accent}" FontSize="15" Margin="0,0,8,0" />
+                <TextBlock Text="{Binding SelectionNotice}" Style="{StaticResource Works.BodyText}" TextWrapping="Wrap" />
+              </DockPanel>
+            </Border>
             <Border x:Name="PART_FormulaDiagnostic" Margin="13,3,13,4" Padding="8,5" CornerRadius="8"
                     BorderBrush="{DynamicResource Works.Line}" BorderThickness="1" Background="{DynamicResource Works.Surface}"
                     Visibility="{Binding FormulaDiagnostic.Visibility}" ToolTip="{Binding FormulaDiagnostic.Description}"
@@ -3626,93 +3640,110 @@
                 <TextBlock Grid.Row="3" Style="{StaticResource Works.SecondaryText}" Text="{Binding Names.Status}" TextWrapping="Wrap" Margin="0,6,0,0" />
               </Grid>
             </Border>
-            <Border DockPanel.Dock="Right" Width="306" Background="{DynamicResource Works.Surface}" BorderBrush="{DynamicResource Works.Line}"
+            <Border DockPanel.Dock="Right" Width="{Binding Filters.PaneWidth}" Background="{DynamicResource Works.Surface}" BorderBrush="{DynamicResource Works.Line}"
                     BorderThickness="1,0,0,0" Visibility="{Binding Filters.Visibility}">
               <DockPanel Margin="14,13,14,13" LastChildFill="True">
-                <StackPanel DockPanel.Dock="Top" Margin="0,0,0,14">
+                <StackPanel DockPanel.Dock="Top" Margin="0,0,0,10">
                   <DockPanel LastChildFill="True">
-                    <sdk:WorkButton DockPanel.Dock="Right" Style="{StaticResource Works.IconButton}" Icon="&#xE711;"
+                    <sdk:WorkButton DockPanel.Dock="Right" x:Name="PART_CloseFilter" Style="{StaticResource Works.IconButton}" Icon="&#xE711;"
                                     Command="{Binding Filters.Toggle}" AccessibleName="关闭筛选面板" />
                     <TextBlock Style="{StaticResource Works.SectionTitle}" Text="筛选数据" FontSize="17" VerticalAlignment="Center" />
                   </DockPanel>
-                  <Border CornerRadius="6" Padding="9,7" Margin="0,6,0,0" Background="{DynamicResource Works.Paper}"
-                          BorderBrush="{DynamicResource Works.Line}" BorderThickness="1">
-                    <DockPanel LastChildFill="True">
-                      <sdk:WorkButton DockPanel.Dock="Right" Height="24" Padding="6,0" Margin="6,0,0,0" Content="重新应用"
-                                      Visibility="{Binding Filters.ReapplyVisibility}" Command="{Binding Filters.Reapply}"
-                                      AccessibleName="重新计算并应用当前工作表的筛选" />
-                      <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Filters.Summary}"
-                                 VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
-                    </DockPanel>
-                  </Border>
+                  <DockPanel Margin="0,9,0,0">
+                    <sdk:WorkButton DockPanel.Dock="Right" x:Name="PART_ManageView" Style="{StaticResource Works.IconButton}" Icon="&#xE712;"
+                                    Width="32" Height="34" Visibility="{Binding Filters.ProfileVisibility}" Margin="5,0,0,0"
+                                    Command="{Binding Filters.ManageView}" AccessibleName="重命名或删除个人视图" ToolTip="管理个人视图" />
+                    <sdk:WorkButton DockPanel.Dock="Right" x:Name="PART_NewView" Style="{StaticResource Works.Outline}"
+                                    Height="34" Margin="6,0,0,0" Padding="8,0" Content="新建" Command="{Binding Filters.NewView}"
+                                    AccessibleName="从当前筛选新建个人视图" ToolTip="复制当前筛选为个人视图，只在本窗口保留" />
+                    <ComboBox x:Name="PART_FilterView" Height="34" Style="{StaticResource Works.ComboBox}" ItemsSource="{Binding Filters.ViewNames}"
+                              SelectedIndex="{Binding Filters.ViewIndex, Mode=TwoWay}" automation:AutomationProperties.Name="工作簿或个人筛选视图" />
+                  </DockPanel>
                 </StackPanel>
                 <StackPanel DockPanel.Dock="Bottom" Margin="0,10,0,0">
                   <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Filters.Status}" TextWrapping="Wrap" Margin="0,0,0,5" />
                   <DockPanel LastChildFill="True" Margin="0,0,0,4">
-                    <sdk:WorkButton DockPanel.Dock="Right" Height="35" Padding="8,0" Margin="6,0,0,0" Content="清除全部"
+                    <sdk:WorkButton DockPanel.Dock="Right" Height="35" Padding="8,0" Margin="6,0,0,0" Content="清除全部" x:Name="PART_ClearFilter"
                                     Command="{Binding Filters.Clear}" AccessibleName="清除当前对象的全部筛选条件" />
-                    <sdk:WorkButton Style="{StaticResource Works.Primary}" Height="35" Content="应用筛选" Command="{Binding Filters.Apply}"
+                    <sdk:WorkButton Style="{StaticResource Works.Primary}" Height="35" x:Name="PART_ApplyFilter" Content="{Binding Filters.ApplyLabel}" Command="{Binding Filters.Apply}"
                                     HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
                   </DockPanel>
                 </StackPanel>
-                <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-                  <StackPanel IsEnabled="{Binding Filters.CanWrite}">
-                    <TextBlock Style="{StaticResource Works.GroupLabel}" Text="筛选对象" Margin="0,0,0,4" />
-                    <ComboBox Style="{StaticResource Works.ValidationSelect}" ItemsSource="{Binding Filters.Scopes}"
-                              SelectedIndex="{Binding Filters.ScopeIndex, Mode=TwoWay}" Height="35" Margin="0,0,0,11"
-                              automation:AutomationProperties.Name="筛选对象" />
-                    <TextBlock Style="{StaticResource Works.GroupLabel}" Text="筛选区域" Margin="0,0,0,4" />
-                    <DockPanel LastChildFill="True" Margin="0,0,0,11">
-                      <sdk:WorkButton DockPanel.Dock="Right" Style="{StaticResource Works.Outline}" Height="34" Padding="7,0"
-                                      Command="{Binding Filters.UseSelection}" Content="用选区" Margin="6,0,0,0"
-                                      Visibility="{Binding Filters.UseSelectionVisibility}" />
-                      <TextBox Style="{StaticResource Works.Field}" Height="34" PlaceholderText="A1:D20" MaxLength="30"
-                               IsReadOnly="{Binding Filters.FixedRange}" Text="{Binding Filters.Range, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
-                               automation:AutomationProperties.Name="筛选范围" />
-                    </DockPanel>
-                    <TextBlock Style="{StaticResource Works.GroupLabel}" Text="条件列" Margin="0,0,0,4" />
-                    <DockPanel LastChildFill="True" Margin="0,0,0,11">
-                      <sdk:WorkButton DockPanel.Dock="Right" Height="34" Padding="7,0" Command="{Binding Filters.RemoveColumn}"
-                                      Content="清除此列" AccessibleName="清除当前列的筛选条件" Margin="6,0,0,0" />
-                      <TextBox Style="{StaticResource Works.Field}" Height="34" MaxLength="3" PlaceholderText="B"
-                               Text="{Binding Filters.Column, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" automation:AutomationProperties.Name="筛选列" />
-                    </DockPanel>
-                    <TextBlock Style="{StaticResource Works.GroupLabel}" Text="筛选方式" Margin="0,0,0,4" />
-                    <ComboBox Style="{StaticResource Works.ValidationSelect}" ItemContainerStyle="{StaticResource Works.ValidationOption}"
-                              SelectedIndex="{Binding Filters.Mode, Mode=TwoWay}" Height="36" Margin="0,0,0,10"
-                              automation:AutomationProperties.Name="筛选方式">
-                      <ComboBoxItem Style="{StaticResource Works.ValidationOption}" Content="匹配指定值" />
-                      <ComboBoxItem Style="{StaticResource Works.ValidationOption}" Content="比较条件" />
-                      <ComboBoxItem Style="{StaticResource Works.ValidationOption}" Content="日期分组" />
-                      <ComboBoxItem Style="{StaticResource Works.ValidationOption}" Content="前／后 N 项" />
-                      <ComboBoxItem Style="{StaticResource Works.ValidationOption}" Content="颜色或图标" />
-                      <ComboBoxItem Style="{StaticResource Works.ValidationOption}" Content="动态条件" />
-                    </ComboBox>
-                    <StackPanel Visibility="{Binding Filters.ValuesVisibility}">
-                      <TextBlock Style="{StaticResource Works.GroupLabel}" Text="匹配值" Margin="0,0,0,4" />
-                      <TextBox Style="{StaticResource Works.Field}" Height="82" Padding="8,7" MaxLength="32767"
-                               AcceptsReturn="True" TextWrapping="Wrap" VerticalContentAlignment="Top" PlaceholderText="每行一个值"
-                               Text="{Binding Filters.Values, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" automation:AutomationProperties.Name="筛选匹配值" />
-                      <CheckBox Content="包含空白单元格" IsChecked="{Binding Filters.IncludeBlank, Mode=TwoWay}" Margin="0,7,0,0" />
-                    </StackPanel>
-                    <StackPanel Visibility="{Binding Filters.ComparisonVisibility}">
+                <ScrollViewer x:Name="PART_FilterScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                  <StackPanel>
+                    <Border Visibility="{Binding Filters.ManagementVisibility}" Background="{DynamicResource Works.Paper}"
+                            BorderBrush="{DynamicResource Works.Line}" BorderThickness="1" CornerRadius="8" Padding="10,8" Margin="0,0,0,10">
+                      <StackPanel>
+                        <TextBlock Text="个人视图名称" Style="{StaticResource Works.GroupLabel}" Margin="0,0,0,5" />
+                        <TextBox x:Name="PART_PersonalViewName" Style="{StaticResource Works.Field}" Height="33" MaxLength="48"
+                                 Text="{Binding Filters.ViewName, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                 automation:AutomationProperties.Name="个人视图名称" />
+                        <DockPanel LastChildFill="False" Margin="0,7,0,0">
+                          <sdk:WorkButton DockPanel.Dock="Right" x:Name="PART_RenameView" Height="31" Padding="9,0" Content="保存名称"
+                                          Command="{Binding Filters.RenameView}" Style="{StaticResource Works.Outline}" />
+                          <sdk:WorkButton DockPanel.Dock="Left" x:Name="PART_DeleteView" Height="31" Padding="8,0" Content="{Binding Filters.DeleteTitle}"
+                                          Command="{Binding Filters.DeleteView}" AccessibleName="删除当前个人视图，需要再次确认" />
+                        </DockPanel>
+                      </StackPanel>
+                    </Border>
+                    <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Filters.ViewHelp}" TextWrapping="Wrap"
+                               Margin="1,0,0,1" />
+                    <Border CornerRadius="6" Padding="9,7" Margin="0,6,0,11" Background="{DynamicResource Works.Paper}"
+                            BorderBrush="{DynamicResource Works.Line}" BorderThickness="1">
+                      <DockPanel LastChildFill="True">
+                        <sdk:WorkButton DockPanel.Dock="Right" Height="27" Padding="9,0" Margin="6,0,0,0" Content="刷新"
+                                        Style="{StaticResource Works.Outline}"
+                                        Visibility="{Binding Filters.ReapplyVisibility}" Command="{Binding Filters.Reapply}"
+                                        AccessibleName="重新计算并应用当前工作表的筛选" />
+                        <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Filters.Summary}"
+                                   VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                      </DockPanel>
+                    </Border>
+                    <StackPanel IsEnabled="{Binding Filters.CanWrite}">
+                      <StackPanel Visibility="{Binding Filters.ScopeVisibility}">
+                        <TextBlock Style="{StaticResource Works.GroupLabel}" Text="筛选对象" Margin="0,0,0,4" />
+                        <ComboBox Style="{StaticResource Works.ValidationSelect}" ItemsSource="{Binding Filters.Scopes}"
+                                  SelectedIndex="{Binding Filters.ScopeIndex, Mode=TwoWay}" Height="35" Margin="0,0,0,11"
+                                  automation:AutomationProperties.Name="筛选对象" />
+                      </StackPanel>
+                      <TextBlock Style="{StaticResource Works.GroupLabel}" Text="筛选区域" Margin="0,0,0,4" />
+                      <DockPanel LastChildFill="True" Margin="0,0,0,11">
+                        <sdk:WorkButton DockPanel.Dock="Right" Style="{StaticResource Works.Outline}" Height="34" Padding="7,0"
+                                        Command="{Binding Filters.UseSelection}" Content="用选区" Margin="6,0,0,0"
+                                        Visibility="{Binding Filters.UseSelectionVisibility}" />
+                        <TextBox Style="{StaticResource Works.Field}" Height="34" PlaceholderText="A1:D20" MaxLength="30"
+                                 IsReadOnly="{Binding Filters.FixedRange}" x:Name="PART_FilterRange" Text="{Binding Filters.Range, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                 automation:AutomationProperties.Name="筛选范围" />
+                      </DockPanel>
+                      <TextBlock Style="{StaticResource Works.GroupLabel}" Text="条件列" Margin="0,0,0,4" />
+                      <DockPanel LastChildFill="True" Margin="0,0,0,11">
+                        <sdk:WorkButton DockPanel.Dock="Right" Height="34" Padding="7,0" Command="{Binding Filters.RemoveColumn}"
+                                        Content="清除此列" AccessibleName="清除当前列的筛选条件" Margin="6,0,0,0" />
+                        <TextBox Style="{StaticResource Works.Field}" Height="34" MaxLength="3" PlaceholderText="B"
+                                 x:Name="PART_FilterColumn" Text="{Binding Filters.Column, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" automation:AutomationProperties.Name="筛选列" />
+                      </DockPanel>
+                      <TextBlock Style="{StaticResource Works.GroupLabel}" Text="筛选方式" Margin="0,0,0,4" />
                       <ComboBox Style="{StaticResource Works.ValidationSelect}" ItemContainerStyle="{StaticResource Works.ValidationOption}"
-                                SelectedIndex="{Binding Filters.FirstOperator, Mode=TwoWay}" Height="34" Margin="0,0,0,5"
-                                automation:AutomationProperties.Name="首个筛选比较方式">
-                        <ComboBoxItem Style="{StaticResource Works.ValidationOption}" Content="等于" />
-                        <ComboBoxItem Style="{StaticResource Works.ValidationOption}" Content="不等于" />
-                        <ComboBoxItem Style="{StaticResource Works.ValidationOption}" Content="小于" />
-                        <ComboBoxItem Style="{StaticResource Works.ValidationOption}" Content="小于或等于" />
-                        <ComboBoxItem Style="{StaticResource Works.ValidationOption}" Content="大于" />
-                        <ComboBoxItem Style="{StaticResource Works.ValidationOption}" Content="大于或等于" />
+                                x:Name="PART_FilterMode" SelectedIndex="{Binding Filters.Mode, Mode=TwoWay}" Height="36" Margin="0,0,0,10"
+                                automation:AutomationProperties.Name="筛选方式">
+                        <ComboBoxItem Style="{StaticResource Works.ValidationOption}" Content="匹配指定值" />
+                        <ComboBoxItem Style="{StaticResource Works.ValidationOption}" Content="比较条件" />
+                        <ComboBoxItem Style="{StaticResource Works.ValidationOption}" Content="日期分组" />
+                        <ComboBoxItem Style="{StaticResource Works.ValidationOption}" Content="前／后 N 项" />
+                        <ComboBoxItem Style="{StaticResource Works.ValidationOption}" Content="颜色或图标" />
+                        <ComboBoxItem Style="{StaticResource Works.ValidationOption}" Content="动态条件" />
                       </ComboBox>
-                      <TextBox Style="{StaticResource Works.Field}" Height="34" MaxLength="32767" PlaceholderText="数值或文字"
-                               Text="{Binding Filters.First, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" automation:AutomationProperties.Name="首个筛选比较值" />
-                      <CheckBox Content="增加第二个条件" Margin="0,8,0,5" IsChecked="{Binding Filters.SecondEnabled, Mode=TwoWay}" />
-                      <StackPanel Visibility="{Binding Filters.SecondVisibility}">
+                      <StackPanel Visibility="{Binding Filters.ValuesVisibility}">
+                        <TextBlock Style="{StaticResource Works.GroupLabel}" Text="匹配值" Margin="0,0,0,4" />
+                        <TextBox Style="{StaticResource Works.Field}" Height="82" Padding="8,7" MaxLength="32767"
+                                 AcceptsReturn="True" TextWrapping="Wrap" VerticalContentAlignment="Top" PlaceholderText="每行一个值"
+                                 x:Name="PART_FilterValues" Text="{Binding Filters.Values, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" automation:AutomationProperties.Name="筛选匹配值" />
+                        <CheckBox Style="{StaticResource Works.CheckBox}" Content="包含空白单元格" IsChecked="{Binding Filters.IncludeBlank, Mode=TwoWay}" Margin="0,7,0,0" />
+                      </StackPanel>
+                      <StackPanel Visibility="{Binding Filters.ComparisonVisibility}">
                         <ComboBox Style="{StaticResource Works.ValidationSelect}" ItemContainerStyle="{StaticResource Works.ValidationOption}"
-                                  SelectedIndex="{Binding Filters.SecondOperator, Mode=TwoWay}" Height="34" Margin="0,0,0,5"
-                                  automation:AutomationProperties.Name="第二个筛选比较方式">
+                                  SelectedIndex="{Binding Filters.FirstOperator, Mode=TwoWay}" Height="34" Margin="0,0,0,5"
+                                  automation:AutomationProperties.Name="首个筛选比较方式">
                           <ComboBoxItem Style="{StaticResource Works.ValidationOption}" Content="等于" />
                           <ComboBoxItem Style="{StaticResource Works.ValidationOption}" Content="不等于" />
                           <ComboBoxItem Style="{StaticResource Works.ValidationOption}" Content="小于" />
@@ -3721,85 +3752,100 @@
                           <ComboBoxItem Style="{StaticResource Works.ValidationOption}" Content="大于或等于" />
                         </ComboBox>
                         <TextBox Style="{StaticResource Works.Field}" Height="34" MaxLength="32767" PlaceholderText="数值或文字"
-                                 Text="{Binding Filters.Second, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" automation:AutomationProperties.Name="第二个筛选比较值" />
-                        <CheckBox Content="同时满足两个条件" Margin="0,6,0,0" IsChecked="{Binding Filters.MatchAll, Mode=TwoWay}" />
+                                 Text="{Binding Filters.First, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" automation:AutomationProperties.Name="首个筛选比较值" />
+                        <CheckBox Content="增加第二个条件" Margin="0,8,0,5" IsChecked="{Binding Filters.SecondEnabled, Mode=TwoWay}" />
+                        <StackPanel Visibility="{Binding Filters.SecondVisibility}">
+                          <ComboBox Style="{StaticResource Works.ValidationSelect}" ItemContainerStyle="{StaticResource Works.ValidationOption}"
+                                    SelectedIndex="{Binding Filters.SecondOperator, Mode=TwoWay}" Height="34" Margin="0,0,0,5"
+                                    automation:AutomationProperties.Name="第二个筛选比较方式">
+                            <ComboBoxItem Style="{StaticResource Works.ValidationOption}" Content="等于" />
+                            <ComboBoxItem Style="{StaticResource Works.ValidationOption}" Content="不等于" />
+                            <ComboBoxItem Style="{StaticResource Works.ValidationOption}" Content="小于" />
+                            <ComboBoxItem Style="{StaticResource Works.ValidationOption}" Content="小于或等于" />
+                            <ComboBoxItem Style="{StaticResource Works.ValidationOption}" Content="大于" />
+                            <ComboBoxItem Style="{StaticResource Works.ValidationOption}" Content="大于或等于" />
+                          </ComboBox>
+                          <TextBox Style="{StaticResource Works.Field}" Height="34" MaxLength="32767" PlaceholderText="数值或文字"
+                                   Text="{Binding Filters.Second, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" automation:AutomationProperties.Name="第二个筛选比较值" />
+                          <CheckBox Content="同时满足两个条件" Margin="0,6,0,0" IsChecked="{Binding Filters.MatchAll, Mode=TwoWay}" />
+                        </StackPanel>
                       </StackPanel>
-                    </StackPanel>
-                    <StackPanel Visibility="{Binding Filters.DateVisibility}">
-                      <TextBlock Style="{StaticResource Works.GroupLabel}" Text="日期分组粒度" Margin="0,0,0,4" />
-                      <ComboBox Style="{StaticResource Works.ValidationSelect}" ItemContainerStyle="{StaticResource Works.ValidationOption}"
-                                SelectedIndex="{Binding Filters.DateLevel, Mode=TwoWay}" Height="34" Margin="0,0,0,7"
-                                automation:AutomationProperties.Name="日期粒度">
-                        <ComboBoxItem Style="{StaticResource Works.ValidationOption}" Content="按年" />
-                        <ComboBoxItem Style="{StaticResource Works.ValidationOption}" Content="按月" />
-                        <ComboBoxItem Style="{StaticResource Works.ValidationOption}" Content="按日" />
-                        <ComboBoxItem Style="{StaticResource Works.ValidationOption}" Content="按小时" />
-                        <ComboBoxItem Style="{StaticResource Works.ValidationOption}" Content="按分钟" />
-                        <ComboBoxItem Style="{StaticResource Works.ValidationOption}" Content="按秒" />
-                      </ComboBox>
-                      <Border Background="{DynamicResource Works.Paper}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="1"
-                              CornerRadius="6" Padding="7,4" Margin="0,0,0,8">
-                        <ScrollViewer MaxHeight="180" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-                          <StackPanel>
-                            <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Filters.DateStatus}" TextWrapping="Wrap" />
-                            <ItemsControl ItemsSource="{Binding Filters.DateChoices}">
-                              <ItemsControl.ItemTemplate>
-                                <DataTemplate>
-                                  <CheckBox Content="{Binding Label}" IsChecked="{Binding IsSelected, Mode=TwoWay}" Margin="1,3,0,3" />
-                                </DataTemplate>
-                              </ItemsControl.ItemTemplate>
-                            </ItemsControl>
-                          </StackPanel>
-                        </ScrollViewer>
-                      </Border>
-                      <TextBox Style="{StaticResource Works.Field}" Height="45" Padding="7,4" AcceptsReturn="True" TextWrapping="Wrap"
-                               MaxLength="32767" PlaceholderText="可选的其它匹配值，每行一个"
-                               Text="{Binding Filters.Values, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
-                               automation:AutomationProperties.Name="日期分组以外的匹配值" />
-                      <CheckBox Content="包含空白单元格" Margin="0,7,0,0" IsChecked="{Binding Filters.IncludeBlank, Mode=TwoWay}" />
-                    </StackPanel>
-                    <StackPanel Visibility="{Binding Filters.RankVisibility}">
-                      <Grid>
-                        <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                      <StackPanel Visibility="{Binding Filters.DateVisibility}">
+                        <TextBlock Style="{StaticResource Works.GroupLabel}" Text="日期分组粒度" Margin="0,0,0,4" />
                         <ComboBox Style="{StaticResource Works.ValidationSelect}" ItemContainerStyle="{StaticResource Works.ValidationOption}"
-                                  SelectedIndex="{Binding Filters.RankDirection, Mode=TwoWay}" Height="34" Margin="0,0,5,7"
-                                  automation:AutomationProperties.Name="排名筛选方向">
-                          <ComboBoxItem Style="{StaticResource Works.ValidationOption}" Content="最大值" />
-                          <ComboBoxItem Style="{StaticResource Works.ValidationOption}" Content="最小值" />
+                                  SelectedIndex="{Binding Filters.DateLevel, Mode=TwoWay}" Height="34" Margin="0,0,0,7"
+                                  automation:AutomationProperties.Name="日期粒度">
+                          <ComboBoxItem Style="{StaticResource Works.ValidationOption}" Content="按年" />
+                          <ComboBoxItem Style="{StaticResource Works.ValidationOption}" Content="按月" />
+                          <ComboBoxItem Style="{StaticResource Works.ValidationOption}" Content="按日" />
+                          <ComboBoxItem Style="{StaticResource Works.ValidationOption}" Content="按小时" />
+                          <ComboBoxItem Style="{StaticResource Works.ValidationOption}" Content="按分钟" />
+                          <ComboBoxItem Style="{StaticResource Works.ValidationOption}" Content="按秒" />
                         </ComboBox>
-                        <ComboBox Grid.Column="1" Style="{StaticResource Works.ValidationSelect}" ItemContainerStyle="{StaticResource Works.ValidationOption}"
-                                  SelectedIndex="{Binding Filters.RankUnit, Mode=TwoWay}" Height="34" Margin="5,0,0,7"
-                                  automation:AutomationProperties.Name="排名筛选单位">
-                          <ComboBoxItem Style="{StaticResource Works.ValidationOption}" Content="按项数" />
-                          <ComboBoxItem Style="{StaticResource Works.ValidationOption}" Content="按百分比" />
+                        <Border Background="{DynamicResource Works.Paper}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="1"
+                                CornerRadius="6" Padding="7,4" Margin="0,0,0,8">
+                          <ScrollViewer MaxHeight="180" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                            <StackPanel>
+                              <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Filters.DateStatus}" TextWrapping="Wrap" />
+                              <ItemsControl ItemsSource="{Binding Filters.DateChoices}">
+                                <ItemsControl.ItemTemplate>
+                                  <DataTemplate>
+                                    <CheckBox Content="{Binding Label}" IsChecked="{Binding IsSelected, Mode=TwoWay}" Margin="1,3,0,3" />
+                                  </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                              </ItemsControl>
+                            </StackPanel>
+                          </ScrollViewer>
+                        </Border>
+                        <TextBox Style="{StaticResource Works.Field}" Height="45" Padding="7,4" AcceptsReturn="True" TextWrapping="Wrap"
+                                 MaxLength="32767" PlaceholderText="可选的其它匹配值，每行一个"
+                                 Text="{Binding Filters.Values, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                 automation:AutomationProperties.Name="日期分组以外的匹配值" />
+                        <CheckBox Style="{StaticResource Works.CheckBox}" Content="包含空白单元格" Margin="0,7,0,0" IsChecked="{Binding Filters.IncludeBlank, Mode=TwoWay}" />
+                      </StackPanel>
+                      <StackPanel Visibility="{Binding Filters.RankVisibility}">
+                        <Grid>
+                          <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                          <ComboBox Style="{StaticResource Works.ValidationSelect}" ItemContainerStyle="{StaticResource Works.ValidationOption}"
+                                    SelectedIndex="{Binding Filters.RankDirection, Mode=TwoWay}" Height="34" Margin="0,0,5,7"
+                                    automation:AutomationProperties.Name="排名筛选方向">
+                            <ComboBoxItem Style="{StaticResource Works.ValidationOption}" Content="最大值" />
+                            <ComboBoxItem Style="{StaticResource Works.ValidationOption}" Content="最小值" />
+                          </ComboBox>
+                          <ComboBox Grid.Column="1" Style="{StaticResource Works.ValidationSelect}" ItemContainerStyle="{StaticResource Works.ValidationOption}"
+                                    SelectedIndex="{Binding Filters.RankUnit, Mode=TwoWay}" Height="34" Margin="5,0,0,7"
+                                    automation:AutomationProperties.Name="排名筛选单位">
+                            <ComboBoxItem Style="{StaticResource Works.ValidationOption}" Content="按项数" />
+                            <ComboBoxItem Style="{StaticResource Works.ValidationOption}" Content="按百分比" />
+                          </ComboBox>
+                        </Grid>
+                        <TextBox Style="{StaticResource Works.Field}" Height="34" MaxLength="3" PlaceholderText="10"
+                                 Text="{Binding Filters.RankCount, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                 automation:AutomationProperties.Name="排名筛选数量" />
+                      </StackPanel>
+                      <StackPanel Visibility="{Binding Filters.VisualVisibility}">
+                        <TextBlock Style="{StaticResource Works.GroupLabel}" Text="匹配依据" Margin="0,0,0,4" />
+                        <ComboBox Style="{StaticResource Works.ValidationSelect}" ItemContainerStyle="{StaticResource Works.ValidationOption}"
+                                  SelectedIndex="{Binding Filters.VisualTarget, Mode=TwoWay}" Height="34" Margin="0,0,0,9"
+                                  automation:AutomationProperties.Name="颜色或图标依据">
+                          <ComboBoxItem Style="{StaticResource Works.ValidationOption}" Content="单元格填充色" />
+                          <ComboBoxItem Style="{StaticResource Works.ValidationOption}" Content="字体颜色" />
+                          <ComboBoxItem Style="{StaticResource Works.ValidationOption}" Content="条件格式图标" />
                         </ComboBox>
-                      </Grid>
-                      <TextBox Style="{StaticResource Works.Field}" Height="34" MaxLength="3" PlaceholderText="10"
-                               Text="{Binding Filters.RankCount, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
-                               automation:AutomationProperties.Name="排名筛选数量" />
-                    </StackPanel>
-                    <StackPanel Visibility="{Binding Filters.VisualVisibility}">
-                      <TextBlock Style="{StaticResource Works.GroupLabel}" Text="匹配依据" Margin="0,0,0,4" />
-                      <ComboBox Style="{StaticResource Works.ValidationSelect}" ItemContainerStyle="{StaticResource Works.ValidationOption}"
-                                SelectedIndex="{Binding Filters.VisualTarget, Mode=TwoWay}" Height="34" Margin="0,0,0,9"
-                                automation:AutomationProperties.Name="颜色或图标依据">
-                        <ComboBoxItem Style="{StaticResource Works.ValidationOption}" Content="单元格填充色" />
-                        <ComboBoxItem Style="{StaticResource Works.ValidationOption}" Content="字体颜色" />
-                        <ComboBoxItem Style="{StaticResource Works.ValidationOption}" Content="条件格式图标" />
-                      </ComboBox>
-                      <TextBlock Style="{StaticResource Works.GroupLabel}" Text="匹配样式" Margin="0,0,0,4" />
-                      <ComboBox Style="{StaticResource Works.ValidationSelect}" ItemContainerStyle="{StaticResource Works.ValidationOption}"
-                                ItemsSource="{Binding Filters.VisualChoices}" SelectedIndex="{Binding Filters.VisualChoiceIndex, Mode=TwoWay}"
-                                ItemTemplate="{StaticResource Works.AppearanceChoice}"
-                                Height="37" automation:AutomationProperties.Name="筛选颜色或图标" />
-                      <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Filters.VisualStatus}" TextWrapping="Wrap" Margin="0,7,0,0" />
-                    </StackPanel>
-                    <StackPanel Visibility="{Binding Filters.DynamicVisibility}">
-                      <TextBlock Style="{StaticResource Works.GroupLabel}" Text="动态条件" Margin="0,0,0,4" />
-                      <ComboBox Style="{StaticResource Works.ValidationSelect}" ItemContainerStyle="{StaticResource Works.ValidationOption}"
-                                ItemsSource="{Binding Filters.DynamicChoices}" SelectedIndex="{Binding Filters.DynamicIndex, Mode=TwoWay}"
-                                Height="35" automation:AutomationProperties.Name="动态筛选条件" />
-                      <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Filters.DynamicHint}" TextWrapping="Wrap" Margin="0,7,0,0" />
+                        <TextBlock Style="{StaticResource Works.GroupLabel}" Text="匹配样式" Margin="0,0,0,4" />
+                        <ComboBox Style="{StaticResource Works.ValidationSelect}" ItemContainerStyle="{StaticResource Works.ValidationOption}"
+                                  ItemsSource="{Binding Filters.VisualChoices}" SelectedIndex="{Binding Filters.VisualChoiceIndex, Mode=TwoWay}"
+                                  ItemTemplate="{StaticResource Works.AppearanceChoice}"
+                                  Height="37" automation:AutomationProperties.Name="筛选颜色或图标" />
+                        <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Filters.VisualStatus}" TextWrapping="Wrap" Margin="0,7,0,0" />
+                      </StackPanel>
+                      <StackPanel Visibility="{Binding Filters.DynamicVisibility}">
+                        <TextBlock Style="{StaticResource Works.GroupLabel}" Text="动态条件" Margin="0,0,0,4" />
+                        <ComboBox Style="{StaticResource Works.ValidationSelect}" ItemContainerStyle="{StaticResource Works.ValidationOption}"
+                                  ItemsSource="{Binding Filters.DynamicChoices}" SelectedIndex="{Binding Filters.DynamicIndex, Mode=TwoWay}"
+                                  Height="35" automation:AutomationProperties.Name="动态筛选条件" />
+                        <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Filters.DynamicHint}" TextWrapping="Wrap" Margin="0,7,0,0" />
+                      </StackPanel>
                     </StackPanel>
                   </StackPanel>
                 </ScrollViewer>
@@ -6908,7 +6954,14 @@
                                 Margin="0,2,5,0" Icon="&#xE710;" automation:AutomationProperties.Name="新建工作表" ToolTip="新建工作表" />
               <sdk:WorkButton DockPanel.Dock="Left" Style="{StaticResource Works.IconButton}" Command="{Binding Management.Toggle}" Width="31" Height="30"
                               Margin="0,2,7,0" Icon="&#xE8FD;" IsCurrent="{Binding Management.IsOpen}" AccessibleName="管理工作表" ToolTip="管理工作表" />
-              <ComboBox Style="{StaticResource Works.DocumentReadingThemePicker}" DockPanel.Dock="Right" Margin="8,2,0,2"
+              <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Margin="3,2,0,2" Visibility="{Binding Filters.ProfileVisibility}">
+                <sdk:WorkButton x:Name="PART_PersonalBadge" Height="29" Padding="8,0" Content="个人视图" IsCurrent="True"
+                                Command="{Binding Filters.Toggle}" ToolTip="{Binding Filters.ProfileTip}" AccessibleName="个人视图，打开筛选" />
+                <sdk:WorkButton x:Name="PART_ExitView" Height="29" Width="28" Icon="&#xE711;" Style="{StaticResource Works.IconButton}"
+                                Command="{Binding Filters.ExitView}" ToolTip="切回工作簿视图" AccessibleName="切回工作簿视图" />
+              </StackPanel>
+              <ComboBox Style="{StaticResource Works.ComboBox}" Width="104" Height="32" ToolTip="选择工作表阅读主题"
+                        Visibility="{Binding Filters.FooterThemeVisibility}" DockPanel.Dock="Right" Margin="8,2,0,2"
                         SelectedIndex="{Binding ReadingTheme, RelativeSource={RelativeSource TemplatedParent}, Converter={StaticResource Works.DocumentReadingThemeIndex}, Mode=TwoWay}"
                         automation:AutomationProperties.Name="工作表阅读主题">
                 <ComboBoxItem Content="原色" /><ComboBoxItem Content="暗色" /><ComboBoxItem Content="高对比" />

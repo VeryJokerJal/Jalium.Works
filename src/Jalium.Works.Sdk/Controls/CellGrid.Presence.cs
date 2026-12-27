@@ -30,11 +30,12 @@ public sealed partial class CellSurface
             if (bounds.IsEmpty || bounds.Width < 1 || bounds.Height < 1) continue;
             var border = new Rect(bounds.Left + 1, bounds.Top + 1, Math.Max(0, bounds.Width - 2), Math.Max(0, bounds.Height - 2));
             var ink = PresenceVisual.Ink(peer.Color);
-            context.DrawRectangle(PresenceVisual.Fill(peer.Color), new Pen(ink, 1.4), border);
+            DocumentDrawing.DrawRectangle(context, PresenceVisual.Fill(peer.Color), new Pen(ink, 1.4), border);
             var focus = grid.BoundsFor(new(cells.CaretRow, cells.CaretColumn));
             if (!focus.IsEmpty)
-                context.DrawRectangle(null, new Pen(ink, 2), focus);
-            PresenceVisual.Tag(context, peer, bounds, area);
+                DocumentDrawing.DrawRectangle(context, null, new Pen(ink, 2), focus);
+            if (!grid.SelectionSet.Areas.Any(selection => selection.Intersects(range)))
+                PresenceVisual.Tag(context, peer, bounds, area);
         }
     }
 }

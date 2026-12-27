@@ -13,6 +13,7 @@ public partial class ExcelEditor
     {
         _tools.Charts.MeasureWidth(availableSize.Width);
         _tools.Embedded.Adapt(availableSize);
+        _tools.Filters.MeasureWidth(availableSize.Width);
         return base.MeasureOverride(availableSize);
     }
 

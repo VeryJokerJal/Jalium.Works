@@ -93,7 +93,8 @@ public sealed partial class DocumentSession
 
             if (SharedDocumentReconciliation.Equal(rebased, current)) continue;
             var views = ImmutableDictionary<Guid, WorksheetSplitView>.Empty;
-            result.Add(forward ? new(current, rebased, views) : new(rebased, current, views));
+            result.Add(forward ? new(current, rebased, views, Actor: item.Actor, OnlyCells: item.OnlyCells)
+                               : new(rebased, current, views, Actor: item.Actor, OnlyCells: item.OnlyCells));
             current = rebased;
         }
         result.Reverse();

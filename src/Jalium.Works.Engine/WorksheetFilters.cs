@@ -290,6 +290,9 @@ internal static class WorksheetFilters
                 (WorksheetComparisonFilter a, WorksheetComparisonFilter b) => a.MatchAll == b.MatchAll &&
                     a.Comparisons.SequenceEqual(b.Comparisons),
                 (WorksheetRankFilter a, WorksheetRankFilter b) => a == b,
+                (WorksheetColorFilter a, WorksheetColorFilter b) => a == b,
+                (WorksheetIconFilter a, WorksheetIconFilter b) => a == b,
+                (WorksheetDynamicFilter a, WorksheetDynamicFilter b) => a == b,
                 _ => false
             });
     }

@@ -29,11 +29,16 @@ public partial class ExcelEditor
             _owner = owner;
             Advanced = new(owner, ToggleAdvancedPanel);
             Toggle = new(TogglePanel, () => owner.ActiveSheet is not null);
+            NewView = new(CreateProfile, () => owner.ActiveSheet is not null && _profiles.Count < 64 && _choices.Length < 16);
+            ManageView = new(EditProfile, () => IsPersonal);
+            RenameView = new(RenameProfile, () => IsPersonal);
+            DeleteView = new(DeleteProfile, () => IsPersonal);
+            ExitView = new(() => ViewIndex = 0, () => IsPersonal);
             UseSelection = new(CaptureSelection, () => owner._grid is not null && _tableId is null);
-            Apply = new(ApplyFilter, () => owner.CanEdit);
+            Apply = new(ApplyFilter, () => CanWrite);
             Reapply = new(ReapplyFilters, () => IsActive);
-            RemoveColumn = new(ClearColumn, () => owner.CanEdit && _applied is { Columns.IsEmpty: false });
-            Clear = new(ClearFilter, () => owner.CanEdit && _applied is not null && (_tableId is null || !_applied.Columns.IsEmpty));
+            RemoveColumn = new(ClearColumn, () => CanWrite && _applied is { Columns.IsEmpty: false });
+            Clear = new(ClearFilter, () => CanWrite && _applied is not null && (_tableId is null || !_applied.Columns.IsEmpty));
         }
 
         public WorksCommand Toggle { get; }
@@ -47,7 +52,7 @@ public partial class ExcelEditor
         public bool IsActive { get => _active; private set { if (Set(ref _active, value)) Notify(nameof(ReapplyVisibility)); } }
         public Visibility ReapplyVisibility => UiState.Visible(IsActive);
         public Visibility Visibility => UiState.Visible(IsOpen);
-        public bool CanWrite => _owner.CanEdit;
+        public bool CanWrite => IsPersonal ? _viewFault.Length == 0 : _owner.CanEdit;
         public string[] Scopes => _scopes;
         public int ScopeIndex
         {
@@ -63,6 +68,7 @@ public partial class ExcelEditor
             }
         }
         public bool FixedRange => _tableId is not null;
+        public Visibility ScopeVisibility => UiState.Visible(!_tables.IsEmpty);
         public Visibility UseSelectionVisibility => UiState.Visible(!FixedRange);
         public string Summary { get => _summary; private set => Set(ref _summary, value); }
         public string Status { get => _status; private set => Set(ref _status, value); }
@@ -129,6 +135,9 @@ public partial class ExcelEditor
         internal void Close()
         {
             IsOpen = false;
+            _managing = false;
+            ConfirmDelete(false);
+            Notify(nameof(ManagementVisibility));
             _optionRequest.Cancel();
             Advanced.Close();
         }
@@ -147,13 +156,14 @@ public partial class ExcelEditor
             RemoveColumn.Requery();
             Clear.Requery();
             Notify(nameof(CanWrite));
+            Notify(nameof(ScopeVisibility));
             Notify(nameof(FixedRange)); Notify(nameof(UseSelectionVisibility));
         }
 
         internal void Refresh(bool forceScope = false)
         {
             Advanced.Refresh();
-            if (_owner.ActiveSheet is not { } sheet) return;
+            if ((ProjectedSheet ?? _owner.ActiveSheet) is not { } sheet) return;
             bool changedSheet = _sheetId != sheet.Id;
             int oldIndex = ScopeIndex;
             _tables = sheet.Tables;
@@ -190,6 +200,8 @@ public partial class ExcelEditor
                     {
                         int preferred = _owner._grid is { } grid && grid.Anchor.Column >= filter.Range.Left && grid.Anchor.Column <= filter.Range.Right
                             ? grid.Anchor.Column : filter.Range.Left;
+                        if (!filter.Columns.IsEmpty && !filter.Columns.Any(item => filter.Range.Left + item.Column == preferred))
+                            preferred = filter.Range.Left + filter.Columns[0].Column;
                         Column = CellAddress.ColumnLabel(preferred);
                     }
                     if (TryColumn(Column, out column))
@@ -197,7 +209,7 @@ public partial class ExcelEditor
                 }
             }
             else if (IsOpen && Mode is 2 or 4) RequestOptions();
-            IsActive = WorksheetFilters.HasColumnFilters(sheet);
+            IsActive = IsPersonal || WorksheetFilters.HasColumnFilters(sheet);
             Summary = Describe(sheet, filter);
             UpdateCommands();
         }
@@ -207,12 +219,12 @@ public partial class ExcelEditor
 
         private WorksheetFilter? CurrentFilter(Worksheet sheet) =>
             _tableId is { } id && _tables.FirstOrDefault(table => table.Id == id) is { } table
-                ? new WorksheetFilter(table.FilterRange, table.FilterColumns) : sheet.AutoFilter;
+                ? new WorksheetFilter(table.FilterRange, table.FilterColumns) : (ProjectedSheet ?? sheet).AutoFilter;
 
         private string Describe(Worksheet sheet, WorksheetFilter? filter)
         {
             if (filter is null) return "首行作为表头";
-            var projection = _owner._calculation?.GetRowVisibility(sheet.Id) ?? WorksheetRowVisibility.All;
+            var projection = ProjectedRows ?? _owner._calculation?.GetRowVisibility(sheet.Id) ?? WorksheetRowVisibility.All;
             if (!projection.IsComplete) return "筛选超出计算预算";
             int rows = filter.Range.Bottom - filter.Range.Top;
             var columns = string.Join("、", filter.Columns.OrderBy(column => column.Column).Take(8)
@@ -224,8 +236,10 @@ public partial class ExcelEditor
 
         private void TogglePanel()
         {
-            if (IsOpen) { Close(); return; }
+            if (IsOpen) { Close(); _owner.FocusCurrentSheet(); return; }
+            if (!_owner.TryCommitPendingInput()) return;
             OpenAt(_owner._grid?.Anchor, selectColumn: false);
+            FocusPicker();
         }
 
         internal void OpenAt(CellAddress address) => OpenAt(address, selectColumn: true);
@@ -234,6 +248,7 @@ public partial class ExcelEditor
         {
             if (_owner.ActiveSheet is not { } sheet) return;
             Advanced.Close();
+            sheet = ProjectedSheet ?? sheet;
             PreparePanel();
             IsOpen = true;
             _tables = sheet.Tables;
@@ -252,6 +267,12 @@ public partial class ExcelEditor
         {
             if (Advanced.IsOpen) { Advanced.Close(); return; }
             if (_owner.ActiveSheet is null) return;
+            if (IsPersonal)
+            {
+                OpenAt(_owner._grid?.Anchor, selectColumn: false);
+                Status = "高级筛选会更改工作簿，请先切回工作簿视图。";
+                return;
+            }
             Close();
             PreparePanel();
             Advanced.Open();
@@ -317,7 +338,7 @@ public partial class ExcelEditor
 
         private void ApplyFilter()
         {
-            _owner.CommitPendingInput();
+            if (!_owner.TryCommitPendingInput()) return;
             if (_owner.ActiveSheet is not { } sheet) return;
             if (!TryRange(Range, out var range) || range.Top == range.Bottom)
             {
@@ -382,7 +403,7 @@ public partial class ExcelEditor
 
         private void ClearColumn()
         {
-            _owner.CommitPendingInput();
+            if (!_owner.TryCommitPendingInput()) return;
             if (_owner.ActiveSheet is not { } sheet || CurrentFilter(sheet) is not { } filter || !TryColumn(Column, out int absolute)) return;
             var columns = filter.Columns.Where(item => filter.Range.Left + item.Column != absolute).ToImmutableArray();
             ApplyToScope(sheet, filter with { Columns = columns });
@@ -390,12 +411,13 @@ public partial class ExcelEditor
 
         private void ClearFilter()
         {
-            _owner.CommitPendingInput();
+            if (!_owner.TryCommitPendingInput()) return;
             if (_owner.ActiveSheet is { } sheet) ApplyToScope(sheet, null);
         }
 
         private void ApplyToScope(Worksheet sheet, WorksheetFilter? filter)
         {
+            if (IsPersonal) { ApplyPersonal(filter); return; }
             DocumentEdit edit = _tableId is { } table
                 ? new SetWorkbookTableFilter(sheet.Id, table, filter?.Columns ?? [])
                 : new SetWorksheetFilter(sheet.Id, filter);
@@ -404,7 +426,7 @@ public partial class ExcelEditor
 
         private void ReapplyFilters()
         {
-            _owner.CommitPendingInput();
+            if (!_owner.TryCommitPendingInput()) return;
             if (_owner.Session is { } session) _owner.Refresh(session.Snapshot);
         }
 

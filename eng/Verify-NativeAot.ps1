@@ -439,6 +439,7 @@ JALIUM_WORKS_VERIFY_COMMANDS=restart "$1"
         $sampleEvidence -notcontains 'WORKS_EXCEL_RICH_VALUES_OK' -or
         $sampleEvidence -notcontains 'WORKS_EXCEL_ADVANCED_CHARTS_OK' -or
         $sampleEvidence -notcontains 'WORKS_EXCEL_EMBEDDED_OBJECTS_OK' -or
+        $sampleEvidence -notcontains 'WORKS_EXCEL_PERSONAL_VIEWS_OK' -or
         $sampleEvidence -notcontains 'WORKS_EXCEL_PRINT_SCOPE_OK' -or
         $sampleEvidence -notcontains 'WORKS_EXCEL_BUBBLE_RADAR_OK' -or
         $sampleEvidence -notcontains 'WORKS_EXCEL_COMBO_AXES_OK' -or

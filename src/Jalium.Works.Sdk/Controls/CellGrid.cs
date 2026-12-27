@@ -214,7 +214,8 @@ public partial class CellGrid : Control
 
     internal void SetSheet(Worksheet? sheet, WorkbookCalculation? calculation, bool readOnly,
         int rowLimit = CellAddress.RowCount, int columnLimit = CellAddress.ColumnCount,
-        IReadOnlyList<double>? columnWidths = null, bool clipCellText = false, FrozenWorksheetPane? frozenPane = null)
+        IReadOnlyList<double>? columnWidths = null, bool clipCellText = false, FrozenWorksheetPane? frozenPane = null,
+        WorksheetRowVisibility? viewRows = null)
     {
         bool changedSheet = _sheet?.Id != sheet?.Id;
         if (_editing && (changedSheet || readOnly)) EndEditor(commit: false);
@@ -255,7 +256,8 @@ public partial class CellGrid : Control
         ClipCellText = clipCellText;
         RowLimit = Math.Clamp(rowLimit, 1, CellAddress.RowCount);
         ColumnLimit = Math.Clamp(columnLimit, 1, CellAddress.ColumnCount);
-        _rows = sheet is not null && calculation is not null ? calculation.GetRowVisibility(sheet.Id) : WorksheetRowVisibility.All;
+        _rows = sheet is not null && calculation is not null
+            ? viewRows ?? calculation.GetRowVisibility(sheet.Id) : WorksheetRowVisibility.All;
         _columns = sheet is not null && calculation is not null ? calculation.GetColumnVisibility(sheet.Id) : WorksheetColumnVisibility.All;
         if (sheet is null) _layout = null;
         else _layout = DocumentOutput.CreateWorksheetGeometry(sheet, calculation, _rows, _columns);
@@ -266,6 +268,27 @@ public partial class CellGrid : Control
         _firstColumn = _columns.CountBefore(firstPhysicalColumn);
         _anchor = MergeAnchor(Clamp(NearestVisibleRow(_anchor.Row), NearestVisibleColumn(_anchor.Column)));
         _edge = Clamp(NearestVisibleRow(_edge.Row), NearestVisibleColumn(_edge.Column));
+        // A filter may hide the last selected row. Do not expand the selection to the next unrelated record.
+        if (!changedSheet && !changedMerges && !changedPanes && RowLimit == previousRowLimit && ColumnLimit == previousColumnLimit &&
+            _selectionAxis == GridSelectionAxis.Cells && previousAnchor != previousEdge &&
+            (previousAnchor != _anchor || previousEdge != _edge))
+        {
+            var area = _selection;
+            int first = _rows.CountBefore(area.Top), end = _rows.CountBefore(area.Bottom + 1);
+            int left = _columns.CountBefore(area.Left), right = _columns.CountBefore(area.Right + 1);
+            if (first < end && left < right)
+            {
+                _anchor = MergeAnchor(new(RowForRank(Math.Clamp(_rows.CountBefore(previousAnchor.Row), first, end - 1)),
+                    ColumnForRank(Math.Clamp(_columns.CountBefore(previousAnchor.Column), left, right - 1))));
+                _edge = previousEdge;
+                if (_anchor != previousAnchor) _explicitArea = area;
+            }
+            else
+            {
+                _edge = _anchor;
+                _explicitArea = null;
+            }
+        }
         if (_editing && (!CanEditCell(_editAddress) || _anchor != _editAddress)) EndEditor(commit: false);
         if (changedSheet || changedMerges || previousAnchor != _anchor || previousEdge != _edge ||
             RowLimit != previousRowLimit || ColumnLimit != previousColumnLimit)

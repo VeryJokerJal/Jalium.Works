@@ -16,8 +16,9 @@ public interface IWorksPresenceSurface
 internal static class PresenceVisual
 {
     private static readonly string[] Colors = ["#5944AD", "#19714F", "#1D62A5", "#9C396B", "#9B4C15", "#27717A"];
-    private static readonly Brush[] Inks = [.. Colors.Select(UiState.Brush)];
-    private static readonly Brush[] Fills = [.. Colors.Select(color => UiState.Brush("#29" + color[1..]))];
+    private static readonly SolidColorBrush[] Inks = [.. Colors.Select(UiState.Brush)];
+    private static readonly Brush[] Fills = [.. Inks.Select(ink => new SolidColorBrush(
+        Color.FromArgb(0x29, ink.Color.R, ink.Color.G, ink.Color.B)))];
     private static readonly Typeface LabelFace = new(new FontFamily("Segoe UI"), FontStyles.Normal, FontWeights.SemiBold, FontStretches.Normal);
 
     internal static Brush Ink(int color) => Inks[(uint)color < Inks.Length ? color : 0];

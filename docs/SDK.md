@@ -4642,6 +4642,35 @@ Console.WriteLine(projection.CountBubbles());
 
 XLSX 写入可编辑的原生 `bubbleChart` 和 `radarChart`，JWORK 保存绑定和样式。ODS 支持连续区域，气泡的自定义缩放、负值和直径映射等选项会在导出预览中提示简化。编辑器、PDF 和 PNG 共用图表几何。 [完整示例](../samples/Jalium.Works.Sdk.Headless/ExcelBubbleRadarExample.cs) · [Excel 气泡图数据排列](https://support.microsoft.com/en-us/excel/present-your-data-in-a-bubble-chart) · [OpenDocument 1.3 第 11.13 节](https://docs.oasis-open.org/office/OpenDocument/v1.3/os/part3-schema/OpenDocument-v1.3-os-part3-schema.pdf#page=227)
 
+## Excel 个人筛选与协作
+
+`ExcelPersonalView` 记录一个工作表的区域筛选和各结构化表格的列条件。使用 `CreatePersonalView` 从当前工作簿捕获视图，使用 `SetPersonalFilter` 获得带新条件的视图。宿主按用户和窗口分别持有这些不可变对象，不要将筛选条件写入共享修订。
+
+下面的工作表以第一行作为表头，第 B 列为区域。行列 API 使用从零开始的下标。
+
+```csharp
+var revision = session.GetSnapshot().Revision;
+var sheet = ExcelSdk.GetDocument(session, revision).Sheets[0];
+var view = ExcelSdk.CreatePersonalView(session, sheet.Id, "华东发货", revision);
+var range = new CellRange(new(0, 0), new(6, 5));
+var region = new WorksheetFilter(range, [new(1, new WorksheetValueFilter(["华东"]))]);
+view = ExcelSdk.SetPersonalFilter(session, view, region, revision: revision);
+var rows = ExcelSdk.GetPersonalRows(session, view, revision);
+bool visible = rows.IsVisible(3); // 第 4 行
+```
+
+传入 `tableId` 时，范围必须与目标表的 `FilterRange` 一致。传入空筛选清除该范围或表格的个人条件。重新调用 `GetPersonalRows` 可使用最新数据。手动隐藏、折叠、切片器和已有高级筛选仍生效。工作表保护、计算预算和表头、表格范围等检查失败时，编辑器暂停该视图并说明原因。普通区域以固定地址为准，源文件缺少坐标历史时，结构调整后请重新核对范围。
+
+桌面快捷键为 `Ctrl+Shift+F7`。每个窗口同一工作表最多新建 16 个个人视图，整个窗口最多 64 个。切换工作表再切回可继续使用，关闭窗口后释放。个人视图只影响网格显示，不改变工作簿级计算结果、打印设置、导出文件或他人的筛选。修改单元格、排序和其他工作簿编辑仍通过普通命令提交。只读会话可在保护规则允许时独立查看。
+
+### 本人撤销和协作者选区
+
+通过 `WorksSession.ApplyCommands` 提交时，从宿主已认证的用户上下文设置稳定的 `ApplyRequest.ActorId`。多人共用同一会话时，以当前修订调用 `ExcelSdk.UndoCellEdit(session, actorId, revision, token)`，重做时用新的修订调用 `ExcelSdk.RedoCellEdit`。两个方法都返回布尔值，找不到该用户的记录时返回 `false`。身份鉴别和授权由宿主负责，不能信任客户端任意传入的用户名。普通 `Undo` 和 `Redo` 仍然按会话顺序处理。
+
+选择性撤销只处理当前会话保留的 `SetCells`、`SetWorkbookCells` 或由这两类操作构成的事务。其他人的后续独立修改会在内存中重放和校验。同一单元格被覆盖、跨越结构调整或配对事务、修订过期、重放结果不一致时，操作报告冲突并保留原状态。共享同步已将历史重新映射到新位置时，按映射后的位置撤销。重新打开文件不会恢复各用户的撤销栈。参见[个人视图与选择性撤销示例](../samples/Jalium.Works.Sdk.Headless/ExcelPersonalViewExample.cs)。
+
+`ExcelSdk.GetSelectionOverlaps(presence, sharedRevision, sheetId, selection)` 只返回同一共享修订、同表且选区相交的其他参与人。桌面协作栏在选区重合时提示姓名和当前单元格的锁定状态。选区提示不授予写入权限，也不锁定他人的编辑。
+
 ## Excel 工作表对象与控件
 
 从 XLSX、XLSM 等工作簿打开含控件的工作表，调用 `ExcelSdk.GetEmbeddedObjects`。每一项的 `Object` 给出形状编号、类型、锚点、打印属性和可用的内嵌图片。工作表与固定版式输出共享预览绘制。只有设置为随表打印且可见、有有效锚点的对象会进入常规整表输出。草稿打印和仅打印选区会跳过这些对象。

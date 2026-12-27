@@ -725,11 +725,13 @@ public sealed partial class DocumentSession
                     _undo.Clear();
                     group = null;
                 }
-                else if (group is not null && group == _lastUndoGroup && _undo.Count != 0 && _redo.Count == 0)
-                    _undo[^1] = _undo[^1] with { After = after };
+                else if (group is not null && group == _lastUndoGroup && _undo.Count != 0 && _redo.Count == 0 &&
+                    _undo[^1].Actor == command.Actor)
+                    _undo[^1] = _undo[^1] with { After = after, OnlyCells = _undo[^1].OnlyCells && OnlyWorkbookCells(command.Edit) };
                 else
                 {
-                    _undo.Add(new HistoryEntry(before, after, _splitViewOverrides));
+                    _undo.Add(new HistoryEntry(before, after, _splitViewOverrides, Actor: command.Actor,
+                        OnlyCells: before is WorkbookDocument && OnlyWorkbookCells(command.Edit)));
                     if (_undo.Count > HistoryLimit)
                         _undo.RemoveAt(0);
                 }
@@ -934,7 +936,7 @@ public sealed partial class DocumentSession
 
     private sealed record HistoryEntry(OfficeDocument Before, OfficeDocument After,
         ImmutableDictionary<Guid, WorksheetSplitView> BeforeViews, ImmutableDictionary<Guid, WorksheetSplitView>? AfterViews = null,
-        PairedWorkbookHistory? Pair = null);
+        PairedWorkbookHistory? Pair = null, string? Actor = null, bool OnlyCells = false);
 }
 
 internal static class DocumentValidation

@@ -1,3 +1,4 @@
+using Jalium.UI;
 using Jalium.Works.Engine;
 using Jalium.Works.Sdk;
 using Jalium.Works.Sdk.UI;
@@ -16,6 +17,34 @@ public partial class ExcelEditor : IWorksPresenceSurface
     public void ShowPresencePeers(IReadOnlyList<RemotePresenceParticipant> peers)
     {
         foreach (var pane in _panes) pane.Grid.SetPresencePeers(peers);
+        RefreshViewNotice();
+    }
+
+    private void RefreshViewNotice()
+    {
+        if (ActiveSheet is not { } sheet || _grid is not { PresencePeers.Count: > 0 } grid)
+        { _tools.SelectionNotice = ""; return; }
+        var peers = grid.PresencePeers.Where(peer =>
+            grid.SelectionSet.Areas.Any(area => ExcelSdk.IntersectsSelection(peer, sheet.Id, area)))
+            .DistinctBy(peer => peer.Id).ToArray();
+        if (peers.Length == 0) { _tools.SelectionNotice = ""; return; }
+        string name = peers[0].Label.ReplaceLineEndings(" ").Trim();
+        if (name.Length > 22) name = name[..(char.IsHighSurrogate(name[21]) ? 21 : 22)] + "…";
+        string who = peers.Length == 1 ? name : $"{name}等 {peers.Length} 人";
+        string protection = WorksheetProtectionPolicy.CanWriteCell(sheet, grid.Anchor) ? "" : " 当前单元格已锁定。";
+        _tools.SelectionNotice = $"{who} 也选中了此区域。{protection}";
+    }
+
+    private sealed partial class SheetTools
+    {
+        private string _selectionNotice = "";
+        public string SelectionNotice
+        {
+            get => _selectionNotice;
+            internal set { if (Set(ref _selectionNotice, value)) Notify(nameof(SelectionNoticeVisibility)); }
+        }
+
+        public Visibility SelectionNoticeVisibility => UiState.Visible(SelectionNotice.Length != 0);
     }
 
     public string? DescribePresenceLocation(RemotePresenceLocation location)

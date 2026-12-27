@@ -208,6 +208,16 @@ public sealed partial class WorksSession : IAsyncDisposable
     public bool Undo() => TraverseHistory(forward: false);
     public bool Redo() => TraverseHistory(forward: true);
 
+    internal bool TraverseWorkbookCells(string actor, long revision, bool forward, CancellationToken cancellationToken)
+    {
+        using var lease = Enter(cancellationToken, out var engine);
+        if (engine.IsReadOnly)
+            throw WorksSdk.Error("PERMISSION_DENIED", "commands", "会话为只读。", "使用允许编辑的文档。");
+        try { return engine.TraverseWorkbookCells(actor, revision, forward, lease.Token); }
+        catch (Exception error) when (error is not (WorksSdkException or OperationCanceledException or OutOfMemoryException))
+        { throw WorksSdk.Fault(error, "commands"); }
+    }
+
     private bool TraverseHistory(bool forward)
     {
         using var lease = Enter(default, out var engine);
