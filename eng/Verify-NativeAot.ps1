@@ -382,7 +382,7 @@ JALIUM_WORKS_VERIFY_COMMANDS=restart "$1"
     }
     $version = [string]([xml](Get-Content -LiteralPath Directory.Build.props -Raw)).Project.PropertyGroup[0].Version
     $hashes = @{}
-    foreach ($product in 'Engine', 'Output', 'Sdk', 'Word', 'Excel', 'PowerPoint', 'Pdf', 'Notes', 'Mail', 'Project', 'Visio') {
+    foreach ($product in 'Engine', 'Output', 'Sdk', 'Word', 'Excel', 'PowerPoint', 'Pdf', 'Notes', 'Mail', 'Project', 'Visio', 'Publisher') {
         $id = "Jalium.Works.$product"
         Invoke-CheckedDotNet @('pack', "src/$id", '-c', 'Release', '--disable-build-servers', '-o', $feed,
             '-p:RestoreLockedMode=true', '-p:ContinuousIntegrationBuild=true', "-p:ArtifactsPath=$work/build/pack")
@@ -440,6 +440,7 @@ JALIUM_WORKS_VERIFY_COMMANDS=restart "$1"
         $sampleEvidence -notcontains 'WORKS_EXCEL_ADVANCED_CHARTS_OK' -or
         $sampleEvidence -notcontains 'WORKS_EXCEL_EMBEDDED_OBJECTS_OK' -or
         $sampleEvidence -notcontains 'WORKS_EXCEL_PERSONAL_VIEWS_OK' -or
+        $sampleEvidence -notcontains 'WORKS_PUBLISHER_MERGE_OK' -or
         $sampleEvidence -notcontains 'WORKS_EXCEL_PRINT_SCOPE_OK' -or
         $sampleEvidence -notcontains 'WORKS_EXCEL_BUBBLE_RADAR_OK' -or
         $sampleEvidence -notcontains 'WORKS_EXCEL_COMBO_AXES_OK' -or

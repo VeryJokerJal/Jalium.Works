@@ -30,8 +30,22 @@ public static partial class DocumentOutput
         return renderer.InspectSlideTextFit(item, box);
     }
 
-    private static PageRenderer SlideTextMeasurementRenderer() => new(new DocumentSnapshot(0,
-        new TextDocument(Guid.Empty, [TextParagraph.Create()], new PageSetup())), CancellationToken.None);
+    private static PageRenderer SlideTextMeasurementRenderer(CancellationToken token = default) => new(new DocumentSnapshot(0,
+        new TextDocument(Guid.Empty, [TextParagraph.Create()], new PageSetup())), token);
+
+    // Keep the same font and shaping cache throughout one publication or mail-merge proof.
+    internal sealed class SlideTextInspector(CancellationToken token) : IDisposable
+    {
+        private readonly PageRenderer _renderer = SlideTextMeasurementRenderer(token);
+
+        internal bool Overflows(SlideObject item)
+        {
+            token.ThrowIfCancellationRequested();
+            return _renderer.InspectSlideTextFit(item, item.TextBox ?? SlideTextBox.DefaultFor(item.Kind)).Overflow;
+        }
+
+        public void Dispose() => _renderer.Dispose();
+    }
 
     private sealed partial class PageRenderer
     {

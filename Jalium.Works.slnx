@@ -10,6 +10,7 @@
     <Project Path="src/Jalium.Works.Notes/Jalium.Works.Notes.csproj" />
     <Project Path="src/Jalium.Works.Project/Jalium.Works.Project.csproj" />
     <Project Path="src/Jalium.Works.Visio/Jalium.Works.Visio.csproj" />
+    <Project Path="src/Jalium.Works.Publisher/Jalium.Works.Publisher.csproj" />
     <Project Path="src/Jalium.Works.Mail/Jalium.Works.Mail.csproj" />
     <Project Path="src/Jalium.Works.Cli/Jalium.Works.Cli.csproj" />
     <Project Path="src/Jalium.Works.Server/Jalium.Works.Server.csproj" />

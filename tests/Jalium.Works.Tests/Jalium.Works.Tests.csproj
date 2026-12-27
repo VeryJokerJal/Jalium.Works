@@ -14,6 +14,7 @@
     <ProjectReference Include="../../src/Jalium.Works.Notes/Jalium.Works.Notes.csproj" />
     <ProjectReference Include="../../src/Jalium.Works.Project/Jalium.Works.Project.csproj" />
     <ProjectReference Include="../../src/Jalium.Works.Visio/Jalium.Works.Visio.csproj" />
+    <ProjectReference Include="../../src/Jalium.Works.Publisher/Jalium.Works.Publisher.csproj" />
     <ProjectReference Include="../../src/Jalium.Works.Mail/Jalium.Works.Mail.csproj" />
     <PackageReference Include="Microsoft.NET.Test.Sdk" Version="18.5.1" />
     <PackageReference Include="xunit" Version="2.9.3" />

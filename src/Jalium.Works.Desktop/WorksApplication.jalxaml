@@ -11,6 +11,7 @@
         <ResourceDictionary Source="/Jalium.Works.Notes;component/Themes/Notes.jalxaml" />
         <ResourceDictionary Source="/Jalium.Works.Project;component/Themes/Project.jalxaml" />
         <ResourceDictionary Source="/Jalium.Works.Visio;component/Themes/Visio.jalxaml" />
+        <ResourceDictionary Source="/Jalium.Works.Publisher;component/Themes/Publisher.jalxaml" />
         <ResourceDictionary Source="/Jalium.Works.Mail;component/Themes/Mail.jalxaml" />
         <ResourceDictionary Source="/Jalium.Works.Mail;component/Themes/Calendar.jalxaml" />
         <ResourceDictionary Source="/Jalium.Works.Mail;component/Themes/Contacts.jalxaml" />

@@ -14,12 +14,13 @@ using Jalium.Works.Pdf;
 using Jalium.Works.Output;
 using Jalium.Works.Sdk.UI;
 using Jalium.Works.Visio;
+using Jalium.Works.Publisher;
 using Jalium.Works.Word;
 using Microsoft.Win32;
 
 namespace Jalium.Works.Desktop;
 
-internal enum WorkspacePage { Home, Files, Open, Templates, Settings, Editor, Notes, Mail, Calendar, Contacts, Tasks, RemoteFiles, Project, Visio }
+internal enum WorkspacePage { Home, Files, Open, Templates, Settings, Editor, Notes, Mail, Calendar, Contacts, Tasks, RemoteFiles, Project, Visio, Publisher }
 
 internal sealed partial class WorkspaceModel : Bindable, IDisposable
 {
@@ -40,6 +41,7 @@ internal sealed partial class WorkspaceModel : Bindable, IDisposable
     private TasksWorkspace? _tasks;
     private ProjectWorkspace? _project;
     private VisioWorkspace? _visio;
+    private PublisherWorkspace? _publisher;
     private RemoteFilesWorkspace? _remoteFiles;
     internal static StringComparer PathComparer { get; } = OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
     private readonly HashSet<DocumentTab> _closingTabs = [];
@@ -91,6 +93,7 @@ internal sealed partial class WorkspaceModel : Bindable, IDisposable
         TasksCommand = new(() => OpenPersonalWorkspace(WorkspacePage.Tasks));
         ProjectCommand = new(() => OpenPersonalWorkspace(WorkspacePage.Project));
         VisioCommand = new(() => OpenPersonalWorkspace(WorkspacePage.Visio));
+        PublisherCommand = new(() => OpenPersonalWorkspace(WorkspacePage.Publisher));
         ProjectBoardCommand = new(() =>
         {
             OpenPersonalWorkspace(WorkspacePage.Project);
@@ -173,6 +176,7 @@ internal sealed partial class WorkspaceModel : Bindable, IDisposable
     public WorksCommand TasksCommand { get; }
     public WorksCommand ProjectCommand { get; }
     public WorksCommand VisioCommand { get; }
+    public WorksCommand PublisherCommand { get; }
     public WorksCommand ProjectBoardCommand { get; }
     public WorksCommand RemoteFilesCommand { get; }
     public WorksCommand OpenTaskCommand { get; }
@@ -259,6 +263,7 @@ internal sealed partial class WorkspaceModel : Bindable, IDisposable
         WorkspacePage.Tasks => TasksPane,
         WorkspacePage.Project => ProjectPane,
         WorkspacePage.Visio => VisioPane,
+        WorkspacePage.Publisher => PublisherPane,
         WorkspacePage.RemoteFiles => RemoteFilesPane,
         _ => _library
     };
@@ -271,10 +276,11 @@ internal sealed partial class WorkspaceModel : Bindable, IDisposable
         WorkspacePage.Tasks => "待办",
         WorkspacePage.Project => "项目计划",
         WorkspacePage.Visio => "图示",
+        WorkspacePage.Publisher => "出版物",
         WorkspacePage.RemoteFiles => "文件空间",
         _ => ActiveTab?.ViewTitle ?? "Jalium Works"
     };
-    internal bool InProductWorkspace => _page is WorkspacePage.Notes or WorkspacePage.Mail or WorkspacePage.Calendar or WorkspacePage.Contacts or WorkspacePage.Tasks or WorkspacePage.RemoteFiles or WorkspacePage.Project or WorkspacePage.Visio;
+    internal bool InProductWorkspace => _page is WorkspacePage.Notes or WorkspacePage.Mail or WorkspacePage.Calendar or WorkspacePage.Contacts or WorkspacePage.Tasks or WorkspacePage.RemoteFiles or WorkspacePage.Project or WorkspacePage.Visio or WorkspacePage.Publisher;
     public Visibility LibraryVisibility => Visible(_page != WorkspacePage.Editor && !InProductWorkspace);
     public Visibility ProductNavigationVisibility => Visible(InProductWorkspace);
     public Visibility TabVisibility => Visible(Tabs.Count != 0 && !_window.IsReadingFullScreen);
@@ -299,6 +305,7 @@ internal sealed partial class WorkspaceModel : Bindable, IDisposable
     public bool TasksCurrent => _page == WorkspacePage.Tasks;
     public bool ProjectCurrent => _page == WorkspacePage.Project;
     public bool VisioCurrent => _page == WorkspacePage.Visio;
+    public bool PublisherCurrent => _page == WorkspacePage.Publisher;
     public bool RemoteFilesCurrent => _page == WorkspacePage.RemoteFiles;
     public bool TextCurrent => FilterCurrent(DocumentKind.Text);
     public bool SheetCurrent => FilterCurrent(DocumentKind.Workbook);
@@ -535,7 +542,7 @@ internal sealed partial class WorkspaceModel : Bindable, IDisposable
             nameof(WelcomeVisibility), nameof(CreateVisibility), nameof(HomeCurrent),
             nameof(FilesCurrent), nameof(OpenCenterCurrent), nameof(TemplatesCurrent), nameof(SearchHint), nameof(SettingsCurrent), nameof(TextCurrent),
             nameof(SheetCurrent), nameof(DeckCurrent), nameof(PdfCurrent), nameof(NotesCurrent), nameof(MailCurrent),
-            nameof(CalendarCurrent), nameof(ContactsCurrent), nameof(TasksCurrent), nameof(ProjectCurrent), nameof(VisioCurrent), nameof(RemoteFilesCurrent), nameof(LibraryHeading)
+            nameof(CalendarCurrent), nameof(ContactsCurrent), nameof(TasksCurrent), nameof(ProjectCurrent), nameof(VisioCurrent), nameof(PublisherCurrent), nameof(RemoteFilesCurrent), nameof(LibraryHeading)
         }) Notify(name);
         RefreshWindowTitle();
         DetachTabCommand.Requery();
@@ -1144,6 +1151,8 @@ internal sealed partial class WorkspaceModel : Bindable, IDisposable
                 confirmed.Add(tab.Session, tab.Session.IsDirty ? revision : tab.Session.Snapshot.Revision);
         }
         await FlushPersonalWorkspacesAsync();
+        if (!await ConfirmPublisherCloseAsync()) return false;
+        var confirmedPublication = _publisher?.Draft;
         _closing = true;
         _recoveryTimer.Stop();
         try
@@ -1151,7 +1160,8 @@ internal sealed partial class WorkspaceModel : Bindable, IDisposable
             await _group.RecoveryGate.WaitAsync(_lifetime.Token);
             try
             {
-                if (!tabs.SequenceEqual(Tabs) || tabs.Any(tab => tab.Busy || tab.Editor.HasPendingInput) ||
+                if (!ReferenceEquals(confirmedPublication, _publisher?.Draft) || _publisher?.IsSaving == true ||
+                    !tabs.SequenceEqual(Tabs) || tabs.Any(tab => tab.Busy || tab.Editor.HasPendingInput) ||
                     confirmed.Any(entry => entry.Key.Snapshot.Revision != entry.Value))
                 {
                     Inform("关闭确认期间有文件发生更改，请检查后再次关闭窗口。");
@@ -1377,6 +1387,7 @@ internal sealed partial class WorkspaceModel : Bindable, IDisposable
         _tasks?.Dispose();
         _project?.Dispose();
         _visio?.Dispose();
+        _publisher?.Dispose();
         _remoteFiles?.Dispose();
         foreach (var tab in Tabs)
             tab.Dispose();

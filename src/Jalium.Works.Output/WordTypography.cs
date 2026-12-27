@@ -8,8 +8,8 @@ public static partial class DocumentOutput
 {
     private sealed partial class PageRenderer
     {
-        private const string OpeningChinesePunctuation = "（〔［｛〈《「『【〖〘〚‘“";
-        private const string ClosingChinesePunctuation = "、。，．：；！？）〕］｝〉》」』】〗〙〛’”·・‐‑–－々〻";
+        private const string OpeningChinesePunctuation = EastAsianLineBreaks.Opening;
+        private const string ClosingChinesePunctuation = EastAsianLineBreaks.Closing;
         private const string CompressiblePunctuation = "（〔［｛〈《「『【〖〘〚‘“、。，．：；！？）〕］｝〉》」』】〗〙〛’”";
 
         private IEnumerable<TextLine> WordLines(IEnumerable<TextPiece> input, float limit, float defaultPoints,

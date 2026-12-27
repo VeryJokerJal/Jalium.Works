@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <Import Project="../Works.JaliumSdk.props" />
+  <PropertyGroup>
+    <Description>Print publication templates, personalized editions, press PDF and the lookless Jalium PublisherWorkspace.</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Jalium.Works.Sdk/Jalium.Works.Sdk.csproj" />
+    <InternalsVisibleTo Include="Jalium.Works.Tests" />
+  </ItemGroup>
+</Project>

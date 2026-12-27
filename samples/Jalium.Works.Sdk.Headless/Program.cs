@@ -265,6 +265,7 @@ await ExcelRichValueExample.RunAsync(token);
 await ExcelAdvancedChartExample.RunAsync(token);
 await ExcelEmbeddedObjectExample.RunAsync(token);
 await ExcelPersonalViewExample.RunAsync(token);
+await PublisherExample.RunAsync(token);
 await PowerPointEffectExample.RunAsync(token);
 await PdfPressExample.RunAsync(token);
 await WordWatermarkExample.VerifyAsync(token);

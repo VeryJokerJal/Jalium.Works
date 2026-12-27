@@ -11,6 +11,7 @@
 | `Jalium.Works.Notes` | `NotesSdk` | `NotesWorkspace` | `Themes/Notes.jalxaml` |
 | `Jalium.Works.Project` | `ProjectSdk` | `ProjectWorkspace` | `Themes/Project.jalxaml` |
 | `Jalium.Works.Visio` | `VisioSdk` | `VisioWorkspace` | `Themes/Visio.jalxaml` |
+| `Jalium.Works.Publisher` | `PublisherSdk` | `PublisherWorkspace` | `Themes/Publisher.jalxaml` |
 | `Jalium.Works.Mail` | `MailSdk`、`CalendarSdk`、`ContactsSdk`、`TasksSdk` | `MailWorkspace`、`CalendarWorkspace`、`CalendarMeetingPlanner`、`CalendarReminderCenter`、`ContactsWorkspace`、`TasksWorkspace`、`TaskReminderCenter` | `Themes/Mail.jalxaml`、`Themes/Calendar.jalxaml`、`Themes/Contacts.jalxaml`、`Themes/Tasks.jalxaml` |
 
 各产品包都提供 `net10.0` 和 `net10.0-windows10.0.19041.0` 目标。Windows 目标内嵌该产品的 Jalium 控件和默认模板。宿主按需添加单个产品包，NuGet 解析所选目标用到的依赖。`Jalium.Works.Sdk`、`Jalium.Works.Engine` 和 `Jalium.Works.Output` 分别提供会话和通用宿主基础设施、办公文档模型及输出。Word 表格和 Excel 共用网格基元。跨格式工具可直接使用 `WorksSdk`。
@@ -145,6 +146,12 @@ static WorksDisplayMonitor Watch(Window window, Action queueDraftSave)
 | `Unavailable`、`Restored` | 在持续不可用时记录故障和保存草稿，恢复时重新绘制。 |
 
 窗口最小化时暂停检查。显示恢复记录由桌面宿主保管，嵌入应用自行决定保留策略。事件中只有时间、状态、绘制方式、缩放和设备丢失标志。
+
+## 出版物与批量合并
+
+`PublisherSdk` 支持内置的宣传页、四页册、名片、标签与信封，也可以用 `PublicationTemplate` 定义纸张、母版、正文框与跨页图形。`PublicationDraft.Compose` 生成可以按页、按记录核对的快照，解决 `Issues` 中的错误后，调用 `CreateEditableCopy()` 或 `RenderPressPdfAsync()`。`.jpub` 草稿包含完整明文名单，分享时请选用核对过的导出文件。
+
+在 Jalium 中合并 `PublisherSdk.CreateTheme()`，为 `PublisherWorkspace` 提供打开、保存、导出和创建副本回调。参见[版面定义、字段替换、容量限制和印前检查](Publisher.md)。
 
 ## 图示与连接布局
 

@@ -60,6 +60,22 @@ Linux x64 在 Ubuntu 24.04 WSL 验证。X11 桌面实测保存 DOCX 正文、XLS
 
 Jalium 重建设备或切换到软件绘制时，工作区保留原有编辑器。开启自动恢复后，工作区会为各个窗口中符合条件的未保存文档写入恢复副本。副本只包含已经提交到文档的修改。仍在输入法候选框中的内容、只读文档和受打开密码保护的文档不在此次恢复范围内。
 
+### 出版物与批量合并
+
+在左侧导航选择「出版物」，或按 `Ctrl+Shift+P` 搜索「打开出版物」。可以做 A5 宣传页、A6 四页册、名片、标签和信封。在右侧直接改内容，左侧显示排版结果。窗口较窄时按 `F6` 在内容和预览之间切换。
+
+例如为两批茶制作标签，选择「标签」和「批量合并」，名单格式选 CSV，粘贴下面三行。也可以选择制表符，直接粘贴带列名的表格。
+
+```csv
+批次,茶名,净含量,产地
+00051,清明绿茶,120 g,杭州
+00052,正山小种,80 g,武夷山
+```
+
+按列名合并，批次的前导零会保留。单箭头翻页，双箭头切换记录。检查右侧的字段和值，再选择「PDF」核对印前报告，或创建可在演示编辑器中继续排版的副本。缺少必填值、缺图或文字溢出会阻止输出。
+
+`Ctrl+S` 保存的 `.jpub` 是本地明文草稿，包含单份内容和完整名单。分享前请留意未参与合并的列。当前不读取 Microsoft Publisher 的 `.pub` 文件。参见[出版物 SDK 与自定义模板](docs/Publisher.md)。
+
 ### 图示
 
 从侧栏打开 **图示**，可直接编辑采购审批流程。点击画布左下角的加号，选择空白页，或从流程图、组织结构图、跨职能泳道、UML 类图、网络拓扑和办公平面图开始。工作区在首次编辑时创建本地图示，之后每次应用更改都会自动保存。可以重新打开 `.jdiagram` 或导出可编辑副本。
@@ -583,6 +599,7 @@ CLI 也提供 `convert`、`cell`、`find-pdf`、`render-png` 和 `validate-pdf`�
 | `Jalium.Works.Notes` | `NotesSdk` | `NotesWorkspace` |
 | `Jalium.Works.Project` | `ProjectSdk` | `ProjectWorkspace` |
 | `Jalium.Works.Visio` | `VisioSdk` | `VisioWorkspace` |
+| `Jalium.Works.Publisher` | `PublisherSdk` | `PublisherWorkspace` |
 | `Jalium.Works.Mail` | `MailSdk`、`CalendarSdk`、`ContactsSdk`、`TasksSdk` | `MailWorkspace`、`CalendarWorkspace`、`CalendarMeetingPlanner`、`CalendarReminderCenter`、`ContactsWorkspace`、`TasksWorkspace`、`TaskReminderCenter` |
 
 各产品包的 `net10.0` 目标提供无窗口 API，Windows 目标内嵌该产品的控件和默认主题。Linux 图形宿主可以从源码引用所需产品项目，启用 `WorksLinuxDesktop=true` 后编译同一套控件与模板。`Jalium.Works.Sdk` 提供会话、命令、修订快照和远程客户端，`Jalium.Works.Engine` 提供文档模型与事务编辑，`Jalium.Works.Output` 负责固定版式、转换和导出。应用可以使用同一会话读取指定修订、提交命令、计算结果和生成制品。 [Linux 图形宿主接入](docs/SDK.md#嵌入与换肤)

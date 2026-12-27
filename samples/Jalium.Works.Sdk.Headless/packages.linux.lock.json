@@ -48,6 +48,15 @@
           "Jalium.Works.Sdk": "0.39.0"
         }
       },
+      "Jalium.Works.Publisher": {
+        "type": "Direct",
+        "requested": "[0.39.0, 0.39.0]",
+        "resolved": "0.39.0",
+        "contentHash": "ylVMDDpqktjT2PBqazQmTnhrRqLF6FzA9DYe67lcA8uJSqdbHbCHbrWuIRN45G+ZEJ89BVmTtWtYOBEDvs0e3Q==",
+        "dependencies": {
+          "Jalium.Works.Sdk": "0.39.0"
+        }
+      },
       "Jalium.Works.Pdf": {
         "type": "Direct",
         "requested": "[0.39.0, 0.39.0]",

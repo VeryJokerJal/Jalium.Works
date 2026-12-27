@@ -29,7 +29,7 @@ internal sealed partial class WorkspaceModel
     {
         Title = pdfOnly ? "打开 PDF" : "浏览本机文件",
         Filter = pdfOnly ? "PDF 文档 (*.pdf)|*.pdf|所有文件 (*.*)|*.*" :
-            $"支持的文件|{WordFilePatterns};{WorkbookPackageFormat.OpenWorkbookPatterns};{PresentationPatterns};*.pdf;*.jwork;*.csv;*.tsv;*.jnotes;*.jplan;{DiagramPatterns};{MailPatterns};*.ics;*.vcf|文字文档和模板|{WordFilePatterns}|工作簿与分隔文本|{WorkbookPackageFormat.OpenWorkbookPatterns};*.csv;*.tsv|演示文稿|{PresentationPatterns}|项目计划 (*.jplan)|*.jplan|图示与 Visio 导入|{DiagramPatterns}|笔记 (*.jnotes)|*.jnotes|邮件与归档|{MailPatterns}|日历 (*.ics)|*.ics|联系人 (*.vcf)|*.vcf|所有文件 (*.*)|*.*",
+            $"支持的文件|{WordFilePatterns};{WorkbookPackageFormat.OpenWorkbookPatterns};{PresentationPatterns};*.pdf;*.jwork;*.csv;*.tsv;*.jnotes;*.jplan;*.jpub;{DiagramPatterns};{MailPatterns};*.ics;*.vcf|文字文档和模板|{WordFilePatterns}|工作簿与分隔文本|{WorkbookPackageFormat.OpenWorkbookPatterns};*.csv;*.tsv|演示文稿|{PresentationPatterns}|项目计划 (*.jplan)|*.jplan|出版草稿 (*.jpub)|*.jpub|图示与 Visio 导入|{DiagramPatterns}|笔记 (*.jnotes)|*.jnotes|邮件与归档|{MailPatterns}|日历 (*.ics)|*.ics|联系人 (*.vcf)|*.vcf|所有文件 (*.*)|*.*",
         Multiselect = multiselect
     };
 
@@ -113,6 +113,7 @@ internal sealed partial class WorkspaceModel
         _ when IsMailArchive(path) => WorkspacePage.Mail,
         ".jplan" => WorkspacePage.Project,
         ".jdiagram" => WorkspacePage.Visio,
+        ".jpub" => WorkspacePage.Publisher,
         _ when IsVisioSource(path) => WorkspacePage.Visio,
         ".jnotes" => WorkspacePage.Notes,
         ".ics" => WorkspacePage.Calendar,
@@ -128,6 +129,9 @@ internal sealed partial class WorkspaceModel
         {
             case WorkspacePage.Mail: await MailPane.ImportFileAsync(path, _lifetime.Token); break;
             case WorkspacePage.Project: await ProjectPane.OpenAsync(path, _lifetime.Token); break;
+            case WorkspacePage.Publisher:
+                PublisherPane.ShowDraft(await Jalium.Works.Publisher.PublisherSdk.OpenDraftAsync(path, _lifetime.Token));
+                break;
             case WorkspacePage.Visio:
                 if (IsVisioSource(path)) await VisioPane.PreviewMigrationAsync(path, _lifetime.Token);
                 else await VisioPane.OpenAsync(path, _lifetime.Token);

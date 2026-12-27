@@ -38,11 +38,19 @@ internal sealed partial class WorkspaceModel
             confirmed.Add(tab.Session, tab.Session.IsDirty ? revision : tab.Session.Snapshot.Revision);
         }
         foreach (var workspace in workspaces) await workspace.FlushPersonalWorkspacesAsync();
+        var editions = new Dictionary<WorkspaceModel, Jalium.Works.Publisher.PublicationDraft?>();
+        foreach (var workspace in workspaces)
+        {
+            if (!await workspace.ConfirmPublisherCloseAsync()) return;
+            editions[workspace] = workspace._publisher?.Draft;
+        }
 
         await _group.RecoveryGate.WaitAsync(_lifetime.Token);
         try
         {
-            if (tabs.Any(tab => tab.Busy || !tab.Document.TryCommitInput() || tab.Session.Snapshot.Revision != confirmed[tab.Session]))
+            if (workspaces.Any(workspace => workspace._publisher?.IsSaving == true ||
+                    !ReferenceEquals(editions[workspace], workspace._publisher?.Draft)) ||
+                tabs.Any(tab => tab.Busy || !tab.Document.TryCommitInput() || tab.Session.Snapshot.Revision != confirmed[tab.Session]))
             {
                 Inform("退出确认期间有文件发生更改，请检查后再次退出。");
                 return;

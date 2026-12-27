@@ -337,14 +337,17 @@ internal static class SlideRichTextLayout
                 else { low = middle + 1; end = middle; fitted = candidate; }
             }
             if (end == hardEnd || _stacked) return (end, fitted);
+            int fallback = 0;
             for (int cut = end; cut > start; cut--)
             {
                 int previous = Offset(cut - 1);
+                if (EastAsianLineBreaks.Prohibited(_text[previous], _text[Offset(cut)])) continue;
+                if (fallback == 0) fallback = cut;
                 if (char.IsWhiteSpace(_text[previous]) || _text[previous] is '-' or '/' ||
                     Rune.TryGetRuneAt(_text, previous, out var rune) && SlideTextBox.UsesEastAsianFont(rune.Value))
                     return (cut, cut == end ? fitted : MeasureTo(cut));
             }
-            return (end, fitted);
+            return fallback > 0 && fallback != end ? (fallback, MeasureTo(fallback)) : (end, fitted);
 
             SlideTextMeasurement<T> MeasureTo(int to) => Measure(start, to, scale, measure);
         }

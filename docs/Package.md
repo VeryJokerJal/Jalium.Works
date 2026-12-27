@@ -11,9 +11,12 @@ Jalium Works SDK provides product-specific document editing, revision snapshots,
 | Jalium.Works.Notes | `NotesSdk` | `NotesWorkspace` |
 | Jalium.Works.Project | `ProjectSdk` | `ProjectWorkspace` |
 | Jalium.Works.Visio | `VisioSdk` | `VisioWorkspace` |
+| Jalium.Works.Publisher | `PublisherSdk` | `PublisherWorkspace` |
 | Jalium.Works.Mail | `MailSdk`, `CalendarSdk`, `ContactsSdk`, `TasksSdk` | `MailWorkspace`, `CalendarWorkspace`, `ContactsWorkspace`, `TasksWorkspace` |
 
 Use `ProjectSdk.Schedule` to calculate a work breakdown structure, critical tasks, daily resource usage and costs. `ProjectSdk.OpenOrCreateAsync` opens a revisioned local `.jplan` file. In a Jalium host, merge `ProjectSdk.CreateTheme()` and bind `ProjectWorkspace.StoragePath`. The scheduler uses project-local dates and supports whole-task leveling.
+
+Use `PublicationDraft.Create(PublicationKind.Label)` for a single label or a list of recipients. Set `Mode` and `List` to merge CSV or tab-separated data by header. `Compose` returns a proof with record and page numbers, linked text ranges and issues. Check `CanExport` before calling `RenderPressPdfAsync` or `CreateEditableCopy`. Local `.jpub` drafts include the entire plaintext list. To embed the studio, merge `PublisherSdk.CreateTheme()` and supply the file and copy callbacks on `PublisherWorkspace`.
 
 Use `VisioSdk.Create("Purchasing", DiagramTemplate.Flowchart)` to start a drawing. `VisioSdk.FromDocument` creates an in-memory session and `VisioSdk.OpenOrCreateAsync` opens a revisioned `.jdiagram` store. Change shapes and connections with `WithShape`, `Move` and `WithConnector`, then commit the draft with `ApplyAsync`. `GetScene` derives routed paths. `RenderSvg` and `RenderPdfAsync` include visible, printable layers. Merge `VisioSdk.CreateTheme()` in a Jalium host and set `VisioWorkspace.StoragePath` to enable local autosave.
 

@@ -88,6 +88,8 @@ internal static class WorksGlyphPaths
         ['\uE81C'] = Outline("M4 5 V10 H9 M4.5 9.5 A8.5 8.5 0 1 1 5 17 M12 7 V12 L15 14"), // History
         ['\uE82D'] = Outline("M12 7 Q8 3 3 5 V18 Q8 16 12 20 Q16 16 21 18 V5 Q16 3 12 7 Z M12 7 V20"), // Dictionary
         ['\uE838'] = Outline("M3 18 V6 Q3 4 5 4 H9 L11 7 H18 Q20 7 20 9 V10 M3 18 L6 10 H22 L19 18 Q18.5 20 17 20 H5 Q3 20 3 18 Z"), // Open folder
+        ['\uE892'] = Outline("M12 5 L5 12 L12 19 M20 5 L13 12 L20 19"), // Previous record
+        ['\uE893'] = Outline("M4 5 L11 12 L4 19 M12 5 L19 12 L12 19"), // Next record
         ['\uE898'] = Outline("M7 9 L12 4 L17 9 M12 4 V16 M3 16 V20 H21 V16"), // Upload
         ['\uE8A5'] = Outline("M7 3 H15 L20 8 V19 Q20 21 18 21 H7 Q5 21 5 19 V5 Q5 3 7 3 Z M14 3 V9 H20 M8.5 13 H16.5 M8.5 16.5 H15"), // Document
         ['\uE8A7'] = Outline("M11 5 H5 Q4 5 4 6 V19 Q4 20 5 20 H18 Q19 20 19 19 V13 M13 4 H20 V11 M20 4 L11 13"), // Open in a new window

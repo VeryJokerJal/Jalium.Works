@@ -125,6 +125,7 @@ internal sealed partial class WorkspaceModel
         yield return Action("workspace.tasks", "打开待办", "工作区", "\uE9D5", "tasks", TasksCommand);
         yield return Action("workspace.project", "打开项目计划", "工作区", "\uE9D2", "project gantt 甘特图 排程", ProjectCommand);
         yield return Action("workspace.visio", "打开图示", "工作区", "\uE8CE", "visio diagram 流程图 组织图 泳道 模具 连接线", VisioCommand);
+        yield return Action("workspace.publisher", "打开出版物", "工作区", "\uE8A5", "publisher 出版 印前 宣传页 册子 名片 标签 信封 批量合并", PublisherCommand);
         yield return Action("workspace.project.board", "打开任务看板", "工作区", "\uE9D5", "project board planner 计划 看板 冲刺", ProjectBoardCommand);
         yield return Action("workspace.contacts", "打开联系人", "工作区", "\uE716", "contacts", ContactsCommand);
         yield return Action("workspace.remote", "打开文件空间", "工作区", "\uE753", "共享云端 remote files", RemoteFilesCommand);

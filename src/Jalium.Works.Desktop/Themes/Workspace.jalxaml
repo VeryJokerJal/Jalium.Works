@@ -433,6 +433,8 @@
                                       Command="{Binding ProjectCommand}" IsCurrent="{Binding ProjectCurrent}" />
                     <widgets:WorkButton Style="{StaticResource Works.Nav}" Content="图示" Icon="&#xE8CE;" Accent="{DynamicResource Works.Blue}"
                                       Command="{Binding VisioCommand}" IsCurrent="{Binding VisioCurrent}" />
+                    <widgets:WorkButton Style="{StaticResource Works.Nav}" Content="出版物" Icon="&#xE8A5;" Accent="{DynamicResource Works.Accent}"
+                                      Command="{Binding PublisherCommand}" IsCurrent="{Binding PublisherCurrent}" />
                     <widgets:WorkButton Style="{StaticResource Works.Nav}" Content="文件空间" Icon="&#xE753;" Accent="{DynamicResource Works.Blue}"
                                       Command="{Binding RemoteFilesCommand}" IsCurrent="{Binding RemoteFilesCurrent}" />
                   </StackPanel>
@@ -444,6 +446,7 @@
               <DockPanel Margin="9,14,9,14" LastChildFill="True">
                 <widgets:WorkButton DockPanel.Dock="Bottom" Style="{StaticResource Works.IconButton}" Height="43" Width="43"
                                     Icon="&#xE713;" Command="{Binding SettingsCommand}" AccessibleName="设置" ToolTip="设置" />
+                <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                 <StackPanel>
                   <widgets:WorkButton Style="{StaticResource Works.IconButton}" Height="43" Width="43" Icon="&#xE80F;"
                                       Command="{Binding HomeCommand}" AccessibleName="主页" ToolTip="主页" />
@@ -470,9 +473,13 @@
                                       HorizontalContentAlignment="Center" Icon="&#xE8CE;" Accent="{DynamicResource Works.Blue}"
                                       Command="{Binding VisioCommand}" IsCurrent="{Binding VisioCurrent}" AccessibleName="图示" ToolTip="图示" />
                   <widgets:WorkButton Style="{StaticResource Works.Nav}" Height="43" Width="43" Margin="0,3,0,0" Padding="0"
+                                      HorizontalContentAlignment="Center" Icon="&#xE8A5;" Accent="{DynamicResource Works.Accent}"
+                                      Command="{Binding PublisherCommand}" IsCurrent="{Binding PublisherCurrent}" AccessibleName="出版物" ToolTip="出版物" />
+                  <widgets:WorkButton Style="{StaticResource Works.Nav}" Height="43" Width="43" Margin="0,3,0,0" Padding="0"
                                       HorizontalContentAlignment="Center" Icon="&#xE753;" Accent="{DynamicResource Works.Blue}"
                                       Command="{Binding RemoteFilesCommand}" IsCurrent="{Binding RemoteFilesCurrent}" AccessibleName="文件空间" ToolTip="文件空间" />
                 </StackPanel>
+                </ScrollViewer>
               </DockPanel>
             </Border>
             <ContentPresenter Content="{Binding CurrentContent}" HorizontalAlignment="Stretch" VerticalAlignment="Stretch" />

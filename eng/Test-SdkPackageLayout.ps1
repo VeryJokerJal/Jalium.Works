@@ -20,6 +20,7 @@ if ($ReleaseVersion -ge [version]'0.34.0') {
 if ($ReleaseVersion -ge [version]'0.39.0') {
     $products['Project'] = 'ProjectWorkspace'
     $products['Visio'] = 'VisioWorkspace'
+    $products['Publisher'] = 'PublisherWorkspace'
 }
 $shared = 'Jalium.Works.Sdk'
 $portable = 'net10.0'

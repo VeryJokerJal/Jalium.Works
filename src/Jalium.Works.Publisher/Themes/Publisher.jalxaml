@@ -1,0 +1,187 @@
+<ResourceDictionary xmlns="http://schemas.jalium.ui/2024"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                    xmlns:pub="clr-namespace:Jalium.Works.Publisher;assembly=Jalium.Works.Publisher"
+                    xmlns:sdk="clr-namespace:Jalium.Works.Sdk.UI;assembly=Jalium.Works.Sdk"
+                    xmlns:automation="clr-namespace:Jalium.UI.Automation;assembly=Jalium.UI.Managed">
+  <ResourceDictionary.MergedDictionaries>
+    <ResourceDictionary Source="/Jalium.Works.Sdk;component/Themes/Foundation.jalxaml" />
+  </ResourceDictionary.MergedDictionaries>
+  <SolidColorBrush x:Key="Publisher.Board" Color="#E9EEEC" />
+  <SolidColorBrush x:Key="Publisher.Shade" Color="#D4DED9" />
+  <Style x:Key="Publisher.Label" TargetType="TextBlock" BasedOn="{StaticResource Works.GroupLabel}">
+    <Setter Property="Margin" Value="1,0,0,5" />
+  </Style>
+  <Style x:Key="Publisher.Tool" TargetType="{x:Type sdk:WorkButton}" BasedOn="{StaticResource Works.ButtonBase}">
+    <Setter Property="Height" Value="33" />
+    <Setter Property="Padding" Value="8,0" />
+    <Setter Property="CornerRadius" Value="6" />
+  </Style>
+  <DataTemplate x:Key="Publisher.Field">
+    <StackPanel Margin="0,0,0,11">
+      <TextBlock Style="{StaticResource Publisher.Label}" Text="{Binding Label}" />
+      <TextBox x:Name="PART_Field" Style="{StaticResource Works.Field}" Height="{Binding EditorHeight}"
+               MaxLength="32767" TextWrapping="Wrap" AcceptsReturn="{Binding Multiline}"
+               Text="{Binding Value, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+               automation:AutomationProperties.Name="{Binding Label}" />
+    </StackPanel>
+  </DataTemplate>
+
+  <DataTemplate x:Key="Publisher.ProofField">
+    <DockPanel Margin="0,3,0,3" LastChildFill="True">
+      <TextBlock DockPanel.Dock="Left" Width="74" Style="{StaticResource Works.SecondaryText}" Text="{Binding Name}" />
+      <TextBlock Style="{StaticResource Works.BodyText}" Text="{Binding Value}" TextTrimming="CharacterEllipsis" ToolTip="{Binding Value}" />
+    </DockPanel>
+  </DataTemplate>
+
+  <Style TargetType="{x:Type pub:PublisherWorkspace}">
+    <Setter Property="Background" Value="{DynamicResource Publisher.Board}" />
+    <Setter Property="Template">
+      <ControlTemplate TargetType="{x:Type pub:PublisherWorkspace}">
+        <DockPanel x:Name="PART_EditorSurface" Background="{TemplateBinding Background}" LastChildFill="True">
+          <Border DockPanel.Dock="Top" Background="{DynamicResource Works.Surface}" BorderBrush="{DynamicResource Works.Line}"
+                  BorderThickness="0,0,0,1" Padding="10,10">
+            <DockPanel LastChildFill="True">
+              <StackPanel Orientation="Horizontal" DockPanel.Dock="Right" VerticalAlignment="Center">
+                <sdk:WorkButton x:Name="PART_Open" Style="{StaticResource Works.IconButton}" Icon="&#xE838;" Command="{Binding Open}"
+                                AccessibleName="打开出版草稿" ToolTip="打开出版草稿" />
+                <sdk:WorkButton x:Name="PART_Save" Style="{StaticResource Works.IconButton}" Icon="&#xE74E;" Command="{Binding Save}"
+                                AccessibleName="保存出版草稿" ToolTip="保存出版草稿  Ctrl+S" />
+                <Border Width="1" Height="20" Background="{DynamicResource Works.Line}" Margin="6,0,9,0" />
+                <sdk:WorkButton x:Name="PART_Export" Content="PDF" Style="{StaticResource Works.Outline}" Padding="10,0" Height="34"
+                                Command="{Binding Export}" AccessibleName="检查并导出印前 PDF" ToolTip="检查并导出印前 PDF" />
+                <sdk:WorkButton x:Name="PART_Create" Content="{Binding ActionLabel}" Style="{StaticResource Works.Primary}"
+                                Padding="11,0" Height="34" Margin="7,0,0,0" Command="{Binding Create}"
+                                AccessibleName="创建可编辑的出版物副本" ToolTip="在演示编辑器中打开独立副本" />
+              </StackPanel>
+              <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Visibility="{Binding WideVisibility}">
+                <Border Width="28" Height="30" Background="{DynamicResource Works.Selection}" CornerRadius="4" Margin="7,0,12,0">
+                  <sdk:WorkGlyph Text="&#xE8A5;" Foreground="{DynamicResource Works.Accent}" FontSize="17" />
+                </Border>
+                <TextBlock Style="{StaticResource Works.SectionTitle}" FontSize="18" Text="出版物" VerticalAlignment="Center" />
+                <TextBlock Style="{StaticResource Works.SecondaryText}" Margin="15,1,0,0" Text="{Binding Status}" VerticalAlignment="Center" />
+              </StackPanel>
+              <sdk:WorkButton x:Name="PART_Pane" HorizontalAlignment="Left" Visibility="{Binding CompactVisibility}"
+                              Style="{StaticResource Works.Outline}" Content="{Binding PaneLabel}" Padding="9,0" Height="34"
+                              Command="{Binding Pane}" AccessibleName="切换内容与预览" ToolTip="切换内容与预览  F6" />
+            </DockPanel>
+          </Border>
+
+          <Border DockPanel.Dock="Top" Background="{DynamicResource Works.WarnTint}" Padding="14,9"
+                  Visibility="{Binding PendingVisibility}">
+            <StackPanel>
+              <TextBlock Text="{Binding Question}" Style="{StaticResource Works.BodyText}" TextWrapping="Wrap" />
+              <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,7,0,0">
+                <sdk:WorkButton x:Name="PART_Replace" Command="{Binding Accept}" Style="{StaticResource Publisher.Tool}"
+                                Content="放弃并切换" AccessibleName="放弃未保存的更改并切换" />
+                <sdk:WorkButton x:Name="PART_Keep" Command="{Binding Cancel}" Style="{StaticResource Works.Outline}"
+                                Content="保留当前" Height="32" Margin="10,0,0,0" AccessibleName="取消切换，保留当前草稿" />
+              </StackPanel>
+            </StackPanel>
+          </Border>
+          <Border DockPanel.Dock="Bottom" Background="{DynamicResource Works.WarnTint}" Padding="15,9"
+                  Visibility="{Binding MessageVisibility}">
+            <DockPanel>
+              <sdk:WorkButton x:Name="PART_Issue" DockPanel.Dock="Right" Visibility="{Binding IssueVisibility}"
+                              Content="{Binding IssueLabel}" Height="30" Command="{Binding CycleIssue}" Margin="12,0,0,0"
+                              Style="{StaticResource Works.Outline}" AccessibleName="定位或切换排版问题" ToolTip="定位到出错页，再点一次查看下一处" />
+              <TextBlock Text="{Binding Message}" Style="{StaticResource Works.BodyText}" Foreground="{DynamicResource Works.Warn}"
+                         VerticalAlignment="Center" TextWrapping="Wrap" />
+            </DockPanel>
+          </Border>
+
+          <DockPanel IsEnabled="{Binding Editable}" LastChildFill="True">
+            <Border DockPanel.Dock="Right" Background="{DynamicResource Works.Surface}" Width="{Binding PanelWidth}"
+                    Visibility="{Binding InspectorVisibility}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="1,0,0,0">
+              <DockPanel LastChildFill="True">
+                <StackPanel DockPanel.Dock="Top" Margin="19,17,19,0">
+                  <TextBlock Style="{StaticResource Publisher.Label}" Text="版式模板" />
+                  <ComboBox x:Name="PART_Template" Style="{StaticResource Works.ComboBox}" Height="38"
+                            SelectedIndex="{Binding TemplateIndex, Mode=TwoWay}" ItemsSource="{Binding Templates}"
+                            automation:AutomationProperties.Name="版式模板" />
+                  <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding SizeLabel}" Margin="1,7,0,0" />
+                  <Border Background="{DynamicResource Works.Paper}" CornerRadius="8" Padding="3" Margin="0,16,0,14">
+                    <UniformGrid Columns="2" Rows="1">
+                      <sdk:WorkButton x:Name="PART_Single" Command="{Binding Single}" Style="{StaticResource Publisher.Tool}"
+                                      Content="单份内容" IsCurrent="{Binding IsSingle}" AccessibleName="编辑单份内容" />
+                      <sdk:WorkButton x:Name="PART_Batch" Command="{Binding Batch}" Style="{StaticResource Publisher.Tool}"
+                                      Content="批量合并" IsCurrent="{Binding IsBatch}" AccessibleName="从名单批量合并" />
+                    </UniformGrid>
+                  </Border>
+                </StackPanel>
+                <Border DockPanel.Dock="Bottom" Padding="18,10" BorderThickness="0,1,0,0" BorderBrush="{DynamicResource Works.Line}">
+                  <CheckBox x:Name="PART_Marks" Style="{StaticResource Works.CheckBox}" Content="添加裁切标记" IsChecked="{Binding CropMarks, Mode=TwoWay}"
+                            automation:AutomationProperties.Name="在出血区域添加裁切标记" />
+                </Border>
+                <ScrollViewer x:Name="PART_InspectorScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                  <StackPanel Margin="19,0,19,12">
+                    <sdk:WorkItemsControl x:Name="PART_Fields" ItemsSource="{Binding Fields}" Visibility="{Binding FieldsVisibility}"
+                                          ItemTemplate="{StaticResource Publisher.Field}" HorizontalContentAlignment="Stretch" />
+                    <StackPanel Visibility="{Binding ListVisibility}">
+                      <TextBlock Style="{StaticResource Publisher.Label}" Text="名单格式" />
+                      <ComboBox x:Name="PART_Format" Style="{StaticResource Works.ComboBox}" ItemsSource="{Binding Formats}"
+                                SelectedIndex="{Binding DelimiterIndex, Mode=TwoWay}" Height="36" automation:AutomationProperties.Name="名单格式" />
+                      <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Header}" TextWrapping="Wrap" Margin="1,11,0,9" />
+                      <TextBox x:Name="PART_MailingList" Style="{StaticResource Works.Field}" Height="128" AcceptsReturn="True"
+                               VerticalContentAlignment="Top" Padding="10" MaxLength="1048576" TextWrapping="Wrap"
+                               Text="{Binding MailingList, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                               PlaceholderText="粘贴包含字段名和数据的表格" automation:AutomationProperties.Name="批量名单，第一行为字段名" />
+                      <Border Visibility="{Binding CheckVisibility}" Margin="0,13,0,0" Background="{DynamicResource Works.Paper}"
+                              Padding="12,10" BorderThickness="1" BorderBrush="{DynamicResource Works.Line}" CornerRadius="7">
+                        <StackPanel>
+                          <TextBlock Style="{StaticResource Works.GroupLabel}" Foreground="{DynamicResource Works.Accent}"
+                                     Text="{Binding CheckLabel}" Margin="0,0,0,6" />
+                          <sdk:WorkItemsControl x:Name="PART_RecordCheck" ItemsSource="{Binding RecordFields}"
+                                                ItemTemplate="{StaticResource Publisher.ProofField}" HorizontalContentAlignment="Stretch" />
+                        </StackPanel>
+                      </Border>
+                      <TextBlock Style="{StaticResource Works.SecondaryText}" Margin="1,10,0,0" TextWrapping="Wrap"
+                                 Text="每行一份，合并后最多 500 页。保存草稿会包含全部名单，生成副本只使用模板中的字段。" />
+                    </StackPanel>
+                  </StackPanel>
+                </ScrollViewer>
+              </DockPanel>
+            </Border>
+
+            <DockPanel Visibility="{Binding StudioVisibility}" LastChildFill="True">
+              <Grid DockPanel.Dock="Top" Margin="12,12,12,0">
+                <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
+                  <TextBlock Text="{Binding Section}" FontSize="13" FontWeight="SemiBold" VerticalAlignment="Center"
+                             Style="{StaticResource Works.BodyText}" TextTrimming="CharacterEllipsis" />
+                </StackPanel>
+              </Grid>
+              <StackPanel DockPanel.Dock="Bottom" HorizontalAlignment="Center" Margin="5,0,5,12" Orientation="Horizontal">
+                <Border CornerRadius="8" Background="{DynamicResource Works.Surface}" Padding="3">
+                  <StackPanel Orientation="Horizontal">
+                    <sdk:WorkButton x:Name="PART_Previous" Style="{StaticResource Works.IconButton}" Icon="&#xE76B;" Command="{Binding Previous}"
+                                    AccessibleName="上一页" ToolTip="上一页  Ctrl+PageUp" />
+                    <sdk:WorkButton x:Name="PART_Position" Style="{StaticResource Publisher.Tool}" Content="{Binding Position}"
+                                    Command="{Binding Pane}" AccessibleName="当前页码，切换至内容" ToolTip="切换至内容  F6" />
+                    <sdk:WorkButton x:Name="PART_Next" Style="{StaticResource Works.IconButton}" Icon="&#xE76C;" Command="{Binding Next}"
+                                    AccessibleName="下一页" ToolTip="下一页  Ctrl+PageDown" />
+                    <StackPanel Orientation="Horizontal" Visibility="{Binding RecordVisibility}">
+                      <Border Background="{DynamicResource Works.Line}" Width="1" Height="16" Margin="3,0" />
+                      <sdk:WorkButton x:Name="PART_BackRecord" Style="{StaticResource Works.IconButton}" Icon="&#xE892;" Command="{Binding BackRecord}"
+                                      AccessibleName="上一份" ToolTip="上一份" />
+                      <TextBlock VerticalAlignment="Center" Text="{Binding RecordLabel}" Style="{StaticResource Works.BodyText}" />
+                      <sdk:WorkButton x:Name="PART_ForwardRecord" Style="{StaticResource Works.IconButton}" Icon="&#xE893;" Command="{Binding ForwardRecord}"
+                                      AccessibleName="下一份" ToolTip="下一份" />
+                    </StackPanel>
+                  </StackPanel>
+                </Border>
+              </StackPanel>
+              <Grid x:Name="PART_PreviewStage" Margin="17,13,17,16" ClipToBounds="True">
+                <Border HorizontalAlignment="Center" VerticalAlignment="Center" Margin="6,6,0,0" Background="{DynamicResource Publisher.Shade}" Visibility="{Binding PaperVisibility}"
+                        Width="{Binding PaperWidth}" Height="{Binding PaperHeight}" />
+                <TextBlock Text="{Binding EmptyHint}" Style="{StaticResource Works.BodyText}" HorizontalAlignment="Center"
+                           VerticalAlignment="Center" Visibility="{Binding EmptyVisibility}" TextWrapping="Wrap" />
+                <Image x:Name="PART_Proof" HorizontalAlignment="Center" VerticalAlignment="Center"
+                       Width="{Binding PaperWidth}" Height="{Binding PaperHeight}" Source="{Binding Preview}" Stretch="Fill"
+                       automation:AutomationProperties.Name="{Binding Section}" />
+              </Grid>
+            </DockPanel>
+          </DockPanel>
+        </DockPanel>
+      </ControlTemplate>
+    </Setter>
+  </Style>
+</ResourceDictionary>
