@@ -43,7 +43,7 @@ internal static partial class OpenXmlFormat
                 var after = next.Cells.GetValueOrDefault(address);
                 if (before == after) continue;
                 if (!native.Editable.Contains(address) || native.ProtectedRanges.Any(range => range.Contains(address)) || before?.Style != after?.Style ||
-                    after is { IsFormula: true } or { RichText: not null } || !TryXlsbLiteral(after, out var value))
+                    after is { IsFormula: true } or { RichText: not null } or { RichValue: not null } || !TryXlsbLiteral(after, out var value))
                 {
                     blocked = Loss("XLSB-CELL-SAVE", $"{prior.Name}!{address}",
                         "此位置只支持写回现有、可编辑的常量记录，格式及公式修改请另存为 XLSX 或 JWORK。");

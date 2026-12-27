@@ -4,6 +4,8 @@ Jalium Works 使用 .NET 10 Native AOT 构建 Windows x64 和 Linux x64 的桌�
 
 ## 持续验证
 
+[Excel 数据卡片示例](../samples/Jalium.Works.Sdk.Headless/ExcelRichValueExample.cs) 在内存中捕获一条记录，创建字段公式，显式预览和提交本地提供器的更新。撤销和重做后，程序检查 CSV 导出提示，重开 XLSX、JWORK 并验证离线计算，完成时输出 `WORKS_EXCEL_RICH_VALUES_OK`。
+
 [Word 着重号示例](../samples/Jalium.Works.Sdk.Headless/WordEmphasisExample.cs) 在内存中为中文选区加下点，重新打开 DOCX，核对文字与选区，输出单页 PNG 和 PDF，并撤销编辑。Windows 和 Linux 无窗口示例均要求 `WORKS_WORD_EMPHASIS_SDK_OK`。Linux 桌面通过 Jalium 模板切换五种选项，核对键盘焦点、撤销和重做，要求 `WORKS_WORD_EMPHASIS_DESKTOP_OK`。
 
 [Word 注音示例](../samples/Jalium.Works.Sdk.Headless/WordPhoneticGuideExample.cs) 在内存中验证原文偏移、DOCX、JWORK、ODT、HTML 重开、选区、PNG、PDF 和撤销。两种平台的无窗口示例都检查 `WORKS_WORD_PHONETIC_GUIDE_SDK_OK`。Linux 桌面检查读音预览、无效字号纠正、回车提交、Esc 取消、清除和撤销，要求 `WORKS_WORD_PHONETIC_GUIDE_DESKTOP_OK`。

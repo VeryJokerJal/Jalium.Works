@@ -134,6 +134,7 @@ public sealed class WorksSourceReview : Control
         {
             WorksSourceKind.Picture => "图片读取记录",
             WorksSourceKind.WorkbookLink => "工作簿读取记录",
+            WorksSourceKind.RichValue => "数据卡片读取记录",
             _ => "数据连接记录"
         };
         public bool Good => Current?.Status == WorksSourceStatus.Completed;

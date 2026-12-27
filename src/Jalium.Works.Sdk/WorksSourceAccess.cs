@@ -4,7 +4,7 @@ using Jalium.Works.Engine;
 
 namespace Jalium.Works.Sdk;
 
-public enum WorksSourceKind { Picture, WorkbookLink, DataConnection }
+public enum WorksSourceKind { Picture, WorkbookLink, DataConnection, RichValue }
 public enum WorksSourceScope { File, Folder, NetworkShare, Web, Database, Resolver }
 public enum WorksSourceStatus { AwaitingApproval, Reading, Completed, Denied, Canceled, Superseded, Failed }
 

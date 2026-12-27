@@ -860,6 +860,9 @@ public sealed partial class CellSurface : FrameworkElement
     private readonly Dictionary<CellTextPlanKey, WorksheetTextPlan> _cellTextPlans = [];
     private readonly Dictionary<CellGlyphKey, FormattedText> _cellGlyphs = [];
     internal CellGrid? Owner { get; set; }
+    private readonly RasterImageStore _cellPictures = new();
+
+    public CellSurface() => Unloaded += (_, _) => _cellPictures.Clear();
 
     public static readonly DependencyProperty PaperProperty = BrushProperty(nameof(Paper), "#FFFFFF");
     public static readonly DependencyProperty HeaderProperty = BrushProperty(nameof(Header), "#F0F4EF");
@@ -875,6 +878,9 @@ public sealed partial class CellSurface : FrameworkElement
     public static readonly DependencyProperty PaneDividerProperty = BrushProperty(nameof(PaneDivider), "#899C91");
     public static readonly DependencyProperty StaleCacheIndicatorProperty = BrushProperty(nameof(StaleCacheIndicator), "#A36C27");
     public static readonly DependencyProperty ValidationCircleProperty = BrushProperty(nameof(ValidationCircle), "#B5444B");
+    public static readonly DependencyProperty DataGlyphProperty = GlyphProperty(nameof(DataGlyph),
+        "M 0,-6 L 6,-3 0,0 -6,-3 Z M -6,0 L 0,3 6,0 M -6,3 L 0,6 6,3");
+    public Geometry DataGlyph { get => (Geometry)GetValue(DataGlyphProperty)!; set => SetValue(DataGlyphProperty, value); }
     public static readonly DependencyProperty FilterGlyphProperty = GlyphProperty(nameof(FilterGlyph), "M -3,-1 L 0,2 L 3,-1");
     public static readonly DependencyProperty ActiveFilterGlyphProperty = GlyphProperty(nameof(ActiveFilterGlyph),
         "M -4,-3 L 4,-3 L 0,1 L 0,4 M -4,-3 L 0,1");
@@ -1211,6 +1217,26 @@ public sealed partial class CellSurface : FrameworkElement
                 DrawText(context, source.ReplaceLineEndings(" "), rect, 12.8 * zoom, Ink, TextAlignment.Left,
                     style?.Bold ?? false, style?.Italic ?? false);
                 return;
+            }
+            if (sheet.Cells.GetValueOrDefault(address)?.RichValue is { } data)
+            {
+                if (data.IsImage && data.Picture is { } picture && _cellPictures.Get(picture) is { } image)
+                {
+                    var (w, h) = data.FitPicture(rect.Width - 2 * zoom, rect.Height - 2 * zoom);
+                    if (w > 0 && h > 0)
+                        context.DrawImage(image, new Rect(rect.Left + (rect.Width - w) / 2, rect.Top + (rect.Height - h) / 2, w, h));
+                    return;
+                }
+                if (!data.IsImage && rect.Width >= 38 * zoom && rect.Height >= 16 * zoom)
+                {
+                    context.PushTransform(new TranslateTransform(rect.Left + 11 * zoom, rect.Top + rect.Height / 2));
+                    context.PushTransform(new ScaleTransform(zoom, zoom));
+                    context.DrawGeometry(null, new Pen(SelectionLine, 1.25), DataGlyph);
+                    context.Pop();
+                    context.Pop();
+                    rect = InsetLeft(rect, 18 * zoom);
+                    column = -1;
+                }
             }
             var reading = calc.Inspect(sheet.Id, address);
             var value = reading.DisplayValue;

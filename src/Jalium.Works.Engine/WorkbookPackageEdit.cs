@@ -262,6 +262,8 @@ internal sealed record WorkbookPackageEdit(
             {
                 var oldCell = baseline.Cells.GetValueOrDefault(address);
                 var newCell = sheet.Cells.GetValueOrDefault(address);
+                // Changing vm requires updating the shared metadata, structures, values and image relationships together.
+                if (oldCell?.RichValue != newCell?.RichValue) return null;
                 bool valueChanged = Cell.ContentChanged(oldCell, newCell) || oldCell?.ImportedCache != newCell?.ImportedCache ||
                     oldCell?.ImportedCacheKind != newCell?.ImportedCacheKind;
                 bool content = valueChanged || oldCell?.RichText != newCell?.RichText;

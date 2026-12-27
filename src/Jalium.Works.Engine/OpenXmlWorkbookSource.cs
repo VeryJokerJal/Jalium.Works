@@ -95,7 +95,7 @@ internal static partial class OpenXmlFormat
         internal void ReadChartSheet(Guid id, string part) =>
             _copySources.Add(id, ReadWorksheetCopySource(package, part, chart: true, formulas: 0));
 
-        internal void ReadSheet(Guid id, string part, XElement sheet, ImmutableArray<WorkbookTable> tables, IReadOnlySet<int> richStrings,
+        internal void ReadSheet(Guid id, string part, XElement sheet, Worksheet modeled, IReadOnlySet<int> richStrings,
             ImmutableHashSet<CellAddress> unsupportedRichText, IReadOnlySet<CellAddress> readableDynamicFormulas,
             ImmutableArray<WorksheetDataTable> dataTables, bool canPatchScenarios, bool unmodeledRowFilters,
             WorksheetSharedFormulas sharedFormulas,
@@ -159,6 +159,9 @@ internal static partial class OpenXmlFormat
                         _structureReferenceBlock = WorkbookStructureSave.BlockReference(part,
                             "源单元格包含无法解析的共享公式、数组公式、三维引用或其他需要保留坐标的公式。");
                     if (protectedCell && !modeledDynamic.Contains(address) && !modeledDataTables.Contains(address) &&
+                        !(formula is null && modeled.Cells.GetValueOrDefault(address)?.RichValue is not null &&
+                            HasOnlyAttributes(cell, "r", "s", "t", "vm") && cell.Elements().Count() <= 1 &&
+                            cell.Elements().All(child => child.Name == cell.Name.Namespace + "v" && !child.HasAttributes && !child.HasElements)) &&
                         !(formula is not null && HasOnlyAttributes(cell, "r", "s", "t") && TryLegacyArray(cell, formula, address, out _)))
                         unmodeledCells = true;
                     if (type == "inlineStr" && Child(cell, "is") is { } text && HasRichString(text) ||
@@ -171,7 +174,7 @@ internal static partial class OpenXmlFormat
             if (!ordered)
                 _structureReferenceBlock ??= WorkbookStructureSave.BlockReference(part, "源工作表的单元格坐标无法确定。");
             var manualParts = package.RelatedParts(part, OutlineManualVisibilityRelationship).Take(2).ToArray();
-            var structure = ReadWorksheetStructure(package, part, sheet, tables, lastRow, lastNativeColumn, manualParts,
+            var structure = ReadWorksheetStructure(package, part, sheet, modeled.Tables, lastRow, lastNativeColumn, manualParts,
                 canPatchScenarios, _uniqueDrawings ??= package.UniqueRelatedParts("drawing"), ref _structureReferenceBlock);
             _sheets.Add(id, new(part, ordered, protectedCells.ToImmutable(), richText.ToImmutable(), unsupportedRichText, ranges.ToImmutable(),
                 modeledDynamic.ToImmutable(), modeledDataTables.ToImmutable(), unmodeledCells, OrderedNativeColumnRanges(sheet), unmodeledRowFilters,

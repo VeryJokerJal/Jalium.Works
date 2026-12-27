@@ -242,6 +242,14 @@ public static partial class DocumentOutput
                 drawing.Restore();
                 if (!hasCell || !appearance.ShowValue && !settings.Draft) return;
 
+                if (!settings.Draft && sheet.Cells.GetValueOrDefault(anchor)?.RichValue is { IsImage: true } image)
+                {
+                    drawing.Save();
+                    drawing.ClipRect(fragment);
+                    DrawCellPicture(drawing, image, full with { Left = full.Left + inset }, settings.Monochrome);
+                    drawing.Restore();
+                    return;
+                }
                 if (!layout.Labels.TryGetValue(merge.Id, out var label))
                 {
                     var value = calculator.Inspect(sheet.Id, anchor).DisplayValue;
@@ -265,7 +273,7 @@ public static partial class DocumentOutput
             void DrawValue(CellAddress address, CellStyle? style, FixedPageRect bounds, int column = -1, FixedPageRect? clip = null)
             {
                 DrawWorksheetPrintValue(drawing, calculator, sheet, address, style, bounds, ValueColor(style), overflow, column,
-                    suppressFormatColor: settings.Monochrome || settings.Draft, clip: clip);
+                    suppressFormatColor: settings.Monochrome || settings.Draft, clip: clip, draft: settings.Draft);
             }
 
             void DrawSpillContinuations()
@@ -301,11 +309,25 @@ public static partial class DocumentOutput
             }
         }
 
+        private static void DrawCellPicture(WorksheetPageDrawing drawing, WorksheetRichValue image, FixedPageRect bounds, bool monochrome)
+        {
+            var (width, height) = image.FitPicture(bounds.Width - 2 * WorksheetGridLayout.PointsPerPixel,
+                bounds.Height - 2 * WorksheetGridLayout.PointsPerPixel);
+            if (width <= 0 || height <= 0) return;
+            drawing.Raster(FixedPageRect.Create(bounds.MidX - (float)width / 2, bounds.MidY - (float)height / 2,
+                (float)width, (float)height), image.Picture!, null, monochrome);
+        }
+
         private void DrawWorksheetPrintValue(WorksheetPageDrawing drawing, WorkbookCalculation calculator, Worksheet sheet,
             CellAddress address, CellStyle? style, FixedPageRect bounds, uint color, WorksheetPrintOverflow overflow, int column,
-            bool suppressFormatColor = false, FixedPageRect? clip = null)
+            bool suppressFormatColor = false, FixedPageRect? clip = null, bool draft = false)
         {
             if (bounds.Width <= 0 || bounds.Height <= 0) return;
+            if (!draft && sheet.Cells.GetValueOrDefault(address)?.RichValue is { IsImage: true } image)
+            {
+                DrawCellPicture(drawing, image, bounds, suppressFormatColor);
+                return;
+            }
             var value = calculator.Inspect(sheet.Id, address).DisplayValue;
             if (ArrangeWorksheetPrintLabel(calculator, sheet, address, value, style, bounds, color, suppressFormatColor) is not { } label) return;
             if (clip is { } explicitClip) label = label with { Clip = explicitClip };
@@ -409,7 +431,8 @@ public static partial class DocumentOutput
             {
                 token.ThrowIfCancellationRequested();
                 if (!area.Contains(address) || !rows.IsVisible(address.Row) || !columns.IsVisible(address.Column) ||
-                    sheet.MergeAt(address) is not null) continue;
+                    sheet.MergeAt(address) is not null ||
+                    !settings.Draft && sheet.Cells.GetValueOrDefault(address)?.RichValue?.IsImage == true) continue;
                 var value = calculation.Inspect(sheet.Id, address).DisplayValue;
                 if (value.Kind != FormulaValueKind.Text) continue;
                 var appearance = calculation.GetCellAppearance(sheet.Id, address);

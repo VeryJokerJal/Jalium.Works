@@ -270,8 +270,9 @@ public sealed class WorksObjectSnapshot
         bool formula = cell?.IsFormula == true;
         bool masked = formula && (!Allows(WorksObjectPermissions.ReadFormulas) || !WorksheetProtectionPolicy.CanShowFormula(sheet, address));
         return new(_stamp, new(WorksObjectKind.Cell, sheet.Id, address), sheet.Id, $"{sheet.Name}!{address}",
-            masked ? "" : cell?.Input ?? "", formula ? "Formula" : cell?.ValueKind.ToString() ?? "Blank", hidden,
-            masked || !WorksheetProtectionPolicy.CanWriteCell(sheet, address), formula);
+            masked ? "" : cell?.Input ?? "", formula ? "Formula" : cell?.RichValue is { } rich
+                ? rich.IsImage ? "CellImage" : "DataCard" : cell?.ValueKind.ToString() ?? "Blank", hidden,
+            masked || cell?.RichValue is not null || !WorksheetProtectionPolicy.CanWriteCell(sheet, address), formula);
     }
 
     private void Check(CancellationToken token)

@@ -133,6 +133,9 @@ internal sealed class CellGridAutomationPeer(CellGrid grid) : FrameworkElementAu
             var descriptions = new List<string>(3);
             if (merge is not null) descriptions.Add($"合并区域 {merge.Range}");
             if (annotated) descriptions.Add("含备注");
+            if (sheet.Cells.GetValueOrDefault(address)?.RichValue is { } data)
+                descriptions.Add(data.IsImage ? $"图像，{data.AlternateText}，Ctrl+Shift+F5 查看" :
+                    $"{data.TypeName}，{data.Fields.Length} 个字段，Ctrl+Shift+F5 打开数据卡片");
             if (owner.IsValidationMarked(address)) descriptions.Add("未通过数据验证");
             if (owner.TryFilterHeader(address, out bool activeFilter))
                 descriptions.Add(activeFilter ? "此列已筛选。Alt+向下键修改筛选" : "Alt+向下键打开此列的筛选");

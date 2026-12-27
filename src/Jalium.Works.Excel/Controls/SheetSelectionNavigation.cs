@@ -25,7 +25,14 @@ public partial class ExcelEditor
     private bool HandleNavigationShortcut(KeyEventArgs input)
     {
         if (input.Handled || ActiveSheet is null) return false;
-        if (input.Key == Key.F5 || input.Key == Key.G && (input.KeyboardModifiers & ModifierKeys.Control) != 0)
+        if (input.Key == Key.F5 && input.KeyboardModifiers == (ModifierKeys.Control | ModifierKeys.Shift))
+        {
+            if (!_tools.DataCards.Toggle.CanExecute(null)) return false;
+            _tools.DataCards.Toggle.Execute(null);
+        }
+        else if (input.Key == Key.Escape && _tools.DataCards.IsOpen)
+            _dataCard?.Dismiss();
+        else if (input.Key == Key.F5 || input.Key == Key.G && (input.KeyboardModifiers & ModifierKeys.Control) != 0)
         {
             _tools.Navigation.Open();
             _addressBox?.Focus();

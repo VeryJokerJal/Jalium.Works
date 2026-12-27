@@ -21,7 +21,7 @@ internal static class RasterPictureCompression
         return encoded is null ? null : RasterAsset.Read(encoded);
     }
 
-    private static DecodedRaster Resize(DecodedRaster image, int width, int height, CancellationToken token)
+    internal static DecodedRaster Resize(DecodedRaster image, int width, int height, CancellationToken token)
     {
         if (width == image.Width && height == image.Height) return image;
         byte[] output = GC.AllocateUninitializedArray<byte>(checked(width * height * 4));

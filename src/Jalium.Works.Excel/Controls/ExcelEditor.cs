@@ -12,6 +12,7 @@ using Jalium.Works.Sdk;
 
 namespace Jalium.Works.Excel;
 
+[TemplatePart(Name = "PART_CellDataCard", Type = typeof(CellDataCard))]
 [TemplatePart(Name = "PART_ExcelSearchPane", Type = typeof(FrameworkElement))]
 [TemplatePart(Name = "PART_SheetSearch", Type = typeof(TextBox))]
 [TemplatePart(Name = "PART_ExcelSearchResults", Type = typeof(ListBox))]
@@ -126,6 +127,7 @@ public partial class ExcelEditor : DocumentPane, ICellGridEditHost
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(DecorationColorInput))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(FontStyleTools))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(CellRichTextTools))]
+    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(DataCardTools))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(FontStyleOption))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(SearchTools))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(SearchRow))]
@@ -133,6 +135,7 @@ public partial class ExcelEditor : DocumentPane, ICellGridEditHost
     public ExcelEditor() : base(DocumentKind.Workbook)
     {
         _tools = new SheetTools(this);
+        SizeChanged += (_, _) => _tools.UpdateBarWidth(ActualWidth);
         TemplateState = _tools;
     }
 
@@ -145,10 +148,12 @@ public partial class ExcelEditor : DocumentPane, ICellGridEditHost
         UnbindFormulaBox();
         if (_addressBox is not null)
             _addressBox.KeyDown -= AddressKey;
+        _tools.DataCards.Close();
         ClearDrawingViews();
         base.OnApplyTemplate();
         BindPaneParts();
         BindChartSheetParts();
+        _dataCard = GetTemplateChild("PART_CellDataCard") as CellDataCard;
         _cellRichTextPane = GetTemplateChild("PART_CellRichText") as CellRichTextPane;
         _cellRichTextPane?.SetTemplateState(_tools.RichCells, _tools.RichCells.AcceptContent);
         _commentDraft = GetTemplateChild("PART_CommentDraft") as TextBox;
@@ -226,6 +231,7 @@ public partial class ExcelEditor : DocumentPane, ICellGridEditHost
 
     protected override void SessionChanged()
     {
+        _tools.DataCards.Close();
         _customFunctions = null;
         ObserveFunctionSession(SdkSession);
         ResetCellEdit();
@@ -547,6 +553,7 @@ public partial class ExcelEditor : DocumentPane, ICellGridEditHost
     private void UpdateSelection()
     {
         _tools.Navigation.Refresh();
+        _tools.DataCards.Refresh();
         if (_grid is not { } grid || ActiveSheet is not { } sheet)
         {
             ClearFormulaTarget();
@@ -661,6 +668,7 @@ public partial class ExcelEditor : DocumentPane, ICellGridEditHost
         if (ActiveSheet is not { } sheet || !CanEdit)
             return false;
         var previous = sheet.Cells.GetValueOrDefault(address);
+        if (!HasSheetGroup && previous?.RichValue is not null && previous.Input == content) return true;
         bool unchangedFormula = kind == CellValueKind.Auto && previous is { IsFormula: true } &&
             content == PresentFormula(previous.Input, address, referenceStyle);
         if (unchangedFormula && !HasSheetGroup) return true;
@@ -967,6 +975,7 @@ public partial class ExcelEditor : DocumentPane, ICellGridEditHost
 
     public override void Dispose()
     {
+        _tools.DataCards.Close();
         ObserveFunctionSession(null);
         _customFunctions = null;
         CancelCut();
@@ -1005,6 +1014,25 @@ public partial class ExcelEditor : DocumentPane, ICellGridEditHost
     {
         private readonly ExcelEditor _owner;
         private string _address = "A1", _formula = "", _toolbar = "Home";
+        private int _barMode;
+        public Dock FormulaOptionsDock => _barMode == 0 ? Dock.Right : Dock.Bottom;
+        public Thickness FormulaOptionsMargin => _barMode == 0 ? new(0) : new(0, 5, 0, 0);
+        public Visibility FormulaDetails => UiState.Visible(_barMode < 2);
+        public double AddressWidth => _barMode < 2 ? 92 : 64;
+        public double RibbonTabWidth => _barMode < 2 ? 58 : 40;
+
+        internal void UpdateBarWidth(double width)
+        {
+            int mode = width < 500 ? 2 : width < 746 ? 1 : 0;
+            if (mode == _barMode) return;
+            _barMode = mode;
+            Notify(nameof(FormulaOptionsDock));
+            Notify(nameof(FormulaOptionsMargin));
+            Notify(nameof(FormulaDetails));
+            Notify(nameof(AddressWidth));
+            Notify(nameof(RibbonTabWidth));
+        }
+
         private bool _freezeOpen, _structureOpen, _formatToolsOpen, _mergeToolsOpen;
         private string _freezeStatus = "未冻结";
         private string _rowHeightText = "", _columnWidthText = "", _moveBeforeRow = "", _moveBeforeColumn = "";
@@ -1026,6 +1054,7 @@ public partial class ExcelEditor : DocumentPane, ICellGridEditHost
             ToolbarCommand = new(value =>
             {
                 if (value is not ("Home" or "Insert" or "Page" or "Data" or "Formula" or "Review" or "View") || !Set(ref _toolbar, (string)value)) return;
+                (owner.GetTemplateChild("PART_RibbonScroll") as ScrollViewer)?.ScrollToHorizontalOffset(0);
                 Notify(nameof(HomeCurrent)); Notify(nameof(HomeTools)); Notify(nameof(InsertCurrent)); Notify(nameof(InsertTools));
                 Notify(nameof(PageCurrent)); Notify(nameof(PageTools)); Notify(nameof(DataCurrent)); Notify(nameof(DataTools));
                 Notify(nameof(FormulaCurrent)); Notify(nameof(FormulaTools)); Notify(nameof(ReviewCurrent)); Notify(nameof(ReviewTools));
@@ -1065,6 +1094,7 @@ public partial class ExcelEditor : DocumentPane, ICellGridEditHost
             Decoration = new DecorationTools(owner);
             FontStyles = new FontStyleTools(owner);
             RichCells = new CellRichTextTools(owner);
+            DataCards = new(owner);
             Names = new DefinedNameTools(owner, () => { SortOpen = false; Validation.Close(); Conditions.Close(); Filters.Close(); Tables.Close(); Pivots.Close(); Print.Close(); Cleanup.Close(); Charts.Close(); CloseAnnotations(); Audit.Close(); Outline.Close(); GoalSeek.Close(); ArrayFormulas.Close(); Sparklines.Close(); });
             AddSheetCommand = new(owner.AddSheet, () => owner.CanEditStructure && owner._workbook?.Sheets.Length < WorksheetManagement.MaximumSheets);
             FillCommand = new(value => { if (value is string direction) owner.Fill(direction); }, _ => owner.CanEdit);
@@ -1155,6 +1185,7 @@ public partial class ExcelEditor : DocumentPane, ICellGridEditHost
         public DecorationTools Decoration { get; }
         public FontStyleTools FontStyles { get; }
         public CellRichTextTools RichCells { get; }
+        public DataCardTools DataCards { get; }
         public SortTools Sort { get; }
         public WorksCommand AddSheetCommand { get; }
         public ManagementTools Management { get; }

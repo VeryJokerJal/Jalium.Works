@@ -902,6 +902,7 @@ public static partial class DocumentStore
         {
             WorkbookDataTables.ReportMaterialization(simulations, notices);
             WorkbookScenarios.ReportMaterialization(simulations, notices);
+            WorksheetRichValueExport.ReportMaterialization(simulations, notices);
         }
         if (document is WorkbookDocument scenarioBook && format.IsWorkbookPackage())
             OpenXmlFormat.PreviewScenarioValues(scenarioBook.Sheets, notices);

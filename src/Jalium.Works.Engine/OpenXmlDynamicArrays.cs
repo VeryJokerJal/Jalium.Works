@@ -24,13 +24,14 @@ internal static partial class OpenXmlFormat
         new XElement(S + "cellMetadata", new XAttribute("count", 1),
             new XElement(S + "bk", new XElement(S + "rc", new XAttribute("t", 1), new XAttribute("v", 0)))));
 
-    private static (HashSet<int> CellIndexes, bool HasUnsupportedMetadata) ReadDynamicArrayMetadata(PackageReader package, string workbook)
+    private static (HashSet<int> CellIndexes, bool HasUnsupportedMetadata) ReadDynamicArrayMetadata(XElement? metadata)
     {
-        if (package.Related(workbook, "sheetMetadata") is not { } part) return ([], false);
-        if (package.TryXml(part) is not { } metadata) return ([], true);
+        if (metadata is null) return ([], false);
         string?[] types = Items(Child(metadata, "metadataTypes"), "metadataType").Select(item => Attr(item, "name")).ToArray();
         int type = Array.IndexOf(types, DynamicArrayType) + 1;
-        if (type == 0) return ([], true);
+        bool rich = types.Contains(RichMetadataType);
+        bool other = types.Length != (rich ? 1 : 0) + (type > 0 ? 1 : 0) || !rich && Child(metadata, "valueMetadata") is not null;
+        if (type == 0) return ([], other || !rich || Child(metadata, "cellMetadata") is not null);
         var future = Items(metadata, "futureMetadata").FirstOrDefault(item => Attr(item, "name") == DynamicArrayType);
         var dynamicIndexes = Items(future, "bk").Select((item, index) => (item, index)).Where(pair =>
             Items(Child(pair.item, "extLst"), "ext").Any(extension =>
@@ -46,7 +47,7 @@ internal static partial class OpenXmlFormat
                     dynamicIndexes.Contains(Integer(Attr(item, "v"), -1))))
                 result.Add(cellIndex);
         }
-        return (result, result.Count == 0 || types.Length != 1 || Child(metadata, "valueMetadata") is not null);
+        return (result, result.Count == 0 || other);
     }
 
     private static (Dictionary<CellAddress, CellRange> Anchors, HashSet<CellAddress> Destinations) ReadDynamicArrayCaches(

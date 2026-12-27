@@ -224,7 +224,8 @@ internal static partial class OpenDocumentSpreadsheet
             if (covered) return element;
             if (original is not null)
             {
-                string? formula = original.IsFormula ? WorkbookReferences.ToOpenFormula(original.Input) : null;
+                string? formula = original.IsFormula && !WorksheetRichValueExport.UsesField(original)
+                    ? WorkbookReferences.ToOpenFormula(original.Input) : null;
                 var value = original.IsFormula ? _calculation.Inspect(sheet.Id, address).DisplayValue : FormulaValue.FromCell(original);
                 if (formula is not null) element.SetAttributeValue(Table + "formula", "of:" + SafeText(formula));
                 AddValue(element, value, style, original.RichText);

@@ -142,7 +142,7 @@ public partial class ExcelEditor
                 sheet.ArrayFormulaAt(address) is not null || sheet.PivotAt(address) is not null ||
                 _owner._calculation?.SpillAt(sheet.Id, address) is not null) return false;
             cell = sheet.Cells.GetValueOrDefault(address);
-            return cell is null || !cell.IsFormula && FormulaValue.FromCell(cell).Kind is FormulaValueKind.Text or FormulaValueKind.Blank;
+            return cell is null || !cell.IsFormula && cell.RichValue is null && FormulaValue.FromCell(cell).Kind is FormulaValueKind.Text or FormulaValueKind.Blank;
         }
 
         private void OpenCell()

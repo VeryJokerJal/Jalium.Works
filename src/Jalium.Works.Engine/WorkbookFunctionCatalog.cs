@@ -78,6 +78,7 @@ public static class WorkbookFunctionCatalog
         Register(m365, "REGEXREPLACE", "text,pattern,replacement,[occurrence],[case_sensitivity]", subset);
         Register(m365, "TRANSLATE", "text,[source_language],[target_language]", service: WorkbookFunctionService.Translation);
         Register(m365, "DETECTLANGUAGE", "text", service: WorkbookFunctionService.Translation);
+        Register(m365, "FIELDVALUE", "value,field_name", subset);
         Register(v2024, "IMAGE", "source,[alt_text],[sizing],[height],[width]", service: WorkbookFunctionService.RemoteImage);
         Register(m365, "STOCKHISTORY", "stock,start_date,[end_date],[interval],[headers],[property0],…", service: WorkbookFunctionService.MarketData);
         Register(v2013, "WEBSERVICE", "url", service: WorkbookFunctionService.Web);

@@ -384,6 +384,7 @@ public sealed record SetCells(Guid SheetId, ImmutableDictionary<CellAddress, Cel
             throw new ArgumentException("每张工作表只能包含一组有效的单元格编辑。", nameof(edits));
         var sheets = workbook.Sheets.ToBuilder();
         var staged = new List<StagedCells>(edits.Length);
+        bool checkRichValues = false;
         foreach (var edit in edits)
         {
             int index = DocumentValidation.IndexOf(workbook.Sheets, sheet => sheet.Id == edit.SheetId);
@@ -395,6 +396,7 @@ public sealed record SetCells(Guid SheetId, ImmutableDictionary<CellAddress, Cel
             {
                 DocumentValidation.Cell(address, cell);
                 var original = sheet.Cells.GetValueOrDefault(address);
+                checkRichValues |= cell?.RichValue is not null && original?.RichValue != cell.RichValue;
                 var prepared = WorksheetNamedStyles.PrepareCell(workbook, original, cell);
                 var replacement = WorksheetProtectionPolicy.CheckCellChange(sheet, address, prepared, sortWriteRegion);
                 if (workbook.PrecisionAsDisplayed)
@@ -435,6 +437,7 @@ public sealed record SetCells(Guid SheetId, ImmutableDictionary<CellAddress, Cel
             generatedChanges = true;
             staged[index] = stage with { Changes = stage.Changes.SetItems(generated) };
         }
+        if (checkRichValues) WorksheetRichValueBudget.Check(candidate.Sheets);
         // Each rule observes the completed edit, including values written on other sheets.
         WorkbookCalculation? validation = null;
         foreach (var stage in staged)
@@ -1242,6 +1245,7 @@ internal static class DocumentValidation
         WorkbookPivots.Validate(sheets);
         WorkbookCharts.Validate(sheets);
         WorksheetDrawings.Validate(sheets);
+        WorksheetRichValueBudget.Check(sheets);
         WorkbookSparklines.Validate(sheets);
         WorksheetNotes.Validate(sheets);
     }
@@ -1256,6 +1260,14 @@ internal static class DocumentValidation
             || cell.ImportedCache is { Length: > 32_767 } || cell.ImportedCacheKind is { } cacheKind && !Enum.IsDefined(cacheKind)
             || cell.CalculatedCache is { IsValid: false } || cell.ImportedArrayCache is { IsValid: false })))
             throw new InvalidDataException("单元格地址、内容长度或类型无效。");
+        if (cell?.RichValue is { } value)
+        {
+            if (cell.Input != value.DisplayName || cell.ValueKind != CellValueKind.Text || cell.RichText is not null ||
+                cell.ImportedCache is not null || cell.ImportedCacheKind is not null || cell.CalculatedCache is not null ||
+                cell.ImportedArrayCache is not null || cell.FormulaResultUnverified)
+                throw new InvalidDataException("丰富数据的显示文字、单元格类型或缓存不一致。");
+            value.Validate();
+        }
         if (cell?.RichText is { } rich)
         {
             if (cell.ValueKind != CellValueKind.Text || cell.ImportedCache is not null || cell.ImportedCacheKind is not null)

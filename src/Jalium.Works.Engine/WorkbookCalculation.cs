@@ -706,6 +706,7 @@ public sealed partial class WorkbookCalculation(WorkbookDocument document)
                 "MATCH" or "XMATCH" or "XLOOKUP" or "VLOOKUP" or "HLOOKUP" or "LOOKUP" => Lookup(context),
                 "INDEX" or "OFFSET" or "INDIRECT" => ReferenceValue(context),
                 "ISREF" => IsReference(context),
+                "FIELDVALUE" => FieldValue(context),
                 "AREAS" => AreaCount(context),
                 "ROW" or "COLUMN" or "ROWS" or "COLUMNS" => AddressDimension(context),
                 "SUM" or "AVERAGE" or "MIN" or "MAX" or "COUNT" or "COUNTA" or "PRODUCT" => Aggregate(context),

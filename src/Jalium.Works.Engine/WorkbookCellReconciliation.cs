@@ -121,13 +121,14 @@ internal static class WorkbookCellReconciliation
         if (localValue != oldValue)
         {
             if (headValue != oldValue && headValue != localValue) throw CellConflict(sheet, address);
-            return WithoutCache(new Cell(localValue.Input, localValue.Kind, style));
+            return WithoutCache(new Cell(localValue.Input, localValue.Kind, style)
+                { RichValue = localValue.Data, RichText = proposed?.RichText });
         }
         return current is null ? WithoutCache(new Cell("", Style: style)) : current with { Style = style };
     }
 
-    private static (string Input, CellValueKind Kind) Content(Cell? cell) =>
-        (cell?.Input ?? "", cell?.ValueKind ?? CellValueKind.Auto);
+    private static (string Input, CellValueKind Kind, WorksheetRichValue? Data) Content(Cell? cell) =>
+        (cell?.Input ?? "", cell?.ValueKind ?? CellValueKind.Auto, cell?.RichValue);
 
     private static Cell? WithoutCache(Cell? cell)
     {

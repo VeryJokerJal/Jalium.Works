@@ -578,8 +578,17 @@ public sealed record Cell(string Input, CellValueKind ValueKind = CellValueKind.
     public bool FormulaResultUnverified { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public WorksheetRichText? RichText { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public WorksheetRichValue? RichValue { get; init; }
     [JsonIgnore]
     public bool IsFormula => ValueKind == CellValueKind.Auto && Input.StartsWith('=');
+
+    public Cell WithRichValue(WorksheetRichValue value)
+    {
+        ArgumentNullException.ThrowIfNull(value);
+        value.Validate();
+        return new(value.DisplayName, CellValueKind.Text, Style) { RichValue = value };
+    }
 
     /// <summary>Stores editable runs as a literal value, including text that resembles a formula or number.</summary>
     public Cell WithRichText(WorksheetRichText text)
@@ -589,12 +598,12 @@ public sealed record Cell(string Input, CellValueKind ValueKind = CellValueKind.
         return this with
         {
             Input = text.PlainText, ValueKind = CellValueKind.Text, ImportedCache = null, ImportedCacheKind = null,
-            CalculatedCache = null, ImportedArrayCache = null, FormulaResultUnverified = false, RichText = text.Runs.IsEmpty ? null : text
+            CalculatedCache = null, ImportedArrayCache = null, FormulaResultUnverified = false, RichValue = null, RichText = text.Runs.IsEmpty ? null : text
         };
     }
 
     internal static bool ContentChanged(Cell? previous, Cell? current)
-        => !(string.IsNullOrEmpty(current?.Input) && string.IsNullOrEmpty(previous?.Input)) &&
+        => current?.RichValue != previous?.RichValue || !(string.IsNullOrEmpty(current?.Input) && string.IsNullOrEmpty(previous?.Input)) &&
             (current?.Input != previous?.Input || current?.ValueKind != previous?.ValueKind);
 }
 

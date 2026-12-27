@@ -55,11 +55,15 @@ internal static partial class OpenXmlFormat
             if (limited) unsupportedStrings.Add(index);
             strings[index] = rich?.PlainText ?? SpreadsheetText(item);
         }
-        var dynamicMetadata = ReadDynamicArrayMetadata(package, part);
+        var metadataPart = package.Related(part, "sheetMetadata");
+        var metadata = metadataPart is null ? null : package.TryXml(metadataPart);
+        var dynamicMetadata = ReadDynamicArrayMetadata(metadata);
+        var richValues = new RichValueReader(package, part, metadata);
         var callableNames = WorkbookCalculation.PotentialCallableNames(
             Items(Child(main, "definedNames"), "definedName").Select(item => (Attr(item, "name") ?? "", item.Value)));
-        if (package.RelationshipTypes(part).Any(type => type is not ("worksheet" or "chartsheet" or "styles" or "sharedStrings" or "theme" or "sheetMetadata" or "pivotCacheDefinition" or "externalLink" or "person" or "vbaProject"))
-            || dynamicMetadata.HasUnsupportedMetadata)
+        if (package.RelationshipTypes(part).Any(type => type is not ("worksheet" or "chartsheet" or "styles" or "sharedStrings" or "theme" or "sheetMetadata" or "pivotCacheDefinition" or "externalLink" or "person" or "vbaProject"
+            or "rdRichValue" or "rdRichValueStructure" or "rdRichValueTypes" or "richValueRel"))
+            || dynamicMetadata.HasUnsupportedMetadata || metadataPart is not null && metadata is null)
             notices.Add(Loss("XLS-RELATIONS", part, "计算链、数据模型或其他扩展部件需要在源文件中保留。"));
 
         var sheets = ImmutableArray.CreateBuilder<Worksheet>();
@@ -218,6 +222,8 @@ internal static partial class OpenXmlFormat
                             _ => null
                         };
                     }
+                    if (Attr(cell, "vm") is { } vm)
+                        data = richValues.Read(vm, data, style, formula is null && !dynamicCaches.Destinations.Contains(address));
                     if (data is not null && !cells.TryAdd(address, data))
                         throw new InvalidDataException("工作表包含重复的单元格地址。");
 
@@ -314,7 +320,7 @@ internal static partial class OpenXmlFormat
                     Tables = [.. nativeTables.Select(table => table with { FilterColumns = [] })] };
             }
             sheets.Add(modeledSheet);
-            inspector?.ReadSheet(sheetId, sheetPart, sheet, modeledSheet.Tables, richStrings, unsupportedRichText.ToImmutable(), dynamicCaches.Anchors.Keys.ToHashSet(),
+            inspector?.ReadSheet(sheetId, sheetPart, sheet, modeledSheet, richStrings, unsupportedRichText.ToImmutable(), dynamicCaches.Anchors.Keys.ToHashSet(),
                 modeledDataTables, canPatchScenarios,
                 notices.Skip(firstNotice).Any(notice => notice.Code == "XLS-AUTOFILTER"), sharedFormulas,
                 CanPatchWorksheetPrintAreas(main, printNames[scopes.Count], sheetName));
@@ -330,6 +336,8 @@ internal static partial class OpenXmlFormat
         }
         if (sheets.Count == 0)
             throw new NotSupportedException("工作簿没有可读取的工作表。");
+        if (richValues.HasUnsupported)
+            notices.Add(Loss("XLS-RICHVALUE-PRESERVE", "丰富数据", "部分类型规则、嵌套值、图片或服务信息仅随原包保留。可用的本地字段及显示值仍可查看。"));
         var withSparklines = ReadSparklines(package, part, sheets.ToImmutable(), sparklineExtensions, notices);
         var slicers = ReadNativeSlicers(package, part, main, withSparklines, sheetParts, scopes, notices);
         var withPivots = ReadPivotTables(package, part, main, withSparklines, sheetParts, notices, formatsById, dateSystem, slicers, pivotCharts);
@@ -529,6 +537,7 @@ internal static partial class OpenXmlFormat
         var calculation = new WorkbookCalculation(document);
         var sourceNames = document.Sheets.ToDictionary(sheet => sheet.Id, sheet => sheet.Name);
         bool writeDynamicMetadata = false;
+        var richWriter = new RichValueWriter();
         int tableId = 0, chartId = 0;
         for (int i = 0; i < document.Sheets.Length; i++)
         {
@@ -625,6 +634,7 @@ internal static partial class OpenXmlFormat
                             el.Add(new XElement(S + "v", SpreadsheetValue(value)));
                         }
                     }
+                    else if (cell.RichValue is { } richValue) richWriter.WriteCell(el, richValue);
                     else if (value.Kind == FormulaValueKind.Text)
                     {
                         el.SetAttributeValue("t", "inlineStr");
@@ -680,11 +690,7 @@ internal static partial class OpenXmlFormat
             relationship.Add(("rIdTheme", "theme", "theme/theme1.xml"));
         }
         WriteWorkbookCommentPeople(package, document, relationship);
-        if (writeDynamicMetadata)
-        {
-            relationship.Add(("rIdMetadata", "sheetMetadata", "metadata.xml"));
-            package.Add("xl/metadata.xml", WriteDynamicArrayMetadata(), SheetMime + "sheetMetadata+xml");
-        }
+        if (writeDynamicMetadata || richWriter.HasValues) richWriter.Write(package, relationship, writeDynamicMetadata);
         if (project is not null) WriteWorkbookVba(package, project, relationship);
         WriteWorkbookDataModel(package, document, relationship);
         package.Main(part, WorkbookPackageFormat.MainContentType(format), new XElement(S + "workbook", new XAttribute(XNamespace.Xmlns + "r", R),

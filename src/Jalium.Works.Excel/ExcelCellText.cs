@@ -8,6 +8,7 @@ public static partial class ExcelSdk
     internal static Cell? ConvertCellText(Worksheet sheet, CellAddress address, Cell? previous, string text, CellValueKind kind,
         WorkbookDateSystem calendar, WorkbookCalculation? calculation, CultureInfo culture)
     {
+        if (previous?.RichValue is not null && text == previous.Input && kind is CellValueKind.Text or CellValueKind.Auto) return previous;
         var style = previous?.Style;
         if (text.Length == 0)
             return style is null ? null : new Cell("", Style: style);

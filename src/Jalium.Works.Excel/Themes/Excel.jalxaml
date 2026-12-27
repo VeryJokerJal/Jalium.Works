@@ -937,6 +937,91 @@
       </ControlTemplate>
     </Setter>
   </Style>
+  <DataTemplate x:Key="Works.DataCardField">
+    <Border BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,0,0,1" Padding="1,9,1,10">
+      <DockPanel>
+        <sdk:WorkButton DockPanel.Dock="Right" Margin="9,0,0,0" Style="{StaticResource Works.IconButton}"
+                        Height="32" Width="32" VerticalAlignment="Center" Icon="&#xE710;" Command="{Binding Insert}"
+                        Visibility="{Binding InsertVisibility}" AccessibleName="{Binding InsertName}" ToolTip="{Binding InsertName}" />
+        <StackPanel VerticalAlignment="Center">
+          <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Name}" TextWrapping="Wrap" />
+          <TextBlock Style="{StaticResource Works.BodyText}" FontSize="15" FontWeight="SemiBold"
+                     Text="{Binding Text}" TextWrapping="Wrap" Margin="0,3,0,0" />
+        </StackPanel>
+      </DockPanel>
+    </Border>
+  </DataTemplate>
+  <Style TargetType="{x:Type works:CellDataCard}">
+    <Setter Property="Template">
+      <ControlTemplate TargetType="{x:Type works:CellDataCard}">
+        <Border x:Name="PART_CardSurface" Background="{DynamicResource Works.Surface}" BorderBrush="{DynamicResource Works.Line}"
+                BorderThickness="1,0,0,0" ClipToBounds="True">
+          <DockPanel>
+            <Border DockPanel.Dock="Top" BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,0,0,1" Padding="17,10,12,10">
+              <DockPanel>
+                <sdk:WorkButton x:Name="PART_CloseCard" DockPanel.Dock="Right" Style="{StaticResource Works.IconButton}"
+                                Height="32" Width="32" Icon="&#xE711;" Command="{Binding Close}" AccessibleName="关闭数据卡片" ToolTip="关闭（Esc）" />
+                <Border DockPanel.Dock="Right" VerticalAlignment="Center" Margin="6,0,7,0" Padding="8,3" CornerRadius="5"
+                        Background="{DynamicResource Works.Selection}" MaxWidth="116">
+                  <TextBlock Style="{StaticResource Works.GroupLabel}" Text="{Binding Location}"
+                             Foreground="{DynamicResource Works.Accent}" TextTrimming="CharacterEllipsis" />
+                </Border>
+                <TextBlock Style="{StaticResource Works.SectionTitle}" Text="{Binding Title}" FontSize="17"
+                           VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+              </DockPanel>
+            </Border>
+            <ScrollViewer x:Name="PART_CardScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+              <StackPanel Margin="18,16,18,18">
+                <Border Background="{DynamicResource Works.Paper}" BorderBrush="{DynamicResource Works.Line}"
+                        BorderThickness="1" CornerRadius="10" Padding="14,13,14,14">
+                  <StackPanel>
+                    <DockPanel Margin="0,0,0,7">
+                      <sdk:WorkGlyph DockPanel.Dock="Left" FontSize="15" Text="&#xE81E;" Foreground="{DynamicResource Works.Accent}"
+                                     VerticalAlignment="Center" Margin="0,0,7,0" />
+                      <TextBlock Style="{StaticResource Works.GroupLabel}" Foreground="{DynamicResource Works.Accent}"
+                                 Text="{Binding Type}" TextWrapping="Wrap" VerticalAlignment="Center" />
+                    </DockPanel>
+                    <TextBlock Style="{StaticResource Works.SectionTitle}" FontSize="22" TextWrapping="Wrap" Text="{Binding Name}" />
+                    <Border Margin="0,11,0,1" Background="{DynamicResource Works.Surface}" CornerRadius="7" Padding="5"
+                            Visibility="{Binding PictureVisibility}">
+                      <Image Source="{Binding Picture}" Stretch="Uniform" Height="120" automation:AutomationProperties.Name="{Binding ImageLabel}" />
+                    </Border>
+                    <TextBlock Style="{StaticResource Works.BodyText}" Margin="0,7,0,0" Text="{Binding Source}" TextWrapping="Wrap" />
+                    <TextBlock Style="{StaticResource Works.SecondaryText}" Margin="0,4,0,0" Visibility="{Binding VersionVisibility}"
+                               Text="{Binding Version}" TextWrapping="Wrap" />
+                    <TextBlock Style="{StaticResource Works.SecondaryText}" Margin="0,2,0,0" Visibility="{Binding CapturedVisibility}"
+                               Text="{Binding Captured}" TextWrapping="Wrap" />
+                  </StackPanel>
+                </Border>
+                <DockPanel Visibility="{Binding FieldVisibility}" Margin="0,20,0,1">
+                  <TextBlock DockPanel.Dock="Left" Style="{StaticResource Works.GroupLabel}" Text="{Binding FieldsLabel}" />
+                  <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding FieldHint}" HorizontalAlignment="Right"
+                             TextTrimming="CharacterEllipsis" Foreground="{DynamicResource Works.Accent}" Margin="6,0,1,0" />
+                </DockPanel>
+                <ItemsControl ItemsSource="{Binding Fields}" ItemTemplate="{StaticResource Works.DataCardField}"
+                              Visibility="{Binding FieldVisibility}" />
+                <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Status}" Margin="0,10,0,0"
+                           Visibility="{Binding StatusVisibility}" Foreground="{DynamicResource Works.Warn}" TextWrapping="Wrap" />
+                <sdk:WorkButton Style="{StaticResource Works.Primary}" Height="36" Margin="0,16,0,0" Content="{Binding SaveLabel}"
+                                Visibility="{Binding SaveVisibility}" Command="{Binding Save}" AccessibleName="{Binding SaveLabel}" />
+                <sdk:WorkButton x:Name="PART_ConvertCard" Height="34" HorizontalAlignment="Left" Margin="0,16,0,0" Padding="11,0"
+                                Content="转换为文本" Visibility="{Binding ConvertVisibility}" Command="{Binding Convert}" />
+                <StackPanel Margin="0,14,0,0" Visibility="{Binding ConfirmVisibility}">
+                  <TextBlock Style="{StaticResource Works.BodyText}" Text="{Binding Warning}" Foreground="{DynamicResource Works.Warn}"
+                             TextWrapping="Wrap" Margin="0,0,0,10" />
+                  <Grid>
+                    <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                    <sdk:WorkButton x:Name="PART_CardCancel" Height="34" Margin="0,0,5,0" Content="取消" Command="{Binding Cancel}" />
+                    <sdk:WorkButton x:Name="PART_CardConfirm" Grid.Column="1" Height="34" Margin="5,0,0,0" Content="确认转换" Command="{Binding Confirm}" />
+                  </Grid>
+                </StackPanel>
+              </StackPanel>
+            </ScrollViewer>
+          </DockPanel>
+        </Border>
+      </ControlTemplate>
+    </Setter>
+  </Style>
   <Style TargetType="{x:Type works:CellRichTextPane}">
     <Setter Property="Template">
       <ControlTemplate TargetType="{x:Type works:CellRichTextPane}">
@@ -1805,23 +1890,24 @@
                                 AccessibleName="定位条件（Ctrl+G）" ToolTip="定位条件（Ctrl+G）" />
                 <WrapPanel ItemHeight="32">
                   <sdk:WorkButton Content="开始" Command="{Binding ToolbarCommand}" CommandParameter="Home"
-                                  IsCurrent="{Binding HomeCurrent}" Height="32" Width="58" Margin="0,0,4,0" Padding="0" />
+                                  IsCurrent="{Binding HomeCurrent}" Height="32" Width="{Binding RibbonTabWidth}" Margin="0,0,4,0" Padding="0" />
                   <sdk:WorkButton Content="插入" Command="{Binding ToolbarCommand}" CommandParameter="Insert"
-                                  IsCurrent="{Binding InsertCurrent}" Height="32" Width="58" Margin="0,0,4,0" Padding="0" />
+                                  IsCurrent="{Binding InsertCurrent}" Height="32" Width="{Binding RibbonTabWidth}" Margin="0,0,4,0" Padding="0" />
                   <sdk:WorkButton Content="页面" Command="{Binding ToolbarCommand}" CommandParameter="Page"
-                                  IsCurrent="{Binding PageCurrent}" Height="32" Width="58" Margin="0,0,4,0" Padding="0" />
+                                  IsCurrent="{Binding PageCurrent}" Height="32" Width="{Binding RibbonTabWidth}" Margin="0,0,4,0" Padding="0" />
                   <sdk:WorkButton Content="数据" Command="{Binding ToolbarCommand}" CommandParameter="Data"
-                                  IsCurrent="{Binding DataCurrent}" Height="32" Width="58" Margin="0,0,4,0" Padding="0" />
+                                  IsCurrent="{Binding DataCurrent}" Height="32" Width="{Binding RibbonTabWidth}" Margin="0,0,4,0" Padding="0" />
                   <sdk:WorkButton Content="公式" Command="{Binding ToolbarCommand}" CommandParameter="Formula"
-                                  IsCurrent="{Binding FormulaCurrent}" Height="32" Width="58" Margin="0,0,4,0" Padding="0" />
+                                  IsCurrent="{Binding FormulaCurrent}" Height="32" Width="{Binding RibbonTabWidth}" Margin="0,0,4,0" Padding="0" />
                   <sdk:WorkButton Content="审阅" Command="{Binding ToolbarCommand}" CommandParameter="Review"
-                                  IsCurrent="{Binding ReviewCurrent}" Height="32" Width="58" Margin="0,0,4,0" Padding="0" />
+                                  IsCurrent="{Binding ReviewCurrent}" Height="32" Width="{Binding RibbonTabWidth}" Margin="0,0,4,0" Padding="0" />
                   <sdk:WorkButton Content="视图" Command="{Binding ToolbarCommand}" CommandParameter="View"
-                                  IsCurrent="{Binding ViewCurrent}" Height="32" Width="58" Margin="0,0,4,0" Padding="0" />
+                                  IsCurrent="{Binding ViewCurrent}" Height="32" Width="{Binding RibbonTabWidth}" Margin="0,0,4,0" Padding="0" />
                 </WrapPanel>
               </DockPanel>
             </Border>
             <Border Background="{DynamicResource Works.Surface}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,0,0,1" Padding="14,5">
+              <ScrollViewer x:Name="PART_RibbonScroll" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled" Focusable="False">
               <Grid>
                 <WrapPanel ItemHeight="34" Visibility="{Binding HomeTools}">
                   <StackPanel Style="{StaticResource Works.ToolbarGroup}">
@@ -1905,6 +1991,10 @@
                     <sdk:WorkButton Height="30" Padding="8,0" Content="验证" IsCurrent="{Binding Validation.IsOpen}" Command="{Binding Validation.Toggle}"
                                     AccessibleName="配置单元格数据验证" />
                     <sdk:WorkButton Height="30" Padding="8,0" Content="条件格式" IsCurrent="{Binding Conditions.IsOpen}" Command="{Binding Conditions.Toggle}" />
+                    <sdk:WorkButton Height="30" Padding="8,0" Content="创建卡片" Command="{Binding DataCards.Create}"
+                                    AccessibleName="从选中的两行创建本地数据卡片" ToolTip="选中两行，第一行是字段名，第二行是一条记录" />
+                    <sdk:WorkButton Height="30" Padding="8,0" Content="格内图片" Command="{Binding DataCards.AddPicture}"
+                                    AccessibleName="将图片放入空白单元格" ToolTip="选择空白单元格，嵌入 PNG 或 JPEG 图片" />
                     <sdk:WorkButton Height="30" Padding="8,0" Content="数据模型" IsCurrent="{Binding DataModel.IsOpen}"
                                     Command="{Binding DataModel.Toggle}" AccessibleName="工作簿数据模型" />
                     <sdk:WorkButton Height="30" Padding="8,0" Content="数据连接" IsCurrent="{Binding DataConnections.IsOpen}"
@@ -1969,6 +2059,7 @@
                   </StackPanel>
                 </WrapPanel>
               </Grid>
+              </ScrollViewer>
             </Border>
           </StackPanel>
           <Border Visibility="{Binding ChartSheetVisibility}" Background="{DynamicResource Works.Paper}"
@@ -1993,32 +2084,39 @@
           </Border>
           <Border Grid.Row="1" MinHeight="43" Visibility="{Binding GridVisibility}" Padding="13,5" BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,0,0,1">
             <DockPanel LastChildFill="True">
-              <TextBox x:Name="PART_Address" DockPanel.Dock="Left" Style="{StaticResource Works.Field}" Width="92" Height="31" VerticalAlignment="Top"
+              <StackPanel DockPanel.Dock="{Binding FormulaOptionsDock}" Orientation="Horizontal" Margin="{Binding FormulaOptionsMargin}"
+                          HorizontalAlignment="Right" VerticalAlignment="Top">
+                <ComboBox Width="92" Height="31" Margin="7,0,0,0" VerticalAlignment="Top"
+                          Style="{StaticResource Works.ValidationSelect}" SelectedIndex="{Binding ReferenceStyleIndex, Mode=TwoWay}"
+                          IsEnabled="{Binding CanChangeReferenceStyle}" ToolTip="切换单元格引用样式"
+                          automation:AutomationProperties.Name="单元格引用样式">
+                  <ComboBoxItem Content="A1" Style="{StaticResource Works.ValidationOption}" />
+                  <ComboBoxItem Content="R1C1" Style="{StaticResource Works.ValidationOption}" />
+                </ComboBox>
+                <ComboBox Width="144" Height="31" Margin="7,0,0,0" VerticalAlignment="Top"
+                          Style="{StaticResource Works.ValidationSelect}" SelectedIndex="{Binding FormulaLocaleIndex, Mode=TwoWay}"
+                          ToolTip="切换公式输入与显示语言" automation:AutomationProperties.Name="公式语言">
+                  <ComboBoxItem Content="English (US)" Style="{StaticResource Works.ValidationOption}" />
+                  <ComboBoxItem Content="简体中文" Style="{StaticResource Works.ValidationOption}" />
+                  <ComboBoxItem Content="Deutsch" Style="{StaticResource Works.ValidationOption}" />
+                </ComboBox>
+              </StackPanel>
+              <TextBox x:Name="PART_Address" DockPanel.Dock="Left" Style="{StaticResource Works.Field}" Width="{Binding AddressWidth}" Height="31" VerticalAlignment="Top"
                        Text="{Binding Address, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" automation:AutomationProperties.Name="名称框"
                        ToolTip="输入当前引用样式的地址、行列范围或名称" />
               <sdk:WorkButton DockPanel.Dock="Left" Style="{StaticResource Works.IconButton}" Width="26" Height="31" VerticalAlignment="Top"
-                              Icon="&#xE76C;" Command="{Binding GoToAddressCommand}" AccessibleName="定位到地址" ToolTip="定位到地址（Enter）" />
-              <TextBlock DockPanel.Dock="Left" Text="ƒx" FontFamily="Georgia" FontSize="17" FontStyle="Italic"
+                              Icon="&#xE76C;" Visibility="{Binding FormulaDetails}" Command="{Binding GoToAddressCommand}" AccessibleName="定位到地址" ToolTip="定位到地址（Enter）" />
+              <sdk:WorkButton x:Name="PART_ShowCard" DockPanel.Dock="Left" Content="数据卡片" Icon="&#xE81E;" Height="31"
+                              Margin="6,0,2,0" Padding="8,0" VerticalAlignment="Top" AccessibleName="查看数据卡片"
+                              Visibility="{Binding DataCards.EntryVisibility}" IsCurrent="{Binding DataCards.IsOpen}"
+                              Command="{Binding DataCards.Toggle}" ToolTip="查看数据卡片（Ctrl+Shift+F5）" />
+              <TextBlock DockPanel.Dock="Left" Visibility="{Binding FormulaDetails}" Text="ƒx" FontFamily="Georgia" FontSize="17" FontStyle="Italic"
                          Foreground="{DynamicResource Works.Accent}" VerticalAlignment="Top" Margin="8,4,10,0" />
               <sdk:WorkButton DockPanel.Dock="Right" Style="{StaticResource Works.IconButton}" Width="34" Height="31" Icon="&#xE73E;" Margin="7,0,0,0"
                                 VerticalAlignment="Top" Command="{Binding EditCommand}" ToolTip="提交单元格（Enter）" automation:AutomationProperties.Name="提交单元格" />
               <sdk:WorkButton DockPanel.Dock="Right" Content="选择值" Height="31" Margin="7,0,0,0" VerticalAlignment="Top"
                                 AccessibleName="选择数据验证列表值" IsCurrent="{Binding Validation.IsChooserOpen}"
                                 Command="{Binding Validation.ToggleChooser}" Visibility="{Binding Validation.ChooseVisibility}" />
-              <ComboBox DockPanel.Dock="Right" Width="144" Height="31" Margin="7,0,0,0" VerticalAlignment="Top"
-                        Style="{StaticResource Works.ValidationSelect}" SelectedIndex="{Binding FormulaLocaleIndex, Mode=TwoWay}"
-                        ToolTip="切换公式输入与显示语言" automation:AutomationProperties.Name="公式语言">
-                <ComboBoxItem Content="English (US)" Style="{StaticResource Works.ValidationOption}" />
-                <ComboBoxItem Content="简体中文" Style="{StaticResource Works.ValidationOption}" />
-                <ComboBoxItem Content="Deutsch" Style="{StaticResource Works.ValidationOption}" />
-              </ComboBox>
-              <ComboBox DockPanel.Dock="Right" Width="92" Height="31" Margin="7,0,0,0" VerticalAlignment="Top"
-                        Style="{StaticResource Works.ValidationSelect}" SelectedIndex="{Binding ReferenceStyleIndex, Mode=TwoWay}"
-                        IsEnabled="{Binding CanChangeReferenceStyle}" ToolTip="切换单元格引用样式"
-                        automation:AutomationProperties.Name="单元格引用样式">
-                <ComboBoxItem Content="A1" Style="{StaticResource Works.ValidationOption}" />
-                <ComboBoxItem Content="R1C1" Style="{StaticResource Works.ValidationOption}" />
-              </ComboBox>
               <TextBox x:Name="PART_Formula" Style="{StaticResource Works.Field}" Text="{Binding Formula, Mode=OneWay}"
                        MinHeight="31" MaxLines="3" AcceptsReturn="True" PlaceholderText="输入值或以 = 开始的公式" FontSize="13"
                        ToolTip="F2 切换到格内编辑 · Alt+Enter 换行" automation:AutomationProperties.Name="单元格内容与公式" />
@@ -6499,6 +6597,13 @@
               </Border>
             </Grid>
           </DockPanel>
+          <Grid Grid.Row="3" ClipToBounds="True" Visibility="{Binding DataCards.Visibility}">
+            <Grid.ColumnDefinitions>
+              <ColumnDefinition Width="*" />
+              <ColumnDefinition Width="13*" MaxWidth="360" />
+            </Grid.ColumnDefinitions>
+            <works:CellDataCard x:Name="PART_CellDataCard" Grid.Column="1" automation:AutomationProperties.Name="单元格数据卡片" />
+          </Grid>
           <Border Grid.Row="4" Background="{DynamicResource Works.Paper}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,1,0,0">
             <DockPanel LastChildFill="True" Margin="8,0,7,0">
               <sdk:WorkButton DockPanel.Dock="Left" Style="{StaticResource Works.IconButton}" Command="{Binding AddSheetCommand}" Width="32" Height="30"

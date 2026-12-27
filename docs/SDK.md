@@ -4481,6 +4481,28 @@ await ExcelSdk.WriteDelimitedAsync(workbook, sheetId, output,
 
 `WriteDelimitedAsync` 从指定可见工作表和修订导出。默认输出带 BOM 的 UTF-8，公式单元格写入计算结果，可能被其他编辑器解释为公式的普通文本加前导单引号。可显式选择写入公式代码、取消文字保护或切换输出编码和分隔符。导出流不更改工作簿语义和导入记录。
 
+## Excel 数据卡片
+
+`WorksheetRichValue` 保存显示名称、类型、字段、可选的来源版本和图片。名称与文本字段始终按字面值读取。用 `ExcelSdk.CaptureDataCard(book, sheetId, range)` 可以把两行普通单元格捕获为本地记录，首行是字段名，下一行的首个值是显示名。创建后修改原表不会改变快照。用 `WorksheetRichValue.Image(picture, altText)` 创建格内图像，`CellDataCard` 可在 Jalium 宿主中独立显示其 `Value`。
+
+```csharp
+var a1 = new CellAddress(0, 0);
+var b1 = new CellAddress(0, 1);
+var card = new WorksheetRichValue("春茶", "茶品",
+    [new("单价", FormulaValue.Numeric(98)), new("在售", FormulaValue.Boolean(true))],
+    new WorksheetValueSource("inventory", "tea-17", "v1"));
+var changed = ExcelSdk.SetRichValue(session, sheetId, a1, card, session.GetSnapshot().Revision);
+ExcelSdk.InsertRichValueField(session, sheetId, a1, "单价", b1, changed.Revision);
+```
+
+`SetRichValue` 会替换目标内容并保留单元格样式。传入 `null` 可显式转换为文字。`InsertRichValueField` 只写入空白位置。`FIELDVALUE` 支持单个单元格引用和文本字段名，字段名忽略大小写，缺少字段返回 `#FIELD!`。公式可引用其他工作表上的实体。当前支持文本、有限数字和逻辑字段，不支持任意嵌套字段、点号语法或数组字段。
+
+`ExcelSdk.GetDataCard`、计算、打开、打印和保存只读取缓存。宿主选择实现 `IExcelRichValueProvider` 的提供器后，显式调用 `PrepareRichValueRefreshAsync`。文档中的提供器名、实体标识和其他字段都属于不可信输入。宿主自行限定允许访问的服务，凭据留在宿主。每次读取走 `session.SourceAccess`，授权记录使用工作表标识，审核位置为单元格地址。未授权、取消或发生修订冲突时不写入。服务不可用时可继续显示 `Cached`，`Replacement` 为 `null`。检查 `HasChanges` 和新旧版本后调用 `ApplyRichValueRefresh`，只可在原会话、原修订提交。[可运行样例](../samples/Jalium.Works.Sdk.Headless/ExcelRichValueExample.cs)
+
+JWORK 和 XLSX 可以重开受支持的字段、图片与来源快照。XLSX 使用[丰富数据记录和结构](https://learn.microsoft.com/en-us/openspecs/office_standards/ms-xlsx/9058338f-cf3b-4a7b-8f84-622e180eacc5)、[本地图像](https://learn.microsoft.com/en-us/openspecs/office_standards/ms-xlsx/aac1e2a6-7072-4e66-b1de-f20b8bf63318)和[图像关系](https://learn.microsoft.com/en-us/openspecs/office_standards/ms-xlsx/538fba50-f966-4ee4-9246-db304016e074)。拥有服务编号和区域的[链接实体](https://learn.microsoft.com/en-us/openspecs/office_standards/ms-xlsx/f6d5974e-b5ab-4108-b155-1f37a0500fa8)带有核心标识。普通本地卡片使用自定义类型，版本及预览图等扩展键供 Works 读取。未提供版本时，`snapshot-` 前缀表示本地文件记录的摘要。其他应用对自定义类型的显示及刷新能力可能不同。
+
+工作簿最多容纳 10,000 个丰富数据单元格、200,000 个字段、8,388,608 个 UTF-16 代码单元和 32 MiB 的内嵌图片。每张卡片最多 128 个字段。旧文件的未知服务属性、公式图片和扩展仅随原件保留，转换前检查 `XLS-RICHVALUE-PRESERVE`。导出 ODS、CSV 或 TSV 前，`PreviewSave` 分别列出 `XLS-RICHVALUE-ENTITY`、`XLS-RICHVALUE-FIELDS` 和 `XLS-RICHVALUE-IMAGE`。
+
 ## Excel 公式审计
 
 `ExcelSdk.AuditFormulaAsync` 根据工作表、单元格和指定修订返回直接及间接引用、从属项、实际求值步骤、错误源格及循环路径。整行整列引用保留为范围，步骤沿实际求值分支记录，受保护的隐藏公式遵守工作表权限。超出预算时结果包含限制标记。外部工作簿数据未纳入追踪。[只读公式审计示例](../samples/Jalium.Works.Sdk.Headless/FormulaAuditExample.cs)
