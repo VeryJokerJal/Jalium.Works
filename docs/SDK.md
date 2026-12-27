@@ -602,6 +602,34 @@ if (synced.OnlineMeeting is { State: CalendarOnlineMeetingState.Ready } link)
 
 调用方应在失败后重新读取日历快照，按最新修订重试。服务必须为同一账号和外部标识提供幂等创建，并在更新及删除时校验所属关系。日历文件包含加入链接和组织者标识，请像保护日程内容一样限制访问。参见 [离线 SDK 示例](../samples/Jalium.Works.Sdk.Headless/CalendarOnlineMeetingExample.cs) 和 [模拟 Graph 协议测试](../tests/Jalium.Works.Tests/CalendarOnlineMeetingTests.cs)。这两组检查不会连接真实租户。
 
+### 共享邮箱与委派日历
+
+在「邮件 → 共享与委派」填写当前工作账号及另一位用户或共享邮箱的登录名（UPN）。代发时该登录名会用作发件地址，请确认组织允许使用此地址。提供短期 Microsoft Graph 委托令牌，按 `Ctrl+Enter` 核对当前账号。当前接入全球云，要求 `User.Read`，仅在通过 [Graph 当前用户](https://learn.microsoft.com/en-us/graph/api/user-get?view=graph-rest-1.0) 核对身份后进入工作区。令牌不写入本地邮箱。
+
+默认仅选择读取邮件。选择项用于进一步收窄本次操作，不能给账号授予权限。请先在组织或原邮箱中完成共享与委派设置。每次使用时，服务端会再次检查该请求。
+
+| 本次范围 | 服务授权 | 行为 |
+| --- | --- | --- |
+| 读取邮件 | [Mail.Read.Shared](https://learn.microsoft.com/en-us/graph/outlook-share-messages-folders) | 读取共享收件箱，按页加载。打开时重新获取正文，分开发件人与实际发送人，只显示纯文本。附件在原邮箱查看。 |
+| 代发邮件 | [Mail.Send.Shared 和 Exchange 邮箱授权](https://learn.microsoft.com/en-us/graph/outlook-send-mail-from-other-user) | 只提交 `from`。服务根据“发送为”或“代表发送”授权决定实际 `sender`。支持 1 至 50 个收件地址和纯文本正文。 |
+| 查看日历 | [Calendars.Read.Shared](https://learn.microsoft.com/en-us/graph/outlook-get-shared-events-calendars) | 默认日历按周浏览，时间按本机时区显示。私密、机密和未标明敏感度的事件隐藏标题。 |
+| 新建日程 | [Calendars.ReadWrite.Shared](https://learn.microsoft.com/en-us/graph/outlook-create-event-in-shared-delegated-calendar) | 创建单次预约并附上事务标识，不设置与会人，不发送邀请。 |
+
+```csharp
+using var session = await MicrosoftGraphDelegation.ConnectAsync(accessToken, actor, owner,
+    MailDelegationAccess.ReadInbox | MailDelegationAccess.SendMail, token);
+var first = await session.ReadInboxAsync(token);
+if (first.HasMore)
+    ShowPage(await first.NextAsync(token));
+var request = session.PrepareMail([recipient], subject, text);
+if (await ConfirmAsync(request))
+    ShowReceipt(await request.SubmitAsync(token));
+```
+
+`ShowPage`、`ConfirmAsync` 与 `ShowReceipt` 由宿主实现。检查 `Actor`、`Owner` 和完整内容后才能确认。默认模板中 `Ctrl+Enter` 只进入预览，`Esc` 返回修改，确认按钮才会提交。[Graph 受理请求](https://learn.microsoft.com/en-us/graph/api/user-sendmail?view=graph-rest-1.0)后并不保证最终投递。提交超时或响应不明确时返回 `Unknown`。同一请求不能再次提交，请先核对已发送邮件或所有者的日历。服务明确拒绝时可返回修改。
+
+`MailDelegationPane` 使用 `Themes/Mail.jalxaml` 中可替换的控件模板。断开或卸载控件会清空当前会话，共享邮件、日程和编辑内容均不写入本地邮箱或搜索索引。SDK 调用方应在离开时释放会话并清除自己保留的数据。暂不支持账号交互登录、管理组织授权、日历改期和删除或持久化委派发件箱。[模拟服务测试](../tests/Jalium.Works.Tests/MailDelegationTests.cs) 未访问真实组织租户。
+
 ### 迁移本地邮件和归档
 
 在「邮件 → 归档迁移」选择文件。窗口中可以核对文件名和数量，按 `Ctrl+O` 更换文件，按 `Ctrl+Enter` 开始。桌面直接打开 MSG、PST 或 MBOX 也会先进入待迁移列表。直接打开单独的 EML 沿用收件箱导入流程。宿主可调用 `MailWorkspace.PreviewMigrationAsync` 打开待迁移列表。

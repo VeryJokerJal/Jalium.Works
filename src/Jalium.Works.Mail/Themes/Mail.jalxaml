@@ -254,6 +254,211 @@
     </Border>
   </DataTemplate>
 
+  <DataTemplate x:Key="Mail.SharedRow">
+    <Border BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,0,0,1" Padding="2,14"
+            automation:AutomationProperties.Name="{Binding AccessibleName}">
+      <DockPanel LastChildFill="True">
+        <sdk:WorkButton DockPanel.Dock="Right" Content="阅读" AccessibleName="{Binding AccessibleName}" Height="34"
+                        Command="{Binding Open}" Visibility="{Binding OpenVisibility}" Style="{StaticResource Works.Outline}"
+                        Margin="12,0,2,0" VerticalAlignment="Center" />
+        <StackPanel>
+          <DockPanel LastChildFill="True">
+            <Border DockPanel.Dock="Left" CornerRadius="5" Background="{DynamicResource Works.Selection}" Padding="7,3"
+                    Margin="0,0,9,0" Visibility="{Binding TagVisibility}">
+              <TextBlock Style="{StaticResource Works.GroupLabel}" Foreground="{DynamicResource Works.Accent}" Text="{Binding Tag}" />
+            </Border>
+            <TextBlock Style="{StaticResource Works.BodyText}" FontWeight="SemiBold" Text="{Binding Heading}"
+                       TextTrimming="CharacterEllipsis" VerticalAlignment="Center" ToolTip="{Binding Heading}" />
+          </DockPanel>
+          <DockPanel Margin="0,6,0,0" LastChildFill="True">
+            <TextBlock DockPanel.Dock="Right" Style="{StaticResource Works.SecondaryText}" Text="{Binding Meta}" Margin="10,0,0,0" />
+            <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Caption}" TextWrapping="Wrap" LineHeight="20" />
+          </DockPanel>
+        </StackPanel>
+      </DockPanel>
+    </Border>
+  </DataTemplate>
+
+  <Style TargetType="{x:Type mail:MailDelegationPane}">
+    <Setter Property="Template">
+      <ControlTemplate TargetType="{x:Type mail:MailDelegationPane}">
+        <Grid x:Name="PART_DelegationSurface" Background="{DynamicResource Works.Paper}">
+          <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="*" /><RowDefinition Height="Auto" /></Grid.RowDefinitions>
+          <Border Background="{DynamicResource Works.Surface}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,0,0,1" Padding="14,9">
+            <WrapPanel HorizontalSpacing="13" VerticalSpacing="5">
+              <sdk:WorkButton x:Name="PART_Back" Command="{Binding Back}" AccessibleName="{Binding BackLabel}" ToolTip="返回 (Esc)" Padding="8,0">
+                <StackPanel Orientation="Horizontal">
+                  <Path Data="M8,1 L2,7 L8,13 M2,7 L15,7" Stroke="{DynamicResource Works.Accent}" StrokeThickness="1.6" Width="16" Height="15" VerticalAlignment="Center" />
+                  <TextBlock Style="{StaticResource Works.BodyText}" Text="{Binding BackLabel}" Foreground="{DynamicResource Works.Accent}" Margin="7,0,0,0" />
+                </StackPanel>
+              </sdk:WorkButton>
+              <TextBlock Style="{StaticResource Works.SectionTitle}" FontSize="18" Text="共享与委派" VerticalAlignment="Center" />
+              <sdk:WorkButton x:Name="PART_Disconnect" Content="断开连接" Command="{Binding Disconnect}" Visibility="{Binding DisconnectVisibility}"
+                              Style="{StaticResource Works.Outline}" Padding="10,0" />
+            </WrapPanel>
+          </Border>
+          <ScrollViewer x:Name="PART_DelegationScroll" Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+            <StackPanel MaxWidth="850" Margin="18,24,18,24" IsEnabled="{Binding Interactive}">
+              <StackPanel MaxWidth="650" Visibility="{Binding SetupVisibility}">
+                <DockPanel LastChildFill="True" Margin="0,0,0,15">
+                  <Border Background="{DynamicResource Works.Selection}" Width="50" Height="50" CornerRadius="13" DockPanel.Dock="Left" Margin="0,0,14,0">
+                    <Path Data="M17,8 A5,5 0 1 1 7,8 A5,5 0 1 1 17,8 M2,24 C2,13 22,13 22,24 M20,4 C26,4 27,12 21,13 M23,16 C27,17 29,19 29,23"
+                          Stroke="{DynamicResource Works.Accent}" StrokeThickness="1.7" Width="32" Height="28" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                  </Border>
+                  <StackPanel VerticalAlignment="Center">
+                    <TextBlock Style="{StaticResource Works.SectionTitle}" Text="连接共享工作区" FontSize="22" TextWrapping="Wrap" />
+                    <TextBlock Style="{StaticResource Works.SecondaryText}" Text="Microsoft 365  ·  组织账号" Margin="0,4,0,0" />
+                  </StackPanel>
+                </DockPanel>
+                <Border Background="{DynamicResource Works.Surface}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="1" CornerRadius="13" Padding="19,18">
+                  <StackPanel>
+                    <TextBlock Style="{StaticResource Works.GroupLabel}" Text="你的登录账号" Margin="0,0,0,6" />
+                    <TextBox x:Name="PART_Actor" Style="{StaticResource Mail.ComposeField}" MaxLength="320" Height="39" PlaceholderText="工作或学校账号"
+                             Text="{Binding Actor, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" automation:AutomationProperties.Name="当前组织账号的邮箱或登录名" />
+                    <TextBlock Style="{StaticResource Works.GroupLabel}" Text="共享邮箱或日历所有者" Margin="0,9,0,6" />
+                    <TextBox x:Name="PART_Owner" Style="{StaticResource Mail.ComposeField}" MaxLength="320" Height="39" PlaceholderText="共享邮箱或用户登录名"
+                             Text="{Binding Owner, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" automation:AutomationProperties.Name="共享邮箱或日历所有者的用户主体名称" />
+                    <TextBlock Style="{StaticResource Works.SecondaryText}" FontSize="14" Text="填写所有者的登录名（UPN）。代发时，该地址也将用作发件地址。" TextWrapping="Wrap" LineHeight="20" />
+                    <Border BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,1" Padding="0,13" Margin="0,15,0,15">
+                      <StackPanel>
+                        <TextBlock Style="{StaticResource Works.GroupLabel}" Text="本次允许的操作" />
+                        <UniformGrid Columns="{Binding ScopeColumns}" Margin="0,7,0,4">
+                          <CheckBox x:Name="PART_ReadInbox" Style="{StaticResource Works.CheckBox}" MinHeight="33" Content="读取邮件" IsChecked="{Binding ReadInbox, Mode=TwoWay}" automation:AutomationProperties.Name="读取共享收件箱" />
+                          <CheckBox x:Name="PART_SendMail" Style="{StaticResource Works.CheckBox}" MinHeight="33" Content="代发邮件" IsChecked="{Binding SendMail, Mode=TwoWay}" automation:AutomationProperties.Name="代发纯文本邮件" />
+                          <CheckBox x:Name="PART_ReadCalendar" Style="{StaticResource Works.CheckBox}" MinHeight="33" Content="查看日历" IsChecked="{Binding ReadCalendar, Mode=TwoWay}" automation:AutomationProperties.Name="查看共享日历" />
+                          <CheckBox x:Name="PART_CreateEvent" Style="{StaticResource Works.CheckBox}" MinHeight="33" Content="新建日程" IsChecked="{Binding CreateEvent, Mode=TwoWay}" automation:AutomationProperties.Name="在所有者的默认日历中新建日程" />
+                        </UniformGrid>
+                        <TextBlock Style="{StaticResource Works.SecondaryText}" FontSize="14" Text="勾选只限制本次操作。实际权限由组织和所有者授予，服务端逐次核验。" TextWrapping="Wrap" LineHeight="20" />
+                      </StackPanel>
+                    </Border>
+                    <TextBlock Style="{StaticResource Works.GroupLabel}" Text="Microsoft Graph 委托令牌" Margin="0,0,0,6" />
+                    <PasswordBox x:Name="PART_DelegationToken" Style="{StaticResource Works.Secret}" Height="39" MaxLength="32768"
+                                 automation:AutomationProperties.Name="组织账号的临时 Graph 访问令牌" />
+                    <TextBlock Style="{StaticResource Works.SecondaryText}" FontSize="14" Text="请输入短期访问令牌。断开连接或离开工作区会清空会话。" TextWrapping="Wrap" LineHeight="20" Margin="0,7,0,0" />
+                    <sdk:WorkButton x:Name="PART_Connect" Command="{Binding Connect}" Content="核对账号并连接" Style="{StaticResource Works.Primary}"
+                                    HorizontalAlignment="Left" Height="38" Margin="0,17,0,0" Padding="17,0" ToolTip="连接 Microsoft Graph (Ctrl+Enter)" />
+                  </StackPanel>
+                </Border>
+              </StackPanel>
+              <StackPanel Visibility="{Binding SessionVisibility}">
+                <Border Background="{DynamicResource Works.Surface}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="1" CornerRadius="13" Padding="18,16">
+                  <StackPanel>
+                    <TextBlock Style="{StaticResource Works.GroupLabel}" Text="共享工作区" Foreground="{DynamicResource Works.Accent}" />
+                    <TextBlock Style="{StaticResource Works.SectionTitle}" FontSize="22" Text="{Binding SharedAddress}" TextWrapping="Wrap" Margin="0,5,0,0" />
+                    <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Identity}" TextWrapping="Wrap" Margin="0,6,0,0" />
+                    <WrapPanel Margin="0,16,0,0" HorizontalSpacing="7" VerticalSpacing="6" Visibility="{Binding NavigationVisibility}">
+                      <sdk:WorkButton x:Name="PART_Inbox" Content="共享收件箱" MinWidth="112" Height="36" IsCurrent="{Binding ShowingInbox}" Command="{Binding Inbox}" Style="{StaticResource Works.Outline}" Visibility="{Binding InboxVisibility}" />
+                      <sdk:WorkButton x:Name="PART_Calendar" Content="代理日历" MinWidth="112" Height="36" IsCurrent="{Binding ShowingCalendar}" Command="{Binding Calendar}" Style="{StaticResource Works.Outline}" Visibility="{Binding CalendarVisibility}" />
+                      <sdk:WorkButton x:Name="PART_Compose" Content="代发邮件" MinWidth="112" Height="36" Command="{Binding Compose}" Style="{StaticResource Works.Primary}" Visibility="{Binding ComposeVisibility}" />
+                      <sdk:WorkButton x:Name="PART_Appointment" Content="新建日程" MinWidth="112" Height="36" Command="{Binding Appointment}" Style="{StaticResource Works.Outline}" Visibility="{Binding AppointmentVisibility}" />
+                    </WrapPanel>
+                  </StackPanel>
+                </Border>
+                <StackPanel Visibility="{Binding HomeVisibility}" Margin="2,24,2,0">
+                  <TextBlock Style="{StaticResource Works.SectionTitle}" FontSize="18" Text="账号已核对" />
+                  <TextBlock Style="{StaticResource Works.BodyText}" Margin="0,9,0,0" LineHeight="23" TextWrapping="Wrap"
+                             Text="选择上方操作，服务将核验对应权限。共享内容不会写入本地邮箱。需要其他操作时，请断开后重新选择范围。" />
+                </StackPanel>
+                <StackPanel Visibility="{Binding ListVisibility}" Margin="2,20,2,0">
+                  <WrapPanel HorizontalSpacing="9" VerticalSpacing="6">
+                    <TextBlock Style="{StaticResource Works.SectionTitle}" FontSize="18" Text="{Binding Heading}" VerticalAlignment="Center" Margin="0,0,6,0" />
+                    <StackPanel Orientation="Horizontal" Visibility="{Binding WeekVisibility}">
+                      <sdk:WorkButton x:Name="PART_Earlier" Content="前 7 天" Command="{Binding Earlier}" Height="32" Style="{StaticResource Works.Outline}" />
+                      <sdk:WorkButton x:Name="PART_Later" Content="后 7 天" Command="{Binding Later}" Height="32" Margin="5,0,0,0" Style="{StaticResource Works.Outline}" />
+                    </StackPanel>
+                    <sdk:WorkButton x:Name="PART_Reload" Content="刷新" ToolTip="刷新并返回第一页 (F5)" Command="{Binding Reload}" Height="32" />
+                  </WrapPanel>
+                  <sdk:WorkItemsControl Margin="0,8,0,0" ItemTemplate="{StaticResource Mail.SharedRow}" ItemsSource="{Binding Rows}" automation:AutomationProperties.Name="共享内容" />
+                  <TextBlock Style="{StaticResource Works.BodyText}" Margin="0,15,0,10" Text="当前范围内没有可显示的项目。" Visibility="{Binding NoRowsVisibility}" />
+                  <WrapPanel HorizontalSpacing="12" VerticalSpacing="6" Margin="0,14,0,0">
+                    <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding CountLabel}" VerticalAlignment="Center" />
+                    <sdk:WorkButton x:Name="PART_Next" Content="下一页" Style="{StaticResource Works.Outline}" Command="{Binding Next}" Visibility="{Binding NextVisibility}" />
+                  </WrapPanel>
+                </StackPanel>
+                <StackPanel Visibility="{Binding ReaderVisibility}" Margin="2,22,2,0">
+                  <TextBlock Style="{StaticResource Works.SectionTitle}" FontSize="21" TextWrapping="Wrap" Text="{Binding ReaderTitle}" />
+                  <TextBlock Style="{StaticResource Works.BodyText}" Margin="0,11,0,0" TextWrapping="Wrap" Text="{Binding ReaderFrom}" LineHeight="23" />
+                  <TextBlock Style="{StaticResource Works.SecondaryText}" Margin="0,5,0,0" Text="{Binding ReaderTime}" />
+                  <TextBlock Style="{StaticResource Works.SecondaryText}" TextWrapping="Wrap" Text="{Binding ReaderNotes}" Margin="0,6,0,0" Visibility="{Binding ReaderNotesVisibility}" />
+                  <Border Margin="0,15,0,0" Padding="16" Background="{DynamicResource Works.Surface}" CornerRadius="10" BorderThickness="1" BorderBrush="{DynamicResource Works.Line}">
+                    <TextBlock Style="{StaticResource Works.BodyText}" TextWrapping="Wrap" Text="{Binding ReaderBody}" LineHeight="24" />
+                  </Border>
+                </StackPanel>
+                <StackPanel Visibility="{Binding EditVisibility}" Margin="2,21,2,0">
+                  <TextBlock Style="{StaticResource Works.SectionTitle}" Text="{Binding EditorTitle}" FontSize="20" />
+                  <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding EditorDetails}" TextWrapping="Wrap" LineHeight="21" Margin="0,7,0,15" />
+                  <StackPanel Visibility="{Binding MailFieldsVisibility}">
+                    <TextBlock Style="{StaticResource Works.GroupLabel}" Text="收件人" Margin="0,0,0,6" />
+                    <TextBox x:Name="PART_Recipients" Style="{StaticResource Mail.ComposeField}" Height="39" MaxLength="16000" PlaceholderText="多个邮箱地址用分号分隔"
+                             Text="{Binding Recipients, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" automation:AutomationProperties.Name="代发邮件的收件人" />
+                  </StackPanel>
+                  <TextBlock Style="{StaticResource Works.GroupLabel}" Text="主题" Margin="0,6,0,6" />
+                  <TextBox x:Name="PART_Subject" Style="{StaticResource Mail.ComposeField}" Height="39" MaxLength="255" Text="{Binding Subject, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                           automation:AutomationProperties.Name="代发邮件或日程的主题" />
+                  <StackPanel Visibility="{Binding MailFieldsVisibility}">
+                    <TextBlock Style="{StaticResource Works.GroupLabel}" Text="邮件正文" Margin="0,6,0,6" />
+                    <TextBox x:Name="PART_Body" Style="{StaticResource Works.Field}" Height="180" MaxLength="300000" Padding="12,9" VerticalContentAlignment="Top"
+                             VerticalScrollBarVisibility="Auto" AcceptsReturn="True" TextWrapping="Wrap" Text="{Binding Body, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                             automation:AutomationProperties.Name="纯文本邮件正文" />
+                  </StackPanel>
+                  <WrapPanel Visibility="{Binding TimeFieldsVisibility}" HorizontalSpacing="12" VerticalSpacing="5" Margin="0,6,0,0">
+                    <StackPanel Width="214">
+                      <TextBlock Style="{StaticResource Works.GroupLabel}" Text="开始时间" Margin="0,0,0,6" />
+                      <TextBox x:Name="PART_FromTime" Height="39" Style="{StaticResource Mail.ComposeField}" Text="{Binding FromTime, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                               MaxLength="16" automation:AutomationProperties.Name="开始时间，格式为年-月-日 小时:分钟" />
+                    </StackPanel>
+                    <StackPanel Width="214">
+                      <TextBlock Style="{StaticResource Works.GroupLabel}" Text="结束时间" Margin="0,0,0,6" />
+                      <TextBox x:Name="PART_ToTime" Height="39" Style="{StaticResource Mail.ComposeField}" Text="{Binding ToTime, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                               MaxLength="16" automation:AutomationProperties.Name="结束时间，格式为年-月-日 小时:分钟" />
+                    </StackPanel>
+                  </WrapPanel>
+                  <sdk:WorkButton x:Name="PART_Review" Style="{StaticResource Works.Primary}" Content="核对内容" ToolTip="预览，暂不提交 (Ctrl+Enter)" Height="38"
+                                  Command="{Binding Review}" HorizontalAlignment="Left" Margin="0,15,0,0" />
+                </StackPanel>
+                <StackPanel Visibility="{Binding DiscardVisibility}" Margin="2,22,2,0">
+                  <TextBlock Style="{StaticResource Works.SectionTitle}" Text="放弃未提交的内容？" FontSize="19" TextWrapping="Wrap" />
+                  <TextBlock Style="{StaticResource Works.BodyText}" Text="共享工作区不保存草稿。选择“继续编辑”可以返回。" TextWrapping="Wrap" Margin="0,8,0,0" />
+                  <sdk:WorkButton x:Name="PART_Discard" Content="放弃编辑" Style="{StaticResource Works.Outline}" Command="{Binding Discard}" Margin="0,15,0,0" HorizontalAlignment="Left" />
+                </StackPanel>
+                <StackPanel Visibility="{Binding PreviewVisibility}" Margin="2,22,2,0">
+                  <TextBlock Style="{StaticResource Works.SectionTitle}" FontSize="20" Text="{Binding PreviewTitle}" />
+                  <TextBlock Style="{StaticResource Works.BodyText}" Text="{Binding PreviewDetails}" LineHeight="25" TextWrapping="Wrap" Margin="0,10,0,0" />
+                  <Border Background="{DynamicResource Works.Surface}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="1" CornerRadius="11" Padding="16" Margin="0,13,0,0">
+                    <StackPanel>
+                      <TextBlock Style="{StaticResource Works.BodyText}" FontWeight="SemiBold" Text="{Binding PreviewSubject}" TextWrapping="Wrap" />
+                      <TextBlock Style="{StaticResource Works.BodyText}" Margin="0,10,0,0" Text="{Binding PreviewBody}" TextWrapping="Wrap" LineHeight="23" Visibility="{Binding PreviewBodyVisibility}" />
+                    </StackPanel>
+                  </Border>
+                  <TextBlock Style="{StaticResource Works.SecondaryText}" LineHeight="21" Margin="0,14,0,0" TextWrapping="Wrap" Text="{Binding EditorDetails}" />
+                  <sdk:WorkButton x:Name="PART_Submit" Style="{StaticResource Works.Primary}" Height="38" Content="{Binding SubmitLabel}" AccessibleName="{Binding SubmitLabel}"
+                                  Command="{Binding Submit}" Margin="0,14,0,0" HorizontalAlignment="Left" />
+                </StackPanel>
+                <StackPanel Visibility="{Binding ResultVisibility}" Margin="2,22,2,0">
+                  <TextBlock Style="{StaticResource Works.SectionTitle}" FontSize="20" Text="{Binding ReceiptTitle}" TextWrapping="Wrap" />
+                  <TextBlock Style="{StaticResource Works.BodyText}" Text="{Binding ReceiptDetail}" LineHeight="23" TextWrapping="Wrap" Margin="0,9,0,0" />
+                  <sdk:WorkButton x:Name="PART_Revise" Content="返回修改" Command="{Binding Revise}" Visibility="{Binding ReviseVisibility}"
+                                  Style="{StaticResource Works.Outline}" Margin="0,15,0,0" HorizontalAlignment="Left" />
+                </StackPanel>
+              </StackPanel>
+            </StackPanel>
+          </ScrollViewer>
+          <StackPanel Grid.Row="2">
+            <Border Background="{DynamicResource Works.WarnTint}" Visibility="{Binding NoticeVisibility}" Padding="18,12">
+              <TextBlock Style="{StaticResource Works.BodyText}" Text="{Binding Notice}" LineHeight="22" TextWrapping="Wrap" />
+            </Border>
+            <Border Background="{DynamicResource Works.Surface}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,1,0,0" Visibility="{Binding BusyVisibility}" Padding="18,10">
+              <DockPanel LastChildFill="True">
+                <sdk:WorkButton x:Name="PART_Stop" DockPanel.Dock="Right" Command="{Binding Stop}" Content="停止" Style="{StaticResource Works.Outline}" Visibility="{Binding StopVisibility}" />
+                <TextBlock Style="{StaticResource Works.BodyText}" Text="{Binding Waiting}" TextWrapping="Wrap" VerticalAlignment="Center" />
+              </DockPanel>
+            </Border>
+          </StackPanel>
+        </Grid>
+      </ControlTemplate>
+    </Setter>
+  </Style>
+
   <Style TargetType="{x:Type mail:MailWorkspace}">
     <Setter Property="Template">
       <ControlTemplate TargetType="{x:Type mail:MailWorkspace}">
@@ -281,6 +486,13 @@
                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                   <Path Data="M1,2 L17,2 L11,9 L11,15 L7,17 L7,9 Z" Stroke="{DynamicResource Works.Accent}" StrokeThickness="1.5" Width="18" Height="19" />
                   <TextBlock Style="{StaticResource Works.BodyText}" Text="收件规则" Margin="7,0,0,0" VerticalAlignment="Center" />
+                </StackPanel>
+              </sdk:WorkButton>
+              <sdk:WorkButton x:Name="PART_OpenDelegation" Height="35" Command="{Binding OpenDelegation}" AccessibleName="共享邮箱与委派日历">
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                  <Path Data="M12,5 A3,3 0 1 1 6,5 A3,3 0 1 1 12,5 M2,16 C2,8 16,8 16,16 M14,3 C18,3 18,8 15,8 M16,10 C19,11 20,13 20,15"
+                        Stroke="{DynamicResource Works.Accent}" StrokeThickness="1.5" Width="22" Height="18" />
+                  <TextBlock Style="{StaticResource Works.BodyText}" Text="共享与委派" Margin="6,0,0,0" VerticalAlignment="Center" />
                 </StackPanel>
               </sdk:WorkButton>
             </WrapPanel>
@@ -512,6 +724,8 @@
           <Border Visibility="{Binding MailPageVisibility}" Grid.Row="2" BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,1,0,0" Background="{DynamicResource Works.Surface}" Padding="14,5">
             <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Status}" TextTrimming="CharacterEllipsis" Height="16" />
           </Border>
+
+          <mail:MailDelegationPane x:Name="PART_Delegation" Grid.RowSpan="3" Visibility="{Binding DelegationVisibility}" />
 
           <Grid x:Name="PART_MigrationSurface" Grid.RowSpan="3" Background="{DynamicResource Works.Paper}" Visibility="{Binding PanelVisibility}">
             <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="*" /><RowDefinition Height="Auto" /></Grid.RowDefinitions>

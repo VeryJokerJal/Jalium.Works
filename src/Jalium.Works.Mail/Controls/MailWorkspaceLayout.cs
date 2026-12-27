@@ -9,7 +9,7 @@ public sealed partial class MailWorkspace
 
     private void MailKeys(object sender, KeyEventArgs e)
     {
-        if (e.Handled || InputMethod.IsComposing || _view.Rules.IsOpen) return;
+        if (e.Handled || InputMethod.IsComposing || _view.Rules.IsOpen || _view.Delegating) return;
         WorksCommand? action = null;
         if (_view.Migration.IsOpen)
         {
@@ -62,7 +62,7 @@ public sealed partial class MailWorkspace
         public string MailNavName => NavOpen ? "返回邮件" : CanReturnToList ? "返回邮件列表" : "文件夹与邮箱账户";
         public double NavigationWidth => HideRail ? _width : 155;
         public double MessageListWidth => Single ? _width : 290;
-        public Visibility MailPageVisibility => UiState.Visible(!Rules.IsOpen && !Migration.IsOpen);
+        public Visibility MailPageVisibility => UiState.Visible(!Rules.IsOpen && !Migration.IsOpen && !Delegating);
         public Visibility MailNavVisibility => UiState.Visible(HideRail);
         public Visibility FolderRailVisibility => UiState.Visible(!HideRail || NavOpen);
         public Visibility ListVisibility => UiState.Visible(!NavOpen && !_outboxOpen && (!Single || !Reading));

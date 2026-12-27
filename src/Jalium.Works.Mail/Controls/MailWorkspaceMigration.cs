@@ -38,6 +38,7 @@ public sealed partial class MailWorkspace
 
         internal async Task PreviewMigrationAsync(string[]? paths)
         {
+            if (Delegating) throw new InvalidOperationException("请先退出共享与委派，再打开归档。");
             if (Rules.IsOpen) throw new InvalidOperationException("请先完成收件规则编辑。");
             if (Migration.Busy) throw new InvalidOperationException("请等待当前迁移结束。");
             await FlushAsync(Token);

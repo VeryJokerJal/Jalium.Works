@@ -59,6 +59,7 @@ public sealed partial class MailWorkspace : Control, IDisposable
         if (_search is not null) _search.KeyDown -= SearchKey;
         DetachRules();
         DetachMigration();
+        DetachDelegation();
         base.OnApplyTemplate();
         _surface = GetTemplateChild("PART_EditorSurface") as FrameworkElement;
         _search = GetTemplateChild("PART_MailSearch") as TextBox;
@@ -66,6 +67,7 @@ public sealed partial class MailWorkspace : Control, IDisposable
         if (_search is not null) _search.KeyDown += SearchKey;
         AttachRules();
         AttachMigration();
+        AttachDelegation();
         _view.ResizeMailbox(ActualWidth);
     }
 
@@ -75,6 +77,7 @@ public sealed partial class MailWorkspace : Control, IDisposable
         ArgumentException.ThrowIfNullOrWhiteSpace(path);
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token, cancellationToken);
         await ReadyAsync(linked.Token);
+        if (_view.Delegating) throw new InvalidOperationException("请先退出共享与委派，再导入本地文件。");
         if (Path.GetExtension(path).ToLowerInvariant() is ".msg" or ".mbox" or ".mbx" or ".pst")
             await _view.PreviewMigrationAsync([Path.GetFullPath(path)]);
         else await _view.ImportAsync(Path.GetFullPath(path), linked.Token);
@@ -87,7 +90,8 @@ public sealed partial class MailWorkspace : Control, IDisposable
         ObjectDisposedException.ThrowIf(_disposed, this);
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token, cancellationToken);
         await ReadyAsync(linked.Token);
-        if (_view.Migration.Busy) return false;
+        if (_view.Migration.Busy) throw new InvalidOperationException("请等待当前归档迁移结束。");
+        if (_view.Delegating) throw new InvalidOperationException("请先退出共享与委派，再打开本地邮件。");
         bool found = await _view.RevealMessageAsync(messageId, linked.Token);
         if (found) _view.Migration.Close();
         return found;
@@ -102,6 +106,7 @@ public sealed partial class MailWorkspace : Control, IDisposable
         PreviewKeyDown -= RulesKey;
         DetachRules();
         DetachMigration();
+        DetachDelegation();
         Loaded -= OnLoaded;
         Unloaded -= OnUnloaded;
         if (_search is not null) _search.KeyDown -= SearchKey;
@@ -117,7 +122,16 @@ public sealed partial class MailWorkspace : Control, IDisposable
         await ReadyAsync(_lifetime.Token);
         await _view.RefreshTaskLinkAsync(_lifetime.Token);
     });
-    private void OnUnloaded(object? sender, RoutedEventArgs e) { _view.StopTimer(); _ = RunAsync(() => FlushAsync(_lifetime.Token)); }
+    private void OnUnloaded(object? sender, RoutedEventArgs e)
+    {
+        if (_view.Delegating)
+        {
+            _delegation?.Disconnect();
+            _view.ShowDelegation(false);
+        }
+        _view.StopTimer();
+        _ = RunAsync(() => FlushAsync(_lifetime.Token));
+    }
     private void SearchKey(object? sender, KeyEventArgs e)
     {
         if (e.Key != Key.Enter || !_view.SearchCommand.CanExecute(null)) return;

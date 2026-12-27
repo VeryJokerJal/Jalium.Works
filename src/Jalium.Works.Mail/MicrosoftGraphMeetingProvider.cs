@@ -9,42 +9,14 @@ namespace Jalium.Works.Mail;
 public sealed class MicrosoftGraphMeetingProvider : ICalendarOnlineMeetingProvider
 {
     public const string Id = "microsoft-graph-teams";
-    private const string BaseUrl = "https://graph.microsoft.com/v1.0/me";
     private const int MaximumResponseBytes = 512 * 1024;
-    private static readonly HttpClient SharedClient = NewClient(new SocketsHttpHandler
-    {
-        AllowAutoRedirect = false, UseCookies = false, PooledConnectionLifetime = TimeSpan.FromMinutes(5),
-        ConnectTimeout = TimeSpan.FromSeconds(12)
-    });
-    private readonly HttpClient _client;
-    private readonly string _token;
+    private readonly MicrosoftGraphConnection _graph;
 
-    public MicrosoftGraphMeetingProvider(string accessToken) : this(accessToken, SharedClient) { }
-
-    internal MicrosoftGraphMeetingProvider(string accessToken, HttpClient client)
-    {
-        if (string.IsNullOrWhiteSpace(accessToken) || accessToken.Length > 32768 ||
-            accessToken.Any(c => !char.IsAsciiLetterOrDigit(c) && c is not ('-' or '_' or '.' or '+' or '/' or '~' or '=')))
-            throw new ArgumentException("请输入 Microsoft Graph 访问令牌，无需 Bearer 前缀。", nameof(accessToken));
-        _token = accessToken;
-        _client = client;
-    }
-
-    private static HttpClient NewClient(HttpMessageHandler handler) => new(handler)
-    {
-        MaxResponseContentBufferSize = MaximumResponseBytes, Timeout = TimeSpan.FromSeconds(35)
-    };
+    public MicrosoftGraphMeetingProvider(string accessToken) => _graph = new(accessToken);
+    internal MicrosoftGraphMeetingProvider(string accessToken, HttpClient client) => _graph = new(accessToken, client);
 
     public string ProviderId => Id;
-
-    public async Task<CalendarMeetingAccount> GetAccountAsync(CancellationToken cancellationToken)
-    {
-        var data = await SendAsync(HttpMethod.Get, "?$select=id,mail,userPrincipalName", cancellationToken).ConfigureAwait(false)
-            ?? throw InvalidResponse();
-        string? upn = Text(data, "userPrincipalName");
-        string? email = Text(data, "mail");
-        return new(Text(data, "id") ?? throw InvalidResponse(), email ?? upn ?? throw InvalidResponse(), upn);
-    }
+    public Task<CalendarMeetingAccount> GetAccountAsync(CancellationToken cancellationToken) => _graph.AccountAsync(cancellationToken);
 
     public async Task<CalendarMeetingEndpoint> CreateOrGetAsync(CalendarOnlineMeetingRequest request, CancellationToken cancellationToken)
     {
@@ -122,8 +94,7 @@ public sealed class MicrosoftGraphMeetingProvider : ICalendarOnlineMeetingProvid
     private async Task<JsonElement?> SendAsync(HttpMethod method, string path, CancellationToken token,
         CalendarOnlineMeetingRequest? body = null, bool allowMissing = false)
     {
-        using var message = new HttpRequestMessage(method, BaseUrl + path);
-        message.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _token);
+        using var message = new HttpRequestMessage(method, MicrosoftGraphConnection.Origin + "me" + path);
         if (body is not null)
         {
             if (body.ExternalId == Guid.Empty || string.IsNullOrWhiteSpace(body.Subject) || body.End <= body.Start)
@@ -143,7 +114,7 @@ public sealed class MicrosoftGraphMeetingProvider : ICalendarOnlineMeetingProvid
         }
         try
         {
-            using var response = await _client.SendAsync(message, HttpCompletionOption.ResponseContentRead, token).ConfigureAwait(false);
+            using var response = await _graph.SendAsync(message, token).ConfigureAwait(false);
             var status = response.StatusCode;
             if (allowMissing && status == HttpStatusCode.NotFound) return null;
             if (method == HttpMethod.Delete && status == HttpStatusCode.NoContent) return null;

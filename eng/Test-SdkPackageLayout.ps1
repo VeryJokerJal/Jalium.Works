@@ -27,7 +27,7 @@ $windows = 'net10.0-windows10.0.19041'
 $packageKinds = @('Engine', 'Output', 'Sdk') + @($products.Keys)
 $calendarIncluded = $ReleaseVersion -ge [version]'0.35.0'
 $knownControls = @($products.Values)
-if ($calendarIncluded) { $knownControls += 'CalendarWorkspace', 'CalendarMeetingPlanner' }
+if ($calendarIncluded) { $knownControls += 'CalendarWorkspace', 'CalendarMeetingPlanner', 'MailDelegationPane' }
 $remindersIncluded = $ReleaseVersion -ge [version]'0.36.0'
 if ($remindersIncluded) { $knownControls += 'CalendarReminderCenter' }
 $contactsIncluded = $ReleaseVersion -ge [version]'0.37.0'
@@ -229,6 +229,13 @@ foreach ($product in $packageKinds) {
             $expectedEditors = @("$id.$control")
             $expectedFactories = @("$id.${product}Sdk")
             if ($product -eq 'Mail' -and $calendarIncluded) {
+                if ("$id.MicrosoftGraphDelegation" -in $assembly.Types -or "$id.MailDelegationPane" -in $assembly.Types) {
+                    $expectedEditors += "$id.MailDelegationPane"
+                    if ("$id.MicrosoftGraphDelegation" -notin $assembly.Types -or
+                        !(Test-EditorTemplate $assembly.ThemeText $id 'MailDelegationPane' 'PART_DelegationSurface')) {
+                        throw "$id is missing its delegation API or the default shared mailbox template."
+                    }
+                }
                 $expectedEditors += "$id.CalendarWorkspace"
                 $expectedFactories += "$id.CalendarSdk"
                 $calendarAssembly = Get-AssemblyContents $zip.GetEntry("lib/$target/$id.dll") "$id.Themes.Calendar.jalxaml"

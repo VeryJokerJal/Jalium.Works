@@ -33,6 +33,7 @@ public sealed partial class MailWorkspace
             Rules.PropertyChanged += (_, e) => { if (e.PropertyName == nameof(Rules.MailVisibility)) Notify(nameof(MailPageVisibility)); };
             Migration.PropertyChanged += (_, e) => { if (e.PropertyName == nameof(Migration.IsOpen)) Notify(nameof(MailPageVisibility)); };
             OpenMigration = Action(() => PreviewMigrationAsync(null));
+            OpenDelegation = Action(OpenDelegationAsync);
             NavigateMailbox = Action(SwitchMailboxPage);
             ToggleReaderActions = Action(ToggleActions);
             OpenRulesCommand = Action(OpenRulesAsync);
@@ -374,7 +375,7 @@ public sealed partial class MailWorkspace
 
         private void Requery()
         {
-            foreach (var command in new[] { OpenMigration, NavigateMailbox, ToggleReaderActions, OpenRulesCommand, NewDraftCommand, ImportCommand, SearchCommand, ClearSearchCommand, ArchiveCommand, JunkCommand,
+            foreach (var command in new[] { OpenDelegation, OpenMigration, NavigateMailbox, ToggleReaderActions, OpenRulesCommand, NewDraftCommand, ImportCommand, SearchCommand, ClearSearchCommand, ArchiveCommand, JunkCommand,
                 TrashCommand, InboxCommand, ReadCommand, FlagCommand, ExportCommand, SaveDraftCommand, ExportDraftCommand, CloseDraftCommand,
                 ToggleRecipientsCommand, RememberSenderCommand, CreateTaskCommand, ToggleTaskCommand, ShowTaskCommand }) command.Requery();
             foreach (var row in Folders) row.Open.Requery();
