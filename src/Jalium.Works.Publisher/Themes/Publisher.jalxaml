@@ -33,11 +33,27 @@
     </DockPanel>
   </DataTemplate>
 
+  <DataTemplate x:Key="Publisher.ReviewItem">
+    <Border BorderThickness="0,0,0,1" BorderBrush="{DynamicResource Works.Line}" Padding="0,11">
+      <StackPanel>
+        <DockPanel LastChildFill="True">
+          <sdk:WorkButton DockPanel.Dock="Right" Content="{Binding Action}" Height="28" Style="{StaticResource Publisher.Tool}"
+                          Command="{Binding Show}" ToolTip="{Binding Help}" AccessibleName="{Binding Label}" Margin="7,0,0,0" />
+          <TextBlock Style="{StaticResource Works.BodyText}" FontWeight="SemiBold" FontSize="14" Text="{Binding Label}"
+                     VerticalAlignment="Center" TextWrapping="Wrap" ToolTip="{Binding Help}" />
+        </DockPanel>
+        <TextBlock Text="{Binding Message}" Style="{StaticResource Works.SecondaryText}" TextWrapping="Wrap" Margin="0,3,6,0"
+                   ToolTip="{Binding Help}" />
+      </StackPanel>
+    </Border>
+  </DataTemplate>
+
   <Style TargetType="{x:Type pub:PublisherWorkspace}">
     <Setter Property="Background" Value="{DynamicResource Publisher.Board}" />
     <Setter Property="Template">
       <ControlTemplate TargetType="{x:Type pub:PublisherWorkspace}">
-        <DockPanel x:Name="PART_EditorSurface" Background="{TemplateBinding Background}" LastChildFill="True">
+        <Grid x:Name="PART_EditorSurface" Background="{TemplateBinding Background}">
+          <DockPanel LastChildFill="True" Visibility="{Binding DraftVisibility}">
           <Border DockPanel.Dock="Top" Background="{DynamicResource Works.Surface}" BorderBrush="{DynamicResource Works.Line}"
                   BorderThickness="0,0,0,1" Padding="10,10">
             <DockPanel LastChildFill="True">
@@ -94,7 +110,12 @@
                     Visibility="{Binding InspectorVisibility}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="1,0,0,0">
               <DockPanel LastChildFill="True">
                 <StackPanel DockPanel.Dock="Top" Margin="19,17,19,0">
-                  <TextBlock Style="{StaticResource Publisher.Label}" Text="版式模板" />
+                  <DockPanel LastChildFill="True" Margin="0,-5,0,5">
+                    <sdk:WorkButton x:Name="PART_Import" DockPanel.Dock="Right" Style="{StaticResource Publisher.Tool}" Height="29"
+                                    Content="导入 PUB" Command="{Binding Import}" AccessibleName="检查旧版 Publisher 文件"
+                                    ToolTip="打开旧版 .pub 文件并检查迁移损失" />
+                    <TextBlock Style="{StaticResource Publisher.Label}" Text="版式模板" VerticalAlignment="Center" Margin="1,0,0,0" />
+                  </DockPanel>
                   <ComboBox x:Name="PART_Template" Style="{StaticResource Works.ComboBox}" Height="38"
                             SelectedIndex="{Binding TemplateIndex, Mode=TwoWay}" ItemsSource="{Binding Templates}"
                             automation:AutomationProperties.Name="版式模板" />
@@ -180,7 +201,94 @@
               </Grid>
             </DockPanel>
           </DockPanel>
-        </DockPanel>
+          </DockPanel>
+          <DockPanel x:Name="PART_Migration" LastChildFill="True" Visibility="{Binding ReviewVisibility}">
+            <Border DockPanel.Dock="Top" Background="{DynamicResource Works.Surface}" BorderBrush="{DynamicResource Works.Line}"
+                    BorderThickness="0,0,0,1" Padding="8,10">
+              <DockPanel LastChildFill="True">
+                <sdk:WorkButton x:Name="PART_Leave" DockPanel.Dock="Left" Style="{StaticResource Works.IconButton}" Icon="&#xE72B;"
+                                Command="{Binding Leave}" AccessibleName="返回出版草稿" ToolTip="返回出版草稿  Esc" />
+                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                  <sdk:WorkButton x:Name="PART_Report" Content="{Binding ReportAction}" Style="{StaticResource Publisher.Tool}"
+                                  Command="{Binding Report}" AccessibleName="保存迁移报告" ToolTip="保存报告  Ctrl+S" />
+                  <sdk:WorkButton x:Name="PART_PrintCopy" Content="PDF" Visibility="{Binding ReviewAcceptVisibility}" Style="{StaticResource Works.Outline}" Padding="9,0"
+                                  Margin="5,0,0,0" Height="34" Command="{Binding PrintCopy}" AccessibleName="导出迁移副本的 PDF" />
+                  <sdk:WorkButton x:Name="PART_Convert" Content="{Binding ReviewAction}" Visibility="{Binding ReviewAcceptVisibility}" Style="{StaticResource Works.Primary}" Height="34"
+                                  Command="{Binding Convert}" Padding="10,0" Margin="6,0,0,0" AccessibleName="从迁移结果创建可编辑副本" />
+                </StackPanel>
+                <Grid>
+                  <TextBlock Visibility="{Binding WideVisibility}" Text="旧版 PUB 迁移" Style="{StaticResource Works.SectionTitle}"
+                             VerticalAlignment="Center" FontSize="18" Margin="12,0,0,0" />
+                  <sdk:WorkButton x:Name="PART_Inspect" Content="{Binding InspectLabel}" BorderThickness="1" HorizontalAlignment="Left"
+                                  Visibility="{Binding CompactVisibility}" Style="{StaticResource Publisher.Tool}" Margin="4,0,0,0"
+                                  Command="{Binding Inspect}" AccessibleName="切换迁移报告与预览" ToolTip="切换迁移报告与预览  F6" />
+                </Grid>
+              </DockPanel>
+            </Border>
+            <Border DockPanel.Dock="Bottom" Background="{DynamicResource Works.WarnTint}" Padding="15,9" Visibility="{Binding ReviewNoteVisibility}">
+              <TextBlock Text="{Binding ReviewNote}" Style="{StaticResource Works.BodyText}" TextWrapping="Wrap" />
+            </Border>
+            <Border DockPanel.Dock="Right" Width="{Binding PanelWidth}" Visibility="{Binding ReviewPanelVisibility}"
+                    Background="{DynamicResource Works.Surface}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="1,0,0,0">
+              <DockPanel LastChildFill="True">
+                <StackPanel DockPanel.Dock="Top" Margin="19,18,19,0">
+                  <TextBlock Text="{Binding ReviewCategory}" FontSize="17" Style="{StaticResource Works.SectionTitle}" />
+                  <TextBlock Text="{Binding ReviewSummary}" Style="{StaticResource Works.SecondaryText}" TextWrapping="Wrap" Margin="0,5,0,12" />
+                  <Border Background="{DynamicResource Works.WarnTint}" Padding="12,10" CornerRadius="7">
+                    <TextBlock Style="{StaticResource Works.BodyText}" TextWrapping="Wrap"
+                               Text="{Binding ReviewWarning}" />
+                  </Border>
+                  <CheckBox x:Name="PART_OnlyOmitted" Margin="0,11,0,0" Style="{StaticResource Works.CheckBox}"
+                            IsEnabled="{Binding Reviewing}" Content="{Binding OmittedLabel}" Visibility="{Binding OmittedVisibility}"
+                            IsChecked="{Binding OnlyOmitted, Mode=TwoWay}" automation:AutomationProperties.Name="只看未恢复的项目" />
+                  <DockPanel LastChildFill="True" Margin="0,10,0,0" Visibility="{Binding ReportGroupVisibility}">
+                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                      <sdk:WorkButton x:Name="PART_PrevGroup" Style="{StaticResource Works.IconButton}" Icon="&#xE76B;"
+                                      Command="{Binding PrevGroup}" AccessibleName="上一组迁移提示" ToolTip="上一组" />
+                      <sdk:WorkButton x:Name="PART_NextGroup" Style="{StaticResource Works.IconButton}" Icon="&#xE76C;"
+                                      Command="{Binding NextGroup}" AccessibleName="下一组迁移提示" ToolTip="下一组" />
+                    </StackPanel>
+                    <TextBlock VerticalAlignment="Center" Style="{StaticResource Works.GroupLabel}" Text="{Binding ReportPosition}" />
+                  </DockPanel>
+                </StackPanel>
+                <Border DockPanel.Dock="Bottom" Padding="18,13" BorderThickness="0,1,0,0" BorderBrush="{DynamicResource Works.Line}"
+                        Visibility="{Binding ReviewAcceptVisibility}">
+                  <CheckBox x:Name="PART_AcceptReport" Style="{StaticResource Works.CheckBox}" IsEnabled="{Binding Reviewing}"
+                            Content="我已核对并接受迁移损失" IsChecked="{Binding Accepted, Mode=TwoWay}"
+                            automation:AutomationProperties.Name="我已核对报告并接受迁移损失" />
+                </Border>
+                <ScrollViewer x:Name="PART_ReportScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                  <sdk:WorkItemsControl x:Name="PART_ReviewItems" Margin="19,0,19,8" ItemsSource="{Binding ReviewItems}"
+                                        ItemTemplate="{StaticResource Publisher.ReviewItem}" HorizontalContentAlignment="Stretch" />
+                </ScrollViewer>
+              </DockPanel>
+            </Border>
+            <DockPanel LastChildFill="True" Visibility="{Binding ReviewBoardVisibility}">
+              <TextBlock DockPanel.Dock="Top" Style="{StaticResource Works.BodyText}" Text="{Binding ReviewTitle}" FontWeight="SemiBold"
+                         HorizontalAlignment="Center" Margin="8,15,8,0" />
+              <Border DockPanel.Dock="Bottom" HorizontalAlignment="Center" Background="{DynamicResource Works.Surface}" Visibility="{Binding SheetBarVisibility}"
+                      CornerRadius="8" Padding="3" Margin="4,0,4,12">
+                <StackPanel Orientation="Horizontal">
+                  <sdk:WorkButton x:Name="PART_PrevSheet" Style="{StaticResource Works.IconButton}" Icon="&#xE76B;"
+                                  Command="{Binding PrevSheet}" AccessibleName="迁移副本上一页" ToolTip="上一页  Ctrl+PageUp" />
+                  <sdk:WorkButton x:Name="PART_Sheet" Style="{StaticResource Publisher.Tool}" Content="{Binding ReviewPosition}"
+                                  Command="{Binding Inspect}" AccessibleName="当前页码，切换至核对报告" ToolTip="切换至报告  F6" />
+                  <sdk:WorkButton x:Name="PART_NextSheet" Style="{StaticResource Works.IconButton}" Icon="&#xE76C;"
+                                  Command="{Binding NextSheet}" AccessibleName="迁移副本下一页" ToolTip="下一页  Ctrl+PageDown" />
+                  <sdk:WorkButton x:Name="PART_Compare" Style="{StaticResource Works.Outline}" Content="{Binding CompareLabel}"
+                                  Visibility="{Binding CompareVisibility}" Command="{Binding Compare}" Margin="5,0,0,0" Height="33"
+                                  AccessibleName="{Binding CompareLabel}" ToolTip="{Binding CompareLabel}" />
+                </StackPanel>
+              </Border>
+              <Grid Margin="18,14,18,16" ClipToBounds="True">
+                <TextBlock Text="{Binding Placeholder}" Style="{StaticResource Works.SecondaryText}" HorizontalAlignment="Center"
+                           VerticalAlignment="Center" Visibility="{Binding ReviewEmptyVisibility}" TextWrapping="Wrap" />
+                <Image x:Name="PART_MigrationImage" Source="{Binding ReviewImage}" Stretch="Uniform" Visibility="{Binding ReviewImageVisibility}"
+                       automation:AutomationProperties.Name="{Binding ReviewTitle}" />
+              </Grid>
+            </DockPanel>
+          </DockPanel>
+        </Grid>
       </ControlTemplate>
     </Setter>
   </Style>

@@ -151,6 +151,8 @@ static WorksDisplayMonitor Watch(Window window, Action queueDraftSave)
 
 `PublisherSdk` 支持内置的宣传页、四页册、名片、标签与信封，也可以用 `PublicationTemplate` 定义纸张、母版、正文框与跨页图形。`PublicationDraft.Compose` 生成可以按页、按记录核对的快照，解决 `Issues` 中的错误后，调用 `CreateEditableCopy()` 或 `RenderPressPdfAsync()`。`.jpub` 草稿包含完整明文名单，分享时请选用核对过的导出文件。
 
+对于已有 `.pub`，调用 `PublisherSdk.PreviewMigration(bytes)` 或 `PreviewMigrationAsync(path, token)`。`OriginalThumbnail` 为原文件中的缩略图，`RenderPreviewAsync` 展示重建页。请在 `CanExport` 为真并核对 `Issues` 后，显式传递接受损失的决定给 `CreateEditableCopy` 或 `RenderPdfAsync`。顺序重排可能包含隐藏文字，无法写回 `.pub`。参见[迁移能力表与示例](Publisher.md#旧版-pub-迁移)。
+
 在 Jalium 中合并 `PublisherSdk.CreateTheme()`，为 `PublisherWorkspace` 提供打开、保存、导出和创建副本回调。参见[版面定义、字段替换、容量限制和印前检查](Publisher.md)。
 
 ## 图示与连接布局

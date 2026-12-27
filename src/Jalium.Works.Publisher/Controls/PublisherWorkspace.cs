@@ -20,6 +20,7 @@ public sealed partial class PublisherWorkspace : Control, IDisposable
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(View))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(Field))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(ProofField))]
+    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(ReviewItem))]
     public PublisherWorkspace()
     {
         _view = new(this);
@@ -42,12 +43,15 @@ public sealed partial class PublisherWorkspace : Control, IDisposable
         ArgumentNullException.ThrowIfNull(draft);
         draft.Check();
         if (_view.Busy) throw new InvalidOperationException("请等当前文件操作完成。");
+        if (Migration is not null) _view.Review(null);
         _view.Offer(draft);
     }
 
     public Task<bool> SaveDraftAsync()
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
+        if (_view.Busy) return Task.FromResult(false);
+        if (Migration is not null) _view.Review(null);
         if (_view.Pending is not null) _view.Cancel.Execute(null);
         return _view.SaveAsync();
     }
@@ -75,6 +79,22 @@ public sealed partial class PublisherWorkspace : Control, IDisposable
     {
         base.OnPreviewKeyDown(e);
         if (e.Handled || _disposed) return;
+        if (Migration is not null)
+        {
+            var command = (e.KeyboardModifiers, e.Key) switch
+            {
+                (ModifierKeys.None, Key.Escape) => _view.Leave,
+                (ModifierKeys.None, Key.F6) => _view.Inspect,
+                (ModifierKeys.Control, Key.PageUp) => _view.PrevSheet,
+                (ModifierKeys.Control, Key.PageDown) => _view.NextSheet,
+                (ModifierKeys.Control, Key.S) => _view.Report,
+                _ => null
+            };
+            if (command is null) return;
+            command.Execute(null);
+            e.Handled = true;
+            return;
+        }
         if (e.Key == Key.Escape && _view.Pending is not null) _view.Cancel.Execute(null);
         else if (e.KeyboardModifiers == ModifierKeys.Control && e.Key == Key.S && _view.Save.CanExecute(null))
             _view.Save.Execute(null);

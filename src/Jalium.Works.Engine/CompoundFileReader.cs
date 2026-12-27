@@ -68,6 +68,8 @@ internal sealed class CompoundFileReader
     }
 
     internal bool Contains(string name) => _entries.ContainsKey(name);
+    internal bool HasChildren(string name) => _entries.TryGetValue(name, out var entry) &&
+        entry.Type == 1 && entry.Child != Free;
     internal IEnumerable<string> Storages => _entries.Where(pair => pair.Value.Type == 1).Select(pair => pair.Key);
 
     internal byte[]? Stream(string name, int maximumBytes)

@@ -6,6 +6,8 @@ Jalium Works 使用 .NET 10 Native AOT 构建 Windows x64 和 Linux x64 的桌�
 
 [出版物示例](../samples/Jalium.Works.Sdk.Headless/PublisherExample.cs) 重读本地草稿格式，按列名合并两份茶签，检查 PDF 成品尺寸并重开可编辑的 PPTX。核对第二份的批次前导零后，输出 `WORKS_PUBLISHER_MERGE_OK`。
 
+[旧版 PUB 迁移示例](../samples/Jalium.Works.Sdk.Headless/PublisherMigrationExample.cs) 使用合成复合文档，区分文件缩略图和重建页，核对未恢复项、PDF 页数和重开的 PPTX 正文。成功标记为 `WORKS_PUBLISHER_IMPORT_OK`。
+
 [Excel 个人视图示例](../samples/Jalium.Works.Sdk.Headless/ExcelPersonalViewExample.cs) 在内存中筛选订单，核对工作簿快照保持不变。两个操作者分别填写数量后，撤销和重做其中一人的修改，逐格检查另一人的数据。通过标记为 `WORKS_EXCEL_PERSONAL_VIEWS_OK`。
 
 [Excel 工作表对象示例](../samples/Jalium.Works.Sdk.Headless/ExcelEmbeddedObjectExample.cs) 使用内存中的 VML 复选框，核对权限、拟更新的单元格和布尔值，再提交、撤销和重做。保存并重新打开 XLSX 后检查缓存和关联值，生成 PNG。通过标记为 `WORKS_EXCEL_EMBEDDED_OBJECTS_OK`。

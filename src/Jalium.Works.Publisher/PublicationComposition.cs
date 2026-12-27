@@ -162,7 +162,7 @@ public static partial class PublisherSdk
 
     private sealed record Story(string Id, string Value, int Start);
 
-    private static int FitPrefix(SlideObject shape, Func<SlideObject, bool> overflows)
+    internal static int FitPrefix(SlideObject shape, Func<SlideObject, bool> overflows)
     {
         int[] starts = StringInfo.ParseCombiningCharacters(shape.Text);
         int low = 0, high = starts.Length;

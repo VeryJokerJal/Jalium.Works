@@ -13,6 +13,15 @@ internal sealed partial class WorkspaceModel
         OpenDraft = OpenPublicationDraftAsync,
         SaveDraft = SavePublicationDraftAsync,
         ExportPdf = PrintPublicationAsync,
+        OpenMigration = OpenLegacyPublicationAsync,
+        SaveMigrationReport = SavePublicationReportAsync,
+        ExportMigrationPdf = async (plan, token) => await SavePublicationPdfAsync(
+            await plan.RenderPdfAsync(acceptLoss: true, token), "PUB 迁移副本", $"重建 {plan.PageCount} 页", token),
+        CreateMigrationCopy = document =>
+        {
+            if (_group.IsChangingWindows || _window.IsClosingWorkspace) return;
+            AddSession(DocumentSession.FromDocument(document), $"PUB 迁移副本 {++_untitledSequence}");
+        },
         CreateCopy = proof =>
         {
             if (_group.IsChangingWindows || _window.IsClosingWorkspace) return;
@@ -20,6 +29,27 @@ internal sealed partial class WorkspaceModel
                 $"{proof.Template.Name} · 副本 {++_untitledSequence}");
         }
     };
+
+    private async Task<PublicationMigration?> OpenLegacyPublicationAsync(CancellationToken token)
+    {
+        var picker = new OpenFileDialog
+        {
+            Title = "检查旧版出版物", Filter = "Microsoft Publisher 文件 (*.pub)|*.pub", Multiselect = false
+        };
+        return picker.ShowDialog(_window) == true ? await PublisherSdk.PreviewMigrationAsync(picker.FileName, token) : null;
+    }
+
+    private async Task<bool> SavePublicationReportAsync(PublicationMigration plan, CancellationToken token)
+    {
+        var picker = new SaveFileDialog
+        {
+            Title = "将迁移报告保存为新文件", DefaultExt = ".txt", Filter = "文本报告 (*.txt)|*.txt", FileName = "PUB 迁移报告.txt"
+        };
+        if (picker.ShowDialog(_window) != true) return false;
+        string path = PublicationDestination(picker.FileName, ".txt");
+        await plan.SaveReportAsync(path, token);
+        return true;
+    }
 
     private async Task<PublicationDraft?> OpenPublicationDraftAsync(CancellationToken token)
     {
@@ -49,6 +79,12 @@ internal sealed partial class WorkspaceModel
     private async Task<bool> PrintPublicationAsync(PublicationProof proof, CancellationToken token)
     {
         var result = await proof.RenderPressPdfAsync(token: token);
+        return await SavePublicationPdfAsync(result, proof.Template.Name,
+            $"共 {proof.Pages[^1].RecordNumber} 份、{proof.Pages.Length} 页", token);
+    }
+
+    private async Task<bool> SavePublicationPdfAsync(PdfPressResult result, string name, string details, CancellationToken token)
+    {
         token.ThrowIfCancellationRequested();
         var report = result.Report;
         var fontIssues = report.Fonts.Where(font => font.HasDiagnostic)
@@ -60,7 +96,7 @@ internal sealed partial class WorkspaceModel
             return false;
         }
         var answer = await Prompt("出版物印前检查",
-            $"「{proof.Template.Name}」共 {proof.Pages[^1].RecordNumber} 份、{proof.Pages.Length} 页。",
+            $"「{name}」{details}。",
             "选择保存位置", null, "取消", summary,
             report.Notices.IsEmpty ? ContentDialogButton.Primary : ContentDialogButton.Close);
         if (answer != ContentDialogResult.Primary) return false;
@@ -68,7 +104,7 @@ internal sealed partial class WorkspaceModel
         var picker = new SaveFileDialog
         {
             Title = "保存印前 PDF", DefaultExt = ".pdf", Filter = "PDF 文档 (*.pdf)|*.pdf",
-            FileName = proof.Template.Name + ".pdf"
+            FileName = name + ".pdf"
         };
         if (picker.ShowDialog(_window) != true) return false;
         string path = PublicationDestination(picker.FileName, ".pdf");

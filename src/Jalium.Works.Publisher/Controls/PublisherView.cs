@@ -43,12 +43,24 @@ public sealed partial class PublisherWorkspace
             Save = new(() => _ = SaveAsync(), () => Editable && _owner.SaveDraft is not null);
             Export = new(() => _ = ExportAsync(), () => CanExport && _owner.ExportPdf is not null);
             Create = new(CreateEditable, () => CanExport && _owner.CreateCopy is not null);
+            Import = new(() => _ = ImportAsync(), () => Editable && _owner.OpenMigration is not null);
+            Leave = new(() => Review(null), () => Reviewing);
+            Inspect = new(() => CheckPane(!_checking), () => Reviewing);
+            Report = new(() => _ = SaveReviewAsync(false), () => Reviewing && _owner.SaveMigrationReport is not null);
+            Convert = new(ConvertFile, () => CanConvert && _owner.CreateMigrationCopy is not null);
+            PrintCopy = new(() => _ = SaveReviewAsync(true), () => CanConvert && _owner.ExportMigrationPdf is not null);
+            Compare = new(SwitchComparison, () => Reviewing && CanCompare);
+            PrevSheet = new(() => Locate(_reviewPage - 1), () => Reviewing && !_original && _detail is null && _reviewPage > 1);
+            NextSheet = new(() => Locate(_reviewPage + 1), () => Reviewing && !_original && _detail is null && _reviewPage < Migration!.PageCount);
+            PrevGroup = new(() => MoveGroup(-ItemsPerGroup), () => Reviewing && _reportStart > 0);
+            NextGroup = new(() => MoveGroup(ItemsPerGroup),
+                () => Reviewing && _reportStart + ItemsPerGroup < Entries.Length);
             FillFields();
         }
 
         private bool CanBrowse => Editable && !_rendering && Proof is not null;
         private bool CanExport => CanBrowse && Proof!.CanExport;
-        public bool Editable => !Busy && Pending is null;
+        public bool Editable => !Busy && Pending is null && Migration is null;
         public WorksCommand Previous { get; }
         public WorksCommand Next { get; }
         public WorksCommand BackRecord { get; }
@@ -167,6 +179,7 @@ public sealed partial class PublisherWorkspace
             Set(ref _panelWidth, compact ? Math.Max(0, width) : Math.Clamp(width * .32, 308, 372), nameof(PanelWidth));
             if (_compact == compact) return;
             _compact = compact;
+            RefreshReview();
             Notify(nameof(CompactVisibility)); Notify(nameof(WideVisibility)); Notify(nameof(ActionLabel));
             NotifyPane();
         }
@@ -279,6 +292,7 @@ public sealed partial class PublisherWorkspace
             Previous.Requery(); Next.Requery(); BackRecord.Requery(); ForwardRecord.Requery();
             Single.Requery(); Batch.Requery(); Open.Requery(); Save.Requery(); Export.Requery();
             Create.Requery(); CycleIssue.Requery();
+            RefreshReview();
         }
 
         private void MessageFor(string message)
@@ -315,6 +329,8 @@ public sealed partial class PublisherWorkspace
         public void Dispose()
         {
             _preview.Dispose();
+            _reviewRequest.Dispose();
+            SwapReview(null);
             SwapBitmap(null);
         }
     }

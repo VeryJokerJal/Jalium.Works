@@ -64,8 +64,7 @@ public sealed partial class PublisherWorkspace
                 var pixels = await Task.Run(() => RasterAssetDecoder.Decode(
                     RasterAsset.Read(bytes.GetBuffer().AsSpan(0, checked((int)bytes.Length)))), work.Token);
                 if (!work.IsCurrent || !ReferenceEquals(draft, Draft)) return;
-                var image = BitmapImage.FromDecodedImage(new DecodedImage(pixels.Pixels, pixels.Width, pixels.Height,
-                    pixels.Width * 4, NativePixelFormat.Rgba8));
+                var image = ScreenImage(pixels);
                 _page = page;
                 Proof = proof;
                 _records = records;
@@ -147,7 +146,11 @@ public sealed partial class PublisherWorkspace
             catch (OperationCanceledException) { return false; }
             catch (Exception error) when (error is not OutOfMemoryException)
             {
-                if (!_owner._disposed) MessageFor(error.Message);
+                if (!_owner._disposed)
+                {
+                    if (Migration is null) MessageFor(error.Message);
+                    else ReviewMessage(error.Message);
+                }
                 return false;
             }
             finally
