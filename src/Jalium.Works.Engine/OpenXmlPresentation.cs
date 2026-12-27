@@ -122,7 +122,8 @@ internal static partial class OpenXmlFormat
             var uniqueNativeElements = UniquePresentationShapes(tree);
             var sourceShapes = ImmutableDictionary.CreateBuilder<Guid, PresentationSourceShape>();
             HashSet<string>? uniqueChartRelationships = null;
-            int sourceIndex = 0;
+            int sourceIndex = 0, diagramMembers = 0;
+            HashSet<string>? uniqueDiagramRelationships = null;
             var shapes = ResolvePresentationConnectors(ReadObjects(tree, 0), nativeConnectors, nativeShapeIds, nativeConnectionSites,
                 sourceShapes, slidePart, notices);
             if (limited || Items(Child(slide, "extLst"), "ext").Any(extension =>
@@ -197,7 +198,8 @@ internal static partial class OpenXmlFormat
                     }
                     if (shape.Name.LocalName is "nvGrpSpPr" or "grpSpPr") continue;
                     if (shape.Name.LocalName != "grpSp" && shape.Name.LocalName is not ("sp" or "cxnSp" or "pic") &&
-                        SlideTableElement(shape) is null && SlideChartElement(shape) is null && ModelElement(shape) is null)
+                        SlideTableElement(shape) is null && SlideChartElement(shape) is null && ModelElement(shape) is null &&
+                        DiagramElement(shape) is null)
                     {
                         limited = true;
                         continue;
@@ -205,7 +207,7 @@ internal static partial class OpenXmlFormat
 
                     package.CheckCancellation();
                     int index = sourceIndex++;
-                    if (sourceIndex > SlideObjectTree.MaximumObjects)
+                    if (sourceIndex + diagramMembers > SlideObjectTree.MaximumObjects)
                         throw new InvalidDataException("幻灯片对象数量超出支持范围。");
                     string shapeIdentity = $"slide:{slides.Count}:shape:{index}";
                     if (shape.Name.LocalName == "grpSp")
@@ -220,7 +222,8 @@ internal static partial class OpenXmlFormat
                         var groupProperties = Child(shape, "grpSpPr");
                         var groupTransform = Child(groupProperties, "xfrm");
                         if (groupProperties?.Elements().Any(item => item.Name.LocalName != "xfrm") == true ||
-                            Child(shape, "extLst") is not null) limited = true;
+                            Items(Child(shape, "extLst"), "ext").Any(ext => Attr(ext, "uri") != DiagramExtension.NamespaceName))
+                            limited = true;
                         bool summary = false;
                         if (zoom?.Name == SummaryZoomNamespace + "summaryZm")
                         {
@@ -235,6 +238,7 @@ internal static partial class OpenXmlFormat
                                 notices.Add(Loss("PPT-ZOOM-SUMMARY", slidePart, "摘要缩放的目标或缩略图不完整，已保留可读取的对象。"));
                         }
                         var grouped = ReadGroup(shape, groupTransform, children, package.Identity(shapeIdentity), index);
+                        grouped = ReadDiagramExtension(shape, grouped, slidePart, notices);
                         AppendShape(items, shape, grouped with
                             { ClickAction = zoom is null ? actionReader.Read(shape) : null, IsZoomSummary = summary }, groupTransform);
                         continue;
@@ -254,6 +258,27 @@ internal static partial class OpenXmlFormat
                         Number(Attr(location, "y"), (25 + index * 60) * EmuPerPoint) / EmuPerPoint,
                         Math.Clamp(Number(Attr(size, "cx"), Math.Max(1, width - 80) * EmuPerPoint) / EmuPerPoint, minimum, 14_400),
                         Math.Clamp(Number(Attr(size, "cy"), 55 * EmuPerPoint) / EmuPerPoint, minimum, 14_400));
+                    if (DiagramElement(shape) is { } diagramLink)
+                    {
+                        uniqueDiagramRelationships ??= (tree?.Descendants(DiagramMl + "relIds") ?? [])
+                            .Select(link => (string?)link.Attribute(R + "dm")).OfType<string>()
+                            .GroupBy(key => key, StringComparer.Ordinal).Where(g => g.Count() == 1)
+                            .Select(g => g.Key).ToHashSet(StringComparer.Ordinal);
+                        bool unique = (string?)diagramLink.Attribute(R + "dm") is { } key && uniqueDiagramRelationships.Contains(key);
+                        var diagram = ReadSlideDiagram(package, slidePart, diagramLink, shapeIdentity, package.Identity(shapeIdentity),
+                            bounds, slideId, notices, unique, out var diagramSource);
+                        if (diagram.Group is { } generated)
+                        {
+                            diagramMembers += generated.Children.Length;
+                            if (sourceIndex + diagramMembers > SlideObjectTree.MaximumObjects || depth == SlideObjectTree.MaximumDepth)
+                                throw new InvalidDataException("图示节点超出幻灯片对象或嵌套上限。");
+                        }
+                        AppendShape(items, shape, diagram with
+                        {
+                            Rotation = Number(Attr(transform, "rot")) / 60_000, ClickAction = actionReader.Read(shape)
+                        }, transform, diagramSource: diagramSource);
+                        continue;
+                    }
                     if (SlideChartElement(shape) is { } chartElement)
                     {
                         try
@@ -408,7 +433,7 @@ internal static partial class OpenXmlFormat
             }
 
             void AppendShape(ImmutableArray<SlideObject>.Builder owner, XElement native, SlideObject shape, XElement? transform,
-                bool connectorEditable = false, OfficeChartPackageSource? chartSource = null)
+                bool connectorEditable = false, OfficeChartPackageSource? chartSource = null, PresentationDiagramSource? diagramSource = null)
             {
                 var properties = SlideNonVisualProperties(native);
                 var model = ReadShapeAccessibility(properties, shape with
@@ -426,7 +451,9 @@ internal static partial class OpenXmlFormat
                     {
                         ConnectorEditable = connectorEditable,
                         NativeConnectionSites = connectionSites,
-                        ChartSource = chartSource
+                        ChartSource = chartSource,
+                        NativeDiagram = DiagramElement(native) is not null,
+                        DiagramSource = diagramSource
                     });
                 if (uint.TryParse(Attr(properties, "id"), System.Globalization.NumberStyles.None,
                        System.Globalization.CultureInfo.InvariantCulture, out uint key) && !ambiguousShapeIds.Contains(key) &&
@@ -695,13 +722,14 @@ internal static partial class OpenXmlFormat
     private static XElement WriteGroup(SlideObject item, SlideObjectGroup group, int id, XElement? action, IEnumerable<XElement> children)
     {
         var child = group.ChildBounds;
+        var members = children.ToArray();
         var transform = DesignTransform(item.Bounds, item.Rotation != 0 ? item.Rotation : null, item.FlipHorizontal, item.FlipVertical)!;
         transform.Add(XY("chOff", child.X, child.Y), Ext("chExt", child.Width, child.Height));
         return new XElement(P + "grpSp",
             new XElement(P + "nvGrpSpPr",
                 new XElement(P + "cNvPr", new XAttribute("id", id), new XAttribute("name", group.Name), action),
                 new XElement(P + "cNvGrpSpPr"), new XElement(P + "nvPr")),
-            new XElement(P + "grpSpPr", transform), children);
+            new XElement(P + "grpSpPr", transform), members, WriteDiagramExtension(group, members));
     }
 
     private static XElement WritePicture(SlideObject item, string? relationship, int id, XElement? action)

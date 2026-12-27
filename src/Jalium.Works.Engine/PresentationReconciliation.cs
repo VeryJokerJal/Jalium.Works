@@ -245,7 +245,10 @@ internal static class PresentationReconciliation
         return new(Pick(basis.Name, draft.Name, head.Name, $"{location} 的组合名称"),
             Pick(basis.ChildBounds, draft.ChildBounds, head.ChildBounds, $"{location} 的组合坐标系"),
             MergeOrdered(basis.Children, draft.Children, head.Children, item => item.Id,
-                (old, local, shared) => MergeObject(old, local, shared, token), "组合成员", token));
+                (old, local, shared) => MergeObject(old, local, shared, token), "组合成员", token))
+        {
+            Diagram = Pick(basis.Diagram, draft.Diagram, head.Diagram, $"{location} 的图示层级", Same)
+        };
     }
 
     private static ImmutableArray<T> MergeOrdered<T>(ImmutableArray<T> basis, ImmutableArray<T> draft,

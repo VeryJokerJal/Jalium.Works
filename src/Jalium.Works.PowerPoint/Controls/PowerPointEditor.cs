@@ -49,6 +49,7 @@ public partial class PowerPointEditor : DocumentPane
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(SlideCommentTools))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(AnimationTools))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(ChartTools))]
+    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(DiagramTools))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(ReadingOrderTools))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(MediaTools))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(RichTextTools))]
@@ -76,6 +77,7 @@ public partial class PowerPointEditor : DocumentPane
         _commentsPane?.SetTemplateState(null);
         _animationPane?.SetTemplateState(null);
         _chartPane?.SetTemplateState(null);
+        _diagramPane?.SetTemplateState(null);
         _accessibilityPane?.SetTemplateState(null);
         _mediaPane?.SetTemplateState(null);
         _richTextPane?.SetTemplateState(null);
@@ -113,6 +115,8 @@ public partial class PowerPointEditor : DocumentPane
         if (_videoPane is null) _tools.Video.Reset();
         _chartPane = GetTemplateChild("PART_SlideCharts") as SlideChartPane;
         _chartPane?.SetTemplateState(_tools.Charts);
+        _diagramPane = GetTemplateChild("PART_SlideDiagrams") as SlideDiagramPane;
+        _diagramPane?.SetTemplateState(_tools.Diagrams);
         _mediaPane = GetTemplateChild("PART_SlideMedia") as SlideMediaPane;
         _mediaPane?.SetTemplateState(_tools.Media);
         if (_mediaPane is null) _tools.Media.Close();
@@ -189,6 +193,7 @@ public partial class PowerPointEditor : DocumentPane
         _tools.Comments.Close(resetDraft: true);
         _tools.Animations.Close();
         _tools.Charts.Close();
+        _tools.Diagrams.Close();
         _tools.ReadingOrder.Close();
         _tools.Media.Close();
         _tools.RichText.Close();
@@ -224,13 +229,14 @@ public partial class PowerPointEditor : DocumentPane
     public override void Activate()
     {
         if (_tools.Video.IsOpen) _videoPane?.FocusWorkspace();
+        else if (_tools.Diagrams.IsOpen) _diagramPane?.FocusLabel(false);
         else _stage?.Focus();
     }
 
     public override void Find() => OpenSearch(replace: false);
 
     public override bool HasPendingInput => _tools.InspectorDirty || _tools.Table.Dirty || _tools.Actions.Dirty ||
-        _tools.Transitions.Dirty || _tools.RichText.Dirty || _stage?.HasPendingEdit == true || _pastingImages || _reviewingClipboard;
+        _tools.Transitions.Dirty || _tools.RichText.Dirty || _tools.Diagrams.Dirty || _stage?.HasPendingEdit == true || _pastingImages || _reviewingClipboard;
 
     public override void CommitPendingInput() => TryCommitPendingInput();
     public override bool TryCommitPendingInput() => TryCommitInput() && _tools.Picture.CommitTransparency() &&
@@ -238,7 +244,7 @@ public partial class PowerPointEditor : DocumentPane
 
     private bool TryCommitInput() =>
         ((!_tools.InspectorDirty && !_tools.Table.Dirty && !_tools.Actions.Dirty && !_tools.Transitions.Dirty) || ApplyInspector()) &&
-        _tools.RichText.ApplyDraft();
+        _tools.RichText.ApplyDraft() && _tools.Diagrams.ApplyDraft();
 
     private bool CanEdit => Session is { IsReadOnly: false };
     private Slide? CurrentSlide => _document is { } document && _index >= 0 && _index < document.Slides.Length
@@ -283,6 +289,7 @@ public partial class PowerPointEditor : DocumentPane
         _tools.Comments.Refresh();
         _tools.Animations.Refresh();
         _tools.Charts.Refresh();
+        _tools.Diagrams.Refresh();
         _tools.ReadingOrder.Refresh();
         _tools.Media.Refresh();
         _tools.RichText.Refresh();
@@ -461,6 +468,12 @@ public partial class PowerPointEditor : DocumentPane
         else if (!sameObject || pick.Mode == SlidePickMode.Replace)
             _tableCellObject = null;
         UpdateStage(refreshThumbnails: false);
+        if (pick.DiagramNode is { } node && _selection.Count == 1 && SelectedObject?.Group?.Diagram is not null)
+        {
+            if (pick.Edit && !_tools.Diagrams.IsOpen) OpenDiagram();
+            if (_tools.Diagrams.IsOpen) _tools.Diagrams.Choose(node, pick.Edit);
+            return;
+        }
         if (pick.Edit && CanEdit && _tableTextBox is not null)
         {
             _tableTextBox.Focus();
@@ -549,7 +562,7 @@ public partial class PowerPointEditor : DocumentPane
             {
                 SlideObjectKind.Image => "图片", SlideObjectKind.Text => "文本对象", SlideObjectKind.Table => "表格", SlideObjectKind.Chart => "图表",
                 SlideObjectKind.Media => item?.Media?.Kind == SlideMediaKind.Audio ? "音频对象" : "视频对象",
-                SlideObjectKind.Group => "对象组合",
+                SlideObjectKind.Group => item.Group?.Diagram is null ? "对象组合" : "图示",
                 null => member is null ? "幻灯片" : "组内对象", _ => "形状对象"
             };
             _tools.Table.Load(_selection.Count == 1 ? item : null, _tableSelection);
@@ -785,6 +798,7 @@ public partial class PowerPointEditor : DocumentPane
             Comments = new SlideCommentTools(owner);
             Animations = new AnimationTools(owner);
             Charts = new ChartTools(owner);
+            Diagrams = new(owner);
             ReadingOrder = new ReadingOrderTools(owner);
             Sections = new(owner);
             PageSize = new(owner);
@@ -913,6 +927,7 @@ public partial class PowerPointEditor : DocumentPane
         public SlideCommentTools Comments { get; }
         public AnimationTools Animations { get; }
         public ChartTools Charts { get; }
+        public DiagramTools Diagrams { get; }
         public ReadingOrderTools ReadingOrder { get; }
         public MediaTools Media { get; }
         public RichTextTools RichText { get; }
@@ -970,11 +985,12 @@ public partial class PowerPointEditor : DocumentPane
         public bool IsEditable => _owner.CanEdit;
         public bool InspectorDirty { get; set; }
         private bool OtherInspectorOpen => Review.IsOpen || Comments.IsOpen || Animations.IsOpen || Charts.IsOpen || ReadingOrder.IsOpen || Media.IsOpen || RichText.IsOpen || Layout.IsOpen;
-        public Visibility EditorInspectorVisibility => UiState.Visible(!CustomShows.IsOpen && !ZoomNavigation.IsOpen && !OtherInspectorOpen && !Equations.IsOpen);
+        public Visibility EditorInspectorVisibility => UiState.Visible(!Diagrams.IsOpen && !CustomShows.IsOpen && !ZoomNavigation.IsOpen && !OtherInspectorOpen && !Equations.IsOpen);
         public double InspectorWidth => Math.Min(Math.Max(1, _surfaceWidth - 2),
-            CustomShows.IsOpen || ZoomNavigation.IsOpen ? 326 : RichText.IsOpen || Layout.IsOpen || Equations.IsOpen ? 336 :
+            Diagrams.IsOpen || CustomShows.IsOpen || ZoomNavigation.IsOpen ? 326 : RichText.IsOpen || Layout.IsOpen || Equations.IsOpen ? 336 :
             ReadingOrder.IsOpen || Media.IsOpen || Animations.IsOpen || Comments.IsOpen ? 320 : Charts.IsOpen ? 298 : 236);
         public Visibility SelectedChartVisibility => UiState.Visible(_owner.SelectedObject?.Chart is not null);
+        public Visibility SelectedDiagramVisibility => UiState.Visible(_owner.SelectedObject?.Group?.Diagram is not null);
         public Visibility SelectedMediaVisibility => UiState.Visible(_owner.SelectedObject?.Media is not null);
         public Visibility SelectedRichTextVisibility => UiState.Visible(_owner.SelectedRichTextTarget);
         public Visibility SelectedEquationVisibility => UiState.Visible(_owner.SelectedObject?.RichText?.EquationCount > 0);
@@ -1030,6 +1046,7 @@ public partial class PowerPointEditor : DocumentPane
             Notify(nameof(ObjectTextVisibility)); Notify(nameof(ObjectTextMultiline)); Notify(nameof(ObjectTextHeight));
             Notify(nameof(ObjectTextAutomationName));
             Notify(nameof(SelectedChartVisibility));
+            Notify(nameof(SelectedDiagramVisibility));
             Notify(nameof(SelectedPictureVisibility));
             Notify(nameof(SelectedMediaVisibility));
             Notify(nameof(SelectedRichTextVisibility));
@@ -1038,6 +1055,8 @@ public partial class PowerPointEditor : DocumentPane
         }
         internal void NotifyInspectorMode()
         {
+            if (Diagrams.IsOpen && (OtherInspectorOpen || CustomShows.IsOpen || ZoomNavigation.IsOpen ||
+                Transitions.IsOpen || Equations.IsOpen)) Diagrams.Close();
             if (CustomShows.IsOpen && (OtherInspectorOpen || Transitions.IsOpen || Equations.IsOpen)) CustomShows.Close();
             if (ZoomNavigation.IsOpen && (CustomShows.IsOpen || OtherInspectorOpen || Transitions.IsOpen || Equations.IsOpen)) ZoomNavigation.Close();
             if (Equations.IsOpen && (OtherInspectorOpen || Transitions.IsOpen))

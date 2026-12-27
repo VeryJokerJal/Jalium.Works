@@ -32,6 +32,7 @@ public partial class WorksWindow
                 await VerifyCustomFunctionsAsync();
                 await VerifyWorksheetChartsAsync();
                 await VerifyEmbeddedChartGroupingAsync();
+                await VerifyDiagramInspectorAsync();
                 await VerifyClosedViewerAsync(new ExcelEditor(), ExcelSdk.Create(),
                     editor => LifetimePart<CellGrid>(editor, "PART_Grid")?.Sheet is not null);
                 await VerifyClosedViewerAsync(new PowerPointEditor(), PowerPointSdk.Create(),
@@ -404,6 +405,48 @@ public partial class WorksWindow
             if (command?.CanExecute(null) != true) throw new InvalidOperationException($"Unavailable chart command {name}.");
             command.Execute(null);
         }
+    }
+
+    private async Task VerifyDiagramInspectorAsync()
+    {
+        static T Part<T>(Control owner, string key) where T : FrameworkElement =>
+            LifetimePart<T>(owner, key) ?? throw new InvalidOperationException($"Missing diagram part {key}.");
+        static void Press(Control owner, string key)
+        {
+            var button = Part<WorkButton>(owner, key);
+            if (button.Command?.CanExecute(button.CommandParameter) != true)
+                throw new InvalidOperationException($"Unavailable diagram command {key}.");
+            button.Command.Execute(button.CommandParameter);
+        }
+
+        await using var session = PowerPointSdk.Create();
+        using var editor = new PowerPointEditor { SdkSession = session };
+        Content = editor;
+        await LifetimeIdleAsync();
+        Press(editor, "PART_InsertDiagram");
+        await LifetimeIdleAsync();
+        var pane = Part<SlideDiagramPane>(editor, "PART_SlideDiagrams");
+        var label = Part<TextBox>(pane, "PART_NodeText");
+        if (!pane.IsVisible || label.Text != "产品发布")
+            throw new InvalidOperationException("The diagram inspector is missing its initial selection.");
+        label.Text = "年度计划";
+        Press(pane, "PART_NewChild");
+        await LifetimeIdleAsync();
+        label.Text = "试点上线";
+        Press(pane, "PART_DiagramApply");
+        Press(pane, "PART_DiagramCycle");
+        await LifetimeIdleAsync();
+        var group = PowerPointSdk.GetDocument(session).Slides[0].Objects.Single(item => item.Group?.Diagram is not null);
+        var model = SlideDiagram.FromShape(group);
+        if (model.Layout != SlideDiagramLayout.Cycle || model.Nodes[0].Text != "年度计划" ||
+            model.Nodes[^1].Text != "试点上线" || model.Nodes[^1].ParentId != model.Nodes[0].Id ||
+            group.Group!.Children.Count(child => child.Connector is not null) != model.Nodes.Length)
+            throw new InvalidOperationException("Diagram changes did not reach the shared slide model.");
+        Press(pane, "PART_DiagramDone");
+        await LifetimeIdleAsync();
+        if (pane.IsVisible || !session.Undo() || SlideDiagram.FromShape(
+                PowerPointSdk.GetDocument(session).Slides[0].Objects.Single(item => item.Id == group.Id)).Layout != SlideDiagramLayout.Hierarchy)
+            throw new InvalidOperationException("Closing the diagram inspector or undoing the layout failed.");
     }
 
     private async Task VerifyEmbeddedChartGroupingAsync()

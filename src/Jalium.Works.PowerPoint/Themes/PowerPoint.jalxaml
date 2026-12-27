@@ -563,6 +563,141 @@
     </Grid>
   </DataTemplate>
 
+  <Style x:Key="Works.DiagramAction" TargetType="{x:Type sdk:WorkButton}" BasedOn="{StaticResource Works.ButtonBase}">
+    <Setter Property="Template">
+      <ControlTemplate TargetType="{x:Type sdk:WorkButton}">
+        <Border x:Name="Plate" Background="{TemplateBinding Background}" CornerRadius="7" BorderThickness="1"
+                BorderBrush="{TemplateBinding BorderBrush}" Padding="{TemplateBinding Padding}">
+          <TextBlock x:Name="Caption" Text="{TemplateBinding Content}" Foreground="{TemplateBinding Foreground}"
+                     FontSize="13" VerticalAlignment="Center" HorizontalAlignment="Center" />
+        </Border>
+        <ControlTemplate.Triggers>
+          <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Plate" Property="BorderBrush" Value="{DynamicResource Works.Accent}" /></Trigger>
+          <Trigger Property="IsPressed" Value="True"><Setter TargetName="Plate" Property="BorderBrush" Value="{DynamicResource Works.Focus}" /></Trigger>
+          <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Plate" Property="BorderBrush" Value="{DynamicResource Works.Focus}" /><Setter TargetName="Plate" Property="BorderThickness" Value="2" /></Trigger>
+          <Trigger Property="IsEnabled" Value="False">
+            <Setter TargetName="Caption" Property="Foreground" Value="{DynamicResource Works.Muted}" />
+            <Setter TargetName="Plate" Property="Background" Value="{DynamicResource Works.Rail}" />
+            <Setter TargetName="Plate" Property="BorderBrush" Value="{DynamicResource Works.Rail}" />
+          </Trigger>
+        </ControlTemplate.Triggers>
+      </ControlTemplate>
+    </Setter>
+  </Style>
+  <DataTemplate x:Key="Works.DiagramNode">
+    <sdk:WorkButton Height="31" Margin="0,1" Padding="7,0" HorizontalContentAlignment="Stretch" AccessibleName="{Binding Name}"
+                    IsCurrent="{Binding Current}" Command="{Binding Pick}" ToolTip="{Binding Title}">
+      <Grid>
+        <Grid.ColumnDefinitions><ColumnDefinition Width="28" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+        <TextBlock Text="{Binding Number}" Style="{StaticResource Works.SecondaryText}" FontSize="11" VerticalAlignment="Center" />
+        <DockPanel Grid.Column="1" LastChildFill="True" Margin="{Binding Inset}">
+          <Border Width="5" Height="5" CornerRadius="2" Background="{DynamicResource Works.Accent}" Margin="0,0,8,0" VerticalAlignment="Center" />
+          <TextBlock Text="{Binding Title}" TextTrimming="CharacterEllipsis" Style="{StaticResource Works.BodyText}" VerticalAlignment="Center" />
+        </DockPanel>
+      </Grid>
+    </sdk:WorkButton>
+  </DataTemplate>
+  <Style TargetType="{x:Type works:SlideDiagramPane}">
+    <Setter Property="Template">
+      <ControlTemplate TargetType="{x:Type works:SlideDiagramPane}">
+        <Grid x:Name="PART_DiagramSurface" Margin="14,13,14,12">
+          <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="*" /></Grid.RowDefinitions>
+          <DockPanel LastChildFill="True" Margin="0,0,0,12">
+            <sdk:WorkButton DockPanel.Dock="Right" x:Name="PART_DiagramDone" Content="完成" Style="{StaticResource Works.Outline}"
+                            Height="31" Command="{Binding Done}" AccessibleName="完成图示编辑，返回画布" />
+            <StackPanel>
+              <TextBlock Text="图示设计" Style="{StaticResource Works.SectionTitle}" FontSize="17" />
+              <TextBlock Text="{Binding Summary}" Style="{StaticResource Works.SecondaryText}" Margin="0,3,0,0" />
+            </StackPanel>
+          </DockPanel>
+          <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+            <StackPanel Margin="0,0,3,4">
+              <UniformGrid Columns="5" Margin="0,2,0,14">
+                <sdk:WorkButton x:Name="PART_DiagramHierarchy" Style="{StaticResource Works.GroupingChoice}" Height="60" Margin="2,0"
+                                IsCurrent="{Binding Vertical}" Command="{Binding Layout}" CommandParameter="Hierarchy" AccessibleName="层级布局">
+                  <StackPanel>
+                    <Path Width="26" Height="17" Stretch="Uniform" Data="M 10,0 H 20 V 5 H 10 Z M 14,5 H 16 V 8 H 26 V 12 H 24 V 10 H 6 V 12 H 4 V 8 H 14 Z M 0,12 H 10 V 18 H 0 Z M 20,12 H 30 V 18 H 20 Z"
+                          Fill="{DynamicResource Works.Accent}" HorizontalAlignment="Center" />
+                    <TextBlock Text="层级" Style="{StaticResource Works.BodyText}" FontSize="12" Margin="0,5,0,0" HorizontalAlignment="Center" />
+                  </StackPanel>
+                </sdk:WorkButton>
+                <sdk:WorkButton x:Name="PART_DiagramHorizontalTree" Style="{StaticResource Works.GroupingChoice}" Height="60" Margin="2,0"
+                                IsCurrent="{Binding Horizontal}" Command="{Binding Layout}" CommandParameter="HorizontalTree" AccessibleName="横向布局">
+                  <StackPanel>
+                    <Path Width="26" Height="17" Stretch="Uniform" Data="M 0,6 H 10 V 12 H 0 Z M 10,8 H 14 V 2 H 20 V 4 H 16 V 14 H 20 V 16 H 14 V 10 H 10 Z M 20,0 H 30 V 6 H 20 Z M 20,12 H 30 V 18 H 20 Z"
+                          Fill="{DynamicResource Works.Accent}" HorizontalAlignment="Center" />
+                    <TextBlock Text="横向" Style="{StaticResource Works.BodyText}" FontSize="12" Margin="0,5,0,0" HorizontalAlignment="Center" />
+                  </StackPanel>
+                </sdk:WorkButton>
+                <sdk:WorkButton x:Name="PART_DiagramProcess" Style="{StaticResource Works.GroupingChoice}" Height="60" Margin="2,0"
+                                IsCurrent="{Binding Process}" Command="{Binding Layout}" CommandParameter="Process" AccessibleName="流程布局">
+                  <StackPanel>
+                    <Path Width="26" Height="17" Stretch="Uniform" Data="M 0,0 H 6 L 11,8 L 6,16 H 0 L 5,8 Z M 10,0 H 16 L 21,8 L 16,16 H 10 L 15,8 Z M 20,0 H 26 L 31,8 L 26,16 H 20 L 25,8 Z"
+                          Fill="{DynamicResource Works.Accent}" HorizontalAlignment="Center" />
+                    <TextBlock Text="流程" Style="{StaticResource Works.BodyText}" FontSize="12" Margin="0,5,0,0" HorizontalAlignment="Center" />
+                  </StackPanel>
+                </sdk:WorkButton>
+                <sdk:WorkButton x:Name="PART_DiagramCycle" Style="{StaticResource Works.GroupingChoice}" Height="60" Margin="2,0"
+                                IsCurrent="{Binding Cycle}" Command="{Binding Layout}" CommandParameter="Cycle" AccessibleName="循环布局">
+                  <StackPanel>
+                    <Path Width="26" Height="17" Stretch="Uniform" Data="M 3,8 C 7,-1 20,-2 25,5 L 27,2 L 28,10 L 20,9 L 23,7 C 19,2 10,2 6,9 Z M 25,12 C 21,21 8,22 3,15 L 1,18 L 0,10 L 8,11 L 5,13 C 9,18 18,18 22,11 Z"
+                          Fill="{DynamicResource Works.Accent}" HorizontalAlignment="Center" />
+                    <TextBlock Text="循环" Style="{StaticResource Works.BodyText}" FontSize="12" Margin="0,5,0,0" HorizontalAlignment="Center" />
+                  </StackPanel>
+                </sdk:WorkButton>
+                <sdk:WorkButton x:Name="PART_DiagramGrid" Style="{StaticResource Works.GroupingChoice}" Height="60" Margin="2,0"
+                                IsCurrent="{Binding Grid}" Command="{Binding Layout}" CommandParameter="Grid" AccessibleName="矩阵布局">
+                  <StackPanel>
+                    <Path Width="26" Height="17" Stretch="Uniform" Data="M 0,0 H 12 V 7 H 0 Z M 15,0 H 27 V 7 H 15 Z M 0,10 H 12 V 17 H 0 Z M 15,10 H 27 V 17 H 15 Z"
+                          Fill="{DynamicResource Works.Accent}" HorizontalAlignment="Center" />
+                    <TextBlock Text="矩阵" Style="{StaticResource Works.BodyText}" FontSize="12" Margin="0,5,0,0" HorizontalAlignment="Center" />
+                  </StackPanel>
+                </sdk:WorkButton>
+              </UniformGrid>
+              <DockPanel LastChildFill="True" Margin="2,0,0,6">
+                <StackPanel Orientation="Horizontal" DockPanel.Dock="Right" Visibility="{Binding More}">
+                  <sdk:WorkButton Command="{Binding Back}" Content="上一组" Padding="6,0" Height="26" AccessibleName="上一组节点" />
+                  <TextBlock Text="{Binding Position}" Style="{StaticResource Works.SecondaryText}" FontSize="11" VerticalAlignment="Center" />
+                  <sdk:WorkButton Command="{Binding Next}" Content="下一组" Padding="6,0" Height="26" AccessibleName="下一组节点" />
+                </StackPanel>
+                <TextBlock Text="节点大纲" Style="{StaticResource Works.SectionTitle}" FontSize="14" VerticalAlignment="Center" />
+              </DockPanel>
+              <Border Background="{DynamicResource Works.Paper}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="1" CornerRadius="9" Padding="4">
+                <sdk:WorkItemsControl x:Name="PART_DiagramOutline" ItemsSource="{Binding Rows}" ItemTemplate="{StaticResource Works.DiagramNode}"
+                                      automation:AutomationProperties.Name="图示节点层级" />
+              </Border>
+              <UniformGrid Columns="4" Margin="0,5,0,13">
+                <sdk:WorkButton x:Name="PART_NodeEarlier" Style="{StaticResource Works.DiagramAction}" Command="{Binding Earlier}" Content="上移" Height="29" Padding="3,0" ToolTip="同级上移（Alt+↑）" />
+                <sdk:WorkButton x:Name="PART_NodeLater" Style="{StaticResource Works.DiagramAction}" Command="{Binding Later}" Content="下移" Height="29" Padding="3,0" ToolTip="同级下移（Alt+↓）" />
+                <sdk:WorkButton x:Name="PART_NodePromote" Style="{StaticResource Works.DiagramAction}" Command="{Binding Promote}" Content="升级" Height="29" Padding="3,0" ToolTip="提升一级（Alt+←）" />
+                <sdk:WorkButton x:Name="PART_NodeDemote" Style="{StaticResource Works.DiagramAction}" Command="{Binding Demote}" Content="降级" Height="29" Padding="3,0" ToolTip="成为前一节点的下级（Alt+→）" />
+              </UniformGrid>
+              <TextBlock Text="{Binding Label}" Style="{StaticResource Works.GroupLabel}" Margin="1,0,0,5" />
+              <TextBox x:Name="PART_NodeText" Style="{StaticResource Works.Field}" Height="58" TextWrapping="Wrap" AcceptsReturn="True"
+                       Padding="9,7" VerticalContentAlignment="Top" VerticalScrollBarVisibility="Auto" IsReadOnly="{Binding IsReadOnly}"
+                       Text="{Binding Draft, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" automation:AutomationProperties.Name="当前节点文字" />
+              <UniformGrid Columns="3" Margin="0,9,0,5">
+                <sdk:WorkButton x:Name="PART_NewSibling" Command="{Binding AddSibling}" Content="添加同级" Style="{StaticResource Works.Outline}"
+                                Height="32" Margin="0,0,3,0" Padding="1,0" AccessibleName="在当前分支后添加同级节点" />
+                <sdk:WorkButton x:Name="PART_NewChild" Command="{Binding AddChild}" Content="添加下级" Style="{StaticResource Works.Outline}"
+                                Height="32" Margin="3,0" Padding="1,0" AccessibleName="为当前节点添加下级" />
+                <sdk:WorkButton x:Name="PART_DiagramApply" Command="{Binding Apply}" Content="应用文字" Style="{StaticResource Works.DiagramAction}"
+                                Background="{DynamicResource Works.Accent}" Foreground="{DynamicResource Works.OnAccent}"
+                                Height="32" Margin="3,0,0,0" Padding="1,0" ToolTip="应用当前节点文字（Ctrl+Enter）" />
+              </UniformGrid>
+              <DockPanel LastChildFill="True">
+                <sdk:WorkButton x:Name="PART_RemoveNode" DockPanel.Dock="Right" Command="{Binding Remove}" Content="删除节点"
+                                Height="31" Padding="6,0" Margin="6,0,0,0" ToolTip="删除此节点并保留下级节点" />
+                <TextBlock Text="{Binding Hint}" Style="{StaticResource Works.SecondaryText}" FontSize="12" TextWrapping="Wrap"
+                           Margin="1,0,0,0" VerticalAlignment="Center" />
+              </DockPanel>
+            </StackPanel>
+          </ScrollViewer>
+        </Grid>
+      </ControlTemplate>
+    </Setter>
+  </Style>
+
   <Style TargetType="{x:Type works:SlideChartPane}">
     <Setter Property="Template">
       <ControlTemplate TargetType="{x:Type works:SlideChartPane}">
@@ -1377,6 +1512,8 @@
                                       automation:AutomationProperties.Name="审阅幻灯片批注" />
                     </WrapPanel>
                     <WrapPanel ItemHeight="34" x:Name="PART_AuthorStrip" Visibility="{Binding InsertVisibility}">
+                      <sdk:WorkButton x:Name="PART_InsertDiagram" Height="30" Padding="9,0" Content="图示" Command="{Binding Diagrams.Insert}"
+                                      AccessibleName="插入可编辑图示" ToolTip="插入图示或编辑选中的图示（Ctrl+Shift+I）" />
                       <sdk:WorkButton Height="30" Padding="9,0" Content="文本框" Command="{Binding ObjectCommand}" CommandParameter="Text" />
                       <sdk:WorkButton Height="30" Padding="9,0" Content="矩形" Command="{Binding ObjectCommand}" CommandParameter="Rectangle" />
                       <sdk:WorkButton Height="30" Padding="9,0" Content="椭圆" Command="{Binding ObjectCommand}" CommandParameter="Ellipse" />
@@ -1862,6 +1999,8 @@
                       <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding SelectedVisualStatus}" TextWrapping="Wrap" Margin="0,4,0,0" />
                     </StackPanel>
                   </Border>
+                  <sdk:WorkButton x:Name="PART_EditDiagram" Style="{StaticResource Works.Outline}" Content="编辑图示" Command="{Binding Diagrams.Edit}"
+                                  Visibility="{Binding SelectedDiagramVisibility}" Height="32" Margin="0,0,0,10" ToolTip="编辑节点、层级与布局（Ctrl+Shift+I）" />
                   <sdk:WorkButton Style="{StaticResource Works.Outline}" Content="编辑图表" Command="{Binding ToggleChartsCommand}"
                                   Visibility="{Binding SelectedChartVisibility}" Height="32" Margin="0,0,0,10"
                                   automation:AutomationProperties.Name="打开所选图表编辑" />
@@ -2195,6 +2334,9 @@
               </Grid>
               <Grid Visibility="{Binding Animations.Visibility}">
                 <works:SlideAnimationPane x:Name="PART_SlideAnimations" />
+              </Grid>
+              <Grid Visibility="{Binding Diagrams.Visibility}">
+                <works:SlideDiagramPane x:Name="PART_SlideDiagrams" />
               </Grid>
               <Grid Visibility="{Binding Charts.Visibility}">
                 <works:SlideChartPane x:Name="PART_SlideCharts" />

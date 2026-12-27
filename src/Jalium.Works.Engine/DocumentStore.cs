@@ -840,6 +840,9 @@ public static partial class DocumentStore
         if (document is PresentationDocument odp && format == DocumentFormat.Odp)
         {
             OpenDocumentPresentation.Preview(odp, notices);
+            if (odp.Slides.Any(slide => SlideObjectTree.All(slide.Objects).Any(item => item.Group?.Diagram is not null)))
+                notices.Add(new("EXPORT-ODP-DIAGRAM", "图示", CompatibilityImpact.PotentialLoss,
+                    "ODP 副本会保留图示形状和文字。请使用 PPTX 或 JWORK 继续编辑图示层级和布局。"));
             foreach (var slide in odp.Slides)
                 foreach (var chart in SlideObjectTree.All(slide.Objects).Where(item => item.Chart?.WorkbookLink is not null))
                     notices.Add(new("EXPORT-PPT-CHART-LINK", chart.Chart!.Title, CompatibilityImpact.PotentialLoss,

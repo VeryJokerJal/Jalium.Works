@@ -197,6 +197,8 @@ public static class SlideConnectorGeometry
 
     internal static SlideObject RemapAnchors(SlideObject item, IReadOnlyDictionary<Guid, Guid> ids)
     {
+        if (item.Group is { Diagram: { } diagram } group)
+            return item with { Group = group with { Diagram = diagram.Remap(ids) } };
         if (item.Connector is not { } connector) return item;
         var start = Map(connector.Start);
         var end = Map(connector.End);

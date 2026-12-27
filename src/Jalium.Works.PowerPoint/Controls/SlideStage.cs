@@ -16,7 +16,7 @@ namespace Jalium.Works.PowerPoint;
 
 internal enum SlidePickMode { Replace, Add, Remove, Toggle, Preserve }
 internal sealed record SlidePick(Guid? Id, SlideTableRange? Cell = null, bool Extend = false, bool Edit = false,
-    SlidePickMode Mode = SlidePickMode.Replace);
+    SlidePickMode Mode = SlidePickMode.Replace, Guid? DiagramNode = null);
 
 public partial class SlideStage : Control
 {
@@ -183,7 +183,7 @@ public partial class SlideStage : Control
         _slide = null;
         _images = null;
         _visualAssets = null;
-        _selected = _focusedLayer = _activeGuideId = null;
+        _selected = _focusedLayer = _diagramNode = _activeGuideId = null;
         _selection = ImmutableHashSet<Guid>.Empty;
         _layoutSelection = null;
         _cell = _cellFocus = null;
@@ -194,13 +194,23 @@ public partial class SlideStage : Control
         UpdateAutomation(previousSlide, previousSelection, previousSet);
     }
 
+    private Guid? _diagramNode;
+
+    internal void FocusDiagramNode(Guid? value)
+    {
+        _diagramNode = value;
+        if (_artwork is null || _artwork.FocusedLayer == (_focusedLayer ?? value)) return;
+        _artwork.FocusedLayer = _focusedLayer ?? value;
+        _artwork.InvalidateVisual();
+    }
+
     private void DrawScene()
     {
         if (_artwork is null)
             return;
         var scene = _connectorPreview ?? _objectPreview?.Slide ?? _slide;
         _artwork.Scene = scene;
-        _artwork.FocusedLayer = _focusedLayer;
+        _artwork.FocusedLayer = _focusedLayer ?? _diagramNode;
         if (!string.Equals(_readingBackground, scene?.Background, StringComparison.OrdinalIgnoreCase))
         {
             _readingBackground = scene?.Background;
@@ -266,7 +276,9 @@ public partial class SlideStage : Control
             bool toggle = (e.KeyboardModifiers & ModifierKeys.Control) != 0;
             var hit = SlideActionHitTest.Find(_slide, local.X, local.Y, 5 / frame.Scale, boundsForRoot: true);
             var selected = hit?.Root;
-            if (!toggle && hit is { } layer && layer.Root.Id != layer.Object.Id)
+            Guid? diagramNode = !toggle && hit is { Root.Group.Diagram: { } model } nodeHit &&
+                model.Links.Any(link => link.ShapeId == nodeHit.Object.Id) ? nodeHit.Object.Id : null;
+            if (!toggle && diagramNode is null && hit is { } layer && layer.Root.Id != layer.Object.Id)
             {
                 if (_layoutSelection?.Items is [{ Location.Parent: not null } member] &&
                     (member.Projected.Id == layer.Object.Id || member.Projected.Group is { } group &&
@@ -284,7 +296,13 @@ public partial class SlideStage : Control
             SlideTableRange? cell = toggle || preserve || tableEdge && e.ClickCount == 1
                 ? null : table?.Layout(selected!.Bounds).FirstOrDefault(entry => AsRect(entry.Bounds).Contains(target))?.Range;
             var mode = toggle ? SlidePickMode.Toggle : preserve ? SlidePickMode.Preserve : SlidePickMode.Replace;
-            SelectionChanged?.Invoke(this, new SlidePick(selected?.Id, cell, (e.KeyboardModifiers & ModifierKeys.Shift) != 0, e.ClickCount > 1, mode));
+            SelectionChanged?.Invoke(this, new SlidePick(selected?.Id, cell, (e.KeyboardModifiers & ModifierKeys.Shift) != 0,
+                e.ClickCount > 1, mode, diagramNode));
+            if (diagramNode.HasValue && e.ClickCount > 1)
+            {
+                e.Handled = true;
+                return;
+            }
             if (selected is not null && _layoutSelection is { } selection && selection.Items.Any(item => item.Projected.Id == selected.Id) &&
                 !_readOnly && !toggle && selection.Items is not [{ Projected.Connector: { Start: not null, End: not null } }] &&
                 (table is null || preserve || tableEdge || (e.KeyboardModifiers & ModifierKeys.Alt) != 0) && CaptureMouse())

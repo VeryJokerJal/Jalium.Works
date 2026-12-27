@@ -184,6 +184,7 @@ internal sealed class DocumentSessionClosedException() : InvalidOperationExcepti
 [JsonDerivedType(typeof(SetPresentationView), "setPresentationView")]
 [JsonDerivedType(typeof(SetSlideTable), "setSlideTable")]
 [JsonDerivedType(typeof(SetSlideChart), "setSlideChart")]
+[JsonDerivedType(typeof(SetSlideDiagram), "setSlideDiagram")]
 [JsonDerivedType(typeof(SetSlideRehearsal), "setSlideRehearsal")]
 [JsonDerivedType(typeof(CleanPresentation), "cleanPresentation")]
 [JsonDerivedType(typeof(AddSlideComment), "addSlideComment")]
@@ -1313,6 +1314,12 @@ internal static class DocumentValidation
                     !SlidePictureAssets.ValidOriginal(item, assets) ||
                     (item.Crop is { } crop && (item.AssetId is null && item.Visual is null || !crop.IsValid)))
                     throw new InvalidDataException("幻灯片对象的几何或文字数据无效。");
+                if (item.Group is { Diagram: { } diagram } diagramGroup)
+                {
+                    if (diagramGroup.ChildBounds.Width <= 0 || diagramGroup.ChildBounds.Height <= 0)
+                        throw new InvalidDataException("图示坐标范围无效。");
+                    diagram.Read(diagramGroup);
+                }
                 item.TextBox?.Validate();
                 if (item.RichText is { } richText)
                 {

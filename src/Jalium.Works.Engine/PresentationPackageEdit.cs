@@ -21,6 +21,8 @@ internal sealed record PresentationSourceShape(uint NativeId, bool LocalTransfor
     internal bool ConnectorEditable { get; init; }
     internal bool NativeConnectionSites { get; init; }
     internal OfficeChartPackageSource? ChartSource { get; init; }
+    internal bool NativeDiagram { get; init; }
+    internal PresentationDiagramSource? DiagramSource { get; init; }
 }
 
 internal sealed record PresentationTextSource(ImmutableArray<int> BlockedParagraphs, bool CanResize)
@@ -67,6 +69,7 @@ internal sealed record PresentationShapeEdit(uint NativeId, PresentationTextEdit
     PresentationCustomShowActionEdit? CustomShowAction, SlideObject? Name, bool? Hidden, PresentationConnectorEdit? Connector)
 {
     internal OfficeChartPackageEdit? Chart { get; init; }
+    internal PresentationDiagramEdit? Diagram { get; init; }
     internal bool ChangesSlide => Text is not null || !Cells.IsEmpty || Position is not null || AlternativeText is not null ||
         CustomShowAction is not null || Name is not null || Hidden.HasValue || Connector is not null;
 }
@@ -214,11 +217,15 @@ internal sealed record PresentationPackageEdit(ImmutableArray<PresentationSlideE
                     ? new CompatibilityNotice("PPT-PACKAGE-CHART", shape?.ChartSource?.Part ?? location,
                         CompatibilityImpact.PotentialLoss, "图表的源样式、数据区域或关系超出可原位保存的范围。可将编辑后的图表另存为兼容副本。")
                         { Targets = [new(slideId, previous.Id)] }
-                    : Unsupported(location, "此对象的修改超出原部件可保留的编辑范围。");
+                    : shape is { NativeDiagram: true }
+                        ? new CompatibilityNotice("PPT-PACKAGE-DIAGRAM", shape.DiagramSource?.Part ?? location,
+                            CompatibilityImpact.PotentialLoss, "此修改无法同步保留原始 SmartArt 的布局或绘图缓存。可另存为带节点关系的可编辑组合。")
+                            { Targets = [new(slideId, previous.Id)] }
+                        : Unsupported(location, "此对象的修改超出原部件可保留的编辑范围。");
                 return false;
             }
             if (edit is not null) edits.Add(edit);
-            if (previous.Group is { } oldGroup && current.Group is { } newGroup &&
+            if (!shape.NativeDiagram && previous.Group is { } oldGroup && current.Group is { } newGroup &&
                 !PlanShapes(slideId, oldGroup.Children, newGroup.Children, source, removed, edits, out blocked))
                 return false;
         }
@@ -231,6 +238,14 @@ internal sealed record PresentationPackageEdit(ImmutableArray<PresentationSlideE
         edit = null;
         var group = after.Group is { } updatedGroup && before.Group is { } originalGroup
             ? updatedGroup with { Children = originalGroup.Children, Name = originalGroup.Name } : after.Group;
+        PresentationDiagramEdit? diagramEdit = null;
+        if (source.NativeDiagram && before.Group is { } originalDiagram)
+        {
+            if (after.Group is not { } updatedDiagram) return false;
+            if (updatedDiagram with { Name = originalDiagram.Name } != originalDiagram &&
+                (source.DiagramSource is null || !source.DiagramSource.Plan(before, after, out diagramEdit))) return false;
+            group = originalDiagram;
+        }
         OfficeChartPackageEdit? chartEdit = null;
         if (before.Chart != after.Chart)
         {
@@ -281,9 +296,9 @@ internal sealed record PresentationPackageEdit(ImmutableArray<PresentationSlideE
             before.MorphKey != after.MorphKey ? after : null;
         bool? hidden = before.Hidden != after.Hidden ? after.Hidden : null;
         if (text is not null || !cells.IsEmpty || moved || description is not null || action is not null ||
-            name is not null || hidden is not null || connector is not null || chartEdit is not null)
+            name is not null || hidden is not null || connector is not null || chartEdit is not null || diagramEdit is not null)
             edit = new(source.NativeId, text, cells, moved ? new(before, after) : null, description, action, name, hidden, connector)
-            { Chart = chartEdit };
+            { Chart = chartEdit, Diagram = diagramEdit };
         return true;
 
         bool TryReference(SlideConnectorAnchor? previous, SlideConnectorAnchor? current, out PresentationConnectorReference? reference)

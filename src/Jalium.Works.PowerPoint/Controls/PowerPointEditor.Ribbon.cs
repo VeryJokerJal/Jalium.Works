@@ -24,6 +24,7 @@ public partial class PowerPointEditor
             }
             return false;
         }
+        if (DiagramKey(e)) return true;
         if (e.Key == Key.E && e.KeyboardModifiers == (ModifierKeys.Control | ModifierKeys.Shift) && Session is not null)
         {
             _tools.Video.Open.Execute(null);
@@ -115,7 +116,7 @@ public partial class PowerPointEditor
             object? active = CustomShows.IsOpen ? CustomShows : ZoomNavigation.IsOpen ? ZoomNavigation :
                 Equations.IsOpen ? Equations : Layout.IsOpen ? Layout : Transitions.IsOpen ? Transitions :
                 Comments.IsOpen ? Comments : Review.IsOpen ? Review : Animations.IsOpen ? Animations :
-                Charts.IsOpen ? Charts : Media.IsOpen ? Media : ReadingOrder.IsOpen ? ReadingOrder :
+                Diagrams.IsOpen ? Diagrams : Charts.IsOpen ? Charts : Media.IsOpen ? Media : ReadingOrder.IsOpen ? ReadingOrder :
                 RichText.IsOpen ? RichText : null;
             if (ReferenceEquals(_lastInspector, active)) return;
             _lastInspector = active;

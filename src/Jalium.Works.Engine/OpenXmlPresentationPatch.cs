@@ -174,6 +174,8 @@ internal static partial class OpenXmlFormat
                     token.ThrowIfCancellationRequested();
                     if (!native.TryGetValue(shape.NativeId, out var element)) throw InvalidPresentationPatch();
                     PatchPresentationShape(element, shape, native, showNumbers, token);
+                    if (shape.Diagram is { } diagram)
+                        PatchDiagram(package, parts, slide.Part, slide.SlideIndex, element, identityMap, diagram);
                     if (shape.Chart is { } chart)
                     {
                         if (RelationshipId(SlideChartElement(element)) is not { } id ||
@@ -229,7 +231,7 @@ internal static partial class OpenXmlFormat
         var revised = updatedSlides is null && ReferenceEquals(orderSource, layout.SlideOrder) ? null :
             layout with { Slides = revisedSlides, SlideOrder = orderSource };
         byte[] result = WritePatchedPackage(bytes, parts, deleted, token, binaryEdits: binaryEdits, binaryAdditions: binaries);
-        if (insertion is not null || edit.Review is not null)
+        if (insertion is not null || edit.Review is not null || edit.Slides.Any(page => page.Shapes.Any(shape => shape.Diagram is not null)))
         {
             using var saved = new PackageReader(result, token);
             _ = ReadPresentation(saved, layout.MainPart, saved.Xml(layout.MainPart), ImmutableArray.CreateBuilder<CompatibilityNotice>(), out var insertedLayout);

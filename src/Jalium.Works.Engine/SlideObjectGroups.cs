@@ -1,10 +1,16 @@
 using System.Collections.Immutable;
+using System.Text.Json.Serialization;
 using System.Xml;
 
 namespace Jalium.Works.Engine;
 
 /// <summary>A native PowerPoint group. Child frames use the coordinate space declared by <see cref="ChildBounds"/>.</summary>
-public sealed record SlideObjectGroup(string Name, LogicalBounds ChildBounds, ImmutableArray<SlideObject> Children);
+public sealed record SlideObjectGroup(string Name, LogicalBounds ChildBounds, ImmutableArray<SlideObject> Children)
+{
+    /// <summary>Optional semantic hierarchy. Node text is stored once on the corresponding child shape.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public SlideDiagramStructure? Diagram { get; init; }
+}
 
 /// <summary>Combines objects at the selected layer without changing their identities or child-local coordinates.</summary>
 public sealed record GroupSlideObjects(Guid SlideId, Guid GroupId, ImmutableArray<Guid> ObjectIds, string Name) : DocumentEdit
