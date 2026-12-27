@@ -1028,6 +1028,22 @@ public sealed partial class SlideArtwork : FrameworkElement
         var background = PartAppearance(partAppearances, SlideAnimationPartKind.ShapeBackground);
         using (BeginPart(context, background, bounds, scale, scale))
         {
+            if (item.Effects?.Display is { } effects && SlideShapeEffects.SupportsSilhouette(item))
+            {
+                foreach (var layer in effects.Layers(item))
+                {
+                    if (layer.Clip is { } clip) context.PushClip(new RectangleGeometry(EffectBounds(clip)));
+                    var fill = new SolidColorBrush(Color.FromArgb((byte)(layer.Color >> 24), (byte)(layer.Color >> 16),
+                        (byte)(layer.Color >> 8), (byte)layer.Color));
+                    var frame = EffectBounds(layer.Bounds);
+                    if (item.Kind == SlideObjectKind.Ellipse)
+                        DocumentDrawing.DrawEllipse(context, fill, null, new Point(frame.X + frame.Width / 2,
+                            frame.Y + frame.Height / 2), frame.Width / 2, frame.Height / 2);
+                    else DocumentDrawing.DrawRectangle(context, fill, null, frame);
+                    if (layer.Clip is not null) context.Pop();
+                }
+                if (effects.SoftEdge is not null) brush = null;
+            }
             if (corner is { } radius)
             {
                 if (brush is not null || outline is not null)
@@ -1090,8 +1106,9 @@ public sealed partial class SlideArtwork : FrameworkElement
 
         Point Screen(SlideConnectorPoint point) => new(bounds.Left + point.X * scale, bounds.Top + point.Y * scale);
 
-        Rect ScreenBounds() => new(area.X + item.Bounds.X * scale, area.Y + item.Bounds.Y * scale,
-            item.Bounds.Width * scale, item.Bounds.Height * scale);
+        Rect ScreenBounds() => EffectBounds(item.Bounds);
+        Rect EffectBounds(LogicalBounds frame) => new(area.X + frame.X * scale, area.Y + frame.Y * scale,
+            frame.Width * scale, frame.Height * scale);
     }
 
     private void DrawChart(DrawingContext context, SlideObject item, Rect bounds, double scale,

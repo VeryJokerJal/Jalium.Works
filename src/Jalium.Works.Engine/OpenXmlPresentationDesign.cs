@@ -463,8 +463,11 @@ internal static partial class OpenXmlFormat
         {
             var descriptor = SlideNonVisualProperties(native);
             Limited |= Child(descriptor, "hlinkClick") is not null || Child(descriptor, "hlinkHover") is not null;
+            var effects = SlideShapeEffects.Read(Child(native, item.Group is null ? "spPr" : "grpSpPr"));
+            Limited |= effects is { Present: not SlideEffectKind.None };
             return ReadShapeAccessibility(descriptor, item with
             {
+                Effects = effects,
                 FlipHorizontal = Attr(transform, "flipH") is "1" or "true",
                 FlipVertical = Attr(transform, "flipV") is "1" or "true"
             });

@@ -2000,6 +2000,43 @@ PowerPointSdk.UngroupObject(deck, slideId, groupId);
 
 `SlideObject.Group` 保存名称、成员坐标系和有序成员。`HitTestObject` 同时返回顶层选区和命中的成员 ID。组合与取消组合各提交一次可撤销编辑。PPTX 保存原生分组及成员关系，JWORK 保存同一结构。嵌套组合的编辑画布、PDF 和 PNG 共用位置计算。组合容纳受支持的独立对象，版式占位符保留与版式的关系。高级组合效果和母版上的组合装饰仍有兼容限制。 [PowerPoint 组合与坐标变换](https://learn.microsoft.com/en-us/openspecs/office_standards/ms-oe376/9ce071a0-4053-4714-9025-1951253cab2a)
 
+### 形状效果与替代预览
+
+在 PowerPoint 编辑器中选中有纯色填充的矩形、椭圆或文本框，展开属性栏的“形状效果”。阴影、发光、倒影、柔化边缘和立体厚度可以组合，支持调整强度、清除、撤销与重做。按 Esc 收起并将焦点返回标题。宿主可以替换 `PowerPointEditor` 的模板，`PART_ShapeEffects` 通过 `Effects` 命令和状态绑定到当前对象。
+
+```csharp
+var revision = session.GetSnapshot().Revision;
+var effects = SlideShapeEffects.Create(
+    shadow: new SlideShadow("#132544", .32, Blur: 8, Distance: 5),
+    glow: new SlideGlow("#6676DB", .4, Radius: 12),
+    reflection: new SlideReflection(Distance: 4, Opacity: .35, Extent: .5),
+    softEdge: 2, depth: new SlideDepth(Height: 4));
+PowerPointSdk.SetShapeEffects(session, slideId, objectId, effects, revision);
+```
+
+长度以磅计，方向为顺时针角度，透明度参数 `Opacity` 表示不透明比例。编辑器、PNG、PDF、打印与视频共用按填充轮廓绘制的静态近似。倒影只反映填充色，立体效果采用斜投影。文字纹理、组合、图片和复杂光照的效果不保证与 PowerPoint 一致。
+
+原始 [DrawingML 效果列表](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.drawing.effectlist?view=openxml-3.0.1)、效果图和三维参数与替代预览分别保存。对 `item.Effects` 调用 `Capabilities(item)` 可检查以下标记。
+
+| 属性 | 含义 |
+| --- | --- |
+| `Present` | 文件中的原始效果种类 |
+| `StaticPreview` | 当前形状上能够近似显示的原始效果 |
+| `PreservedOnly` | 仅保留参数的部分，包括未解析的主题色、内阴影或复杂三维相机 |
+| `ApprovedAppearance` | 用户已选的整组替代外观。未选择时为 `None` |
+| `RequiresSourcePackage` | 含外部关系、扩展或超出安全预算，须随原包保留 |
+
+对有填充轮廓且原效果可以独立保存的对象，用户可在属性栏选择“使用轻投影预览”或“恢复默认预览”。SDK 调用方应先展示兼容性报告，让用户审阅后再写入对应版本。
+
+```csharp
+var preview = SlideShapeEffects.Create(shadow: new SlideShadow());
+PowerPointSdk.SetStaticEffectPreview(session, slideId, objectId, preview, reviewedRevision);
+```
+
+传入 `null` 可撤销替代选择。替代外观只用于 Works 的显示与固定版式输出，在 JWORK 和 PPTX 的 Works 扩展中保存。其他程序可继续使用原生参数。原效果被外部修改或扩展损坏后，Works 会忽略失效的替代预览。直接用 `SetShapeEffects` 替换或清除只能保留的参数需要明确传入 `replacePreservedEffects: true`。导出 ODP 前会列出受影响的形状。
+
+[完整示例](../samples/Jalium.Works.Sdk.Headless/PowerPointEffectExample.cs) 覆盖版本校验、撤销、两种文件的重开、替代预览及 PNG、PDF 输出。
+
 ### 图示与 SmartArt
 
 在 PowerPoint 里选择「插入 → 图示」，或按 `Ctrl+Shift+I` 创建图示。选中已有图示时，同一快捷键会打开「图示设计」。也可以双击画布上的节点，直接选中它的文字。大纲中选择节点，按 `Ctrl+Enter` 应用文字，按 `Alt+↑` 或 `Alt+↓` 移动同级分支，按 `Alt+←` 提升一级，按 `Alt+→` 归到前一个同级节点下。按 `Esc` 放弃当前文字草稿，再按一次返回画布。布局、文字和节点操作均可撤销。

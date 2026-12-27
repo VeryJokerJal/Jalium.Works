@@ -38,7 +38,12 @@ internal static partial class OpenXmlFormat
         bool actionEditable = properties is not null && (click is null || shape.ClickAction is { Kind: SlideActionKind.CustomShow } &&
             !click.HasElements && click.Attributes().All(attribute => attribute.IsNamespaceDeclaration || attribute.Name.LocalName is
                 "id" or "action" or "tooltip" or "history"));
-        return new(id, canPosition, text, cells, actionEditable);
+        return new(id, canPosition, text, cells, actionEditable)
+        {
+            EffectsEditable = SlideShapeEffects.HasContainer(shape) && shape.Effects?.RequiresSourcePackage != true &&
+                native.Name.Namespace == P && native.Name.LocalName is "sp" or "pic" or "cxnSp" or "grpSp" &&
+                native.Elements(P + (shape.Group is null ? "spPr" : "grpSpPr")).Count() == 1
+        };
     }
 
     private static XElement? PresentationLocalTransform(XElement shape) => Child(shape, "xfrm") ??
@@ -265,6 +270,12 @@ internal static partial class OpenXmlFormat
         if (shape.Text is { } text) PatchDrawingTextBody(Child(element, "txBody"), text, token);
         if (!shape.Cells.IsEmpty) PatchPresentationCells(element, shape.Cells, token);
         if (shape.Position is { } position) PatchPresentationTransform(element, position);
+        if (shape.Effects is { } edit)
+        {
+            var properties = element.Element(P + (element.Name == P + "grpSp" ? "grpSpPr" : "spPr"))
+                ?? throw InvalidPresentationPatch();
+            SlideShapeEffects.Patch(properties, edit.Value);
+        }
         if (shape.Connector is { } connector) PatchPresentationConnector(element, connector, native);
         if (shape.AlternativeText is { } description)
             (SlideNonVisualProperties(element) ?? throw InvalidPresentationPatch()).SetAttributeValue("descr", description);

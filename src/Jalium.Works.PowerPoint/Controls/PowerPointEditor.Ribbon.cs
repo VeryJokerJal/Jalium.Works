@@ -24,7 +24,7 @@ public partial class PowerPointEditor
             }
             return false;
         }
-        if (DiagramKey(e)) return true;
+        if (DiagramKey(e) || EffectKey(e)) return true;
         if (e.Key == Key.E && e.KeyboardModifiers == (ModifierKeys.Control | ModifierKeys.Shift) && Session is not null)
         {
             _tools.Video.Open.Execute(null);

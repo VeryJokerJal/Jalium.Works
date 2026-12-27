@@ -19,6 +19,7 @@ internal sealed record PresentationSourceShape(uint NativeId, bool LocalTransfor
     ImmutableArray<PresentationTextSource?> Cells, bool CustomShowActionEditable)
 {
     internal bool ConnectorEditable { get; init; }
+    internal bool EffectsEditable { get; init; }
     internal bool NativeConnectionSites { get; init; }
     internal OfficeChartPackageSource? ChartSource { get; init; }
     internal bool NativeDiagram { get; init; }
@@ -64,14 +65,17 @@ internal sealed record PresentationConnectorReference(uint NativeId, int Site);
 internal sealed record PresentationConnectorEdit(SlideConnector Before, SlideConnector After,
     PresentationConnectorReference? Start, PresentationConnectorReference? End);
 
+internal sealed record PresentationEffectsEdit(SlideShapeEffects? Value);
+
 internal sealed record PresentationShapeEdit(uint NativeId, PresentationTextEdit? Text,
     ImmutableArray<PresentationCellEdit> Cells, PresentationShapeTransform? Position, string? AlternativeText,
     PresentationCustomShowActionEdit? CustomShowAction, SlideObject? Name, bool? Hidden, PresentationConnectorEdit? Connector)
 {
     internal OfficeChartPackageEdit? Chart { get; init; }
+    internal PresentationEffectsEdit? Effects { get; init; }
     internal PresentationDiagramEdit? Diagram { get; init; }
     internal bool ChangesSlide => Text is not null || !Cells.IsEmpty || Position is not null || AlternativeText is not null ||
-        CustomShowAction is not null || Name is not null || Hidden.HasValue || Connector is not null;
+        CustomShowAction is not null || Name is not null || Hidden.HasValue || Connector is not null || Effects is not null;
 }
 
 internal sealed record PresentationSlideEdit(Guid SlideId, int SlideIndex, string Part, string? NotesPart, PresentationTextEdit? Notes,
@@ -252,7 +256,14 @@ internal sealed record PresentationPackageEdit(ImmutableArray<PresentationSlideE
             if (before.Chart is not { } original || after.Chart is not { } updated ||
                 (chartEdit = source.ChartSource?.Plan(before.Id, original, updated)) is null) return false;
         }
+        PresentationEffectsEdit? effects = null;
+        if (after.Effects != before.Effects)
+        {
+            if (!source.EffectsEditable || after.Effects?.RequiresSourcePackage == true) return false;
+            effects = new(after.Effects);
+        }
         if (after with { Text = before.Text, RichText = before.RichText, Table = before.Table, Group = group, Chart = before.Chart,
+                Effects = before.Effects,
                 Bounds = before.Bounds, Rotation = before.Rotation, FlipHorizontal = before.FlipHorizontal,
                 FlipVertical = before.FlipVertical, AlternateText = before.AlternateText, ClickAction = before.ClickAction,
                 Name = before.Name, MorphKey = before.MorphKey, Hidden = before.Hidden, Connector = before.Connector } != before)
@@ -295,10 +306,10 @@ internal sealed record PresentationPackageEdit(ImmutableArray<PresentationSlideE
         var name = SlideObjectSelection.ExplicitName(before) != SlideObjectSelection.ExplicitName(after) ||
             before.MorphKey != after.MorphKey ? after : null;
         bool? hidden = before.Hidden != after.Hidden ? after.Hidden : null;
-        if (text is not null || !cells.IsEmpty || moved || description is not null || action is not null ||
+        if (text is not null || !cells.IsEmpty || moved || description is not null || action is not null || effects is not null ||
             name is not null || hidden is not null || connector is not null || chartEdit is not null || diagramEdit is not null)
             edit = new(source.NativeId, text, cells, moved ? new(before, after) : null, description, action, name, hidden, connector)
-            { Chart = chartEdit, Diagram = diagramEdit };
+            { Chart = chartEdit, Diagram = diagramEdit, Effects = effects };
         return true;
 
         bool TryReference(SlideConnectorAnchor? previous, SlideConnectorAnchor? current, out PresentationConnectorReference? reference)

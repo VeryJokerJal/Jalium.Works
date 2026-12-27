@@ -261,6 +261,7 @@ await CalendarOnlineMeetingExample.RunAsync(token);
 await PowerPointCaptionExample.RunAsync(token);
 await PowerPointVideoExample.RunAsync(token);
 await PowerPointDiagramExample.RunAsync(token);
+await PowerPointEffectExample.RunAsync(token);
 await WordWatermarkExample.VerifyAsync(token);
 await WordPageBandExample.VerifyAsync(token);
 await WordNotesExample.VerifyAsync(token);

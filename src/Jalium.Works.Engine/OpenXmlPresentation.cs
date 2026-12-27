@@ -377,7 +377,7 @@ internal static partial class OpenXmlFormat
                         _ when Attr(Child(Child(shape, "nvSpPr"), "cNvSpPr"), "txBox") is "1" or "true" || placeholder is not null => SlideObjectKind.Text,
                         _ => SlideObjectKind.Rectangle
                     };
-                    if (properties?.Elements().Any(el => el.Name.LocalName is "custGeom" or "gradFill" or "blipFill" or "pattFill" or "effectLst") == true ||
+                    if (properties?.Elements().Any(el => el.Name.LocalName is "custGeom" or "gradFill" or "blipFill" or "pattFill") == true ||
                         shape.Name.LocalName != "cxnSp" && geometry is not (null or "rect" or "ellipse" or "line"))
                         notices.Add(Loss("PPT-SHAPE", slidePart, "自定义路径、渐变或特殊图形按基础几何显示。"));
                     var defaults = SlideTextDefaultParagraph(text) ?? Child(Child(text, "lstStyle"), "lvl1pPr");
@@ -438,9 +438,26 @@ internal static partial class OpenXmlFormat
                 var properties = SlideNonVisualProperties(native);
                 var model = ReadShapeAccessibility(properties, shape with
                 {
+                    Effects = SlideShapeEffects.HasContainer(shape) ? SlideShapeEffects.Read(
+                        Child(native, shape.Group is null ? "spPr" : "grpSpPr")) : null,
                     FlipHorizontal = Attr(transform, "flipH") is "1" or "true",
                     FlipVertical = Attr(transform, "flipV") is "1" or "true"
                 });
+                if (model.Effects is { Present: not SlideEffectKind.None } effects)
+                {
+                    var support = effects.Capabilities(model);
+                    string location = slidePart + "#" + (Attr(properties, "id") ?? model.Id.ToString("N"));
+                    CompatibilityNotice notice = support.RequiresSourcePackage
+                        ? Loss("PPT-EFFECT-SOURCE", location, "效果含有关联资源或扩展标记，请使用原始包保存。")
+                        : support.PreservedOnly != SlideEffectKind.None
+                            ? new("PPT-EFFECT-PRESERVED", location, CompatibilityImpact.Limited,
+                                $"已保留{SlideShapeEffects.Describe(support.PreservedOnly)}的原始参数。" +
+                                (support.ApprovedAppearance == SlideEffectKind.None ? "仅显示基础图形或可预览的部分。" :
+                                    $"Works 使用已选的{SlideShapeEffects.Describe(support.ApprovedAppearance)}替代预览。"))
+                            : new("PPT-EFFECT-PREVIEW", location, CompatibilityImpact.Information,
+                                "形状效果按填充轮廓静态近似显示。原始参数可保存在 PPTX 中。");
+                    notices.Add(notice with { Targets = [new(slideId, model.Id)] });
+                }
                 owner.Add(model);
                 if (model.Connector is not null) nativeConnectors.TryAdd(model.Id, native);
                 bool connectionSites = HasNativeConnectionSites(native, model.Kind);
@@ -729,7 +746,7 @@ internal static partial class OpenXmlFormat
             new XElement(P + "nvGrpSpPr",
                 new XElement(P + "cNvPr", new XAttribute("id", id), new XAttribute("name", group.Name), action),
                 new XElement(P + "cNvGrpSpPr"), new XElement(P + "nvPr")),
-            new XElement(P + "grpSpPr", transform), members, WriteDiagramExtension(group, members));
+            new XElement(P + "grpSpPr", transform, item.Effects?.Elements()), members, WriteDiagramExtension(group, members));
     }
 
     private static XElement WritePicture(SlideObject item, string? relationship, int id, XElement? action)
@@ -753,7 +770,7 @@ internal static partial class OpenXmlFormat
                 new XElement(A + "stretch", new XElement(A + "fillRect"))),
             new XElement(P + "spPr",
                 DesignTransform(bounds, rotation, item.FlipHorizontal, item.FlipVertical),
-                WritePictureMask(item)));
+                WritePictureMask(item), item.Effects?.Elements()));
 
         static XAttribute Percent(string name, double value) => new(name, (int)Math.Round(value * 100_000));
     }
@@ -770,7 +787,8 @@ internal static partial class OpenXmlFormat
                 new XElement(A + "avLst")),
             Writes(item, SlideInheritedFormatting.Fill) ? DesignFill(design?.Fill ?? new SlidePaint(item.Fill)) : null,
             Writes(item, SlideInheritedFormatting.Line) ? new XElement(A + "ln",
-                DesignFill(design?.Line ?? new SlidePaint(item.Stroke ?? (item.Kind == SlideObjectKind.Line ? item.Color : null)))) : null);
+                DesignFill(design?.Line ?? new SlidePaint(item.Stroke ?? (item.Kind == SlideObjectKind.Line ? item.Color : null)))) : null,
+            item.Effects?.Elements());
         var textBox = item.TextBox ?? SlideTextBox.DefaultFor(item.Kind);
         var paragraphs = item.Text.ReplaceLineEndings("\n").Split('\n').Select(line => new XElement(A + "p",
             new XElement(A + "pPr", Writes(item, SlideInheritedFormatting.Alignment) ? new XAttribute("algn", SlideAlignment(item.Alignment)) : null,

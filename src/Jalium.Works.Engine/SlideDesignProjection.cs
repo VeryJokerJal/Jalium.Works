@@ -551,6 +551,7 @@ internal sealed class SlideDesignProjection
                     group.Children.IsDefaultOrEmpty || shape.Text != "" || shape.TextBox is not null || shape.Design is not null) ||
                 shape.Text is null || shape.Text.Length > 8192 || !IsRgb(shape.Color) ||
                 shape.Fill is { } fill && !IsRgb(fill) || shape.Stroke is { } line && !IsRgb(line) ||
+                shape.Effects is not null && !SlideShapeEffects.HasContainer(shape) ||
                 shape.RichText is not null || shape.ClickAction is not null || shape.Table is not null || shape.Chart is not null || shape.Media is not null ||
                 shape.AlternateText is null || shape.AlternateText.Length > 4096 ||
                 (shape.Kind == SlideObjectKind.Image ? !ValidArtworkImage(shape) : shape.AssetId is not null || shape.Visual is not null ||

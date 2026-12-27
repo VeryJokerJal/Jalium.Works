@@ -96,6 +96,19 @@ internal sealed class GraphicsSlideReader(PresentationDocument deck)
                 if (hasText && !includeText || item.Kind is not
                     (SlideObjectKind.Rectangle or SlideObjectKind.Ellipse or SlideObjectKind.Line or SlideObjectKind.Text)) return null;
                 if (!TryPrimitive(item, out var path)) return null;
+                if (item.Effects?.Display is { } effects && SlideShapeEffects.SupportsSilhouette(item))
+                {
+                    foreach (var layer in effects.Layers(item))
+                    {
+                        if (!Usable(layer.Bounds) || layer.Clip is { } clip && !Usable(clip)) return null;
+                        var contour = Contour(item, layer.Bounds);
+                        segments += contour.Length;
+                        if (segments > MaximumSegments) return null;
+                        items.Add(new(transform, layer.Clip, [new(contour, Matrix3x2.Identity, layer.Color, null)]));
+                    }
+                    if (effects.SoftEdge is not null && path is not null)
+                        path = path.Stroke is null ? null : path with { Fill = null };
+                }
                 if (path is null && !hasText) continue;
                 segments += path?.Segments.Length ?? 0;
                 if (segments > MaximumSegments) return null;
@@ -160,17 +173,20 @@ internal sealed class GraphicsSlideReader(PresentationDocument deck)
             ? new(outline, line ? 1.25f : 1, SlideSvgLineCap.Butt, SlideSvgLineJoin.Miter, 4) : null;
         if (stroke is null && fill is null) return true;
 
-        var bounds = item.Bounds;
+        path = new(Contour(item, item.Bounds), Matrix3x2.Identity, fill, stroke);
+        return true;
+    }
+
+    private static FixedPathSegment[] Contour(SlideObject item, LogicalBounds bounds)
+    {
         float left = (float)bounds.X, top = (float)bounds.Y, right = (float)(bounds.X + bounds.Width), bottom = (float)(bounds.Y + bounds.Height);
-        var points = item.Kind switch
+        return item.Kind switch
         {
             SlideObjectKind.Line => Line(item),
             SlideObjectKind.Ellipse => Ellipse(left, top, right, bottom),
             _ => [new(FixedPathVerb.Move, new(left, top)), new(FixedPathVerb.Line, new(right, top)),
                 new(FixedPathVerb.Line, new(right, bottom)), new(FixedPathVerb.Line, new(left, bottom)), new(FixedPathVerb.Close, new(left, top))]
         };
-        path = new(points, Matrix3x2.Identity, fill, stroke);
-        return true;
     }
 
     internal static FixedPathSegment[] Line(SlideObject item) =>

@@ -125,7 +125,8 @@ internal static partial class OpenXmlFormat
             new XElement(P + "spPr",
                 DesignTransform(item.Bounds, item.Rotation == 0 ? null : item.Rotation, item.FlipHorizontal, item.FlipVertical),
                 new XElement(A + "prstGeom", new XAttribute("prst", ConnectorPreset(connector.Kind)), ConnectorAdjustments(A, connector)),
-                new XElement(A + "ln", DesignFill(item.Design?.Line ?? new SlidePaint(item.Stroke ?? item.Color)))));
+                new XElement(A + "ln", DesignFill(item.Design?.Line ?? new SlidePaint(item.Stroke ?? item.Color))),
+                item.Effects?.Elements()));
 
         XElement? WriteAnchor(string name, SlideConnectorAnchor? anchor) => anchor is { } endpoint
             ? ConnectorReference(A, name, (uint)nativeIds[endpoint.ShapeId], endpoint.Site) : null;

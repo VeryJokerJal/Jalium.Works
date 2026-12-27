@@ -18,6 +18,8 @@ internal static partial class OpenDocumentPresentation
         if (document.Design is { } catalog && catalog.Layouts.Length + document.Slides.Where(slide => slide.Design is { ShowMasterArtwork: false })
             .Select(slide => slide.Design!.LayoutId).Distinct().Count() >= MaximumMasters)
             Loss("EXPORT-ODP-MASTER-LIMIT", "母版与主题", "超出 ODP 写入预算的母版图形会作为普通幻灯片对象保存。超出预算的未用母版会省略。");
+        if (SlideShapeEffects.MasterArtwork(document).Any(item => item.Effects is { Present: not SlideEffectKind.None }))
+            Loss("EXPORT-ODP-MASTER-EFFECTS", "母版与版式", "ODP 会省略母版图形的效果和替代预览。请保留原始文件。");
         if ((document.NotesMaster?.Artwork ?? []).Concat(document.HandoutMaster?.Artwork ?? [])
             .Any(item => item.Crop is not null || item.HasPictureOutline || item.OriginalPictureAssetId is not null))
             Loss("EXPORT-ODP-PRINT-ARTWORK", "打印母版", "母版图片将按原始画幅写入，裁剪、轮廓和附带的原图可能简化。");
@@ -31,6 +33,11 @@ internal static partial class OpenDocumentPresentation
             if (!slide.ReadingOrder.IsEmpty)
                 Loss("EXPORT-ODP-READING-ORDER", location, "ODP 文件将按绘制顺序组织对象，自定义阅读顺序会省略。");
             var objects = SlideObjectTree.All(slide.Objects).Concat(slide.InheritedArtwork).ToArray();
+            var affected = objects.Where(item => item.Effects is { Present: not SlideEffectKind.None }).ToArray();
+            if (affected.Length != 0)
+                notices.Add(new("EXPORT-ODP-EFFECTS", location, CompatibilityImpact.PotentialLoss,
+                    "ODP 将省略形状效果和替代预览。请保留原始 PPTX 或 JWORK。")
+                    { Targets = [.. affected.Select(item => new CompatibilityTarget(slide.Id, item.Id))] });
             if (objects.Any(item => item.Connector is { Start: not null } or { End: not null }))
                 Loss("EXPORT-ODP-CONNECTOR-ANCHORS", location, "ODP 副本会解除连接线端点与形状的绑定。");
             if (objects.Any(item => item.Connector is { Kind: not SlideConnectorKind.Straight }))

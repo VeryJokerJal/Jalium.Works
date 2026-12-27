@@ -160,6 +160,7 @@ internal static class PresentationReconciliation
             Alignment = Pick(basis.Alignment, draft.Alignment, head.Alignment, $"{location} 的文字对齐"),
             Fill = Pick(basis.Fill, draft.Fill, head.Fill, $"{location} 的填充"),
             Stroke = Pick(basis.Stroke, draft.Stroke, head.Stroke, $"{location} 的描边"),
+            Effects = Pick(basis.Effects, draft.Effects, head.Effects, $"{location} 的形状效果"),
             TextBox = Pick(basis.TextBox, draft.TextBox, head.TextBox, $"{location} 的文本框设置", Same),
             Design = MergeObjectDesign(basis.Design, draft.Design, head.Design, location),
             AlternateText = Pick(basis.AlternateText, draft.AlternateText, head.AlternateText, $"{location} 的替代文字"),

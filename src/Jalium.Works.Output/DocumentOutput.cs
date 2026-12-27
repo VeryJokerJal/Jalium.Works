@@ -2063,7 +2063,20 @@ public static partial class DocumentOutput
                 else
                 {
                     using var background = build?.Begin(new(SlideAnimationPartKind.ShapeBackground));
-                    if (item.Fill is { } fill)
+                    bool feathered = false;
+                    if (item.Effects?.Display is { } effects && SlideShapeEffects.SupportsSilhouette(item))
+                    {
+                        foreach (var layer in effects.Layers(item))
+                        {
+                            if (layer.Clip is { } clip) { canvas.Save(); canvas.ClipRect(Frame(clip)); }
+                            SetPaint(layer.Color);
+                            if (item.Kind == SlideObjectKind.Ellipse) canvas.DrawOval(Frame(layer.Bounds), _paint);
+                            else canvas.DrawRect(Frame(layer.Bounds), _paint);
+                            if (layer.Clip is not null) canvas.Restore();
+                        }
+                        feathered = effects.SoftEdge is not null;
+                    }
+                    if (!feathered && item.Fill is { } fill)
                         Shape(fill, null);
                     if (item.Stroke is { } stroke)
                         Shape(stroke, 1);
@@ -2072,6 +2085,9 @@ public static partial class DocumentOutput
                     (item.Text.Length != 0 || item.RichText is not null))
                     DrawSlideText(canvas, item, includeImages: includeImages, build: build);
                 canvas.Restore();
+
+                static FixedPageRect Frame(LogicalBounds frame) => FixedPageRect.Create(
+                    (float)frame.X, (float)frame.Y, (float)frame.Width, (float)frame.Height);
 
                 void Shape(string color, float? width)
                 {

@@ -760,6 +760,9 @@ public sealed record SlideObject(
     string? Stroke = null, double Rotation = 0, ParagraphAlignment Alignment = ParagraphAlignment.Left,
     Guid? AssetId = null, ImageCrop? Crop = null, string AlternateText = "")
 {
+    /// <summary>Local shape effects. The preview never replaces the native parameters.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public SlideShapeEffects? Effects { get; init; }
     /// <summary>The explicit object name. Groups use the name in their group record.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? Name { get; init; }

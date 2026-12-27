@@ -771,6 +771,17 @@ public static partial class DocumentStore
                     ? format != source.Format : source is null or { FromExternal: true })));
         if (plan.Blocked is { } blocked)
             notices.Add(blocked);
+        if (document is PresentationDocument presentationWithEffects && (format == DocumentFormat.Works || format.IsPresentationPackage()) &&
+            (presentationWithEffects.Slides.Any(slide => SlideObjectTree.All(slide.Objects)
+                .Any(item => item.Effects?.RequiresSourcePackage == true)) ||
+            SlideShapeEffects.MasterArtwork(presentationWithEffects).Any(item => item.Effects?.RequiresSourcePackage == true)))
+        {
+            if (format.IsPresentationPackage())
+                throw new NotSupportedException("部分形状效果依赖原始 PPTX 资源，无法重新生成。请保留原包，或明确移除这些效果后另存。");
+            if (!notices.Any(notice => notice.Code == "PPT-EFFECT-SOURCE"))
+                notices.Add(new("PPT-EFFECT-SOURCE", "形状效果", CompatibilityImpact.PotentialLoss,
+                    "JWORK 只能记录这些效果需要原包，不能保存所依赖的资源。请同时保留原始 PPTX。"));
+        }
         if (document is PresentationDocument revised && source is { Original: PresentationDocument original } &&
             source.Format.IsPresentationPackage())
             notices.AddRange(SlidePosterConversions.SaveNotices(original, revised));

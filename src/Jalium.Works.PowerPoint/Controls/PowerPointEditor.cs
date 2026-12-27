@@ -60,6 +60,7 @@ public partial class PowerPointEditor : DocumentPane
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(DesignTools.ArtworkTools))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(DesignTools.PlaceholderLayoutTools))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(DesignTools.ColorSchemeTools))]
+    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(ShapeEffectTools))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(PictureTools))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(PictureMaskChoice))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(PictureCompressionTools))]
@@ -296,6 +297,7 @@ public partial class PowerPointEditor : DocumentPane
         _tools.Equations.Refresh();
         _tools.Layout.Refresh();
         _tools.Picture.Refresh();
+        _tools.Effects.Refresh();
         _tools.PageSize.Refresh(document, slide);
         _tools.ZoomNavigation.Refresh(document, slide, SelectedObject);
         _tools.Requery();
@@ -831,6 +833,7 @@ public partial class PowerPointEditor : DocumentPane
             EditEquationCommand = new(() => owner.ShowEquationPane(edit: true), () => owner._equationPane is not null && owner.SelectedObject?.RichText?.EquationCount > 0);
             Layout = new(owner);
             Picture = new(owner);
+            Effects = new(owner);
             ToggleLayoutCommand = new(owner.ToggleLayoutPane, () => owner._layoutPane is not null && owner.CurrentSlide is not null);
             ToggleDesignCommand = new(owner.ToggleDesignPane, () => owner._layoutPane is not null && owner.CurrentSlide is not null);
             ResetCropCommand = new(owner.ResetCrop, () => owner.CanEdit && owner.SelectedObject?.Crop is not null);
@@ -1010,6 +1013,7 @@ public partial class PowerPointEditor : DocumentPane
         public Visibility TypeVisibility => FillVisibility;
         public Visibility ObjectTextVisibility => UiState.Visible(_owner.SelectedObject is { Kind: not SlideObjectKind.Table, RichText: null, Connector: null });
         public PictureTools Picture { get; }
+        public ShapeEffectTools Effects { get; }
         public Visibility CropVisibility => UiState.Visible(_owner.SelectedObject?.Crop is not null && !SlidePictureCrop.Supports(_owner.SelectedObject));
         public string ObjectTextLabel => _owner.SelectedObject?.Kind switch
         {
