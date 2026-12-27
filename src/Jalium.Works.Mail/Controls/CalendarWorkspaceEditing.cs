@@ -11,7 +11,8 @@ public sealed partial class CalendarWorkspace
         private CalendarEventContext? _editing;
         private CalendarTiming? _initialTiming;
         private CalendarRecurrence? _initialRule;
-        private bool _deleting;
+        private bool _deleting, _showAsFree;
+        public bool ShowAsFree { get => _showAsFree; set => Set(ref _showAsFree, value); }
         private CalendarEditScope _scope;
         private string _eventZone = "", _location = "", _notes = "", _dayCount = "1";
         private string _repeatEvery = "1", _repeatCount = "", _repeatUntil = "";
@@ -80,7 +81,7 @@ public sealed partial class CalendarWorkspace
             Duration = "60";
             DayCount = RepeatEvery = "1";
             Recurrence = 0;
-            AllDay = false;
+            AllDay = ShowAsFree = false;
             _initialTiming = null;
             _initialRule = null;
             ShowComposer(true);
@@ -109,7 +110,8 @@ public sealed partial class CalendarWorkspace
         {
             if (_editing is not { } edit || _deleting) return;
             var occurrence = edit.Occurrence;
-            var schedule = new CalendarSchedule(occurrence.Title, occurrence.Timing, null, occurrence.Location, occurrence.Notes, occurrence.ReminderMinutes);
+            var schedule = new CalendarSchedule(occurrence.Title, occurrence.Timing, null, occurrence.Location, occurrence.Notes, occurrence.ReminderMinutes)
+            { ShowAsFree = occurrence.ShowAsFree };
             if (EditScope == CalendarEditScope.Series)
                 schedule = edit.Series.Segments[0].Schedule;
             else if (EditScope == CalendarEditScope.Following && edit.RecurrenceSource is { Recurrence: { } rule } source)
@@ -128,6 +130,7 @@ public sealed partial class CalendarWorkspace
             Location = schedule.Location;
             Notes = schedule.Notes;
             AllDay = schedule.Timing.IsAllDay;
+            ShowAsFree = schedule.ShowAsFree;
             EventZone = schedule.Timing.Start.Zone;
             EventDate = schedule.Timing.Start.Local.ToString("yyyy-MM-dd", CalendarCulture);
             Start = schedule.Timing.Start.Local.ToString("HH:mm", CalendarCulture);
@@ -157,7 +160,7 @@ public sealed partial class CalendarWorkspace
 
             var timing = ReadTiming();
             var schedule = new CalendarSchedule(Title.Trim(), timing, ReadRule(), Location.Trim(), Notes,
-                ReadOptionalInt(Reminder, 0, 10_080, "提醒须填写 0–10080 分钟。"));
+                ReadOptionalInt(Reminder, 0, 10_080, "提醒须填写 0–10080 分钟。")) { ShowAsFree = ShowAsFree };
             if (_editing is not { } edit)
                 await session.CreateEventAsync(CalendarSdk.LocalCalendarId, schedule, token);
             else if (EditScope == CalendarEditScope.Occurrence)

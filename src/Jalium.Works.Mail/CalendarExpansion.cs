@@ -75,7 +75,8 @@ internal static class CalendarExpansion
         DateTime start = timing.IsAllDay ? timing.Start.Local : CalendarClock.Convert(timing.Start.Instant, zone);
         DateTime end = timing.IsAllDay ? timing.End.Local : CalendarClock.Convert(timing.End.Instant, zone);
         return new(new(series.Id, date), series.CalendarId, schedule.Title, schedule.Location, schedule.Notes,
-            timing, start, end, schedule.ReminderMinutes, exception);
+            timing, start, end, schedule.ReminderMinutes, exception)
+        { ShowAsFree = schedule.ShowAsFree };
     }
 
     internal static IEnumerable<DateOnly> Dates(CalendarSchedule schedule, DateOnly floor, DateOnly ceiling, CancellationToken token)

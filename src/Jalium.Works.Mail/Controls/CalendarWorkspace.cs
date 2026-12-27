@@ -14,6 +14,7 @@ public static partial class CalendarSdk
 
 /// <summary>A lookless local calendar. Set StoragePath to the mailbox directory before loading.</summary>
 [TemplatePart(Name = "PART_EditorSurface", Type = typeof(FrameworkElement))]
+[TemplatePart(Name = "PART_MeetingPlanner", Type = typeof(CalendarMeetingPlanner))]
 public sealed partial class CalendarWorkspace : Control, IDisposable
 {
     public static readonly DependencyProperty StoragePathProperty = DependencyProperty.Register(nameof(StoragePath), typeof(string),
@@ -36,6 +37,12 @@ public sealed partial class CalendarWorkspace : Control, IDisposable
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(CalendarEventRow))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(CalendarOverlayRow))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(CalendarModeRow))]
+    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(PlannerState))]
+    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(ParticipantChoice))]
+    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(PlannerDay))]
+    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(PlannerCandidate))]
+    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(PlannerTrack))]
+    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(PlannerBlock))]
     public CalendarWorkspace()
     {
         _view = new(this);
@@ -50,9 +57,11 @@ public sealed partial class CalendarWorkspace : Control, IDisposable
     public override void OnApplyTemplate()
     {
         if (_surface is not null) _surface.ClearValue(DataContextProperty);
+        DisconnectPlanner();
         base.OnApplyTemplate();
         _surface = GetTemplateChild("PART_EditorSurface") as FrameworkElement;
         if (_surface is not null) _surface.DataContext = TemplateState;
+        ConnectPlanner();
     }
 
     public async Task ImportFileAsync(string path, CancellationToken cancellationToken = default)
@@ -72,6 +81,7 @@ public sealed partial class CalendarWorkspace : Control, IDisposable
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _lifetime.Token);
         var session = await ConnectAsync(linked.Token);
         var current = await session.GetEventAsync(key, ViewerTimeZone, linked.Token);
+        if (current is not null && _view.Planner.IsOpen && !_view.Planner.TryRevealCalendar()) return false;
         if (current is null) return false;
         await _view.RevealAsync(current.Occurrence);
         return true;
@@ -82,6 +92,7 @@ public sealed partial class CalendarWorkspace : Control, IDisposable
         if (_disposed) return;
         _disposed = true;
         Loaded -= Load;
+        DisconnectPlanner();
         _lifetime.Cancel();
         if (_surface is not null) _surface.ClearValue(DataContextProperty);
         _lifetime.Dispose();
@@ -130,6 +141,15 @@ public sealed partial class CalendarWorkspace : Control, IDisposable
         internal View(CalendarWorkspace owner)
         {
             _owner = owner;
+            Planner = new PlannerState(owner, LeavePlannerAsync);
+            OpenPlanner = Command(() => OpenPlannerAsync(false));
+            Reschedule = Command(() => OpenPlannerAsync(true));
+            CancelMeeting = Command(() => RequestMeetingAction("cancel"));
+            AcceptRoom = Command(() => RequestMeetingAction("accept"));
+            DeclineRoom = Command(() => RequestMeetingAction("decline"));
+            KeepMeeting = Command(() => RequestMeetingAction(""));
+            ConfirmMeetingAction = Command(ChangeMeetingAsync);
+            ReturnToAgenda = Command(() => { Select(null); _owner.FocusCalendar("OpenPlanner"); return Task.CompletedTask; });
             Previous = Command(() => MoveAsync(-1));
             Next = Command(() => MoveAsync(1));
             Today = Command(async () => { _anchor = CalendarClock.Day(CalendarClock.Convert(DateTimeOffset.UtcNow, CalendarClock.Zone(owner.ViewerTimeZone))); await RefreshAsync(); });
@@ -168,8 +188,8 @@ public sealed partial class CalendarWorkspace : Control, IDisposable
         public int Recurrence { get => _recurrence; set { if (value >= 0 && Set(ref _recurrence, value)) Notify(nameof(RecurrenceOptionsVisibility)); } }
         public bool AllDay { get => _allDay; set { if (Set(ref _allDay, value)) Changed(nameof(TimeFields), nameof(AllDayFields)); } }
         public Visibility TimeFields => UiState.Visible(!AllDay);
-        public Visibility GridVisibility => UiState.Visible(_mode is CalendarViewMode.Week or CalendarViewMode.Month);
-        public Visibility AgendaVisibility => UiState.Visible(_mode is CalendarViewMode.Day or CalendarViewMode.Agenda);
+        public Visibility GridVisibility => UiState.Visible(!_compact && _mode is CalendarViewMode.Week or CalendarViewMode.Month);
+        public Visibility AgendaVisibility => UiState.Visible(_compact || _mode is CalendarViewMode.Day or CalendarViewMode.Agenda);
         public Visibility ComposerVisibility => UiState.Visible(_composing);
         public Visibility DetailsVisibility => UiState.Visible(_selected is not null && !_composing);
         public Visibility HintVisibility => UiState.Visible(_selected is null && !_composing);
@@ -192,9 +212,11 @@ public sealed partial class CalendarWorkspace : Control, IDisposable
             var selected = snapshot.Calendars.Where(value => !_excluded.Contains(value.Id)).Select(value => value.Id).ToArray();
             var displayed = await session.GetOccurrencesAsync(screen, _owner.ViewerTimeZone, selected, token);
             if (generation != _refreshGeneration || _owner._disposed) return;
+            _series = snapshot.Events.ToDictionary(value => value.Id);
             _localSeries = snapshot.Events.Where(value => value.Organizer is null && !value.IsCancelled).Select(value => value.Id).ToHashSet();
             Zone = _owner.ViewerTimeZone;
-            RangeLabel = _mode == CalendarViewMode.Month ? range.Start.ToString("yyyy 年 M 月", CultureInfo.InvariantCulture) :
+            RangeLabel = _mode == CalendarViewMode.Day ? range.Start.ToString("yyyy 年 M 月 d 日", CultureInfo.InvariantCulture) :
+                _mode == CalendarViewMode.Month ? range.Start.ToString("yyyy 年 M 月", CultureInfo.InvariantCulture) :
                 $"{range.Start:yyyy-MM-dd} 至 {range.EndExclusive.AddDays(-1):MM-dd}";
             _modes = ModeOptions.Select(option => new CalendarModeRow(option.Text, _mode == option.Mode,
                 Command(async () => { _mode = option.Mode; await RefreshAsync(); }))).ToArray();
@@ -211,10 +233,10 @@ public sealed partial class CalendarWorkspace : Control, IDisposable
             {
                 DateTime first = date.ToDateTime(TimeOnly.MinValue), end = date.AddDays(1).ToDateTime(TimeOnly.MinValue);
                 var events = displayed.Where(value => value.DisplayStart < end && (value.DisplayEnd > first || value.DisplayStart >= first))
-                    .Select(value => new CalendarEventRow(value.Title, value.Timing.IsAllDay ? "全天" : value.DisplayStart.ToString("HH:mm", CultureInfo.InvariantCulture),
+                    .Select(value => new CalendarEventRow(EventLabel(value, _series.GetValueOrDefault(value.Key.SeriesId)), value.Timing.IsAllDay ? "全天" : value.DisplayStart.ToString("HH:mm", CultureInfo.InvariantCulture),
                         colors[value.CalendarId], Command(() => { Select(value); return Task.CompletedTask; }))).ToArray();
                 if (_mode == CalendarViewMode.Agenda && events.Length == 0) continue;
-                int shown = _mode == CalendarViewMode.Month ? 3 : _mode == CalendarViewMode.Week ? 10 : events.Length;
+                int shown = _compact ? events.Length : _mode == CalendarViewMode.Month ? 3 : _mode == CalendarViewMode.Week ? 10 : events.Length;
                 rows.Add(new(date.ToString("dd", CultureInfo.InvariantCulture), date.ToString("M 月 d 日 · ddd", CultureInfo.GetCultureInfo("zh-CN")),
                     date == today, date.Month == range.Start.Month || _mode != CalendarViewMode.Month, events.Take(shown).ToArray(), events.Length > shown ? $"另有 {events.Length - shown} 项" : ""));
             }
@@ -235,6 +257,11 @@ public sealed partial class CalendarWorkspace : Control, IDisposable
             }
             Select(null);
             await RefreshAsync();
+            if (result.SeriesIds.Length == 1 && _series.TryGetValue(result.SeriesIds[0], out var imported) && imported.Meeting is not null)
+            {
+                var current = await (await _owner.ConnectAsync(token)).GetEventAsync(new(imported.Id, imported.Segments[0].FromDate), _owner.ViewerTimeZone, token);
+                if (current is not null) Select(current.Occurrence);
+            }
             Status = $"已处理 {result.SeriesIds.Length} 个日程，忽略 {result.Ignored} 项。" +
                 (result.Notices.IsEmpty ? "" : " " + string.Join(" ", result.Notices));
         }
@@ -260,12 +287,16 @@ public sealed partial class CalendarWorkspace : Control, IDisposable
         private void Select(CalendarOccurrence? value)
         {
             _selected = value;
+            _pending = "";
+            UpdateMeetingDetails();
             Changed(nameof(SelectedTitle), nameof(SelectedTime), nameof(SelectedLocation), nameof(SelectedNotes), nameof(DetailsVisibility),
                 nameof(HintVisibility), nameof(EditActionsVisibility), nameof(SelectedReminder), nameof(ReminderVisibility));
         }
         private void ShowComposer(bool open)
         {
             _composing = open;
+            _pending = "";
+            UpdateMeetingDetails();
             if (!open) _editing = null;
             Changed(nameof(ComposerVisibility), nameof(DetailsVisibility), nameof(HintVisibility), nameof(ComposerHeading), nameof(ScopeVisibility),
                 nameof(RecurrenceVisibility), nameof(RecurrenceOptionsVisibility), nameof(CanEditDate), nameof(EditFieldsVisibility), nameof(DeleteFieldsVisibility));

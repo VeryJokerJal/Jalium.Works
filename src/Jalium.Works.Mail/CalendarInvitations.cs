@@ -12,6 +12,8 @@ public sealed partial class CalendarWorkspaceSession
         var version = state.Versions.FirstOrDefault(value => value.CalendarId == calendarId && value.Uid == invitation.Uid);
         string? owner = version?.Organizer ?? series?.Organizer;
         if (owner is not null && !string.Equals(owner, invitation.Organizer, StringComparison.OrdinalIgnoreCase)) return Ignored(CalendarInvitationDisposition.Unauthorized);
+        if (series?.Meeting is not null && invitation.Method != CalendarInvitationMethod.Reply)
+            return Ignored(CalendarInvitationDisposition.Unauthorized);
         if (invitation.Method == CalendarInvitationMethod.Reply)
         {
             if (version is null || version.Cancelled || series is null || invitation.Sequence != version.Sequence || series.Participants.IsDefaultOrEmpty)

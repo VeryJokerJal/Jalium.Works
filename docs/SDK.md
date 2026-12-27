@@ -11,7 +11,7 @@
 | `Jalium.Works.Notes` | `NotesSdk` | `NotesWorkspace` | `Themes/Notes.jalxaml` |
 | `Jalium.Works.Project` | `ProjectSdk` | `ProjectWorkspace` | `Themes/Project.jalxaml` |
 | `Jalium.Works.Visio` | `VisioSdk` | `VisioWorkspace` | `Themes/Visio.jalxaml` |
-| `Jalium.Works.Mail` | `MailSdk`、`CalendarSdk`、`ContactsSdk`、`TasksSdk` | `MailWorkspace`、`CalendarWorkspace`、`CalendarReminderCenter`、`ContactsWorkspace`、`TasksWorkspace`、`TaskReminderCenter` | `Themes/Mail.jalxaml`、`Themes/Calendar.jalxaml`、`Themes/Contacts.jalxaml`、`Themes/Tasks.jalxaml` |
+| `Jalium.Works.Mail` | `MailSdk`、`CalendarSdk`、`ContactsSdk`、`TasksSdk` | `MailWorkspace`、`CalendarWorkspace`、`CalendarMeetingPlanner`、`CalendarReminderCenter`、`ContactsWorkspace`、`TasksWorkspace`、`TaskReminderCenter` | `Themes/Mail.jalxaml`、`Themes/Calendar.jalxaml`、`Themes/Contacts.jalxaml`、`Themes/Tasks.jalxaml` |
 
 各产品包都提供 `net10.0` 和 `net10.0-windows10.0.19041.0` 目标。Windows 目标内嵌该产品的 Jalium 控件和默认模板。宿主按需添加单个产品包，NuGet 解析所选目标用到的依赖。`Jalium.Works.Sdk`、`Jalium.Works.Engine` 和 `Jalium.Works.Output` 分别提供会话和通用宿主基础设施、办公文档模型及输出。Word 表格和 Excel 共用网格基元。跨格式工具可直接使用 `WorksSdk`。
 
@@ -562,6 +562,22 @@ if (preview.Report.CanProceed && userAccepted)
 SMTP 回执缺失时发件箱进入 `DeliveryUnknown`。服务器支持发现已发送文件夹时，`CheckSubmissionAsync` 按 Message-ID 核查。暂时查不到回执会保留未知状态。`StopCheckingSubmissionAsync` 可结束核查并保留结果未确认的记录。队列、收件游标和可重放的草稿修订均能随本地邮箱重新打开。
 
 Exchange、Microsoft Graph、OAuth2 授权及令牌刷新流程、服务器文件夹的双向同步待扩展。 [交付范围](DeliveryProfile.md)
+
+### 会议排期与会议室
+
+在「日历 → 会议排期 → 工作时间与会议室」给本地日历设置邮箱和时区，再按需添加人员或会议室日历。每个工作日可以填写多段时间，如 `09:00-12:00, 13:00-18:00`。休息日留空，跨午夜的班次按两天填写。选中目标日历后可手动导入 ICS。参与者的忙闲取决于本地日程和最近一次导入的数据。
+
+排期时选择必选或可选人员，勾选一间或多间候选会议室，输入日期、范围、时长和可选的座位下限，按 `Ctrl+Enter` 查找。上方刻度使用当前日历显示时区，行内时间使用各自时区。选定时间后，会议室一次只预订一间。提交前会复查参与者和资源。离线运行 [CalendarSchedulingExample](../samples/Jalium.Works.Sdk.Headless/CalendarSchedulingExample.cs) 可以检查冲突和拒绝后的释放行为。
+
+| SDK 接口 | 行为 |
+| --- | --- |
+| `SetAvailabilityAsync`、`CreateAvailabilityCalendarAsync` | 按快照修订设置已有日历的工作时间，或创建带设置的日历。人员与会议室共用日历上限 32，邮箱地址需唯一。 |
+| `GetFreeBusyAsync` | 返回按分钟合并的忙闲区间。重复例外、全天事件、跨时区、夏令时重叠与跳跃会参与计算。标为「显示为空闲」和已取消的日程不占用时间。结果不含活动标题或正文。 |
+| `FindMeetingTimesAsync` | 在最多 31 天内按给定间隔搜索，优先选择可选人员冲突较少的时间。多间会议室按自动接受优先、满足人数的较小容量优先选择。候选与忙闲条来自同一快照。 |
+| `ScheduleMeetingAsync` | 在本地日历写锁内重新检查候选。冲突、已关闭、容量不足或参与日历变化时返回原因，不创建会议。选用需确认的会议室时先保留时段。 |
+| `RespondToRoomRequestAsync`、`CancelMeetingAsync` | 本地管理员确认或拒绝申请。拒绝释放会议室并保留组织者日程，取消会议释放全部关联时段。支持导入与当前 UID、版本和参与者匹配的 ICS 回复。 |
+
+改期时用 `RescheduleSeriesId` 和 `ExpectedRevision` 指定原会议。搜索会排除该会议占用的时段。成功提交后保留 UID，更新邀请序号，旧版本的回复不再适用。当前支持本地单次会议，不发送外部邀请，不保证远端房间预订。手动导入的 ICS 不提供发件人身份认证。默认外观由 `CalendarMeetingPlanner` 的 Jalium 模板提供，宿主可替换 `Themes/Calendar.jalxaml`。
 
 ### 收件规则和自动回复
 

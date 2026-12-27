@@ -168,7 +168,7 @@ Word 正文和分页、Excel 工作表、PowerPoint 幻灯片以及 PDF 阅读�
 | **PDF** | 适宽、整页和手动缩放，支持原色、暗色和高对比阅读，重启后恢复阅读主题和位置。支持书签、文字查找和打印预览。可在页面拖选文字并用 `Ctrl+C` 复制选区，支持按栏阅读和高亮带 Unicode 映射的竖排中文。可点击页面上的链接，也可用 Tab 聚焦并按 Enter 跳转。打开 Web 或邮件链接前会显示实际地址。可重排、旋转、裁剪、合并及提取页面，支持批注、AcroForm 表单和区域脱敏。配置本地验证器后可核验 PDF/A-2b 和 PDF/UA-1。 |
 | **笔记** · JNOTES | 使用层级笔记本组织页面，通过空间画布编排内容。[文字卡](docs/SDK.md#笔记段落与剪贴板)支持标题、清单、可勾选待办、代码块、段落链接、展开编辑和富文本复制。支持带压力墨迹、套索、整笔擦除、标签检索、[分区密码、历史版本与回收站](docs/SDK.md#笔记版本回收站和分区保护)。支持[离线更改包、版本核对与冲突副本](docs/SDK.md#笔记离线同步与冲突副本)、逐格编辑、[HTML、图片与 PDF 导入导出、页面包迁移](docs/SDK.md#笔记格式迁移与单页分享)。[录音笔记](docs/SDK.md#录音时间标记与片段转录)可边录边记、导入 WAV、回听指定片段、手动转录并从搜索结果跳转。宿主可接入语音、文字与数学识别。 |
 | **邮件** · IMAP、SMTP、EML | 添加多个邮箱账户，按页同步收件箱，可离线查找和导出原件与附件。草稿自动保存，支持通讯录选址、附件、延迟发送和发件箱回执核查。 |
-| **日历和通讯录** · ICS、vCard | 日历提供日、周、月和议程视图，支持时区、重复实例编辑和本地提醒。通讯录提供个人分组、组织目录快照、可撤销的重复项合并，以及 UTF-8 vCard 导入导出。 |
+| **日历和通讯录** · ICS、vCard | 日历提供日、周、月和议程视图，支持时区、重复实例编辑和本地提醒。[会议排期](docs/SDK.md#会议排期与会议室)按个人工作时段和会议室容量查找共同空闲时间，提交前复核本地日历冲突。通讯录提供个人分组、组织目录快照、可撤销的重复项合并，以及 UTF-8 vCard 导入导出。 |
 | **待办** | 支持我的一天、排期、逾期、子任务、重复截止时间及本地提醒。可将邮件或旗标转为关联待办，邮件和任务页面共享完成状态。 |
 
 在邮件页的「邮箱账户」添加 IMAP 和 SMTP 设置，再选中账户收取邮件。凭证仅在本次应用运行期间使用。草稿可与附件一同加入发件箱，设置延迟后会在应用运行且具备该账户凭证时提交。发送中断时可从发件箱核查服务器的已发送文件夹。 [邮件连接与队列接口](docs/SDK.md#邮箱连接和发件箱)
@@ -551,7 +551,7 @@ CLI 也提供 `convert`、`cell`、`find-pdf`、`render-png` 和 `validate-pdf`�
 | `Jalium.Works.Notes` | `NotesSdk` | `NotesWorkspace` |
 | `Jalium.Works.Project` | `ProjectSdk` | `ProjectWorkspace` |
 | `Jalium.Works.Visio` | `VisioSdk` | `VisioWorkspace` |
-| `Jalium.Works.Mail` | `MailSdk`、`CalendarSdk`、`ContactsSdk`、`TasksSdk` | `MailWorkspace`、`CalendarWorkspace`、`CalendarReminderCenter`、`ContactsWorkspace`、`TasksWorkspace`、`TaskReminderCenter` |
+| `Jalium.Works.Mail` | `MailSdk`、`CalendarSdk`、`ContactsSdk`、`TasksSdk` | `MailWorkspace`、`CalendarWorkspace`、`CalendarMeetingPlanner`、`CalendarReminderCenter`、`ContactsWorkspace`、`TasksWorkspace`、`TaskReminderCenter` |
 
 各产品包的 `net10.0` 目标提供无窗口 API，Windows 目标内嵌该产品的控件和默认主题。Linux 图形宿主可以从源码引用所需产品项目，启用 `WorksLinuxDesktop=true` 后编译同一套控件与模板。`Jalium.Works.Sdk` 提供会话、命令、修订快照和远程客户端，`Jalium.Works.Engine` 提供文档模型与事务编辑，`Jalium.Works.Output` 负责固定版式、转换和导出。应用可以使用同一会话读取指定修订、提交命令、计算结果和生成制品。 [Linux 图形宿主接入](docs/SDK.md#嵌入与换肤)
 

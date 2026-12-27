@@ -112,28 +112,311 @@
     </Setter>
   </Style>
 
+  <SolidColorBrush x:Key="Calendar.FreeBrush" Color="#D8EBE0" />
+  <SolidColorBrush x:Key="Calendar.BusyBrush" Color="#BE6A45" />
+  <SolidColorBrush x:Key="Calendar.OffHoursBrush" Color="#E5E9E6" />
+  <SolidColorBrush x:Key="Calendar.UnavailableBrush" Color="#929F98" />
+  <DataTemplate x:Key="Calendar.Invitee">
+    <DockPanel LastChildFill="True" Margin="0,0,0,8">
+      <ComboBox DockPanel.Dock="Right" Style="{StaticResource Works.ComboBox}" Width="95" Height="34"
+                Visibility="{Binding PersonVisibility}" ItemsSource="{Binding Options}" SelectedIndex="{Binding Index, Mode=TwoWay}"
+                automation:AutomationProperties.Name="{Binding AccessibleName}" />
+      <CheckBox DockPanel.Dock="Right" Style="{StaticResource Works.CheckBox}" Content="候选" IsChecked="{Binding Included, Mode=TwoWay}"
+                Height="34" Visibility="{Binding RoomVisibility}" automation:AutomationProperties.Name="{Binding AccessibleName}" />
+      <Border DockPanel.Dock="Left" Width="3" Height="28" CornerRadius="2" Background="{Binding Color}" Margin="0,0,9,0" VerticalAlignment="Center" />
+      <StackPanel VerticalAlignment="Center" Margin="0,0,5,0">
+        <TextBlock Style="{StaticResource Works.BodyText}" Text="{Binding Label}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+        <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Detail}" TextTrimming="CharacterEllipsis" Margin="0,3,0,0" />
+      </StackPanel>
+    </DockPanel>
+  </DataTemplate>
+  <DataTemplate x:Key="Calendar.Hours">
+    <DockPanel LastChildFill="True" Margin="0,0,0,7">
+      <TextBlock DockPanel.Dock="Left" Style="{StaticResource Works.BodyText}" Text="{Binding Label}" VerticalAlignment="Center" Width="52" />
+      <TextBox Style="{StaticResource Works.Field}" Height="34" PlaceholderText="休息" MaxLength="180"
+               Text="{Binding Hours, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" automation:AutomationProperties.Name="{Binding AccessibleName}" />
+    </DockPanel>
+  </DataTemplate>
+  <DataTemplate x:Key="Calendar.Slot">
+    <sdk:WorkButton IsCurrent="{Binding IsCurrent}" Command="{Binding Select}" AccessibleName="{Binding AccessibleName}"
+                    HorizontalContentAlignment="Stretch" Height="56" Margin="0,0,0,3" Padding="12,3">
+      <DockPanel LastChildFill="True">
+        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+          <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Attendance}" VerticalAlignment="Center" />
+          <Path Data="M1,7 L5,11 L14,2" Stroke="{DynamicResource Works.Accent}" StrokeThickness="2" Width="16" Height="14"
+                Margin="7,0,0,0" Visibility="{Binding SelectedVisibility}" VerticalAlignment="Center" />
+        </StackPanel>
+        <StackPanel VerticalAlignment="Center" Margin="0,0,4,0">
+          <TextBlock Style="{StaticResource Works.BodyText}" FontSize="15" FontWeight="SemiBold" Text="{Binding Time}" TextTrimming="CharacterEllipsis" />
+          <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Detail}" TextTrimming="CharacterEllipsis" Margin="0,3,0,0" />
+        </StackPanel>
+      </DockPanel>
+    </sdk:WorkButton>
+  </DataTemplate>
+  <DataTemplate x:Key="Calendar.Block">
+    <Border Width="{Binding Width}" Height="20" ToolTip="{Binding Hint}" automation:AutomationProperties.Name="{Binding Hint}">
+      <Border.Style>
+        <Style TargetType="Border">
+          <Setter Property="Background" Value="{DynamicResource Calendar.FreeBrush}" />
+          <Style.Triggers>
+            <DataTrigger Binding="{Binding Busy}" Value="True"><Setter Property="Background" Value="{DynamicResource Calendar.BusyBrush}" /></DataTrigger>
+            <DataTrigger Binding="{Binding OffHours}" Value="True"><Setter Property="Background" Value="{DynamicResource Calendar.OffHoursBrush}" /></DataTrigger>
+            <DataTrigger Binding="{Binding Unavailable}" Value="True"><Setter Property="Background" Value="{DynamicResource Calendar.UnavailableBrush}" /></DataTrigger>
+          </Style.Triggers>
+        </Style>
+      </Border.Style>
+    </Border>
+  </DataTemplate>
+  <DataTemplate x:Key="Calendar.Track">
+    <DockPanel LastChildFill="True" Height="49" ToolTip="{Binding Hint}" automation:AutomationProperties.Name="{Binding Hint}">
+      <Grid DockPanel.Dock="Right" Width="{Binding BarWidth}" Height="26" VerticalAlignment="Center" ClipToBounds="True">
+        <sdk:WorkItemsControl ItemsSource="{Binding Blocks}" ItemTemplate="{StaticResource Calendar.Block}" VerticalAlignment="Center">
+          <sdk:WorkItemsControl.ItemsPanel><ItemsPanelTemplate><StackPanel Orientation="Horizontal" /></ItemsPanelTemplate></sdk:WorkItemsControl.ItemsPanel>
+        </sdk:WorkItemsControl>
+        <Border BorderThickness="2" BorderBrush="{DynamicResource Works.Accent}" CornerRadius="4" HorizontalAlignment="Left" IsHitTestVisible="False"
+                Width="{Binding HighlightWidth}" Margin="{Binding HighlightOffset}" Visibility="{Binding HighlightVisibility}" />
+      </Grid>
+      <StackPanel VerticalAlignment="Center" Margin="0,0,6,0">
+        <TextBlock Style="{StaticResource Works.BodyText}" Text="{Binding Name}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+        <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Detail}" Margin="0,3,0,0" TextTrimming="CharacterEllipsis" />
+      </StackPanel>
+    </DockPanel>
+  </DataTemplate>
+  <Style TargetType="{x:Type mail:CalendarMeetingPlanner}">
+    <Setter Property="Template">
+      <ControlTemplate TargetType="{x:Type mail:CalendarMeetingPlanner}">
+        <Grid x:Name="PART_PlannerSurface" Background="{DynamicResource Works.Surface}">
+          <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="*" /><RowDefinition Height="Auto" /></Grid.RowDefinitions>
+          <Border BorderThickness="0,0,0,1" BorderBrush="{DynamicResource Works.Line}" Padding="13,9">
+            <WrapPanel HorizontalSpacing="14" VerticalSpacing="6">
+              <StackPanel Orientation="Horizontal">
+                <sdk:WorkButton x:Name="PART_PlannerBack" Command="{Binding Back}" AccessibleName="{Binding BackLabel}" ToolTip="返回 (Esc)" Padding="8,0">
+                  <StackPanel Orientation="Horizontal">
+                    <Path Data="M8,1 L2,7 L8,13 M2,7 L15,7" Stroke="{DynamicResource Works.Accent}" StrokeThickness="1.6" Width="16" Height="15" VerticalAlignment="Center" />
+                    <TextBlock Style="{StaticResource Works.BodyText}" Text="{Binding BackLabel}" Foreground="{DynamicResource Works.Accent}" Margin="7,0,0,0" />
+                  </StackPanel>
+                </sdk:WorkButton>
+                <Border Width="1" Height="19" Margin="9,0,15,0" Background="{DynamicResource Works.Line}" />
+                <TextBlock Style="{StaticResource Works.SectionTitle}" Text="{Binding Heading}" FontSize="19" VerticalAlignment="Center" />
+              </StackPanel>
+              <StackPanel Orientation="Horizontal">
+                <sdk:WorkButton x:Name="PART_ProfileSettings" Command="{Binding Settings}" Content="工作时间与会议室" AccessibleName="切换工作时间与会议室设置" IsCurrent="{Binding ProfileOpen}" />
+                <sdk:WorkButton Command="{Binding Reload}" Content="重新加载" AccessibleName="重新加载本地日历" />
+              </StackPanel>
+              <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding ZoneLabel}" VerticalAlignment="Center" MaxWidth="278" TextTrimming="CharacterEllipsis" />
+            </WrapPanel>
+          </Border>
+
+          <Grid Grid.Row="1" Visibility="{Binding PlanningVisibility}">
+            <Grid.ColumnDefinitions><ColumnDefinition Width="Auto" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+            <Border Width="{Binding LeftWidth}" Visibility="{Binding ConditionVisibility}" Background="{DynamicResource Works.Paper}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,0,1,0">
+              <DockPanel LastChildFill="True">
+                <Border DockPanel.Dock="Bottom" BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,1,0,0" Padding="18,12">
+                  <sdk:WorkButton x:Name="PART_FindSlots" Command="{Binding Search}" Content="查找空闲时间" Style="{StaticResource Works.Primary}" ToolTip="查找空闲时间 (Ctrl+Enter)" AccessibleName="查找空闲时间" />
+                </Border>
+                <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                  <StackPanel Margin="18,17,18,10" IsEnabled="{Binding Available}">
+                    <TextBlock Style="{StaticResource Works.SectionTitle}" Text="会议详情" FontSize="17" />
+                    <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding HostLabel}" TextTrimming="CharacterEllipsis" Margin="0,4,0,15" />
+                    <StackPanel>
+                      <TextBlock Style="{StaticResource Works.GroupLabel}" Text="会议主题" Margin="0,0,0,5" />
+                      <TextBox x:Name="PART_MeetingTitle" Style="{StaticResource Works.Field}" MaxLength="512" Height="36" PlaceholderText="输入会议名称"
+                               Text="{Binding Title, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" automation:AutomationProperties.Name="会议主题" />
+                    </StackPanel>
+                    <Border Height="11" />
+                    <StackPanel>
+                      <TextBlock Style="{StaticResource Works.GroupLabel}" Text="日期" Margin="0,0,0,5" />
+                      <TextBox x:Name="PART_MeetingDate" Style="{StaticResource Works.Field}" MaxLength="10" Height="36" PlaceholderText="YYYY-MM-DD"
+                               Text="{Binding Date, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" automation:AutomationProperties.Name="日期" />
+                    </StackPanel>
+                    <Grid Margin="0,11,0,0">
+                      <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="12" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                      <StackPanel>
+                        <TextBlock Style="{StaticResource Works.GroupLabel}" Text="最早开始" Margin="0,0,0,5" />
+                        <TextBox x:Name="PART_MeetingFrom" Style="{StaticResource Works.Field}" MaxLength="5" Height="36" PlaceholderText="09:00"
+                                 Text="{Binding From, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" automation:AutomationProperties.Name="最早开始" />
+                      </StackPanel>
+                      <StackPanel Grid.Column="2">
+                        <TextBlock Style="{StaticResource Works.GroupLabel}" Text="最晚结束" Margin="0,0,0,5" />
+                        <TextBox x:Name="PART_MeetingUntil" Style="{StaticResource Works.Field}" MaxLength="5" Height="36" PlaceholderText="18:00"
+                                 Text="{Binding Until, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" automation:AutomationProperties.Name="最晚结束" />
+                      </StackPanel>
+                    </Grid>
+                    <Grid Margin="0,11,0,0">
+                      <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="12" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                      <StackPanel>
+                        <TextBlock Style="{StaticResource Works.GroupLabel}" Text="时长（分钟）" Margin="0,0,0,5" />
+                        <TextBox x:Name="PART_MeetingDuration" Style="{StaticResource Works.Field}" MaxLength="4" Height="36" PlaceholderText="30"
+                                 Text="{Binding Duration, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" automation:AutomationProperties.Name="时长（分钟）" />
+                      </StackPanel>
+                      <StackPanel Grid.Column="2">
+                        <TextBlock Style="{StaticResource Works.GroupLabel}" Text="最低座位数" Margin="0,0,0,5" />
+                        <TextBox x:Name="PART_MeetingSeats" Style="{StaticResource Works.Field}" MaxLength="5" Height="36" PlaceholderText="按人数"
+                                 Text="{Binding Seats, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" automation:AutomationProperties.Name="最低座位数" />
+                      </StackPanel>
+                    </Grid>
+                    <Border Height="1" Margin="0,18,0,10" Background="{DynamicResource Works.Line}" />
+                    <DockPanel LastChildFill="True" Margin="0,0,0,5">
+                      <sdk:WorkButton x:Name="PART_AddProfile" DockPanel.Dock="Right" Command="{Binding AddProfile}" Content="添加日历" Height="32" AccessibleName="添加人员或会议室日历" Padding="7,0" />
+                      <TextBlock Style="{StaticResource Works.SectionTitle}" FontSize="16" Text="与会人员" VerticalAlignment="Center" />
+                    </DockPanel>
+                    <sdk:WorkItemsControl x:Name="PART_People" ItemsSource="{Binding People}" ItemTemplate="{StaticResource Calendar.Invitee}" />
+                    <TextBlock Style="{StaticResource Works.SecondaryText}" Text="添加参与者的本地日历，读取各自的忙闲。" TextWrapping="Wrap" Visibility="{Binding NoPeopleVisibility}" />
+                    <TextBlock Style="{StaticResource Works.SectionTitle}" FontSize="16" Text="候选会议室" Margin="0,13,0,10" />
+                    <sdk:WorkItemsControl ItemsSource="{Binding Rooms}" ItemTemplate="{StaticResource Calendar.Invitee}" />
+                    <TextBlock Style="{StaticResource Works.SecondaryText}" Text="添加日历时可设为会议室，并设置容量。" TextWrapping="Wrap" Visibility="{Binding NoRoomsVisibility}" />
+                  </StackPanel>
+                </ScrollViewer>
+              </DockPanel>
+            </Border>
+            <DockPanel Grid.Column="1" LastChildFill="True" Visibility="{Binding ReviewVisibility}">
+              <Border DockPanel.Dock="Bottom" Padding="17,10" BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,1,0,0" Visibility="{Binding SlotVisibility}">
+                <StackPanel>
+                  <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Conflicts}" Visibility="{Binding ConflictVisibility}" TextWrapping="Wrap" Margin="0,0,0,5" />
+                  <DockPanel LastChildFill="True">
+                    <sdk:WorkButton x:Name="PART_BookMeeting" DockPanel.Dock="Right" Style="{StaticResource Works.Primary}"
+                                    Command="{Binding Book}" Content="{Binding BookLabel}" AccessibleName="{Binding BookLabel}" Margin="9,0,0,0" />
+                    <StackPanel VerticalAlignment="Center">
+                      <TextBlock Style="{StaticResource Works.BodyText}" FontWeight="SemiBold" Text="{Binding Summary}" TextWrapping="Wrap" />
+                      <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding GuestSummary}" TextTrimming="CharacterEllipsis" Margin="0,3,0,0" />
+                    </StackPanel>
+                  </DockPanel>
+                </StackPanel>
+              </Border>
+              <ScrollViewer x:Name="PART_ReviewScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                <StackPanel Margin="20,17,20,18">
+                  <TextBlock Style="{StaticResource Works.SectionTitle}" Text="{Binding ResultHeading}" TextWrapping="Wrap" />
+                  <TextBlock Style="{StaticResource Works.SecondaryText}" Text="按本地日历复核冲突。保存后不会发送外部邀请。" TextWrapping="Wrap" Margin="0,6,0,18" />
+                  <StackPanel Visibility="{Binding PromptVisibility}" Margin="0,16,0,0">
+                    <Path Data="M2,6 L42,6 L42,39 L2,39 Z M2,15 L42,15 M12,2 L12,10 M32,2 L32,10 M15,26 L20,31 L30,21"
+                          Stroke="{DynamicResource Works.Accent}" StrokeThickness="2.2" Width="45" Height="43" HorizontalAlignment="Left" />
+                    <TextBlock Style="{StaticResource Works.SectionTitle}" FontSize="17" Text="先选择人员和会议室" Margin="0,13,0,7" />
+                    <TextBlock Style="{StaticResource Works.BodyText}" Text="可勾选多间会议室。系统会为每个时段挑选一间容量合适的空闲会议室，并优先推荐可选人员也能出席的时间。"
+                               TextWrapping="Wrap" MaxWidth="445" HorizontalAlignment="Left" />
+                  </StackPanel>
+                  <StackPanel Visibility="{Binding ResultVisibility}">
+                    <WrapPanel HorizontalSpacing="9" VerticalSpacing="5" Margin="0,0,0,15">
+                      <StackPanel Orientation="Horizontal"><Border Background="{DynamicResource Calendar.FreeBrush}" Width="12" Height="12" CornerRadius="3" Margin="0,0,5,0" /><TextBlock Style="{StaticResource Works.SecondaryText}" Text="空闲" /></StackPanel>
+                      <StackPanel Orientation="Horizontal"><Border Background="{DynamicResource Calendar.BusyBrush}" Width="12" Height="12" CornerRadius="3" Margin="0,0,5,0" /><TextBlock Style="{StaticResource Works.SecondaryText}" Text="忙碌" /></StackPanel>
+                      <StackPanel Orientation="Horizontal"><Border Background="{DynamicResource Calendar.OffHoursBrush}" Width="12" Height="12" CornerRadius="3" Margin="0,0,5,0" /><TextBlock Style="{StaticResource Works.SecondaryText}" Text="非工作时间" /></StackPanel>
+                      <StackPanel Orientation="Horizontal"><Border Background="{DynamicResource Calendar.UnavailableBrush}" Width="12" Height="12" CornerRadius="3" Margin="0,0,5,0" /><TextBlock Style="{StaticResource Works.SecondaryText}" Text="不可用" /></StackPanel>
+                      <StackPanel Orientation="Horizontal"><Border BorderBrush="{DynamicResource Works.Accent}" BorderThickness="2" Width="12" Height="12" CornerRadius="3" Margin="0,0,5,0" /><TextBlock Style="{StaticResource Works.SecondaryText}" Text="当前选择" /></StackPanel>
+                    </WrapPanel>
+                    <DockPanel LastChildFill="True" Margin="0,0,0,5">
+                      <Grid DockPanel.Dock="Right" Width="{Binding PlotWidth}">
+                        <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding StartLabel}" HorizontalAlignment="Left" />
+                        <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding MiddleLabel}" HorizontalAlignment="Center" />
+                        <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding EndLabel}" HorizontalAlignment="Right" />
+                      </Grid>
+                      <TextBlock Style="{StaticResource Works.GroupLabel}" Text="当地时间" />
+                    </DockPanel>
+                    <sdk:WorkItemsControl x:Name="PART_Availability" ItemsSource="{Binding Tracks}" ItemTemplate="{StaticResource Calendar.Track}" automation:AutomationProperties.Name="参与者与会议室忙闲" />
+                    <Border Height="1" Background="{DynamicResource Works.Line}" Margin="0,14,0,10" />
+                    <DockPanel LastChildFill="True" Margin="0,0,0,8">
+                      <sdk:WorkButton x:Name="PART_ChangeSearch" DockPanel.Dock="Right" Command="{Binding Conditions}" Content="修改条件" Height="30" Padding="6,0" Visibility="{Binding ChangeVisibility}" />
+                      <TextBlock Style="{StaticResource Works.SectionTitle}" Text="{Binding SlotHeading}" FontSize="16" VerticalAlignment="Center" />
+                    </DockPanel>
+                    <sdk:WorkItemsControl x:Name="PART_Candidates" ItemsSource="{Binding Slots}" ItemTemplate="{StaticResource Calendar.Slot}" automation:AutomationProperties.Name="可选会议时间" />
+                    <TextBlock Style="{StaticResource Works.BodyText}" Visibility="{Binding NoSlotVisibility}" Text="此范围内没有共同空闲的时段。可调整日期、时长或选择其他会议室。" TextWrapping="Wrap" Margin="0,5,0,0" />
+                  </StackPanel>
+                </StackPanel>
+              </ScrollViewer>
+            </DockPanel>
+          </Grid>
+
+          <DockPanel Grid.Row="1" LastChildFill="True" Visibility="{Binding ProfileVisibility}">
+            <Border DockPanel.Dock="Bottom" BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,1,0,0" Padding="17,10">
+              <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                <sdk:WorkButton Command="{Binding ResetProfile}" Content="放弃修改" Visibility="{Binding UnsavedVisibility}" Margin="0,0,8,0" />
+                <sdk:WorkButton x:Name="PART_SaveProfile" Command="{Binding SaveProfile}" Style="{StaticResource Works.Primary}"
+                                Content="{Binding SaveProfileLabel}" AccessibleName="{Binding SaveProfileLabel}" ToolTip="保存工作时间 (Ctrl+Enter)" />
+              </StackPanel>
+            </Border>
+            <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+              <StackPanel Width="{Binding ProfileWidth}" Margin="0,18,0,24" HorizontalAlignment="Center" IsEnabled="{Binding Available}">
+                <TextBlock Style="{StaticResource Works.SectionTitle}" Text="工作时间与会议室" />
+                <TextBlock Style="{StaticResource Works.SecondaryText}" Text="先设置本地日历的邮箱和时区，再添加人员或会议室。这里的时间来自本地日程和手动导入的 ICS。" TextWrapping="Wrap" Margin="0,6,0,16" />
+                <DockPanel LastChildFill="True" Margin="0,0,0,13">
+                  <sdk:WorkButton DockPanel.Dock="Right" Command="{Binding AddProfile}" Content="添加日历" Style="{StaticResource Works.Outline}" Margin="8,0,0,0" AccessibleName="添加日历" />
+                  <ComboBox x:Name="PART_ProfileList" Style="{StaticResource Works.ComboBox}" ItemsSource="{Binding ProfileNames}" SelectedIndex="{Binding ProfileIndex, Mode=TwoWay}"
+                            IsEnabled="{Binding CanChooseProfile}" Height="36" automation:AutomationProperties.Name="设置排期日历" />
+                </DockPanel>
+                <StackPanel Margin="0,0,0,12" Visibility="{Binding NewVisibility}">
+                  <TextBlock Style="{StaticResource Works.GroupLabel}" Text="日历名称" Margin="0,0,0,5" />
+                  <TextBox x:Name="PART_ProfileName" Style="{StaticResource Works.Field}" MaxLength="80" Height="36" PlaceholderText="姓名或会议室名称"
+                           Text="{Binding ProfileName, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" automation:AutomationProperties.Name="日历名称" />
+                </StackPanel>
+                <WrapPanel HorizontalSpacing="14" VerticalSpacing="12">
+                  <StackPanel Width="{Binding ProfileEntryWidth}">
+                    <TextBlock Style="{StaticResource Works.GroupLabel}" Text="邮箱" Margin="0,0,0,5" />
+                    <TextBox x:Name="PART_ProfileAddress" Style="{StaticResource Works.Field}" MaxLength="320" Height="36" PlaceholderText="完整邮箱地址"
+                             Text="{Binding ProfileAddress, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" automation:AutomationProperties.Name="邮箱" />
+                  </StackPanel>
+                  <StackPanel Width="{Binding ProfileEntryWidth}">
+                    <TextBlock Style="{StaticResource Works.GroupLabel}" Text="当地时区" Margin="0,0,0,5" />
+                    <TextBox x:Name="PART_ProfileZone" Style="{StaticResource Works.Field}" MaxLength="128" Height="36" PlaceholderText="Asia/Shanghai"
+                             Text="{Binding ProfileZone, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" automation:AutomationProperties.Name="当地时区" />
+                  </StackPanel>
+                  <StackPanel Width="{Binding ProfileEntryWidth}">
+                    <TextBlock Style="{StaticResource Works.GroupLabel}" Text="日历类型" Margin="0,0,0,5" />
+                    <ComboBox x:Name="PART_Policy" Style="{StaticResource Works.ComboBox}" ItemsSource="{Binding PolicyNames}" Height="36" IsEnabled="{Binding CanChangeType}"
+                              SelectedIndex="{Binding PolicyIndex, Mode=TwoWay}" automation:AutomationProperties.Name="人员或会议室及预约方式" />
+                  </StackPanel>
+                  <StackPanel Width="{Binding ProfileEntryWidth}" Visibility="{Binding CapacityVisibility}">
+                    <TextBlock Style="{StaticResource Works.GroupLabel}" Text="会议室座位数" Margin="0,0,0,5" />
+                    <TextBox x:Name="PART_MeetingCapacity" Style="{StaticResource Works.Field}" MaxLength="5" Height="36" PlaceholderText="8"
+                             Text="{Binding Capacity, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" automation:AutomationProperties.Name="会议室座位数" />
+                  </StackPanel>
+                </WrapPanel>
+                <Border Height="1" Margin="0,19,0,12" Background="{DynamicResource Works.Line}" />
+                <DockPanel LastChildFill="True">
+                  <sdk:WorkButton DockPanel.Dock="Right" Command="{Binding Weekdays}" Content="恢复工作日" Height="32" AccessibleName="恢复周一至周五 09:00 至 18:00" />
+                  <TextBlock Style="{StaticResource Works.SectionTitle}" FontSize="16" Text="每周可用时段" VerticalAlignment="Center" />
+                </DockPanel>
+                <TextBlock Style="{StaticResource Works.SecondaryText}" Text="休息日留空。午休可拆分为 09:00-12:00, 13:00-18:00。" TextWrapping="Wrap" Margin="0,3,0,11" />
+                <sdk:WorkItemsControl ItemsSource="{Binding Periods}" ItemTemplate="{StaticResource Calendar.Hours}" automation:AutomationProperties.Name="工作时段" />
+                <sdk:WorkButton x:Name="PART_ProfileImport" Command="{Binding Import}" Style="{StaticResource Works.Outline}" Content="导入 ICS 到此日历" Visibility="{Binding ImportVisibility}" HorizontalAlignment="Left" Margin="0,9,0,0" />
+              </StackPanel>
+            </ScrollViewer>
+          </DockPanel>
+          <Border Grid.Row="2" Visibility="{Binding NoticeVisibility}" Background="{DynamicResource Works.Rail}" Padding="16,8">
+            <TextBlock Style="{StaticResource Works.BodyText}" Text="{Binding Notice}" TextWrapping="Wrap" />
+          </Border>
+        </Grid>
+      </ControlTemplate>
+    </Setter>
+  </Style>
+
   <Style TargetType="{x:Type mail:CalendarWorkspace}">
     <Setter Property="Template">
       <ControlTemplate TargetType="{x:Type mail:CalendarWorkspace}">
         <Grid x:Name="PART_EditorSurface" Background="{DynamicResource Works.Paper}">
           <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="*" /><RowDefinition Height="Auto" /></Grid.RowDefinitions>
-          <Border Grid.Row="0" Padding="14,8" Background="{DynamicResource Works.Surface}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,0,0,1">
-            <DockPanel LastChildFill="False">
-              <TextBlock DockPanel.Dock="Left" Style="{StaticResource Works.SectionTitle}" FontSize="20" Text="日历" VerticalAlignment="Center" Margin="0,0,12,0" />
-              <sdk:WorkButton DockPanel.Dock="Left" Style="{StaticResource Works.Primary}" Content="新建日程" Icon="&#xE710;" Command="{Binding NewEvent}" Height="34" Margin="0,0,6,0" />
-              <sdk:WorkButton DockPanel.Dock="Left" Style="{StaticResource Works.Outline}" Content="导入 ICS" Command="{Binding Import}" Height="34" />
-              <sdk:WorkItemsControl DockPanel.Dock="Right" ItemsSource="{Binding Modes}" ItemTemplate="{StaticResource Calendar.Mode}">
+          <Border Grid.Row="0" Visibility="{Binding Planner.CalendarVisibility}" Padding="14,8" Background="{DynamicResource Works.Surface}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,0,0,1">
+            <WrapPanel HorizontalSpacing="6" VerticalSpacing="5">
+              <TextBlock Style="{StaticResource Works.SectionTitle}" FontSize="20" Text="日历" VerticalAlignment="Center" Margin="0,0,10,0" />
+              <sdk:WorkButton Style="{StaticResource Works.Primary}" Content="新建日程" Icon="&#xE710;" Command="{Binding NewEvent}" Height="34" />
+              <sdk:WorkButton x:Name="PART_OpenPlanner" Style="{StaticResource Works.Outline}" Command="{Binding OpenPlanner}" AccessibleName="会议排期与会议室" Height="34">
+                <StackPanel Orientation="Horizontal">
+                  <Path Data="M1,3 L17,3 L17,17 L1,17 Z M1,7 L17,7 M5,1 L5,5 M13,1 L13,5 M6,12 L8,14 L13,9" Stroke="{DynamicResource Works.Accent}" StrokeThickness="1.4" Width="19" Height="19" />
+                  <TextBlock Style="{StaticResource Works.BodyText}" Text="会议排期" VerticalAlignment="Center" Margin="7,0,0,0" />
+                </StackPanel>
+              </sdk:WorkButton>
+              <sdk:WorkButton Style="{StaticResource Works.Outline}" Content="导入 ICS" Command="{Binding Import}" Height="34" />
+              <sdk:WorkItemsControl ItemsSource="{Binding Modes}" ItemTemplate="{StaticResource Calendar.Mode}" Margin="7,1,0,0">
                 <sdk:WorkItemsControl.ItemsPanel><ItemsPanelTemplate><StackPanel Orientation="Horizontal" /></ItemsPanelTemplate></sdk:WorkItemsControl.ItemsPanel>
               </sdk:WorkItemsControl>
-            </DockPanel>
+            </WrapPanel>
           </Border>
 
-          <Grid Grid.Row="1">
-            <Grid.ColumnDefinitions><ColumnDefinition Width="175" /><ColumnDefinition Width="*" /><ColumnDefinition Width="245" /></Grid.ColumnDefinitions>
-            <Border Grid.Column="0" Background="{DynamicResource Works.Rail}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,0,1,0" Padding="11,14">
+          <Grid Grid.Row="1" Visibility="{Binding Planner.CalendarVisibility}">
+            <Grid.ColumnDefinitions><ColumnDefinition Width="Auto" /><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+            <Border Grid.Column="0" Width="175" Visibility="{Binding SideVisibility}" Background="{DynamicResource Works.Rail}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,0,1,0" Padding="11,14">
               <StackPanel>
                 <TextBlock Style="{StaticResource Works.GroupLabel}" Text="显示的日历" Margin="2,0,0,7" />
-                <sdk:WorkItemsControl ItemsSource="{Binding Calendars}" ItemTemplate="{StaticResource Calendar.Overlay}" />
+                <ScrollViewer MaxHeight="306" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                  <sdk:WorkItemsControl ItemsSource="{Binding Calendars}" ItemTemplate="{StaticResource Calendar.Overlay}" />
+                </ScrollViewer>
                 <TextBlock Style="{StaticResource Works.GroupLabel}" Text="显示时区" Margin="2,18,0,6" />
                 <TextBox Style="{StaticResource Works.Field}" Text="{Binding Zone, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Height="32"
                          automation:AutomationProperties.Name="日历显示时区" />
@@ -141,7 +424,7 @@
               </StackPanel>
             </Border>
 
-            <DockPanel Grid.Column="1" LastChildFill="True" Background="{DynamicResource Works.Surface}">
+            <DockPanel Grid.Column="1" Visibility="{Binding AgendaPane}" LastChildFill="True" Background="{DynamicResource Works.Surface}">
               <Border DockPanel.Dock="Top" Padding="10,7" BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,0,0,1">
                 <DockPanel LastChildFill="True">
                   <sdk:WorkButton DockPanel.Dock="Left" Style="{StaticResource Works.IconButton}" Icon="&#xE76B;" Command="{Binding Previous}"
@@ -175,21 +458,44 @@
               </Grid>
             </DockPanel>
 
-            <Border Grid.Column="2" Background="{DynamicResource Works.Paper}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="1,0,0,0" Padding="13,14">
+            <Border Grid.Column="2" Width="{Binding DetailWidth}" Visibility="{Binding InspectVisibility}" Background="{DynamicResource Works.Paper}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="1,0,0,0" Padding="13,14">
               <Grid>
                 <TextBlock Visibility="{Binding HintVisibility}" Style="{StaticResource Works.SecondaryText}" Text="选择日程查看详情。" />
-                <StackPanel Visibility="{Binding DetailsVisibility}">
+                <ScrollViewer Visibility="{Binding DetailsVisibility}" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                  <StackPanel>
+                  <sdk:WorkButton Command="{Binding ReturnToAgenda}" Visibility="{Binding ReturnVisibility}" Content="返回日程列表" HorizontalAlignment="Left" Margin="0,0,0,9" />
                   <TextBlock Style="{StaticResource Works.SectionTitle}" FontSize="19" Text="{Binding SelectedTitle}" TextWrapping="Wrap" />
                   <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding SelectedTime}" TextWrapping="Wrap" Margin="0,5,0,8" />
                   <TextBlock Style="{StaticResource Works.BodyText}" Text="{Binding SelectedLocation}" TextWrapping="Wrap" Margin="0,0,0,7" />
                   <TextBlock Style="{StaticResource Works.BodyText}" Text="{Binding SelectedNotes}" TextWrapping="Wrap" />
                   <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding SelectedReminder}" Visibility="{Binding ReminderVisibility}"
                              Margin="0,6,0,0" TextWrapping="Wrap" />
+                  <StackPanel Visibility="{Binding RoomVisibility}" Margin="0,12,0,0">
+                    <TextBlock Style="{StaticResource Works.SectionTitle}" FontSize="16" Text="{Binding RoomState}" TextWrapping="Wrap" />
+                    <TextBlock Style="{StaticResource Works.BodyText}" Foreground="{DynamicResource Works.Red}" Text="请重新选择会议室或调整时间。" TextWrapping="Wrap" Visibility="{Binding RejectedVisibility}" Margin="0,4,0,0" />
+                  </StackPanel>
+                  <TextBlock Style="{StaticResource Works.BodyText}" Text="{Binding Attendance}" TextWrapping="Wrap" Margin="0,12,0,0" Visibility="{Binding AttendanceVisibility}" />
+                  <WrapPanel Visibility="{Binding RoomRequestVisibility}" HorizontalSpacing="5" VerticalSpacing="5" Margin="0,13,0,0">
+                    <sdk:WorkButton x:Name="PART_AcceptRoom" Command="{Binding AcceptRoom}" Content="接受申请" AccessibleName="接受本地会议室申请" Style="{StaticResource Works.Outline}" />
+                    <sdk:WorkButton x:Name="PART_DeclineRoom" Command="{Binding DeclineRoom}" Content="拒绝申请" AccessibleName="拒绝本地会议室申请" />
+                  </WrapPanel>
+                  <WrapPanel Visibility="{Binding MeetingVisibility}" HorizontalSpacing="5" VerticalSpacing="5" Margin="0,10,0,0">
+                    <sdk:WorkButton x:Name="PART_Reschedule" Command="{Binding Reschedule}" Content="重新排期" Style="{StaticResource Works.Primary}" />
+                    <sdk:WorkButton x:Name="PART_CancelMeeting" Command="{Binding CancelMeeting}" Content="取消会议" />
+                  </WrapPanel>
+                  <StackPanel Visibility="{Binding ConfirmationVisibility}" Margin="0,13,0,0">
+                    <TextBlock Style="{StaticResource Works.BodyText}" Text="{Binding ConfirmText}" TextWrapping="Wrap" Margin="0,0,0,8" />
+                    <WrapPanel HorizontalSpacing="5" VerticalSpacing="5">
+                      <sdk:WorkButton x:Name="PART_KeepMeeting" Command="{Binding KeepMeeting}" Content="返回" AccessibleName="保留会议当前状态" Style="{StaticResource Works.Outline}" />
+                      <sdk:WorkButton x:Name="PART_ConfirmMeeting" Command="{Binding ConfirmMeetingAction}" Content="{Binding ConfirmLabel}" AccessibleName="{Binding ConfirmLabel}" />
+                    </WrapPanel>
+                  </StackPanel>
                   <StackPanel Orientation="Horizontal" Visibility="{Binding EditActionsVisibility}" Margin="0,13,0,0">
                     <sdk:WorkButton Style="{StaticResource Works.Outline}" Content="编辑日程" Command="{Binding EditEvent}" Height="31" Margin="0,0,6,0" />
                     <sdk:WorkButton Content="删除日程" Command="{Binding DeleteEvent}" Foreground="{DynamicResource Works.Red}" Height="31" />
                   </StackPanel>
-                </StackPanel>
+                  </StackPanel>
+                </ScrollViewer>
                 <ScrollViewer Visibility="{Binding ComposerVisibility}" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                   <StackPanel>
                     <TextBlock Style="{StaticResource Works.SectionTitle}" FontSize="19" Text="{Binding ComposerHeading}" Margin="0,0,0,10" />
@@ -208,7 +514,10 @@
                       <TextBox Style="{StaticResource Works.Field}" PlaceholderText="标题" MaxLength="512" Text="{Binding Title, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Height="32" Margin="0,0,0,6" automation:AutomationProperties.Name="日程标题" />
                       <TextBox Style="{StaticResource Works.Field}" PlaceholderText="YYYY-MM-DD" IsEnabled="{Binding CanEditDate}" Text="{Binding EventDate, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Height="32" Margin="0,0,0,6" automation:AutomationProperties.Name="日程日期" />
                       <TextBox Style="{StaticResource Works.Field}" PlaceholderText="日程时区" Text="{Binding EventZone, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Height="32" Margin="0,0,0,6" automation:AutomationProperties.Name="日程时区" />
-                      <CheckBox Content="全天" IsChecked="{Binding AllDay, Mode=TwoWay}" Margin="0,1,0,7" />
+                      <WrapPanel HorizontalSpacing="9" VerticalSpacing="5" Margin="0,1,0,7">
+                        <CheckBox Style="{StaticResource Works.CheckBox}" Content="全天" IsChecked="{Binding AllDay, Mode=TwoWay}" />
+                        <CheckBox Style="{StaticResource Works.CheckBox}" Content="显示为空闲" IsChecked="{Binding ShowAsFree, Mode=TwoWay}" />
+                      </WrapPanel>
                       <Grid Visibility="{Binding TimeFields}" Margin="0,0,0,6">
                         <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
                         <TextBox Style="{StaticResource Works.Field}" PlaceholderText="HH:mm" Text="{Binding Start, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Height="32" Margin="0,0,4,0" automation:AutomationProperties.Name="日程开始时间" />
@@ -216,7 +525,7 @@
                       </Grid>
                       <TextBox Visibility="{Binding AllDayFields}" Style="{StaticResource Works.Field}" PlaceholderText="全天时长（天）" Text="{Binding DayCount, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Height="32" Margin="0,0,0,6" automation:AutomationProperties.Name="全天日程时长" />
                       <StackPanel Visibility="{Binding RecurrenceVisibility}">
-                        <ComboBox ItemsSource="{Binding RecurrenceChoices}" SelectedIndex="{Binding Recurrence, Mode=TwoWay}" Height="31" Margin="0,0,0,6" automation:AutomationProperties.Name="日程重复规则" />
+                        <ComboBox Style="{StaticResource Works.ComboBox}" ItemsSource="{Binding RecurrenceChoices}" SelectedIndex="{Binding Recurrence, Mode=TwoWay}" Height="31" Margin="0,0,0,6" automation:AutomationProperties.Name="日程重复规则" />
                         <StackPanel Visibility="{Binding RecurrenceOptionsVisibility}">
                           <TextBox Style="{StaticResource Works.Field}" PlaceholderText="重复间隔" Text="{Binding RepeatEvery, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Height="32" Margin="0,0,0,6" automation:AutomationProperties.Name="重复间隔" />
                           <TextBox Style="{StaticResource Works.Field}" PlaceholderText="结束日期（可选）" Text="{Binding RepeatUntil, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Height="32" Margin="0,0,0,6" automation:AutomationProperties.Name="重复结束日期" />
@@ -238,7 +547,8 @@
               </Grid>
             </Border>
           </Grid>
-          <Border Grid.Row="2" Background="{DynamicResource Works.Surface}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,1,0,0" Padding="12,4">
+          <mail:CalendarMeetingPlanner x:Name="PART_MeetingPlanner" Grid.RowSpan="3" Visibility="{Binding Planner.PlannerVisibility}" />
+          <Border Grid.Row="2" Visibility="{Binding Planner.CalendarVisibility}" Background="{DynamicResource Works.Surface}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,1,0,0" Padding="12,4">
             <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Status}" TextTrimming="CharacterEllipsis" Height="17" />
           </Border>
         </Grid>

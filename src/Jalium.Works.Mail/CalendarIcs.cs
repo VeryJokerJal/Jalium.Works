@@ -146,7 +146,10 @@ internal static class CalendarIcsReader
             }
             var recurrence = Single(fields, "RRULE") is { } rule ? Rule(rule.Value, zone) : null;
             schedule = new(Decode(Single(fields, "SUMMARY")?.Value ?? "无标题事件"), timing, recurrence,
-                Decode(Single(fields, "LOCATION")?.Value ?? ""), Decode(Single(fields, "DESCRIPTION")?.Value ?? ""), Alarm(alarms, notices));
+                Decode(Single(fields, "LOCATION")?.Value ?? ""), Decode(Single(fields, "DESCRIPTION")?.Value ?? ""), Alarm(alarms, notices))
+            {
+                ShowAsFree = Single(fields, "TRANSP")?.Value.Equals("TRANSPARENT", StringComparison.OrdinalIgnoreCase) == true
+            };
             CalendarValidation.Schedule(schedule);
         }
         var recurrenceId = Single(fields, "RECURRENCE-ID");

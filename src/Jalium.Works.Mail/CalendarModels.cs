@@ -39,10 +39,18 @@ public sealed record CalendarRecurrence(CalendarFrequency Frequency, int Interva
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] ImmutableArray<int> Months = default,
     DayOfWeek WeekStart = DayOfWeek.Monday);
 
-public sealed record CalendarDefinition(Guid Id, string Name, string Color = "#226349");
+public sealed record CalendarDefinition(Guid Id, string Name, string Color = "#226349")
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public CalendarAvailability? Availability { get; init; }
+}
 
 public sealed record CalendarSchedule(string Title, CalendarTiming Timing, CalendarRecurrence? Recurrence = null,
-    string Location = "", string Notes = "", int? ReminderMinutes = null);
+    string Location = "", string Notes = "", int? ReminderMinutes = null)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool ShowAsFree { get; init; }
+}
 
 /// <summary>Future segments are ordered by their first identity date. An identity date always belongs to at most one segment.</summary>
 public sealed record CalendarSegment(DateOnly FromDate, CalendarSchedule Schedule);
@@ -60,12 +68,18 @@ public sealed record CalendarSeries(Guid Id, Guid CalendarId, string Uid, long R
 {
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public DateOnly? CancelledFrom { get; init; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public CalendarMeetingLinks? Meeting { get; init; }
 }
 
 public readonly record struct CalendarOccurrenceKey(Guid SeriesId, DateOnly OriginalDate);
 
 public sealed record CalendarOccurrence(CalendarOccurrenceKey Key, Guid CalendarId, string Title, string Location, string Notes,
-    CalendarTiming Timing, DateTime DisplayStart, DateTime DisplayEnd, int? ReminderMinutes, bool IsException);
+    CalendarTiming Timing, DateTime DisplayStart, DateTime DisplayEnd, int? ReminderMinutes, bool IsException)
+{
+    public bool ShowAsFree { get; init; }
+}
 
 public sealed record CalendarInvitation(CalendarInvitationMethod Method, string Uid, string Organizer, int Sequence, DateTimeOffset Stamp,
     CalendarSchedule? Schedule = null, ImmutableArray<CalendarParticipant> Participants = default, CalendarParticipant? Reply = null);

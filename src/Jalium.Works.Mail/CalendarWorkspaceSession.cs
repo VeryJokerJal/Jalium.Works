@@ -93,7 +93,7 @@ public sealed partial class CalendarWorkspaceSession
         CalendarValidation.Schedule(schedule);
         return ChangeAsync(state =>
         {
-            var existing = Find(state, seriesId, expectedRevision);
+            var existing = FindEditable(state, seriesId, expectedRevision);
             var updated = existing with { Segments = [For(schedule)] };
             return Replace(state, existing, updated);
         }, cancellationToken);
@@ -110,7 +110,7 @@ public sealed partial class CalendarWorkspaceSession
         }
         return ChangeAsync(state =>
         {
-            var existing = Find(state, key.SeriesId, expectedRevision);
+            var existing = FindEditable(state, key.SeriesId, expectedRevision);
             if (!CalendarExpansion.Contains(existing, key.OriginalDate) && !existing.Changes.Any(change => change.OriginalDate == key.OriginalDate))
                 throw new KeyNotFoundException("未找到此重复实例。");
             var changes = existing.Changes.Where(change => change.OriginalDate != key.OriginalDate).Append(new(key.OriginalDate, replacement))
@@ -128,7 +128,7 @@ public sealed partial class CalendarWorkspaceSession
             throw new ArgumentException("新分支须从所选实例的原定日期开始。", nameof(future));
         return ChangeAsync(state =>
         {
-            var existing = Find(state, key.SeriesId, expectedRevision);
+            var existing = FindEditable(state, key.SeriesId, expectedRevision);
             if (!CalendarExpansion.Contains(existing, key.OriginalDate)) throw new KeyNotFoundException("未找到此重复分支的起始实例。");
             var segments = existing.Segments.Where(value => value.FromDate < key.OriginalDate).Append(For(future)).ToImmutableArray();
             return Replace(state, existing, existing with { Segments = segments });
@@ -280,6 +280,7 @@ public sealed partial class CalendarWorkspaceSession
         if (state.Versions.Any(value => value is null || !calendars.Contains(value.CalendarId) || !ValidUid(value.Uid) ||
             !ValidAddress(value.Organizer) || value.Sequence < 0 || !versions.Add((value.CalendarId, value.Uid))))
             throw new InvalidDataException("本地邀请版本无效。");
+        ValidateScheduling(state);
         var imports = new HashSet<(Guid, string)>();
         if (state.Imports.IsDefault || state.Imports.Length > MaximumVersions || state.Schema == 1 && !state.Imports.IsEmpty ||
             state.Imports.Any(value => value is null || !calendars.Contains(value.CalendarId) || !ValidUid(value.Uid) ||

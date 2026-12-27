@@ -27,7 +27,7 @@ $windows = 'net10.0-windows10.0.19041'
 $packageKinds = @('Engine', 'Output', 'Sdk') + @($products.Keys)
 $calendarIncluded = $ReleaseVersion -ge [version]'0.35.0'
 $knownControls = @($products.Values)
-if ($calendarIncluded) { $knownControls += 'CalendarWorkspace' }
+if ($calendarIncluded) { $knownControls += 'CalendarWorkspace', 'CalendarMeetingPlanner' }
 $remindersIncluded = $ReleaseVersion -ge [version]'0.36.0'
 if ($remindersIncluded) { $knownControls += 'CalendarReminderCenter' }
 $contactsIncluded = $ReleaseVersion -ge [version]'0.37.0'
@@ -235,6 +235,13 @@ foreach ($product in $packageKinds) {
                 if (!$calendarAssembly.ThemeText -or "$id.Calendar.uic" -notin $resources -or
                     !(Test-EditorTemplate $calendarAssembly.ThemeText $id 'CalendarWorkspace')) {
                     throw "$id is missing its default CalendarWorkspace ControlTemplate."
+                }
+                if ("$id.CalendarMeetingSearch" -in $assembly.Types -or "$id.CalendarMeetingPlanner" -in $assembly.Types) {
+                    $expectedEditors += "$id.CalendarMeetingPlanner"
+                    if ("$id.CalendarMeetingSearch" -notin $assembly.Types -or
+                        !(Test-EditorTemplate $calendarAssembly.ThemeText $id 'CalendarMeetingPlanner' 'PART_PlannerSurface')) {
+                        throw "$id is missing its meeting search API or the default meeting planner template."
+                    }
                 }
                 if ($remindersIncluded) {
                     $expectedEditors += "$id.CalendarReminderCenter"
