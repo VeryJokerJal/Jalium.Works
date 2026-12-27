@@ -47,6 +47,7 @@ public static partial class WordSdk
         var figure = document.Figures.FirstOrDefault(item => item.Root.Id == figureId)
             ?? throw new ArgumentException("找不到要复制的正文图形。", nameof(figureId));
         if (figure.Root.Chart is not null) throw new InvalidOperationException("请使用复制图表命令。");
+        if (figure.Root.Ink is not null) throw new InvalidOperationException("手写墨迹请通过墨迹工具选取，通用图形不保留笔迹。");
         return WorksClipboard.ShapeSnapshot(figure.Root, []);
     }
 

@@ -5,7 +5,7 @@ using System.Xml;
 
 namespace Jalium.Works.Engine;
 
-public enum TextFigureKind { Rectangle, Ellipse, Connector, TextBox, WordArt, Group, Chart }
+public enum TextFigureKind { Rectangle, Ellipse, Connector, TextBox, WordArt, Group, Chart, Ink }
 public enum TextFigureAlignment { Left, Center, Right, Top, Middle, Bottom }
 
 /// <summary>A shape or group with a frame in its parent's coordinate space, measured in points.</summary>
@@ -18,6 +18,8 @@ public sealed record TextFigureNode(Guid Id, TextFigureKind Kind, LogicalBounds 
     public ImmutableArray<TextFigureNode> Children { get; init; } = [];
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public SlideChart? Chart { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public TextInkTrace? Ink { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? AlternateText { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
@@ -81,6 +83,8 @@ public sealed record GroupTextFigures(Guid GroupId, ImmutableArray<Guid> FigureI
     {
         var text = TextFigures.Document(document);
         var selected = TextFigures.Selection(text, FigureIds);
+        if (selected.Any(item => item.Root.Kind == TextFigureKind.Ink))
+            throw new InvalidOperationException("墨迹需保留独立笔迹，请使用墨迹选择进行整体变换。");
         if (selected.Any(item => item.Root.Kind == TextFigureKind.Chart))
             throw new InvalidOperationException("Word 图表保持为独立的可编辑对象。请选择其他图形进行组合。");
         if (GroupId == Guid.Empty) throw new InvalidDataException("组合标识无效。");
@@ -195,7 +199,7 @@ public static class TextFigureGeometry
     {
         var node = leaf.Node;
         float w = (float)node.Frame.Width, h = (float)node.Frame.Height;
-        float stroke = node.Stroke is null ? 0 : (float)node.StrokeWidth / 2;
+        float stroke = node.Stroke is null || node.Ink is not null ? 0 : (float)node.StrokeWidth / 2;
         Vector2[] corners = [new(-stroke, -stroke), new(w + stroke, -stroke), new(w + stroke, h + stroke), new(-stroke, h + stroke)];
         var points = corners.Select(point => Vector2.Transform(point, leaf.Transform)).ToArray();
         float left = points.Min(point => point.X), top = points.Min(point => point.Y);
@@ -256,6 +260,7 @@ public static class TextFigureGeometry
     private static bool Hit(TextFigureNode node, Vector2 point)
     {
         float width = (float)node.Frame.Width, height = (float)node.Frame.Height;
+        if (node.Ink is not null) return TextInk.Hit(node, point);
         float halfStroke = node.Stroke is null ? 0 : (float)node.StrokeWidth / 2;
         if (node.Kind == TextFigureKind.Connector)
         {
@@ -336,7 +341,7 @@ internal static class TextFigures
         if (document.Figures.IsEmpty) return;
         var paragraphs = document.Paragraphs.Where(CanAnchor).Select(paragraph => paragraph.Id).ToHashSet();
         var ids = new HashSet<Guid>();
-        int count = 0, chartCells = 0;
+        int count = 0, chartCells = 0, samples = 0;
         foreach (var figure in document.Figures)
         {
             if (figure?.Anchor is not { IsValid: true } anchor || !paragraphs.Contains(figure.AnchorParagraphId) ||
@@ -344,6 +349,8 @@ internal static class TextFigures
                 anchor.Vertical == TextPictureVerticalReference.Paragraph && anchor.VerticalAlignment is TextPictureAlignment.Center or TextPictureAlignment.End ||
                 figure.Root?.Frame is not { X: 0, Y: 0 }) Invalid();
             ValidateNode(figure.Root, ids, 0, ref count);
+            if (figure.Root.Ink is { } ink && (samples += ink.Points.Length) > TextInk.MaximumDocumentSamples)
+                throw new InvalidDataException("Word 墨迹采样超出文档容量。");
             if (figure.Root.Chart is { } chart && (chartCells += chart.Categories.Length * chart.Series.Length) > SlideChart.MaximumDocumentCells)
                 throw new InvalidDataException("Word 图表数据超出文档容量。");
         }
@@ -357,6 +364,12 @@ internal static class TextFigures
             !Color(node.Fill) || !Color(node.Stroke) ||
             !Color(node.TextColor) || node.TextColor is null || node.TextSize is not (>= 1 and <= 400) ||
             node.StrokeWidth is not (> 0 and <= 96) || !Enum.IsDefined(node.TextAlignment) || node.Children.IsDefault) Invalid();
+        if (node.Kind == TextFigureKind.Ink)
+        {
+            if (node.Ink is null || node.Stroke is null || node.Fill is not null || node.Text.Length != 0 || depth != 0) Invalid();
+            TextInk.OriginalBounds(node.Ink, node.StrokeWidth);
+        }
+        else if (node.Ink is not null) Invalid();
         if (node.Kind == TextFigureKind.Chart)
         {
             if (node.Chart is null || depth != 0 || node.Rotation != 0 || node.FlipX || node.FlipY || node.Text.Length != 0 ||

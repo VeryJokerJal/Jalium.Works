@@ -28,6 +28,8 @@ public sealed partial class WordPageTextLayout
         DocumentId = snapshot.Document.Id;
         Revision = snapshot.Revision;
         PageNumber = pageNumber;
+        InkAnchorParagraphId = geometry.InkAnchor;
+        Ink = geometry.Ink;
         Bounds = new(0, 0, geometry.Width, geometry.Height);
         textSource ??= new((TextDocument)snapshot.Document, token);
         _paragraphs = textSource.Paragraphs;
@@ -91,6 +93,12 @@ public sealed partial class WordPageTextLayout
     public Guid DocumentId { get; }
     public long Revision { get; }
     public int PageNumber { get; }
+
+    /// <summary>First eligible paragraph starting on this page. A continuation alone cannot anchor page-relative ink.</summary>
+    public Guid? InkAnchorParagraphId { get; }
+
+    /// <summary>Editable ink actually placed by this page's layout, in points.</summary>
+    public ImmutableArray<WordFigurePlacement> Ink { get; }
     public LayoutRect Bounds { get; }
 
     internal long EstimatedGeometryBytes => _lines.Sum(line => 64L + line.Clusters.Length * 24L);

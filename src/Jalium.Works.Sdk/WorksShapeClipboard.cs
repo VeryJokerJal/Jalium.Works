@@ -41,7 +41,7 @@ public static partial class WorksClipboard
     internal static void Validate(WorksShapeClipboard shape)
     {
         ArgumentNullException.ThrowIfNull(shape);
-        if (shape.Root?.Frame is not { X: 0, Y: 0 } || shape.Root.Kind == TextFigureKind.Chart || !ValidNotices(shape.Notices))
+        if (shape.Root?.Frame is not { X: 0, Y: 0 } || shape.Root.Kind is TextFigureKind.Chart or TextFigureKind.Ink || !ValidNotices(shape.Notices))
             throw InvalidShape();
         int count = 0;
         TextFigures.ValidateNode(shape.Root, [], 0, ref count);

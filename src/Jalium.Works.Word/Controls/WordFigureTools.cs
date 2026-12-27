@@ -43,7 +43,7 @@ public partial class WordEditor
         {
             TextFigureKind.Ellipse => "椭圆", TextFigureKind.Connector => "连接线", TextFigureKind.TextBox => "文本框",
             TextFigureKind.WordArt => "艺术字", TextFigureKind.Group => $"组合 · {Figure.Root.Children.Length}",
-            TextFigureKind.Chart => "图表", _ => "矩形"
+            TextFigureKind.Chart => "图表", TextFigureKind.Ink => "手写墨迹", _ => "矩形"
         };
     }
 
@@ -66,7 +66,8 @@ public partial class WordEditor
             Insert = new(value => { if (value is string name && Enum.TryParse<TextFigureKind>(name, out var kind)) InsertFigure(kind); }, _ => CanEdit);
             Apply = new(ApplyFigure, () => CanEdit && Selected is not null);
             Delete = new(() => Execute(new RemoveTextFigure(Selected!.Figure.Root.Id)), () => CanEdit && Selected is not null);
-            Group = new(GroupSelection, () => CanPair && Selected?.Figure.Root.Chart is null && Reference?.Figure.Root.Chart is null);
+            Group = new(GroupSelection, () => CanPair && Selected?.Figure.Root.Kind is not (TextFigureKind.Chart or TextFigureKind.Ink) &&
+                Reference?.Figure.Root.Kind is not (TextFigureKind.Chart or TextFigureKind.Ink));
             Ungroup = new(() => Execute(new UngroupTextFigure(Selected!.Figure.Root.Id)), () => CanEdit && Selected?.Figure.Root.Kind == TextFigureKind.Group);
             Align = new(value =>
             {
@@ -78,7 +79,7 @@ public partial class WordEditor
             {
                 _fill = (value as string) switch { "Blue" => "#D6E5F6", "Ivory" => "#F5E6C9", "Green" => "#DAE8D8", _ => null };
                 Notify(nameof(FillLabel));
-            }, _ => CanEdit && Selected?.Figure.Root.Kind is not (null or TextFigureKind.Group or TextFigureKind.Connector or TextFigureKind.Chart));
+            }, _ => CanEdit && Selected?.Figure.Root.Kind is not (null or TextFigureKind.Group or TextFigureKind.Connector or TextFigureKind.Chart or TextFigureKind.Ink));
             Locate = new(() => _ = LocateAsync(Selected?.Figure.Root.Id, null), () => Selected is not null);
             OpenChartData = new(() => SetDataOpen(true), () => _owner._chartData is not null && Selected?.Figure.Root.Chart is not null);
             CopyChart = new(CopySelectedChart, () => Selected?.Figure.Root.Chart is not null);
@@ -285,7 +286,7 @@ public partial class WordEditor
 
         private void InsertFigure(TextFigureKind kind)
         {
-            if (kind == TextFigureKind.Group || _document is not { } text) return;
+            if (kind is TextFigureKind.Group or TextFigureKind.Ink || _document is not { } text) return;
             var active = _owner.ReadNavigationRange(text)?.ParagraphId;
             var paragraph = text.Paragraphs.FirstOrDefault(item => item.Id == active && TextFigures.CanAnchor(item)) ?? text.Paragraphs.FirstOrDefault(TextFigures.CanAnchor);
             if (paragraph is null) { Status = "请保留一个可锚定图形的正文段落。"; return; }

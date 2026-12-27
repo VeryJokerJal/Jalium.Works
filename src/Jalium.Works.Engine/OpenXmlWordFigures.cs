@@ -37,7 +37,7 @@ internal static partial class OpenXmlFormat
         private readonly ImmutableDictionary<Guid, OfficeChartPackageSource>.Builder _chartSources =
             ImmutableDictionary.CreateBuilder<Guid, OfficeChartPackageSource>();
         private HashSet<string>? _uniqueChartParts, _uniqueChartRelationships;
-        private int _nodeCount, _chartCells;
+        private int _nodeCount, _chartCells, _inkSamples;
 
         internal ImmutableArray<TextFigure> Figures => _figures.ToImmutable();
         internal ImmutableDictionary<Guid, OfficeChartPackageSource> ChartSources => _chartSources.ToImmutable();
@@ -73,11 +73,14 @@ internal static partial class OpenXmlFormat
                 TextFigures.ValidateNode(root, newIds, 0, ref count);
                 if (newIds.Any(_ids.Contains)) throw new InvalidDataException("重复的原生图形标识。");
                 int chartCells = root.Chart is { } chart ? chart.Categories.Length * chart.Series.Length : 0;
-                if (_nodeCount + count > TextFigures.MaximumNodes || _chartCells + chartCells > SlideChart.MaximumDocumentCells)
+                int samples = root.Ink?.Points.Length ?? 0;
+                if (_nodeCount + count > TextFigures.MaximumNodes || _chartCells + chartCells > SlideChart.MaximumDocumentCells ||
+                    _inkSamples + samples > TextInk.MaximumDocumentSamples)
                     throw new InvalidDataException("图表或图形超出可编辑容量。");
                 _ids.UnionWith(newIds);
                 _nodeCount += count;
                 _chartCells += chartCells;
+                _inkSamples += samples;
                 _figures.Add(new(paragraph, placement, root));
                 if (chartSource is not null) _chartSources.Add(root.Id, chartSource);
                 _sizes[paragraph] = index + 1;
@@ -155,6 +158,10 @@ internal static partial class OpenXmlFormat
                 };
             }
 
+            if (depth == 0 && Child(source, "linkedTxbx") is null && Child(source, "txbx") is null &&
+                Child(properties, "custGeom") is not null &&
+                ReadInkShape(properties, new TextFigureNode(id, TextFigureKind.Ink, frame, name, rotation, flipX, flipY)
+                    { AlternateText = ReadFigureDescription(label) }) is { } ink) return ink;
             if (Child(source, "linkedTxbx") is not null || Child(properties, "custGeom") is not null)
                 throw new InvalidDataException("自定义路径或链接文本框随源文件保留。");
             var drawingText = Child(Child(source, "txbx"), "txbxContent");
@@ -283,6 +290,12 @@ internal static partial class OpenXmlFormat
                     new XElement(WordGroup + "cNvGrpSpPr"), new XElement(WordGroup + "grpSpPr", transform),
                     node.Children.Select((child, index) => WriteNode(child, key + ":" + index, nested: true)));
             }
+
+            if (node.Ink is not null)
+                return new XElement(WordShape + "wsp", new XElement(WordShape + "cNvSpPr"),
+                    new XElement(WordShape + "spPr", transform, WriteInkGeometry(node), Paint(node.Stroke),
+                        new XElement(A + "ln", new XElement(A + "noFill")), WriteInkExtension(node)),
+                    new XElement(WordShape + "bodyPr"));
 
             string preset = node.Kind switch { TextFigureKind.Ellipse => "ellipse", TextFigureKind.Connector => "line", _ => "rect" };
             bool textbox = node.Kind is TextFigureKind.TextBox or TextFigureKind.WordArt;

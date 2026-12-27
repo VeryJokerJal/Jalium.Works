@@ -4,6 +4,7 @@ using System.Xml.Linq;
 using Jalium.UI;
 using Jalium.UI.Controls;
 using Jalium.UI.Documents;
+using Jalium.UI.Input;
 using Jalium.UI.Threading;
 using Jalium.Works.Engine;
 using Jalium.Works.Word;
@@ -121,6 +122,52 @@ public partial class WorksWindow
         await Until(() => HasMark(TextEmphasisMark.None) && Ready(), "redo clearing the emphasis");
         Console.WriteLine("WORKS_WORD_EMPHASIS_DESKTOP_OK");
         await VerifyGuidesAsync();
+        await VerifyInkAsync();
+
+        async Task VerifyInkAsync()
+        {
+            var open = Part<WorkButton>(page, "PART_InkToggle")!;
+            await Until(() => open.IsVisible && open.IsEnabled, "enable the ink tools");
+            open.PerformClick();
+            var target = Part<Border>(page, "PART_InkTarget")!;
+            var done = Part<WorkButton>(page, "PART_InkDone")!;
+            await Until(() => done.IsVisible && target is { IsVisible: true, ActualWidth: > 200, ActualHeight: > 200 },
+                "lay out the ink layer");
+            var revision = tab.Session.Snapshot.Revision;
+            Send(UIElement.PreviewPointerDownEvent, 80, .25f);
+            Send(UIElement.PreviewPointerMoveEvent, 122, .75f);
+            Send(UIElement.PreviewPointerUpEvent, 166, .5f);
+            await Until(() => tab.Session.Snapshot.Revision == revision + 1 &&
+                tab.Session.Snapshot.Document is TextDocument { Figures: [{ Root.Ink.Points: [_, { Pressure: .75f, TiltX: 14 }, _] }] } &&
+                page.GetPreparedPreview(tab.Session.Snapshot) is not null, "record the pressure and tilt in one ink stroke");
+            var choose = Part<WorkButton>(page, "PART_InkSelect")!;
+            choose.PerformClick();
+            await Until(() => choose.IsCurrent && Part<WorkButton>(page, "PART_InkSelectAll") is { IsEnabled: true },
+                "enable selection after repagination");
+            Part<WorkButton>(page, "PART_InkSelectAll")!.PerformClick();
+            var field = Part<TextBox>(page, "PART_InkText")!;
+            var insert = Part<WorkButton>(page, "PART_InkInsert")!;
+            await Until(() => field.IsVisible && !insert.IsEnabled, "open the ink transcription draft");
+            field.Text = "确认";
+            await Until(() => insert.IsEnabled, "review ink transcription");
+            insert.PerformClick();
+            await Until(() => tab.Session.Snapshot.Document is TextDocument { Figures.Length: 1 } after &&
+                after.Paragraphs[0].Text.EndsWith("确认", StringComparison.Ordinal), "insert text without replacing ink");
+            tab.Session.Undo();
+            await Until(() => tab.Session.Snapshot.Document is TextDocument { Figures.Length: 1 } restored &&
+                restored.Paragraphs[0].Text == "重庆", "undo only the ink transcription");
+            done.PerformClick();
+            Console.WriteLine("WORKS_WORD_INK_DESKTOP_OK");
+
+            void Send(RoutedEvent routed, double x, float pressure)
+            {
+                var point = new PointerPoint(101, target.TranslatePoint(new Point(x, 154), this), PointerDeviceType.Pen,
+                    routed != UIElement.PreviewPointerUpEvent, new PointerPointProperties { Pressure = pressure, XTilt = 14 }, 0, 0);
+                var e = new PointerEventArgs(point, ModifierKeys.None, 0) { RoutedEvent = routed };
+                target.RaiseEvent(e);
+                if (!e.Handled) throw new InvalidOperationException("The generated pen input did not reach the Word page.");
+            }
+        }
 
         async Task VerifyGuidesAsync()
         {

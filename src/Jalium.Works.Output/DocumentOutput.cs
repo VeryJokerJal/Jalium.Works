@@ -757,6 +757,9 @@ public static partial class DocumentOutput
 
                     if (!CommitFloatingPage(planned, rows.SelectMany(row => row.Notes), rows[^1].End, freshColumn, flow.Paragraph.Id))
                         return false;
+                    if (firstFragment && anchorsPending && textPage?.PageNumber == pageNumber &&
+                        textPage.InkAnchor is null && TextFigures.CanAnchor(flow.Paragraph))
+                        textPage.InkAnchor = flow.Paragraph.Id;
                     anchorsPending = false;
                     nextPicture = placedPictures;
                     foreach (var row in rows)
@@ -1191,9 +1194,14 @@ public static partial class DocumentOutput
                     if (drawing is not null) drawing.DrawFootnotes(pageNotes, anchors, pageLeft, bottom, pageWidth, pageNumber, displayedNumber);
                     else LocateFootnotes(pageNotes, anchors, pageLeft, bottom, pageWidth, pageNumber, displayedNumber);
                 }
-                if (figureLocations is not null && floating is not null)
+                if ((figureLocations is not null || textPage?.PageNumber == pageNumber) && floating is not null)
                     foreach (var item in floating.Objects)
-                        if (item.Figure is { } figure) figureLocations.Add(figure);
+                    {
+                        if (item.Figure is not { } figure) continue;
+                        figureLocations?.Add(figure);
+                        if (figure.Figure.Root.Ink is not null && textPage?.PageNumber == pageNumber)
+                            textPage.Ink.Add(figure);
+                    }
                 if (showBands && pageBands is { } content && (drawing?.IsDrawing == true || nativeOutput is { Failed: false }))
                 {
                     PaintBand(content.ForPage(true, displayedNumber, firstInSection), headerLines, (float)content.HeaderDistance, top, header: true);

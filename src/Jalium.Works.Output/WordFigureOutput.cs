@@ -86,6 +86,17 @@ public static partial class DocumentOutput
                 canvas.Save();
                 canvas.Transform(leaf.Transform);
                 var frame = FixedPageRect.Create((float)node.Frame.Width, (float)node.Frame.Height);
+                if (node.Ink is not null)
+                {
+                    var path = TextInk.Outline(node);
+                    var outline = new FixedPathSegment[path.Length + 1];
+                    for (int i = 0; i < path.Length; i++)
+                        outline[i] = new(i == 0 ? FixedPathVerb.Move : FixedPathVerb.Line, path[i]);
+                    outline[^1] = new(FixedPathVerb.Close, default);
+                    canvas.DrawPath(outline, Color(node.Stroke!, FixedPageColor.Black), null);
+                    canvas.Restore();
+                    continue;
+                }
                 if (node.Chart is { } chart)
                 {
                     canvas.ClipRect(frame);

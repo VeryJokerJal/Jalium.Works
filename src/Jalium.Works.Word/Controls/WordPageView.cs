@@ -18,6 +18,8 @@ internal readonly record struct WordPagePoint(int Page, double X, double Y);
 /// <summary>Displays and optionally edits the Word document using fixed-page layout.</summary>
 [TemplatePart(Name = "PART_PageScroll", Type = typeof(ScrollViewer))]
 [TemplatePart(Name = "PART_PagePaper", Type = typeof(Border))]
+[TemplatePart(Name = "PART_InkTarget", Type = typeof(Border))]
+[TemplatePart(Name = "PART_InkText", Type = typeof(TextBox))]
 public sealed partial class WordPageView : Control, IDisposable
 {
     private readonly PageTools _tools;
@@ -45,6 +47,7 @@ public sealed partial class WordPageView : Control, IDisposable
         new FrameworkPropertyMetadata(typeof(WordPageView)));
 
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(PageTools))]
+    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(InkTools))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(CacheTools))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(CacheMetric))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(CharacterTools))]
@@ -68,6 +71,7 @@ public sealed partial class WordPageView : Control, IDisposable
         if (_pageImage is not null) _pageImage.MouseLeftButtonDown -= PressedPagePoint;
         UnbindEditInput();
         UnbindCharacterFields();
+        _tools.Ink.Unbind();
         base.OnApplyTemplate();
         if (GetTemplateChild("PART_PageSurface") is FrameworkElement surface)
             surface.DataContext = _tools;
@@ -81,6 +85,7 @@ public sealed partial class WordPageView : Control, IDisposable
         if (_pageImage is not null) _pageImage.MouseLeftButtonDown += PressedPagePoint;
         BindEditInput();
         BindCharacterFields();
+        _tools.Ink.Bind();
         _tools.RefreshFitWidth();
         QueueFitWidth();
         QueueRestoredViewport();
@@ -131,7 +136,7 @@ public sealed partial class WordPageView : Control, IDisposable
     internal void SetSnapshot(DocumentSnapshot? snapshot)
     {
         if (_disposed || ReferenceEquals(_snapshot, snapshot)) return;
-        if (RefreshEditingSnapshot(snapshot)) return;
+        if (RefreshInkSnapshot(snapshot) || RefreshEditingSnapshot(snapshot)) return;
         int page = _snapshot?.Document.Id == snapshot?.Document.Id ? _page : 0;
         _snapshot = snapshot;
         ResetPages();
@@ -222,6 +227,7 @@ public sealed partial class WordPageView : Control, IDisposable
         if (request is null) return;
         if (_page != page)
         {
+            _tools.Ink.Reset(close: false);
             _editComposition?.Cancel();
             FinishTextDrag();
             if (_editing) _textLayout = null;
@@ -254,6 +260,7 @@ public sealed partial class WordPageView : Control, IDisposable
                 _tools.PageHeight = frame.Height;
                 _textLayout = frame.TextLayout;
                 ReplaceImage(BitmapImage.FromDecodedImage(image));
+                _tools.Ink.FrameReady();
                 if (!scaleOnly || !sameLayout) RestoreEditCaret();
                 RefreshCharacterFormatting();
                 _tools.RefreshEditing();
@@ -404,6 +411,7 @@ public sealed partial class WordPageView : Control, IDisposable
     private void NavigationKey(object sender, KeyEventArgs e)
     {
         if (HandleCacheKey(e) || _tools.Guide.HandleKey(e)) return;
+        if (_tools.Ink.KeyDown(e)) { e.Handled = true; return; }
         if (_characterPanel?.IsKeyboardFocusWithin == true) return;
         if (HasInputComposition)
         {
@@ -494,6 +502,7 @@ public sealed partial class WordPageView : Control, IDisposable
         _fitTimer.Stop();
         _requestedZoom = _renderedZoom = null;
         _renderedPage = -1;
+        _tools.Ink.Reset(close: true);
         StopPageEditing();
         ResetTextPage();
         _showHiddenText = false;
@@ -522,6 +531,7 @@ public sealed partial class WordPageView : Control, IDisposable
         _layoutRequest.Dispose();
         _pageRequest.Dispose();
         EditingHost = null;
+        _tools.Ink.Dispose();
         UnbindEditInput();
         UnbindCharacterFields();
         if (_pageInput is not null) _pageInput.KeyDown -= PageNumberKey;
@@ -544,10 +554,11 @@ public sealed partial class WordPageView : Control, IDisposable
         internal PageTools(WordPageView owner)
         {
             _owner = owner;
+            Ink = new InkTools(owner);
             Character = new CharacterTools(owner);
             Guide = new PhoneticTools(owner);
             Cache = new CacheTools(owner);
-            ToggleEdit = new(owner.TogglePageEditing, () => owner._editing || owner.CanBeginEditing);
+            ToggleEdit = new(owner.TogglePageEditing, () => !Ink.Open && (owner._editing || owner.CanBeginEditing));
             Previous = new(() => owner.BrowsePage(owner._page - 1), () => owner._page > 0);
             Next = new(() => owner.BrowsePage(owner._page + 1), () => owner._page + 1 < owner.PageCount);
             Dismiss = new(() => owner.Dismissed?.Invoke(owner, EventArgs.Empty));
@@ -558,9 +569,10 @@ public sealed partial class WordPageView : Control, IDisposable
                 if (owner.EditingHost is { } editor) editor.FitPageWidth = !editor.FitPageWidth;
             }, () => FitWidthVisibility == Visibility.Visible);
             CopySelection = new(owner.CopySelection, () => owner.CanCopySelection);
-            ToggleRectangle = new(owner.ToggleRectangleSelection, () => owner._textLayout is not null && PageImage is not null);
+            ToggleRectangle = new(owner.ToggleRectangleSelection, () => !Ink.Open && owner._textLayout is not null && PageImage is not null);
         }
 
+        public InkTools Ink { get; }
         public CharacterTools Character { get; }
         public PhoneticTools Guide { get; }
         public CacheTools Cache { get; }
@@ -680,6 +692,7 @@ public sealed partial class WordPageView : Control, IDisposable
         {
             Notify(nameof(Editing)); Notify(nameof(EditLabel)); Notify(nameof(EditVisibility)); Notify(nameof(InputVisibility));
             ToggleEdit.Requery();
+            Ink.Refresh();
             Notify(nameof(StatisticsVisibility));
             ShowStatistics.Requery();
             Notify(nameof(FindVisibility));

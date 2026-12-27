@@ -7,7 +7,11 @@ namespace Jalium.Works.Output;
 internal readonly record struct WordTextCluster(int Start, int End, float Left, float Right, bool RightToLeft);
 internal readonly record struct WordTextLineGeometry(Guid ParagraphId, float Top, float Bottom,
     ImmutableArray<WordTextCluster> Clusters, bool RightToLeft = false);
-internal sealed record WordTextPageGeometry(double Width, double Height, ImmutableArray<WordTextLineGeometry> Lines);
+internal sealed record WordTextPageGeometry(double Width, double Height, ImmutableArray<WordTextLineGeometry> Lines)
+{
+    internal Guid? InkAnchor { get; init; }
+    internal ImmutableArray<WordFigurePlacement> Ink { get; init; } = [];
+}
 
 public static partial class DocumentOutput
 {
@@ -40,6 +44,8 @@ public static partial class DocumentOutput
             private double _width, _height;
 
             internal int PageNumber { get; } = pageNumber;
+            internal Guid? InkAnchor { get; set; }
+            internal List<WordFigurePlacement> Ink { get; } = [];
 
             internal void Begin(PageSetup setup)
             {
@@ -48,7 +54,7 @@ public static partial class DocumentOutput
             }
 
             internal WordTextPageGeometry Complete() => _width > 0 && _height > 0
-                ? new(_width, _height, _lines.ToImmutable())
+                ? new(_width, _height, _lines.ToImmutable()) { InkAnchor = InkAnchor, Ink = [.. Ink] }
                 : throw new ArgumentOutOfRangeException(nameof(PageNumber), "页面在当前版式中不存在。");
 
             internal void AddLine(ParagraphLine line, float x, float y, float width, float ascent, FixedPageRect clip,

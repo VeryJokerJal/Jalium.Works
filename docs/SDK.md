@@ -1419,6 +1419,29 @@ WordSdk.ApplyCharacterFormat(word, range, change);
 
 DOCX 使用 [w:em 字符属性](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.wordprocessing.emphasis?view=openxml-3.0.1) 和[原生取值](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.wordprocessing.emphasismarkvalues?view=openxml-3.0.1)。JWORK 保留模型。HTML 使用 `text-emphasis-style` 和 [`text-emphasis-position`](https://developer.mozilla.org/en-US/docs/Web/CSS/Reference/Properties/text-emphasis-position) 的支持子集。ODT 将圆点、空心圈和逗号形标记分别写为 [ODF 的 `style:text-emphasize`](https://docs.oasis-open.org/office/OpenDocument/v1.3/os/part3-schema/OpenDocument-v1.3-os-part3-schema.pdf#page=745) 中的 `disc`、`circle` 和 `accent`。导入其他形状或不支持的位置时会提示 `ODT-EMPHASIS`。RTF 导出会提示着重号丢失。 [完整无窗口示例](../samples/Jalium.Works.Sdk.Headless/WordEmphasisExample.cs)
 
+### Word 墨迹与批注
+
+在分页视图按 Ctrl+Shift+I，选择钢笔、橡皮或选择工具。Shift 点按用于增减选区，Ctrl+A 选中本页笔迹。拖动或用方向键平移，Shift 加方向键每次移动 10 磅。Delete 删除选中笔迹，Esc 依次取消当前操作、取消选择、退出手写。批注和转写框支持 Ctrl+Shift+Enter 添加批注及 Ctrl+Enter 插入文字。触摸输入用于单指滚动、双指缩放，笔接触期间忽略触摸。实体设备的掌拒、倾角、压感和翻转橡皮仍需按驱动逐项验证。
+
+```csharp
+var preview = await WordSdk.OpenPagePreviewAsync(session);
+var layout = (await preview.RenderPageAsync(1)).TextLayout;
+if (layout.InkAnchorParagraphId is Guid anchor)
+{
+    Guid stroke = WordSdk.AddInk(session, anchor,
+        [new(60, 120, .25f), new(120, 120, .9f, 15, -8, 60)],
+        color: "#405ED1", width: 2.4, expectedRevision: layout.Revision);
+    WordSdk.TransformInk(session, [stroke], deltaX: 8, deltaY: 4, rotation: 15);
+    WordSdk.AnnotateInk(session, [stroke], "林", "请补充本季度数据");
+}
+```
+
+`TextInkPoint` 使用以纸张左上为原点的磅坐标。压力在 0 至 1 之间，两个倾角均为 −90 至 90 度，最后一项为从落笔开始的非递减毫秒数。每笔最多 8192 个点，文档最多 100000 个点。变换保存在图形框和锚点上，`WordSdk.GetInk` 返回的原始点始终保留。批注使用 Word 正文锚点，擦除保留讨论。分页后通过新一版 `WordPageTextLayout.Ink` 和 `HitTestInk` 查询实际位置。仅有上页续段或表格的页面可能没有可用锚点。请在该页保留一个起始正文段落。
+
+宿主可提供 `IWordInkRecognizer`，赋给 `WordEditor.InkRecognizer` 或显式传入 `WordSdk.RecognizeInkAsync`。仅将所选图形交给识别器。调用 `WordSdk.InsertInkText` 时提供原会话、识别预览、目标插入点和可选的校对结果。会话或修订变化会使预览失效。转写、变换和整笔擦除分别可撤销。示例见 [WordInkExample.cs](../samples/Jalium.Works.Sdk.Headless/WordInkExample.cs)。
+
+JWORK 保存完整模型。DOCX 的 DrawingML 自定义路径提供压力轮廓，`urn:jalium-works:word-ink:1` 扩展保存原始采样及批注关联。其他编辑器可以显示矢量轮廓，删除扩展后无法恢复采样。若轮廓经外部改写，Works 保留原生对象并给出兼容提示。暂不支持导入外部 Office InkML 笔迹。PNG 与 PDF 使用相同的矢量轮廓。
+
 ### Word 听写与转录
 
 在正文选定插入点后打开「审阅 → 听写与转录」。连续听写会合并片段，访谈转录按片段生成段落。可手动修改讲者、正文和起止时间，试听所选区间，再预览时间戳和讲者对成稿的影响。面板内的 Esc 停止录音或播放，预览时返回校对，关闭草稿时可选「暂存」。暂存只在当前编辑器会话中保留，关闭文件前请另存 WAV 和 WebVTT。
