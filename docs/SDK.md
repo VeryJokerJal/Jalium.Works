@@ -602,6 +602,31 @@ if (synced.OnlineMeeting is { State: CalendarOnlineMeetingState.Ready } link)
 
 调用方应在失败后重新读取日历快照，按最新修订重试。服务必须为同一账号和外部标识提供幂等创建，并在更新及删除时校验所属关系。日历文件包含加入链接和组织者标识，请像保护日程内容一样限制访问。参见 [离线 SDK 示例](../samples/Jalium.Works.Sdk.Headless/CalendarOnlineMeetingExample.cs) 和 [模拟 Graph 协议测试](../tests/Jalium.Works.Tests/CalendarOnlineMeetingTests.cs)。这两组检查不会连接真实租户。
 
+### 迁移本地邮件和归档
+
+在「邮件 → 归档迁移」选择文件。窗口中可以核对文件名和数量，按 `Ctrl+O` 更换文件，按 `Ctrl+Enter` 开始。桌面直接打开 MSG、PST 或 MBOX 也会先进入待迁移列表。直接打开单独的 EML 沿用收件箱导入流程。宿主可调用 `MailWorkspace.PreviewMigrationAsync` 打开待迁移列表。
+
+| 来源 | 迁移内容 | 限制 |
+| --- | --- | --- |
+| EML | 保留原始邮件字节和附件 | 单封最多 32 MB |
+| [mboxrd](https://manpages.debian.org/testing/qmail/mbox.5qmail.en.html) | 逐封读取 `From ` 信封行，用字节偏移定位，正文行解除一层 `>From ` 转义 | 扩展名为 .mbox 或 .mbx，每行最多 1 MB。其他同名容器或分隔规则可能不兼容 |
+| [MSG](https://learn.microsoft.com/en-us/openspecs/exchange_server_protocols/ms-oxmsg/621801cb-b617-474c-bce6-69037d73461a) | 从复合文件读取普通邮件、收件人及按值保存的附件，转换为 EML | 不启动 Outlook，不追踪外部文件。无法保真转换的嵌入对象、仅含压缩 RTF 的正文和受保护邮件会列为格式受限 |
+| [PST](https://learn.microsoft.com/en-us/openspecs/office_file_formats/ms-pst/c9876f5a-664b-46a3-9887-ba63f113abf5) | 读取未编码、未加密的 Unicode v23 文件，按节点编号定位普通邮件，按 MSG 相同的范围转换 | 不读取受密码保护的存储。邮件统一进入本地归档，不重建文件夹树。索引损坏时跳过该文件，单封数据块损坏时继续下一封 |
+
+```csharp
+var mailbox = await MailSdk.OpenWorkspaceAsync(directory, token);
+string[] files = [Path.GetFullPath("review.msg"), Path.GetFullPath("team.mbox")];
+var result = await mailbox.MigrateArchivesAsync(files, cancellationToken: token);
+await using var output = File.Create("migration.json");
+await result.WriteJsonAsync(output, CancellationToken.None);
+```
+
+每批最多 256 个文件、1 GB，单个邮箱文件上限 512 MB，报告最多 2,000 项。邮箱本身上限 500 封、512 MB。迁移不会执行收件箱规则或发送邮件。每封独立保存，按完整 EML 字节识别重复项，已有邮件保留原文件夹和标记。相同主题或相同 Message-ID 的不同邮件仍可分别导入。不同容器转换出的字节可能不同。
+
+按 `Esc` 停止时保留已写入的邮件，检查 `Cancelled` 和 `LimitReached` 判断是否处理完。达到报告上限时先拆分源归档，再导入未处理部分。按 `Ctrl+S` 导出 JSON。报告只记录文件名、序号、位置、处理结果、说明和对应的本地邮件标识。隔离项保留在原文件内，工作区不留第二份损坏数据。报告含文件名，应和归档一样限制访问。
+
+[SDK 示例](../samples/Jalium.Works.Sdk.Headless/MailMigrationExample.cs) 使用合成 MBOX 验证中间损坏和重复导入。[迁移测试](../tests/Jalium.Works.Tests/MailMigrationTests.cs) 使用程序生成的 MSG 和 PST。尚未用真实 Outlook 导出的文件做互操作验收。
+
 ### 收件规则和自动回复
 
 在 `MailWorkspace` 中选择一封邮件，打开「收件规则」。左侧是执行顺序，窄窗口点选一条后进入编辑。按 `Ctrl+S` 保存，`Alt+↑`、`Alt+↓` 调整已保存规则的顺序，`Esc` 返回。切换或退出前会询问是否放弃未保存的编辑。模拟会包含当前编辑，只有「应用到本封」会在确认后对旧邮件执行已保存的本机规则。

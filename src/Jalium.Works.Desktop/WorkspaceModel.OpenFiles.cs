@@ -23,12 +23,13 @@ internal sealed partial class WorkspaceModel
     }
 
     private const string DiagramPatterns = "*.jdiagram;*.vsdx;*.vsdm;*.vsd";
+    private const string MailPatterns = "*.eml;*.msg;*.pst;*.mbox;*.mbx";
 
     private static OpenFileDialog LocalFilePicker(bool pdfOnly, bool multiselect = true) => new()
     {
         Title = pdfOnly ? "打开 PDF" : "浏览本机文件",
         Filter = pdfOnly ? "PDF 文档 (*.pdf)|*.pdf|所有文件 (*.*)|*.*" :
-            $"支持的文件|{WordFilePatterns};{WorkbookPackageFormat.OpenWorkbookPatterns};{PresentationPatterns};*.pdf;*.jwork;*.csv;*.tsv;*.jnotes;*.jplan;{DiagramPatterns};*.eml;*.ics;*.vcf|文字文档和模板|{WordFilePatterns}|工作簿与分隔文本|{WorkbookPackageFormat.OpenWorkbookPatterns};*.csv;*.tsv|演示文稿|{PresentationPatterns}|项目计划 (*.jplan)|*.jplan|图示与 Visio 导入|{DiagramPatterns}|笔记 (*.jnotes)|*.jnotes|邮件 (*.eml)|*.eml|日历 (*.ics)|*.ics|联系人 (*.vcf)|*.vcf|所有文件 (*.*)|*.*",
+            $"支持的文件|{WordFilePatterns};{WorkbookPackageFormat.OpenWorkbookPatterns};{PresentationPatterns};*.pdf;*.jwork;*.csv;*.tsv;*.jnotes;*.jplan;{DiagramPatterns};{MailPatterns};*.ics;*.vcf|文字文档和模板|{WordFilePatterns}|工作簿与分隔文本|{WorkbookPackageFormat.OpenWorkbookPatterns};*.csv;*.tsv|演示文稿|{PresentationPatterns}|项目计划 (*.jplan)|*.jplan|图示与 Visio 导入|{DiagramPatterns}|笔记 (*.jnotes)|*.jnotes|邮件与归档|{MailPatterns}|日历 (*.ics)|*.ics|联系人 (*.vcf)|*.vcf|所有文件 (*.*)|*.*",
         Multiselect = multiselect
     };
 
@@ -63,11 +64,16 @@ internal sealed partial class WorkspaceModel
         try
         {
             var personalPage = PersonalPage(path);
+            if (personalPage == WorkspacePage.Mail && IsMailArchive(path) && PreferMailPreview(path))
+            {
+                await (_group.Primary ?? this).OpenPersonalFileAsync(path, WorkspacePage.Mail, activate);
+                return;
+            }
             DocumentSession? session;
             try { session = await OpenOfficeSessionAsync(path, allowPrompt: activate, autoShow: autoShow); }
             catch (Exception error) when (personalPage is { } page &&
                 (error is UnrecognizedDocumentFormatException ||
-                 IsVisioSource(path) && error is InvalidDataException or NotSupportedException))
+                 (IsVisioSource(path) || IsMailArchive(path)) && error is InvalidDataException or NotSupportedException))
             {
                 await (_group.Primary ?? this).OpenPersonalFileAsync(path, page, activate);
                 return;
@@ -85,12 +91,26 @@ internal sealed partial class WorkspaceModel
         finally { _group.PendingPaths.Remove(path); }
     }
 
+    private static bool IsMailArchive(string path) =>
+        Path.GetExtension(path).ToLowerInvariant() is ".msg" or ".mbox" or ".mbx" or ".pst";
+
+    private static bool PreferMailPreview(string path)
+    {
+        // Skip the document-sized read for large mailboxes. Keep content-based detection for renamed Office files.
+        using var input = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+        if (input.Length > DocumentStore.MaximumFileBytes) return true;
+        Span<byte> prefix = stackalloc byte[5];
+        int length = input.ReadAtLeast(prefix, prefix.Length, throwOnEndOfStream: false);
+        return prefix[..length].StartsWith("!BDN"u8) || prefix[..length].StartsWith("From "u8);
+    }
+
     private static bool IsVisioSource(string path) =>
         Path.GetExtension(path).ToLowerInvariant() is ".vsdx" or ".vsdm" or ".vsd";
 
     private static WorkspacePage? PersonalPage(string path) => Path.GetExtension(path).ToLowerInvariant() switch
     {
         ".eml" => WorkspacePage.Mail,
+        _ when IsMailArchive(path) => WorkspacePage.Mail,
         ".jplan" => WorkspacePage.Project,
         ".jdiagram" => WorkspacePage.Visio,
         _ when IsVisioSource(path) => WorkspacePage.Visio,

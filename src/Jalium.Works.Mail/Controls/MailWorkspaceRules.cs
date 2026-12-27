@@ -29,7 +29,7 @@ public sealed partial class MailWorkspace
 
     private void OnRulesSize(object sender, SizeChangedEventArgs e) => _view.Rules.Resize(e.NewSize.Width);
 
-    private void FocusRulePart(string name) => _ = Dispatcher.BeginInvoke(() =>
+    private void FocusMailPart(string name) => _ = Dispatcher.BeginInvoke(() =>
     {
         if (_disposed || GetTemplateChild("PART_" + name) is not Control { IsVisible: true, IsEnabled: true } part) return;
         part.Focus();
@@ -75,7 +75,7 @@ public sealed partial class MailWorkspace
                 await RefreshDeliveryAsync(Token);
                 await RefreshAsync(Token);
                 Report("");
-                _owner.FocusRulePart("OpenRules");
+                _owner.FocusMailPart("OpenRules");
             });
         }
     }
@@ -216,7 +216,7 @@ public sealed partial class MailWorkspace
             Resize(_owner.ActualWidth);
             Load(Visible.FirstOrDefault(), detail: false);
             Preview = _history;
-            _owner.FocusRulePart("NewRule");
+            _owner.FocusMailPart("NewRule");
         }
 
         internal void Resize(double width)

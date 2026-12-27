@@ -1,14 +1,23 @@
 using System.Text;
 using static System.Buffers.Binary.BinaryPrimitives;
 
+#if WORKS_MAIL_STORAGE
+namespace Jalium.Works.Mail.Storage;
+#else
 namespace Jalium.Works.Engine;
+#endif
 
-/// <summary>Reads the streams in the root of a Compound File Binary storage.</summary>
+/// <summary>Reads root streams, with optional bounded traversal of nested Compound File Binary storages.</summary>
 internal sealed class CompoundFileReader
 {
     private const uint Free = 0xffff_ffff, End = 0xffff_fffe, FatSector = 0xffff_fffd, DifatSector = 0xffff_fffc;
     private const int MiniSectorSize = 64, MiniCutoff = 4096, DirectoryEntrySize = 128;
     private const int MaximumDirectoryEntries = 65_536;
+#if WORKS_MAIL_STORAGE
+    private const int MaximumBytes = MailMime.MaximumMessageBytes;
+#else
+    private const int MaximumBytes = DocumentStore.MaximumFileBytes;
+#endif
     private static readonly UnicodeEncoding Unicode = new(bigEndian: false, byteOrderMark: false, throwOnInvalidBytes: true);
     private readonly byte[] _bytes;
     private readonly CancellationToken _token;
@@ -26,11 +35,11 @@ internal sealed class CompoundFileReader
 
     internal static bool Matches(ReadOnlySpan<byte> header) => header.StartsWith<byte>([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1]);
 
-    internal CompoundFileReader(byte[] bytes, CancellationToken token)
+    internal CompoundFileReader(byte[] bytes, CancellationToken token, bool includeChildren = false)
     {
         _bytes = bytes;
         _token = token;
-        if (bytes.Length is < 512 or > DocumentStore.MaximumFileBytes || !Matches(bytes)) throw Invalid("文件头");
+        if (bytes.Length is < 512 or > MaximumBytes || !Matches(bytes)) throw Invalid("文件头");
         var header = bytes.AsSpan(0, 512);
         ushort version = ReadUInt16LittleEndian(header[26..]);
         _sectorSize = (version, ReadUInt16LittleEndian(header[30..])) switch { (3, 9) => 512, (4, 12) => 4096, _ => 0 };
@@ -50,7 +59,7 @@ internal sealed class CompoundFileReader
             throw Invalid("目录链");
         _root = ReadEntry(directory.AsSpan(0, DirectoryEntrySize), version);
         if (_root.Type != 5) throw Invalid("根目录");
-        IndexRootEntries(directory, version);
+        IndexEntries(directory, version, includeChildren);
         _firstMiniFat = ReadUInt32LittleEndian(header[60..]);
         uint miniSectors = ReadUInt32LittleEndian(header[64..]);
         if (miniSectors > _sectorCount || miniSectors > 8 * 1024 * 1024 / _sectorSize)
@@ -59,6 +68,7 @@ internal sealed class CompoundFileReader
     }
 
     internal bool Contains(string name) => _entries.ContainsKey(name);
+    internal IEnumerable<string> Storages => _entries.Where(pair => pair.Value.Type == 1).Select(pair => pair.Key);
 
     internal byte[]? Stream(string name, int maximumBytes)
     {
@@ -118,22 +128,29 @@ internal sealed class CompoundFileReader
         }
     }
 
-    private void IndexRootEntries(byte[] directory, ushort version)
+    private void IndexEntries(byte[] directory, ushort version, bool includeChildren)
     {
-        var remaining = new Stack<uint>();
+        var remaining = new Stack<(uint Index, string Path, int Depth)>();
         var visited = new HashSet<uint>();
-        remaining.Push(_root.Child);
-        while (remaining.TryPop(out uint index))
+        remaining.Push((_root.Child, "", 0));
+        while (remaining.TryPop(out var item))
         {
             _token.ThrowIfCancellationRequested();
+            var (index, path, depth) = item;
             if (index == Free) continue;
             if (index == 0 || index >= directory.Length / DirectoryEntrySize || !visited.Add(index))
                 throw Invalid("目录项关系");
             var entry = ReadEntry(directory.AsSpan((int)index * DirectoryEntrySize, DirectoryEntrySize), version);
-            if (entry.Type is not (1 or 2) || !_entries.TryAdd(entry.Name, entry))
+            string name = path + entry.Name;
+            if (entry.Type is not (1 or 2) || includeChildren && entry.Name.Contains('/') || !_entries.TryAdd(name, entry))
                 throw Invalid("目录项类型或重复名称");
-            remaining.Push(entry.Right);
-            remaining.Push(entry.Left);
+            remaining.Push((entry.Right, path, depth));
+            remaining.Push((entry.Left, path, depth));
+            if (includeChildren && entry.Type == 1 && entry.Child != Free)
+            {
+                if (depth >= 12) throw Invalid("目录嵌套层数");
+                remaining.Push((entry.Child, name + "/", depth + 1));
+            }
         }
     }
 

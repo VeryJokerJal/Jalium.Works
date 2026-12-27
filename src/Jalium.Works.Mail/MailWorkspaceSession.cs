@@ -57,17 +57,31 @@ public sealed partial class MailWorkspaceSession
     {
         if (!Enum.IsDefined(folder)) throw new ArgumentOutOfRangeException(nameof(folder));
         byte[] data = await MailMime.ReadEmlAsync(source, cancellationToken).ConfigureAwait(false);
+        return (await ImportMessageAsync(data, folder, false, cancellationToken).ConfigureAwait(false)).Conversation;
+    }
+
+    private async Task<(MailConversationItem Conversation, bool Added)> ImportMessageAsync(byte[] data, MailFolder folder,
+        bool migration, CancellationToken cancellationToken)
+    {
+        if (data.Length is 0 or > MailMime.MaximumMessageBytes) throw new InvalidDataException("归档邮件为空或已超过 32 MB。");
         string id = MailMime.Identity(data);
         var message = await MailMime.InspectAsync(id, data, cancellationToken).ConfigureAwait(false);
+        if (migration && message.From.IsEmpty && message.To.IsEmpty && string.IsNullOrWhiteSpace(message.Subject) &&
+            string.IsNullOrWhiteSpace(message.MessageId) && message.Date is null)
+            throw new InvalidDataException("归档项中没有可识别的邮件头。");
         await using var handle = await AcquireAsync(cancellationToken).ConfigureAwait(false);
         var state = await ReadAsync(cancellationToken).ConfigureAwait(false);
         if (state.Messages.FirstOrDefault(entry => entry.Item.Id == id) is { } known)
-            return new(known.Item, Remember(id, message));
+            return (new(known.Item, Remember(id, message)), false);
         if (state.Messages.Length >= MaximumMessages || state.Messages.Sum(entry => (long)entry.Size) + data.Length > MaximumStoredBytes)
-            throw new InvalidDataException("本地邮箱已达到 500 封邮件或 512 MB 的上限。");
+        {
+            const string full = "本地邮箱已达到 500 封邮件或 512 MB 的上限。";
+            if (migration) throw new MailboxFullException(full);
+            throw new InvalidDataException(full);
+        }
 
         var item = new MailItem(id, folder, false, false, [], DateTimeOffset.UtcNow);
-        var entry = ProcessNewMessage(state, new(item, data.Length), message);
+        var entry = migration ? new MailStoreEntry(item, data.Length) : ProcessNewMessage(state, new(item, data.Length), message);
         string path = MessagePath(id);
         await MailLocalFiles.WriteAtomicAsync(path, (file, token) => file.WriteAsync(data.AsMemory(), token).AsTask(), cancellationToken).ConfigureAwait(false);
         try
@@ -80,7 +94,7 @@ public sealed partial class MailWorkspaceSession
             File.Delete(path);
             throw;
         }
-        return new(entry.Item, Remember(id, message));
+        return (new(entry.Item, Remember(id, message)), true);
     }
 
     public async Task<MailConversationItem> GetMessageAsync(string id, CancellationToken cancellationToken = default)

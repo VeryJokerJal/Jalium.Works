@@ -227,6 +227,11 @@ internal static class MailMime
     private static string AttachmentName(MimeEntity part, int index)
     {
         string value = part is MimePart leaf ? leaf.FileName ?? "" : part.ContentDisposition?.FileName ?? $"邮件附件-{index + 1}.eml";
+        return SafeAttachmentName(value, index);
+    }
+
+    internal static string SafeAttachmentName(string value, int index)
+    {
         value = value.Replace('\\', '/');
         value = SafeText(value[(value.LastIndexOf('/') + 1)..], 180, singleLine: true);
         value = string.Concat(value.Select(character => "<>:\"|?*".Contains(character) ? '_' : character)).Trim(' ', '.');

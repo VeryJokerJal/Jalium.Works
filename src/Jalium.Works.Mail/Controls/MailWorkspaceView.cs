@@ -29,6 +29,12 @@ public sealed partial class MailWorkspace
         {
             _owner = owner;
             Rules = new RuleTools(owner);
+            Migration = new MigrationTools(owner, LeaveMigrationAsync);
+            Rules.PropertyChanged += (_, e) => { if (e.PropertyName == nameof(Rules.MailVisibility)) Notify(nameof(MailPageVisibility)); };
+            Migration.PropertyChanged += (_, e) => { if (e.PropertyName == nameof(Migration.IsOpen)) Notify(nameof(MailPageVisibility)); };
+            OpenMigration = Action(() => PreviewMigrationAsync(null));
+            NavigateMailbox = Action(SwitchMailboxPage);
+            ToggleReaderActions = Action(ToggleActions);
             OpenRulesCommand = Action(OpenRulesAsync);
             _autosave = new DispatcherTimer(DispatcherPriority.Background, owner.Dispatcher) { Interval = TimeSpan.FromMilliseconds(650) };
             _autosave.Tick += SaveTick;
@@ -301,8 +307,8 @@ public sealed partial class MailWorkspace
         private async Task ExportAsync()
         {
             if (_selected is not { } current) return;
-            if (await _owner.SaveFileAsync("导出原始 EML", "邮件.eml", "EML 邮件|*.eml",
-                    output => Session.ExportEmlAsync(current.Item.Id, output, Token))) Report("已导出原始邮件。");
+            if (await _owner.SaveFileAsync("导出 EML", "邮件.eml", "EML 邮件|*.eml",
+                    output => Session.ExportEmlAsync(current.Item.Id, output, Token))) Report("已导出本地 EML。");
         }
 
         private async Task ExportDraftAsync()
@@ -324,6 +330,7 @@ public sealed partial class MailWorkspace
             if (message is not null) SetOutboxOpen(false);
             var previousId = _selected?.Item.Id;
             _selected = message;
+            RevealMailbox();
             if (previousId != message?.Item.Id) RefreshTaskSelection();
             Attachments.Clear();
             if (message is not null)
@@ -346,6 +353,7 @@ public sealed partial class MailWorkspace
                 DelayMinutes = "0";
             }
             _draft = _saved = draft;
+            RevealMailbox();
             HideRecipients();
             Changed(nameof(DraftFrom), nameof(DraftTo), nameof(DraftCc), nameof(DraftBcc), nameof(DraftSubject), nameof(DraftBody), nameof(DraftStatus),
                 nameof(DraftVisibility), nameof(ReaderVisibility), nameof(WelcomeVisibility));
@@ -366,7 +374,7 @@ public sealed partial class MailWorkspace
 
         private void Requery()
         {
-            foreach (var command in new[] { OpenRulesCommand, NewDraftCommand, ImportCommand, SearchCommand, ClearSearchCommand, ArchiveCommand, JunkCommand,
+            foreach (var command in new[] { OpenMigration, NavigateMailbox, ToggleReaderActions, OpenRulesCommand, NewDraftCommand, ImportCommand, SearchCommand, ClearSearchCommand, ArchiveCommand, JunkCommand,
                 TrashCommand, InboxCommand, ReadCommand, FlagCommand, ExportCommand, SaveDraftCommand, ExportDraftCommand, CloseDraftCommand,
                 ToggleRecipientsCommand, RememberSenderCommand, CreateTaskCommand, ToggleTaskCommand, ShowTaskCommand }) command.Requery();
             foreach (var row in Folders) row.Open.Requery();

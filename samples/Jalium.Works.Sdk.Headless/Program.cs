@@ -254,6 +254,7 @@ await WordPhoneticGuideExample.RunAsync(token);
 await WordSpeechExample.RunAsync(token);
 await WordInkExample.RunAsync(token);
 await MailRulesExample.RunAsync(token);
+await MailMigrationExample.RunAsync(token);
 await CalendarSchedulingExample.RunAsync(token);
 await CalendarOnlineMeetingExample.RunAsync(token);
 await PowerPointCaptionExample.RunAsync(token);

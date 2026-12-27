@@ -28,6 +28,8 @@ public sealed partial class MailWorkspace : Control, IDisposable
 
     static MailWorkspace() => DefaultStyleKeyProperty.OverrideMetadata(typeof(MailWorkspace), new FrameworkPropertyMetadata(typeof(MailWorkspace)));
 
+    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(MigrationTools))]
+    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(MigrationRow))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(RuleTools))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(RuleRow))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(MailView))]
@@ -41,6 +43,8 @@ public sealed partial class MailWorkspace : Control, IDisposable
     {
         _view = new(this);
         SetValue(TemplateStateKey, _view);
+        PreviewKeyDown += MailKeys;
+        SizeChanged += OnMailboxSize;
         PreviewKeyDown += RulesKey;
         Loaded += OnLoaded;
         Unloaded += OnUnloaded;
@@ -54,12 +58,15 @@ public sealed partial class MailWorkspace : Control, IDisposable
         if (_surface is not null) _surface.ClearValue(DataContextProperty);
         if (_search is not null) _search.KeyDown -= SearchKey;
         DetachRules();
+        DetachMigration();
         base.OnApplyTemplate();
         _surface = GetTemplateChild("PART_EditorSurface") as FrameworkElement;
         _search = GetTemplateChild("PART_MailSearch") as TextBox;
         if (_surface is not null) _surface.DataContext = TemplateState;
         if (_search is not null) _search.KeyDown += SearchKey;
         AttachRules();
+        AttachMigration();
+        _view.ResizeMailbox(ActualWidth);
     }
 
     public async Task ImportFileAsync(string path, CancellationToken cancellationToken = default)
@@ -68,7 +75,9 @@ public sealed partial class MailWorkspace : Control, IDisposable
         ArgumentException.ThrowIfNullOrWhiteSpace(path);
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token, cancellationToken);
         await ReadyAsync(linked.Token);
-        await _view.ImportAsync(Path.GetFullPath(path), linked.Token);
+        if (Path.GetExtension(path).ToLowerInvariant() is ".msg" or ".mbox" or ".mbx" or ".pst")
+            await _view.PreviewMigrationAsync([Path.GetFullPath(path)]);
+        else await _view.ImportAsync(Path.GetFullPath(path), linked.Token);
     }
 
     public Task FlushAsync(CancellationToken cancellationToken = default) => _view.FlushAsync(cancellationToken);
@@ -78,15 +87,21 @@ public sealed partial class MailWorkspace : Control, IDisposable
         ObjectDisposedException.ThrowIf(_disposed, this);
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token, cancellationToken);
         await ReadyAsync(linked.Token);
-        return await _view.RevealMessageAsync(messageId, linked.Token);
+        if (_view.Migration.Busy) return false;
+        bool found = await _view.RevealMessageAsync(messageId, linked.Token);
+        if (found) _view.Migration.Close();
+        return found;
     }
 
     public void Dispose()
     {
         if (_disposed) return;
         _disposed = true;
+        PreviewKeyDown -= MailKeys;
+        SizeChanged -= OnMailboxSize;
         PreviewKeyDown -= RulesKey;
         DetachRules();
+        DetachMigration();
         Loaded -= OnLoaded;
         Unloaded -= OnUnloaded;
         if (_search is not null) _search.KeyDown -= SearchKey;

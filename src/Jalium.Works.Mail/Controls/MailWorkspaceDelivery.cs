@@ -83,7 +83,7 @@ public sealed partial class MailWorkspace
         public WorksCommand ClearFilesCommand { get; }
         public WorksCommand QueueDraftCommand { get; }
         public bool OutboxCurrent => _outboxOpen;
-        public Visibility OutboxVisibility => UiState.Visible(_outboxOpen);
+        public Visibility OutboxVisibility => UiState.Visible(_outboxOpen && !NavOpen);
         public Visibility MessageWorkspaceVisibility => UiState.Visible(!_outboxOpen);
         public Visibility EmptyOutboxVisibility => UiState.Visible(OutboxRows.Count == 0);
         public Visibility AccountOptionsVisibility => UiState.Visible(ActiveAccount is not null);
@@ -167,6 +167,7 @@ public sealed partial class MailWorkspace
         {
             if (_outboxOpen == open) return;
             _outboxOpen = open;
+            RevealMailbox();
             Changed(nameof(OutboxCurrent), nameof(OutboxVisibility), nameof(MessageWorkspaceVisibility));
         }
 

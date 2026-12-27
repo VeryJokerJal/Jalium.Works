@@ -212,19 +212,69 @@
     </sdk:WorkButton>
   </DataTemplate>
 
+  <DataTemplate x:Key="Mail.MigrationRow">
+    <Border BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,0,0,1" Padding="2,14" automation:AutomationProperties.Name="{Binding AccessibleName}">
+      <DockPanel LastChildFill="True">
+        <sdk:WorkButton DockPanel.Dock="Right" Content="打开" AccessibleName="{Binding AccessibleName}" Command="{Binding Open}" Style="{StaticResource Works.Outline}"
+                        Visibility="{Binding OpenVisibility}" VerticalAlignment="Center" Height="32" Padding="12,0" Margin="10,0,0,0" />
+        <StackPanel>
+          <DockPanel LastChildFill="True">
+            <Border DockPanel.Dock="Left" Padding="9,4" CornerRadius="6" Margin="0,0,10,0">
+              <Border.Style>
+                <Style TargetType="Border">
+                  <Setter Property="Background" Value="{DynamicResource Works.BlueTint}" />
+                  <Style.Triggers>
+                    <DataTrigger Binding="{Binding IsAdded}" Value="True"><Setter Property="Background" Value="{DynamicResource Works.GreenTint}" /></DataTrigger>
+                    <DataTrigger Binding="{Binding IsDuplicate}" Value="True"><Setter Property="Background" Value="{DynamicResource Works.Rail}" /></DataTrigger>
+                    <DataTrigger Binding="{Binding IsUnsupported}" Value="True"><Setter Property="Background" Value="{DynamicResource Works.WarnTint}" /></DataTrigger>
+                    <DataTrigger Binding="{Binding IsError}" Value="True"><Setter Property="Background" Value="{DynamicResource Works.RedTint}" /></DataTrigger>
+                  </Style.Triggers>
+                </Style>
+              </Border.Style>
+              <TextBlock FontSize="13" FontWeight="SemiBold" Text="{Binding Label}">
+                <TextBlock.Style>
+                  <Style TargetType="TextBlock">
+                    <Setter Property="Foreground" Value="{DynamicResource Works.Blue}" />
+                    <Style.Triggers>
+                      <DataTrigger Binding="{Binding IsAdded}" Value="True"><Setter Property="Foreground" Value="{DynamicResource Works.Green}" /></DataTrigger>
+                      <DataTrigger Binding="{Binding IsDuplicate}" Value="True"><Setter Property="Foreground" Value="{DynamicResource Works.Secondary}" /></DataTrigger>
+                      <DataTrigger Binding="{Binding IsUnsupported}" Value="True"><Setter Property="Foreground" Value="{DynamicResource Works.Warn}" /></DataTrigger>
+                      <DataTrigger Binding="{Binding IsError}" Value="True"><Setter Property="Foreground" Value="{DynamicResource Works.Red}" /></DataTrigger>
+                    </Style.Triggers>
+                  </Style>
+                </TextBlock.Style>
+              </TextBlock>
+            </Border>
+            <TextBlock Style="{StaticResource Works.BodyText}" FontWeight="SemiBold" Text="{Binding Name}" ToolTip="{Binding Name}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+          </DockPanel>
+          <TextBlock Style="{StaticResource Works.SecondaryText}" Margin="0,7,0,0" Text="{Binding Location}" TextWrapping="Wrap" />
+          <TextBlock Style="{StaticResource Works.BodyText}" FontSize="14" Text="{Binding Detail}" Visibility="{Binding DetailVisibility}" LineHeight="21" TextWrapping="Wrap" Margin="0,5,0,0" />
+        </StackPanel>
+      </DockPanel>
+    </Border>
+  </DataTemplate>
+
   <Style TargetType="{x:Type mail:MailWorkspace}">
     <Setter Property="Template">
       <ControlTemplate TargetType="{x:Type mail:MailWorkspace}">
         <Grid x:Name="PART_EditorSurface" Background="{DynamicResource Works.Paper}">
           <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="*" /><RowDefinition Height="Auto" /></Grid.RowDefinitions>
-          <Border Grid.Row="0" Visibility="{Binding Rules.MailVisibility}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,0,0,1"
+          <Border Grid.Row="0" Visibility="{Binding MailPageVisibility}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,0,0,1"
                   Padding="17,10" Background="{DynamicResource Works.Surface}">
             <WrapPanel HorizontalSpacing="7" VerticalSpacing="6">
               <TextBlock Style="{StaticResource Works.SectionTitle}" FontSize="19" Text="邮件" VerticalAlignment="Center" Margin="1,0,12,0" />
+              <sdk:WorkButton x:Name="PART_MailboxNav" Command="{Binding NavigateMailbox}" Content="{Binding MailNavLabel}" Height="35"
+                              AccessibleName="{Binding MailNavName}" Visibility="{Binding MailNavVisibility}" Style="{StaticResource Works.Outline}" />
               <sdk:WorkButton Style="{StaticResource Works.Primary}" Content="新建邮件" Icon="&#xE710;" Height="35"
                               Command="{Binding NewDraftCommand}" AccessibleName="新建邮件" />
               <sdk:WorkButton Style="{StaticResource Works.Outline}" Content="导入 EML" Icon="&#xE8E5;" Height="35"
                               Command="{Binding ImportCommand}" AccessibleName="导入 EML 邮件" />
+              <sdk:WorkButton x:Name="PART_OpenMigration" Height="35" Command="{Binding OpenMigration}" AccessibleName="本地邮件归档迁移">
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                  <Path Data="M1,2 L18,2 L18,6 L1,6 Z M3,6 L3,16 L16,16 L16,6 M7,9 L12,9" Stroke="{DynamicResource Works.Accent}" StrokeThickness="1.45" Width="20" Height="18" />
+                  <TextBlock Style="{StaticResource Works.BodyText}" Text="归档迁移" Margin="7,0,0,0" VerticalAlignment="Center" />
+                </StackPanel>
+              </sdk:WorkButton>
               <sdk:WorkButton Style="{StaticResource Works.Outline}" Content="收取邮件" Icon="&#xE72C;" Height="35"
                               Command="{Binding RefreshInboxCommand}" AccessibleName="收取邮件" />
               <sdk:WorkButton x:Name="PART_OpenRules" Height="35" Command="{Binding OpenRulesCommand}" AccessibleName="收件规则与自动回复">
@@ -236,9 +286,9 @@
             </WrapPanel>
           </Border>
 
-          <Grid Grid.Row="1" Visibility="{Binding Rules.MailVisibility}">
-            <Grid.ColumnDefinitions><ColumnDefinition Width="155" /><ColumnDefinition Width="290" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
-            <Border Grid.Column="0" Background="{DynamicResource Works.Rail}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,0,1,0" Padding="10,17,10,10">
+          <Grid Grid.Row="1" Visibility="{Binding MailPageVisibility}">
+            <Grid.ColumnDefinitions><ColumnDefinition Width="Auto" /><ColumnDefinition Width="Auto" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+            <Border Grid.Column="0" Width="{Binding NavigationWidth}" Visibility="{Binding FolderRailVisibility}" Background="{DynamicResource Works.Rail}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,0,1,0" Padding="10,17,10,10">
               <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                 <StackPanel>
                   <TextBlock Style="{StaticResource Works.GroupLabel}" Text="文件夹" Margin="9,0,0,10" />
@@ -269,8 +319,8 @@
               </ScrollViewer>
             </Border>
 
-            <Border Grid.Column="1" Background="{DynamicResource Works.Surface}" BorderBrush="{DynamicResource Works.Line}"
-                    BorderThickness="0,0,1,0" Visibility="{Binding MessageWorkspaceVisibility}">
+            <Border Grid.Column="1" Width="{Binding MessageListWidth}" Background="{DynamicResource Works.Surface}" BorderBrush="{DynamicResource Works.Line}"
+                    BorderThickness="0,0,1,0" Visibility="{Binding ListVisibility}">
               <DockPanel LastChildFill="True">
                 <StackPanel DockPanel.Dock="Top" Margin="13,15,13,10">
                   <TextBlock Style="{StaticResource Works.SectionTitle}" FontSize="21" Text="{Binding Heading}" Margin="1,0,0,9" />
@@ -298,7 +348,7 @@
               </DockPanel>
             </Border>
 
-            <Grid Grid.Column="2" Background="{DynamicResource Works.Paper}" Visibility="{Binding MessageWorkspaceVisibility}">
+            <Grid Grid.Column="2" Background="{DynamicResource Works.Paper}" Visibility="{Binding ReadingVisibility}">
               <StackPanel Visibility="{Binding WelcomeVisibility}" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="22">
                 <Border Width="58" Height="58" CornerRadius="16" Background="{DynamicResource Works.Selection}" HorizontalAlignment="Center">
                   <sdk:WorkGlyph FontSize="25" Text="&#xE715;" Foreground="{DynamicResource Works.Accent}"
@@ -309,21 +359,30 @@
 
               <DockPanel Visibility="{Binding ReaderVisibility}" LastChildFill="True">
                 <Border DockPanel.Dock="Top" Background="{DynamicResource Works.Surface}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,0,0,1" Padding="15,8">
-                  <WrapPanel>
-                    <sdk:WorkButton Style="{StaticResource Works.Outline}" Height="31" Content="导出原始 EML" Command="{Binding ExportCommand}" Margin="0,0,5,0" />
-                    <sdk:WorkButton Height="31" Content="{Binding ReadLabel}" Command="{Binding ReadCommand}" Margin="0,0,4,0" />
-                    <sdk:WorkButton Height="31" Content="{Binding FlagLabel}" IsCurrent="{Binding IsFlagged}" Command="{Binding FlagCommand}" Icon="&#xE7C1;" Margin="0,0,4,0" />
-                    <sdk:WorkButton Height="31" Content="创建待办" Command="{Binding CreateTaskCommand}" Icon="&#xE9D5;" Visibility="{Binding CreateTaskVisibility}" Margin="0,0,4,0" />
-                    <sdk:WorkButton Height="31" Content="归档" Command="{Binding ArchiveCommand}" automation:AutomationProperties.Name="归档当前邮件" />
-                    <sdk:WorkButton Height="31" Content="垃圾邮件" Command="{Binding JunkCommand}" />
-                    <sdk:WorkButton Height="31" Content="回收站" Command="{Binding TrashCommand}" />
-                    <sdk:WorkButton Height="31" Content="保存发件人" Icon="&#xE779;" Command="{Binding RememberSenderCommand}" />
-                    <sdk:WorkButton Height="31" Content="移到收件箱" Command="{Binding InboxCommand}" Visibility="{Binding RestoreVisibility}" />
+                  <WrapPanel x:Name="PART_MessageActions" VerticalSpacing="4">
+                    <sdk:WorkButton x:Name="PART_ExportEml" Style="{StaticResource Works.Outline}" Height="32" Padding="9,0" Content="导出 EML" Command="{Binding ExportCommand}" Margin="0,0,5,0" />
+                    <sdk:WorkButton Height="32" Padding="9,0" Content="{Binding ReadLabel}" Command="{Binding ReadCommand}" Margin="0,0,4,0" />
+                    <sdk:WorkButton Height="32" Padding="9,0" Content="{Binding FlagLabel}" IsCurrent="{Binding IsFlagged}" Command="{Binding FlagCommand}" Icon="&#xE7C1;" Margin="0,0,4,0" />
+                    <StackPanel Orientation="Horizontal" Visibility="{Binding QuickTasksVisibility}">
+                      <sdk:WorkButton Height="31" Content="创建待办" Command="{Binding CreateTaskCommand}" Icon="&#xE9D5;" Visibility="{Binding CreateTaskVisibility}" Margin="0,0,4,0" />
+                      <sdk:WorkButton Height="31" Content="归档" Visibility="{Binding ArchiveVisibility}" Command="{Binding ArchiveCommand}" automation:AutomationProperties.Name="归档当前邮件" />
+                      <sdk:WorkButton Height="31" Content="移到收件箱" Command="{Binding InboxCommand}" Visibility="{Binding RestoreVisibility}" />
+                    </StackPanel>
+                    <sdk:WorkButton x:Name="PART_MoreMail" Height="32" Command="{Binding ToggleReaderActions}" Padding="10,0" Content="{Binding MoreLabel}"
+                                    IsCurrent="{Binding MoreReaderActions}" AccessibleName="展开或收起其他邮件操作" Visibility="{Binding MoreVisibility}" />
+                    <StackPanel Orientation="Horizontal" Visibility="{Binding OtherTasksVisibility}">
+                      <sdk:WorkButton Height="31" Content="创建待办" Command="{Binding CreateTaskCommand}" Icon="&#xE9D5;" Visibility="{Binding CreateTaskVisibility}" Margin="0,0,4,0" />
+                      <sdk:WorkButton Height="31" Content="归档" Visibility="{Binding ArchiveVisibility}" Command="{Binding ArchiveCommand}" automation:AutomationProperties.Name="归档当前邮件" />
+                      <sdk:WorkButton Height="31" Content="移到收件箱" Command="{Binding InboxCommand}" Visibility="{Binding RestoreVisibility}" />
+                    </StackPanel>
+                    <sdk:WorkButton Height="31" Content="垃圾邮件" Command="{Binding JunkCommand}" Visibility="{Binding ExtraActions}" />
+                    <sdk:WorkButton Height="31" Content="回收站" Command="{Binding TrashCommand}" Visibility="{Binding ExtraActions}" />
+                    <sdk:WorkButton Height="31" Content="保存发件人" Icon="&#xE779;" Command="{Binding RememberSenderCommand}" Visibility="{Binding ExtraActions}" />
                   </WrapPanel>
                 </Border>
                 <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                   <StackPanel Margin="23,20,23,21">
-                    <TextBlock Style="{StaticResource Works.SectionTitle}" FontSize="25" Text="{Binding Subject}" TextWrapping="Wrap"
+                    <TextBlock Style="{StaticResource Works.SectionTitle}" FontSize="{Binding MailSubjectSize}" Text="{Binding Subject}" TextWrapping="Wrap"
                                automation:AutomationProperties.Name="邮件主题" Margin="0,0,0,16" />
                     <Border Background="{DynamicResource Works.Surface}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="1"
                             CornerRadius="7" Margin="0,0,0,13" Padding="10,7" Visibility="{Binding TaskLinkVisibility}">
@@ -450,9 +509,101 @@
             </DockPanel>
           </Grid>
 
-          <Border Visibility="{Binding Rules.MailVisibility}" Grid.Row="2" BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,1,0,0" Background="{DynamicResource Works.Surface}" Padding="14,5">
+          <Border Visibility="{Binding MailPageVisibility}" Grid.Row="2" BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,1,0,0" Background="{DynamicResource Works.Surface}" Padding="14,5">
             <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Status}" TextTrimming="CharacterEllipsis" Height="16" />
           </Border>
+
+          <Grid x:Name="PART_MigrationSurface" Grid.RowSpan="3" Background="{DynamicResource Works.Paper}" Visibility="{Binding PanelVisibility}">
+            <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="*" /><RowDefinition Height="Auto" /></Grid.RowDefinitions>
+            <Border Background="{DynamicResource Works.Surface}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,0,0,1" Padding="13,9">
+              <WrapPanel HorizontalSpacing="13" VerticalSpacing="5">
+                <sdk:WorkButton x:Name="PART_MigrationBack" Command="{Binding Back}" AccessibleName="返回邮箱" ToolTip="返回邮箱 (Esc)" Padding="8,0">
+                  <StackPanel Orientation="Horizontal">
+                    <Path Data="M8,1 L2,7 L8,13 M2,7 L15,7" Stroke="{DynamicResource Works.Accent}" StrokeThickness="1.6" Width="16" Height="15" VerticalAlignment="Center" />
+                    <TextBlock Style="{StaticResource Works.BodyText}" Text="返回邮箱" Foreground="{DynamicResource Works.Accent}" Margin="7,0,0,0" />
+                  </StackPanel>
+                </sdk:WorkButton>
+                <TextBlock Style="{StaticResource Works.SectionTitle}" FontSize="18" Text="归档迁移" VerticalAlignment="Center" />
+                <sdk:WorkButton x:Name="PART_MigrationExport" Command="{Binding Export}" Content="导出报告" ToolTip="导出 JSON 报告 (Ctrl+S)" Style="{StaticResource Works.Outline}" Visibility="{Binding ReportVisibility}" />
+              </WrapPanel>
+            </Border>
+            <ScrollViewer x:Name="PART_MigrationScroll" Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+              <StackPanel MaxWidth="900" Margin="18,24,18,25">
+                <Border Background="{DynamicResource Works.Surface}" CornerRadius="14" BorderBrush="{DynamicResource Works.Line}" BorderThickness="1" Padding="20,20">
+                  <StackPanel>
+                    <DockPanel LastChildFill="True">
+                      <Border DockPanel.Dock="Left" Background="{DynamicResource Works.GreenTint}" CornerRadius="11" Width="46" Height="46" Margin="0,0,13,0">
+                        <Path Data="M2,3 L25,3 L25,9 L2,9 Z M4,9 L4,23 L23,23 L23,9 M10,13 L17,13" Stroke="{DynamicResource Works.Accent}"
+                              StrokeThickness="1.7" Height="26" Width="27" VerticalAlignment="Center" HorizontalAlignment="Center" />
+                      </Border>
+                      <TextBlock Style="{StaticResource Works.SectionTitle}" Text="{Binding MainTitle}" FontSize="22" VerticalAlignment="Center" TextWrapping="Wrap" />
+                    </DockPanel>
+                    <TextBlock Style="{StaticResource Works.BodyText}" Margin="0,15,0,0" LineHeight="23" TextWrapping="Wrap" Text="{Binding Intro}" />
+                    <WrapPanel HorizontalSpacing="5" VerticalSpacing="7" Margin="0,17,0,0" Visibility="{Binding ToolsVisibility}">
+                      <sdk:WorkButton x:Name="PART_MigrationStart" Command="{Binding Start}" AccessibleName="{Binding StartLabel}" Content="{Binding StartLabel}" Style="{StaticResource Works.Primary}"
+                                      Padding="12,0" Height="37" Visibility="{Binding ReadyVisibility}" />
+                      <sdk:WorkButton x:Name="PART_MigrationChoose" Command="{Binding Choose}" AccessibleName="{Binding ChooseLabel}" Content="{Binding ChooseLabel}" ToolTip="选择本地归档文件 (Ctrl+O)"
+                                      Style="{StaticResource Works.Outline}" Height="37" Padding="10,0" />
+                      <sdk:WorkButton x:Name="PART_MigrationClear" Command="{Binding Clear}" Content="清空列表" Height="37" Padding="7,0" AccessibleName="清空当前文件列表和报告，保留归档邮件" Visibility="{Binding ReadyVisibility}" />
+                    </WrapPanel>
+                    <StackPanel Visibility="{Binding ProgressVisibility}">
+                      <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Progress}" Margin="0,10,0,0" TextWrapping="Wrap" />
+                      <sdk:WorkButton x:Name="PART_MigrationStop" Command="{Binding Stop}" Style="{StaticResource Works.Outline}" Content="停止迁移" Height="36" ToolTip="停止迁移 (Esc)" HorizontalAlignment="Left" Margin="0,13,0,0" />
+                    </StackPanel>
+                  </StackPanel>
+                </Border>
+                <StackPanel Margin="3,22,3,0" Visibility="{Binding IntroVisibility}">
+                  <TextBlock Style="{StaticResource Works.SectionTitle}" FontSize="17" Text="可迁移的文件" />
+                  <Border BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,0,0,1" Padding="0,14">
+                    <DockPanel LastChildFill="True">
+                      <TextBlock DockPanel.Dock="Left" Style="{StaticResource Works.BodyText}" FontWeight="SemiBold" Width="78" Text="EML" />
+                      <TextBlock Style="{StaticResource Works.SecondaryText}" FontSize="14" LineHeight="21" TextWrapping="Wrap" Text="保留原始邮件及附件。可同时选择多封邮件。" />
+                    </DockPanel>
+                  </Border>
+                  <Border BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,0,0,1" Padding="0,14">
+                    <DockPanel LastChildFill="True">
+                      <TextBlock DockPanel.Dock="Left" Style="{StaticResource Works.BodyText}" FontWeight="SemiBold" Width="78" Text="MSG" />
+                      <TextBlock Style="{StaticResource Works.SecondaryText}" FontSize="14" LineHeight="21" TextWrapping="Wrap" Text="转换 Outlook 普通邮件、收件人和普通附件。嵌入对象和仅含 RTF 正文的邮件会单独列出。" />
+                    </DockPanel>
+                  </Border>
+                  <Border BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,0,0,1" Padding="0,14">
+                    <DockPanel LastChildFill="True">
+                      <TextBlock DockPanel.Dock="Left" Style="{StaticResource Works.BodyText}" FontWeight="SemiBold" Width="78" Text="MBOX" />
+                      <TextBlock Style="{StaticResource Works.SecondaryText}" FontSize="14" LineHeight="21" TextWrapping="Wrap" Text="按 mboxrd 分隔行逐封读取。损坏项留在原处并记录位置。" />
+                    </DockPanel>
+                  </Border>
+                  <Border BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,0,0,1" Padding="0,14">
+                    <DockPanel LastChildFill="True">
+                      <TextBlock DockPanel.Dock="Left" Style="{StaticResource Works.BodyText}" FontWeight="SemiBold" Width="78" Text="PST" />
+                      <TextBlock Style="{StaticResource Works.SecondaryText}" FontSize="14" LineHeight="21" TextWrapping="Wrap" Text="读取未加密、未编码的 Unicode v23 普通邮件，统一放入归档，不还原文件夹树。" />
+                    </DockPanel>
+                  </Border>
+                  <TextBlock Style="{StaticResource Works.SecondaryText}" Margin="0,15,0,0" LineHeight="21" TextWrapping="Wrap"
+                             Text="每批最多 256 个文件、1 GB。单封上限 32 MB，单个邮箱文件上限 512 MB。本地邮箱最多 500 封、512 MB。" />
+                </StackPanel>
+                <Border Background="{DynamicResource Works.Rail}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="1" CornerRadius="10" Padding="4,3"
+                        Visibility="{Binding ReportVisibility}" Margin="0,17,0,3">
+                  <UniformGrid Columns="{Binding FilterColumns}">
+                    <sdk:WorkButton x:Name="PART_MigrationAll" Command="{Binding All}" IsCurrent="{Binding AllCurrent}" Content="{Binding AllLabel}" AccessibleName="全部结果" Height="35" Padding="7,0" Margin="2,1" />
+                    <sdk:WorkButton x:Name="PART_MigrationAdded" Command="{Binding Added}" IsCurrent="{Binding AddedCurrent}" Content="{Binding AddedLabel}" AccessibleName="只看已导入" Height="35" Padding="7,0" Margin="2,1" />
+                    <sdk:WorkButton x:Name="PART_MigrationRepeated" Command="{Binding Repeated}" IsCurrent="{Binding RepeatedCurrent}" Content="{Binding RepeatedLabel}" AccessibleName="只看重复邮件" Height="35" Padding="7,0" Margin="2,1" />
+                    <sdk:WorkButton x:Name="PART_MigrationIssues" Command="{Binding Issues}" IsCurrent="{Binding IssuesCurrent}" Content="{Binding IssuesLabel}" AccessibleName="只看需处理的邮件" Height="35" Padding="7,0" Margin="2,1" />
+                  </UniformGrid>
+                </Border>
+                <sdk:WorkItemsControl x:Name="PART_MigrationRows" ItemsSource="{Binding Rows}" Margin="1,7,1,0"
+                                      ItemTemplate="{StaticResource Mail.MigrationRow}" automation:AutomationProperties.Name="待迁移文件或逐封迁移结果" />
+                <TextBlock Style="{StaticResource Works.SecondaryText}" Text="当前筛选条件下没有邮件。" Margin="3,20,3,10" Visibility="{Binding EmptyVisibility}" />
+                <StackPanel Orientation="Horizontal" Margin="0,14,0,0" HorizontalAlignment="Center" Visibility="{Binding PagingVisibility}">
+                  <sdk:WorkButton x:Name="PART_MigrationPrevious" Command="{Binding Previous}" Style="{StaticResource Works.Outline}" Content="上一页" />
+                  <TextBlock Style="{StaticResource Works.BodyText}" Text="{Binding PageLabel}" VerticalAlignment="Center" Margin="14,0" />
+                  <sdk:WorkButton x:Name="PART_MigrationNext" Command="{Binding Next}" Style="{StaticResource Works.Outline}" Content="下一页" />
+                </StackPanel>
+              </StackPanel>
+            </ScrollViewer>
+            <Border Grid.Row="2" Padding="16,9" Background="{DynamicResource Works.Rail}" Visibility="{Binding NoticeVisibility}">
+              <TextBlock Style="{StaticResource Works.BodyText}" Text="{Binding Notice}" TextWrapping="Wrap" />
+            </Border>
+          </Grid>
 
           <Grid x:Name="PART_RuleSurface" Grid.RowSpan="3" Background="{DynamicResource Works.Surface}" Visibility="{Binding PanelVisibility}">
             <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="*" /><RowDefinition Height="Auto" /></Grid.RowDefinitions>

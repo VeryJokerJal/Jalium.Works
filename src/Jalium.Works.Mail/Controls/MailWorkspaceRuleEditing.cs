@@ -116,7 +116,7 @@ public sealed partial class MailWorkspace
             if (_narrow && _details)
             {
                 Load(_original ?? Visible.FirstOrDefault(), false);
-                _owner.FocusRulePart("NewRule");
+                _owner.FocusMailPart("NewRule");
                 return;
             }
             if (_return is not null) await _return();
@@ -140,7 +140,7 @@ public sealed partial class MailWorkspace
         {
             if (!await MayLeaveAsync()) return;
             Load(rule, true);
-            _owner.FocusRulePart("RuleName");
+            _owner.FocusMailPart("RuleName");
         }
 
         private async Task CreateAsync(bool vacation)
@@ -149,19 +149,19 @@ public sealed partial class MailWorkspace
             if (vacation && Visible.FirstOrDefault(r => r.Actions.Vacation.Length > 0) is { } existing)
             {
                 Load(existing, true);
-                _owner.FocusRulePart("RuleReply");
+                _owner.FocusMailPart("RuleReply");
                 return;
             }
             var draft = new MailRule(Guid.NewGuid(), vacation ? "外出自动回复" : "", Scope, new(),
                 vacation ? new() : new(MarkRead: true), _server ? _account?.Id : null);
             Load(draft, true, create: true);
-            _owner.FocusRulePart(vacation ? "RuleReply" : "RuleName");
+            _owner.FocusMailPart(vacation ? "RuleReply" : "RuleName");
         }
 
         private Task DiscardAsync()
         {
             Load(_original ?? Visible.FirstOrDefault(), !_narrow);
-            _owner.FocusRulePart(_narrow ? "NewRule" : "RuleName");
+            _owner.FocusMailPart(_narrow ? "NewRule" : "RuleName");
             return Task.CompletedTask;
         }
 
