@@ -1247,6 +1247,7 @@ internal static class DocumentValidation
         WorkbookPivots.Validate(sheets);
         WorkbookCharts.Validate(sheets);
         WorksheetDrawings.Validate(sheets);
+        WorksheetEmbeddedObjects.Validate(sheets);
         WorksheetRichValueBudget.Check(sheets);
         WorkbookSparklines.Validate(sheets);
         WorksheetNotes.Validate(sheets);

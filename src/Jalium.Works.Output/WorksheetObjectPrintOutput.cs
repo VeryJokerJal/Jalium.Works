@@ -25,6 +25,8 @@ public static partial class DocumentOutput
                 .Select(chart => new WorksheetPrintObject(chart.DrawingOrder, layout.ChartBounds(chart.Anchor), Chart: chart))
                 .Concat(WorksheetAdvancedCharts.Get(sheet).Where(chart => chart.PrintWithSheet)
                     .Select(chart => new WorksheetPrintObject(chart.DrawingOrder, layout.ChartBounds(chart.Anchor), Advanced: chart)))
+                .Concat(WorksheetEmbeddedObjects.Describe(sheet).Where(view => view.Object.CanDisplay && view.Object.PrintWithSheet)
+                    .Select(view => new WorksheetPrintObject(view.Object.DrawingOrder, layout.ChartBounds(view.Object.Anchor!), Embedded: view)))
                 .Concat(sheet.Drawings.Where(drawing => drawing.PrintWithSheet)
                     .Select(drawing => new WorksheetPrintObject(drawing.DrawingOrder, layout.ChartBounds(drawing.Anchor), Drawing: drawing)))
                 .OrderBy(item => item.Order)
@@ -113,9 +115,9 @@ public static partial class DocumentOutput
                             drawing.Scale((float)point);
                             if (item.Drawing is { } artwork)
                                 DrawWorksheetObject(drawing, artwork, bounds, settings.Monochrome);
-                            else if (item.Advanced is { } advanced)
-                                DrawAdvancedWorksheetChart(drawing, advanced, bounds, new(x.Begin / point - bounds.X, y.Begin / point - bounds.Y,
-                                    (x.End - x.Begin) / point, (y.End - y.Begin) / point), settings.Monochrome);
+                            else if (item.Advanced is not null || item.Embedded is not null)
+                                DrawAdvancedWorksheetChart(drawing, item.Advanced, bounds, new(x.Begin / point - bounds.X, y.Begin / point - bounds.Y,
+                                    (x.End - x.Begin) / point, (y.End - y.Begin) / point), settings.Monochrome, item.Embedded);
                             else if (item.Chart is { } chart)
                             {
                                 if (!projections.TryGetValue(chart.Id, out var projection))

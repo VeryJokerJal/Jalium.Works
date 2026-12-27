@@ -68,14 +68,18 @@ public partial class ExcelEditor
     {
         if (grid.SheetLayout is not { } layout || ActiveSheet is not { } sheet ||
             !grid.ContentViewport.Contains(point)) return false;
+        var embedded = sheet.EmbeddedObjects.Where(item => item.CanDisplay &&
+            grid.ProjectSheetBounds(layout.ChartBounds(item.Anchor!)).Contains(point)).MaxBy(item => item.DrawingOrder);
         foreach (var drawing in sheet.Drawings.Reverse().OrderByDescending(item => item.DrawingOrder))
         {
+            if (embedded is not null && embedded.DrawingOrder >= drawing.DrawingOrder) break;
             var bounds = grid.ProjectSheetBounds(layout.ChartBounds(drawing.Anchor));
             if (bounds.IsEmpty || !WorksheetDrawings.Contains(drawing, new(bounds.X, bounds.Y, bounds.Width, bounds.Height), point.X, point.Y)) continue;
+            _tools.Embedded.Close();
             _tools.Drawings.Select(drawing.Id);
             return true;
         }
-        return false;
+        return embedded is not null && _tools.Embedded.Open(embedded.Id);
     }
 
     private sealed record DrawingEntry(Guid Id, string Label);

@@ -48,6 +48,20 @@ public sealed class WorksheetChartSurface : FrameworkElement
     private RasterImageStore? _previews;
     public WorksheetChartSurface() => Unloaded += (_, _) => _previews?.Clear();
 
+    public static readonly DependencyProperty IsSelectedProperty = DependencyProperty.Register(nameof(IsSelected),
+        typeof(bool), typeof(WorksheetChartSurface),
+        new FrameworkPropertyMetadata(false, FrameworkPropertyMetadataOptions.AffectsRender));
+    public bool IsSelected { get => (bool)GetValue(IsSelectedProperty)!; set => SetValue(IsSelectedProperty, value); }
+
+    public static readonly DependencyProperty EmbeddedObjectProperty = DependencyProperty.Register(nameof(EmbeddedObject),
+        typeof(WorksheetEmbeddedView), typeof(WorksheetChartSurface),
+        new FrameworkPropertyMetadata(null, FrameworkPropertyMetadataOptions.AffectsRender));
+    public WorksheetEmbeddedView? EmbeddedObject
+    {
+        get => (WorksheetEmbeddedView?)GetValue(EmbeddedObjectProperty);
+        set => SetValue(EmbeddedObjectProperty, value);
+    }
+
     public static readonly DependencyProperty AdvancedChartProperty = DependencyProperty.Register(nameof(AdvancedChart),
         typeof(WorksheetAdvancedChart), typeof(WorksheetChartSurface),
         new FrameworkPropertyMetadata(null, FrameworkPropertyMetadataOptions.AffectsRender));
@@ -89,18 +103,22 @@ public sealed class WorksheetChartSurface : FrameworkElement
 
     protected override void OnRender(DrawingContext context)
     {
-        if (Projection is null && AdvancedChart is null) return;
+        if (Projection is null && AdvancedChart is null && EmbeddedObject is null) return;
         double scale = double.IsFinite(LayoutScale) && LayoutScale > 0 ? LayoutScale : 1;
         context.PushTransform(new ScaleTransform(scale, scale));
         try
         {
             var drawing = new JaliumChartDrawing(context, PaintFor);
-            if (AdvancedChart is { } advanced)
+            if (EmbeddedObject is { } embedded)
+                WorksheetChartGeometry.DrawEmbedded(drawing, embedded, ActualWidth / scale, ActualHeight / scale, Image);
+            else if (AdvancedChart is { } advanced)
                 WorksheetChartGeometry.DrawAdvanced(drawing, advanced, ActualWidth / scale, ActualHeight / scale, Image);
             else if (Projection is { } projection)
                 WorksheetChartGeometry.Draw(drawing, projection, ActualWidth / scale, ActualHeight / scale);
         }
         finally { context.Pop(); }
+        if (IsSelected && ActualWidth > 4 && ActualHeight > 4)
+            context.DrawRoundedRectangle(null, new Pen(SeriesOne, 1.8), new Rect(1, 1, ActualWidth - 2, ActualHeight - 2), 5, 5);
 
         bool Image(RasterAsset asset, ChartRect placement)
         {

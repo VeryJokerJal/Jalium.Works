@@ -4,6 +4,8 @@ Jalium Works 使用 .NET 10 Native AOT 构建 Windows x64 和 Linux x64 的桌�
 
 ## 持续验证
 
+[Excel 工作表对象示例](../samples/Jalium.Works.Sdk.Headless/ExcelEmbeddedObjectExample.cs) 使用内存中的 VML 复选框，核对权限、拟更新的单元格和布尔值，再提交、撤销和重做。保存并重新打开 XLSX 后检查缓存和关联值，生成 PNG。通过标记为 `WORKS_EXCEL_EMBEDDED_OBJECTS_OK`。
+
 [Excel 高级图表示例](../samples/Jalium.Works.Sdk.Headless/ExcelAdvancedChartExample.cs) 在内存中创建帕累托图，移动、撤销和重做后，核对 XLSX 与 JWORK 的原始 ChartEx 数据和预览，输出 PNG。通过标记为 `WORKS_EXCEL_ADVANCED_CHARTS_OK`。
 
 [Excel 数据卡片示例](../samples/Jalium.Works.Sdk.Headless/ExcelRichValueExample.cs) 在内存中捕获一条记录，创建字段公式，显式预览和提交本地提供器的更新。撤销和重做后，程序检查 CSV 导出提示，重开 XLSX、JWORK 并验证离线计算，完成时输出 `WORKS_EXCEL_RICH_VALUES_OK`。

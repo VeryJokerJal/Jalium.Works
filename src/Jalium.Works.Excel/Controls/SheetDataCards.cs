@@ -126,6 +126,7 @@ public partial class ExcelEditor
         private void Show(Worksheet sheet, CellGrid grid, WorksheetRichValue value, CellAddress address, bool preview)
         {
             if (_owner._dataCard is not { } control || _owner.Session?.Snapshot is not { } snapshot) return;
+            _owner._tools.Embedded.Close();
             bool focus = !_open || preview;
             _preview = preview;
             _sheetId = sheet.Id;

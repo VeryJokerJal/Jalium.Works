@@ -57,7 +57,8 @@ internal static class WorksCompatibility
             if (!sheet.IsVisible || sheet.IsChartSheet) return new(target, sheet.Name, false);
             if (target.ObjectId is null) return new(target, sheet.Name, true);
             var drawing = sheet.DrawingPassthrough.FirstOrDefault(item => item.Id == target.ObjectId.Value);
-            return drawing?.Anchor is { } anchor ? new(target, $"{sheet.Name} · {anchor.From.Cell}", true) : Missing(target);
+            var position = drawing?.Anchor ?? sheet.EmbeddedObjects.FirstOrDefault(item => item.Id == target.ObjectId.Value)?.Anchor;
+            return position is { } anchor ? new(target, $"{sheet.Name} · {anchor.From.Cell}", true) : Missing(target);
         };
     }
 

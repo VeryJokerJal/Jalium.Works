@@ -771,6 +771,12 @@ public static partial class DocumentStore
                     ? format != source.Format : source is null or { FromExternal: true })));
         if (plan.Blocked is { } blocked)
             notices.Add(blocked);
+        if (document is WorkbookDocument withObjects && withObjects.Sheets.Any(sheet => !sheet.EmbeddedObjects.IsEmpty) &&
+            (format != DocumentFormat.Works || source?.Format.IsWorkbookPackage() == true))
+            notices.Add(new("XLS-OBJECT-SOURCE", "工作表对象", CompatibilityImpact.PotentialLoss,
+                format == DocumentFormat.Works
+                    ? "JWORK 只保留对象位置、显示值和可用预览，不保存二进制组件、外部链接或控件写入权限。请保留原始工作簿。"
+                    : "重新生成文件会省略工作表中的嵌入对象、控件或链接。请保留原始工作簿并将此副本保存到其他位置。"));
         if (document is PresentationDocument presentationWithEffects && (format == DocumentFormat.Works || format.IsPresentationPackage()) &&
             (presentationWithEffects.Slides.Any(slide => SlideObjectTree.All(slide.Objects)
                 .Any(item => item.Effects?.RequiresSourcePackage == true)) ||

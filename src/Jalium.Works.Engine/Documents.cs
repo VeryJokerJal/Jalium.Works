@@ -441,6 +441,7 @@ public sealed record Worksheet(Guid Id, string Name, ImmutableDictionary<CellAdd
     private readonly ImmutableArray<WorksheetDrawing> _drawings = [];
     private readonly ImmutableArray<WorksheetDataTable> _dataTables = [];
     private readonly ImmutableArray<WorksheetDrawingPassthrough> _drawingPassthrough = [];
+    private readonly ImmutableArray<WorksheetEmbeddedObject> _embeddedObjects = [];
     private readonly ImmutableDictionary<int, double> _columnWidths = ImmutableDictionary<int, double>.Empty;
     private readonly ImmutableDictionary<CellAddress, WorksheetCommentThread> _commentThreads = ImmutableDictionary<CellAddress, WorksheetCommentThread>.Empty;
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
@@ -499,6 +500,12 @@ public sealed record Worksheet(Guid Id, string Name, ImmutableDictionary<CellAdd
     {
         get => _drawingPassthrough;
         init => _drawingPassthrough = value.IsDefault ? [] : value;
+    }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public ImmutableArray<WorksheetEmbeddedObject> EmbeddedObjects
+    {
+        get => _embeddedObjects;
+        init => _embeddedObjects = value.IsDefault ? [] : value;
     }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public ImmutableArray<WorksheetSparklineGroup> SparklineGroups { get; init; } = [];

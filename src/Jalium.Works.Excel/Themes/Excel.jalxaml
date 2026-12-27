@@ -1699,6 +1699,23 @@
       </ControlTemplate>
     </Setter>
   </Style>
+  <Style TargetType="{x:Type works:WorksheetEmbeddedObjectView}">
+    <Setter Property="Background" Value="{DynamicResource Works.Surface}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource Works.Line}" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="Template">
+      <ControlTemplate TargetType="{x:Type works:WorksheetEmbeddedObjectView}">
+        <Grid ClipToBounds="True">
+          <Border Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
+                  BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="6" />
+          <works:WorksheetChartSurface EmbeddedObject="{TemplateBinding Preview}" LayoutScale="{TemplateBinding LayoutScale}"
+                                       IsSelected="{TemplateBinding IsSelected}"
+                                       Ink="{DynamicResource Works.Ink}" Rule="{DynamicResource Works.Line}"
+                                       Muted="{DynamicResource Works.Muted}" SeriesOne="{DynamicResource Works.Accent}" />
+        </Grid>
+      </ControlTemplate>
+    </Setter>
+  </Style>
   <Style TargetType="{x:Type works:WorksheetDrawingView}">
     <Setter Property="Template">
       <ControlTemplate TargetType="{x:Type works:WorksheetDrawingView}">
@@ -1957,6 +1974,9 @@
                                     Command="{Binding Charts.Toggle}" AccessibleName="工作表图表" />
                     <sdk:WorkButton Height="30" Padding="8,0" Content="绘图" IsCurrent="{Binding Drawings.IsOpen}"
                                     Command="{Binding Drawings.Toggle}" AccessibleName="工作表绘图" />
+                    <sdk:WorkButton x:Name="PART_ShowObjects" Height="30" Padding="8,0" Content="对象" Icon="&#xE8B1;"
+                                    Visibility="{Binding Embedded.EntryVisibility}" IsCurrent="{Binding Embedded.IsOpen}"
+                                    Command="{Binding Embedded.Toggle}" ToolTip="工作表对象（Ctrl+Shift+F8）" AccessibleName="工作表对象与控件" />
                     <sdk:WorkButton Height="30" Padding="8,0" Content="迷你图" IsCurrent="{Binding Sparklines.IsOpen}"
                                     Command="{Binding Sparklines.Toggle}" AccessibleName="工作表迷你图" />
                   </StackPanel>
@@ -6786,6 +6806,90 @@
                                         IsCurrent="{Binding Charts.AdvancedPrint}" HorizontalContentAlignment="Center" />
                       </Grid>
                     </StackPanel>
+                  </StackPanel>
+                </ScrollViewer>
+              </DockPanel>
+            </Border>
+          </Grid>
+          <Grid Grid.Row="3" ClipToBounds="True" Visibility="{Binding Embedded.Visibility}">
+            <Grid.ColumnDefinitions>
+              <ColumnDefinition Width="*" />
+              <ColumnDefinition Width="24*" MaxWidth="376" />
+            </Grid.ColumnDefinitions>
+            <Border Grid.Column="1" Background="{DynamicResource Works.Surface}"
+                    BorderBrush="{DynamicResource Works.Line}" BorderThickness="1,0,0,0">
+              <DockPanel Margin="16,12,16,14">
+                <DockPanel DockPanel.Dock="Top" Margin="0,0,0,7">
+                  <sdk:WorkButton DockPanel.Dock="Right" x:Name="PART_CloseObjects" Style="{StaticResource Works.IconButton}"
+                                  Icon="&#xE711;" Width="32" Height="32" Command="{Binding Embedded.Toggle}" AccessibleName="关闭工作表对象，Esc" />
+                  <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Visibility="{Binding Embedded.NavigateVisibility}" Margin="0,0,7,0">
+                    <sdk:WorkButton x:Name="PART_PreviousObject" Style="{StaticResource Works.IconButton}" Height="32" Width="30"
+                                    Icon="&#xE76B;" Command="{Binding Embedded.Previous}" AccessibleName="上一个工作表对象" />
+                    <TextBlock Text="{Binding Embedded.Counter}" Style="{StaticResource Works.SecondaryText}" VerticalAlignment="Center" Margin="4,0" />
+                    <sdk:WorkButton x:Name="PART_NextObject" Style="{StaticResource Works.IconButton}" Height="32" Width="30"
+                                    Icon="&#xE76C;" Command="{Binding Embedded.Next}" AccessibleName="下一个工作表对象" />
+                  </StackPanel>
+                  <TextBlock Text="工作表对象" Style="{StaticResource Works.SectionTitle}" FontSize="17" VerticalAlignment="Center" />
+                </DockPanel>
+                <StackPanel DockPanel.Dock="Bottom" Margin="0,8,0,0">
+                  <TextBlock Text="{Binding Embedded.Message}" Visibility="{Binding Embedded.MessageVisibility}"
+                             Style="{StaticResource Works.BodyText}" TextWrapping="Wrap" Margin="0,0,0,8" />
+                  <sdk:WorkButton x:Name="PART_ApplyObject" Style="{StaticResource Works.Primary}" Height="38"
+                                  Visibility="{Binding Embedded.ApplyVisibility}" HorizontalAlignment="Stretch"
+                                  HorizontalContentAlignment="Center" Content="{Binding Embedded.ApplyText}"
+                                  Command="{Binding Embedded.Apply}" ToolTip="确认后只更新指定单元格，不会运行控件" />
+                </StackPanel>
+                <ScrollViewer x:Name="PART_ObjectScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                  <StackPanel Margin="0,0,3,0">
+                    <DockPanel Margin="0,1,0,5">
+                      <Border DockPanel.Dock="Left" Background="{DynamicResource Works.Selection}" CornerRadius="5" Padding="9,4">
+                        <TextBlock Text="{Binding Embedded.Type}" Foreground="{DynamicResource Works.Accent}" FontWeight="SemiBold" FontSize="12" />
+                      </Border>
+                      <TextBlock Text="{Binding Embedded.Metadata}" Style="{StaticResource Works.SecondaryText}"
+                                 VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Margin="10,0,0,0" />
+                    </DockPanel>
+                    <DockPanel Margin="0,0,0,9">
+                      <sdk:WorkButton x:Name="PART_LocateObject" DockPanel.Dock="Right" Style="{StaticResource Works.Outline}" Height="30"
+                                      Content="定位" Padding="9,0" Command="{Binding Embedded.Locate}" Margin="8,0,0,0"
+                                      AccessibleName="在工作表中定位此对象" />
+                      <TextBlock Text="{Binding Embedded.Caption}" Style="{StaticResource Works.SectionTitle}" TextTrimming="CharacterEllipsis"
+                                 ToolTip="{Binding Embedded.Caption}" FontSize="19" VerticalAlignment="Center" />
+                    </DockPanel>
+                    <works:WorksheetEmbeddedObjectView x:Name="PART_ObjectPreview" Height="76" Preview="{Binding Embedded.Preview}"
+                                                       Visibility="{Binding Embedded.PreviewVisibility}" Margin="0,0,0,10"
+                                                       IsHitTestVisible="False" Background="{DynamicResource Works.Paper}"
+                                                       automation:AutomationProperties.Name="{Binding Embedded.Caption}" />
+                    <Border Visibility="{Binding Embedded.LinkVisibility}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,1,0,0"
+                            Padding="0,9,0,0" Margin="0,0,0,8">
+                      <DockPanel>
+                        <TextBlock DockPanel.Dock="Left" Text="{Binding Embedded.Rights}" Style="{StaticResource Works.SecondaryText}" VerticalAlignment="Center" />
+                        <TextBlock Text="{Binding Embedded.Current}" HorizontalAlignment="Right" Style="{StaticResource Works.BodyText}" FontWeight="SemiBold" />
+                      </DockPanel>
+                    </Border>
+                    <Grid Visibility="{Binding Embedded.CheckVisibility}" Margin="0,0,0,9">
+                      <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="8" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                      <sdk:WorkButton Grid.Column="0" x:Name="PART_ObjectYes" Style="{StaticResource Works.Outline}"
+                                      Height="36" Content="选中" Icon="&#xE73E;" HorizontalContentAlignment="Center"
+                                      Command="{Binding Embedded.SelectYes}" IsCurrent="{Binding Embedded.IsYes}" AccessibleName="预选为选中" />
+                      <sdk:WorkButton Grid.Column="2" x:Name="PART_ObjectNo" Style="{StaticResource Works.Outline}" Height="36"
+                                      Content="未选中" HorizontalContentAlignment="Center" Command="{Binding Embedded.SelectNo}"
+                                      IsCurrent="{Binding Embedded.IsNo}" AccessibleName="预选为未选中" />
+                    </Grid>
+                    <StackPanel Visibility="{Binding Embedded.NumberVisibility}" Margin="0,0,0,9">
+                      <DockPanel>
+                        <sdk:WorkButton DockPanel.Dock="Left" x:Name="PART_ObjectLess" Height="35" Width="37" Style="{StaticResource Works.IconButton}"
+                                        Icon="&#xE738;" Command="{Binding Embedded.Decrease}" AccessibleName="按步长减小控件值" />
+                        <sdk:WorkButton DockPanel.Dock="Right" x:Name="PART_ObjectMore" Height="35" Width="37" Style="{StaticResource Works.IconButton}"
+                                        Icon="&#xE710;" Command="{Binding Embedded.Increase}" AccessibleName="按步长增大控件值" />
+                        <TextBox x:Name="PART_ObjectValue" Style="{StaticResource Works.Field}" MaxLength="6" Height="35" Margin="5,0"
+                                 Text="{Binding Embedded.Draft, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                 automation:AutomationProperties.Name="拟写入的整数" />
+                      </DockPanel>
+                      <TextBlock Text="{Binding Embedded.Range}" Style="{StaticResource Works.SecondaryText}" HorizontalAlignment="Center" Margin="0,6,0,0" />
+                    </StackPanel>
+                    <Border BorderBrush="{DynamicResource Works.Accent}" BorderThickness="2,0,0,0" Padding="10,1,0,1" Margin="1,1,0,12">
+                      <TextBlock Text="{Binding Embedded.Safety}" Style="{StaticResource Works.SecondaryText}" TextWrapping="Wrap" />
+                    </Border>
                   </StackPanel>
                 </ScrollViewer>
               </DockPanel>

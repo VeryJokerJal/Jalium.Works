@@ -50,6 +50,7 @@ internal static class LegacyDocumentModel
         Charts = Empty(sheet.Charts),
         Drawings = Empty(sheet.Drawings),
         DrawingPassthrough = Empty(sheet.DrawingPassthrough),
+        EmbeddedObjects = Empty(sheet.EmbeddedObjects),
         SparklineGroups = Empty(sheet.SparklineGroups),
         RowHeights = sheet.RowHeights ?? ImmutableDictionary<int, double>.Empty,
         ConditionalFormats = Empty(sheet.ConditionalFormats),

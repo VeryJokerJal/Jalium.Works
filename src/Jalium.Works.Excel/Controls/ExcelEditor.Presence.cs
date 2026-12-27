@@ -76,7 +76,7 @@ public partial class ExcelEditor : IWorksPresenceSurface
         if (target.ObjectId is { } id)
         {
             var drawing = sheet.DrawingPassthrough.FirstOrDefault(item => item.Id == id);
-            if (drawing?.Anchor is not { } anchor) return false;
+            if ((drawing?.Anchor ?? sheet.EmbeddedObjects.FirstOrDefault(item => item.Id == id)?.Anchor) is not { } anchor) return false;
             cell = anchor.From.Cell;
         }
         return SelectSearchResult(new(sheet.Id, cell.Row, cell.Column, cell.Row, cell.Column, cell.Row, cell.Column));

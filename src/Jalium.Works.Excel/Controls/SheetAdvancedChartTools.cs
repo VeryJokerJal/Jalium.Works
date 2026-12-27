@@ -12,6 +12,7 @@ public partial class ExcelEditor
     protected override Size MeasureOverride(Size availableSize)
     {
         _tools.Charts.MeasureWidth(availableSize.Width);
+        _tools.Embedded.Adapt(availableSize);
         return base.MeasureOverride(availableSize);
     }
 

@@ -21,7 +21,7 @@ internal static partial class OpenXmlFormat
 
     private static WorksheetDrawingContent ReadWorksheetDrawing(PackageReader package, XElement worksheet, string sheetPart,
         int sheetIndex, WorksheetDrawingReadBudget budget, ImmutableArray<CompatibilityNotice>.Builder notices, bool chartSheet = false,
-        PivotChartImport? pivotCharts = null)
+        PivotChartImport? pivotCharts = null, ImmutableArray<WorksheetEmbeddedObject> embedded = default)
     {
         if (Child(worksheet, "drawing") is not { } link) return WorksheetDrawingContent.Empty;
         if (RelationshipId(link) is not { } linkId || package.Related(sheetPart, "drawing", linkId) is not { } drawingPart ||
@@ -65,7 +65,9 @@ internal static partial class OpenXmlFormat
                 notices.Add(Loss("XLS-DRAWING-LIMIT", drawingPart, "工作表绘图数量超出预算。"));
                 break;
             }
-            if (anchor is not null && !hasExtended && TryReadWorksheetObject(package, element, drawingPart,
+            bool objectShape = !embedded.IsDefaultOrEmpty && element.Descendants(WorksheetDrawing + "cNvPr").Any(properties =>
+                uint.TryParse((string?)properties.Attribute("id"), out var shapeId) && embedded.Any(item => item.ShapeId == shapeId));
+            if (anchor is not null && !hasExtended && !objectShape && TryReadWorksheetObject(package, element, drawingPart,
                     package.Identity(DrawingIdentity(sheetIndex, order)), anchor, print, order) is { } item &&
                 budget.Bytes + (item.Picture?.Bytes.Length ?? 0) <= WorksheetDrawings.MaximumBytes)
             {

@@ -126,7 +126,7 @@ public static partial class DocumentStore
         OfficePackageEncryption? protection, bool isOriginal, out SourceSavePlan plan)
     {
         var preview = Preview(document, source, notices, format, view, out plan);
-        if (isOriginal && preview.Notices.Any(notice => notice.Code == "PPT-POSTER-CONVERSION"))
+        if (isOriginal && preview.Notices.Any(notice => notice.Code is "PPT-POSTER-CONVERSION" or "XLS-OBJECT-SOURCE"))
             preview = preview with { RequiresNewDestination = true };
         return ProtectBinaryWorkbookSource(PreviewPasswordProtection(preview, protection), source, isOriginal);
     }

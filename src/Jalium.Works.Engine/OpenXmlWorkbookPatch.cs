@@ -186,6 +186,8 @@ internal static partial class OpenXmlFormat
             if (!source.Worksheets.TryGetValue(sheet.Id, out var native) || !native.OrderedCoordinates)
                 throw new InvalidDataException($"无法更新工作表「{sheet.Name}」的原生单元格。");
             var part = PackageXml(package, parts, native.Part);
+            if (!addresses.IsDefaultOrEmpty && !sheet.EmbeddedObjects.IsEmpty)
+                PatchControlCaches(package, parts, native.Part, part, original.Sheets[index], sheet);
             var data = Child(part, "sheetData") ?? throw new InvalidDataException("工作表缺少单元格数据。");
             if (edit.SharedFormulas.TryGetValue(sheet.Id, out var shared))
                 PatchSharedAnchors(data, shared.Anchors, package.Cancellation);

@@ -128,6 +128,7 @@ public partial class ExcelEditor : DocumentPane, ICellGridEditHost
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(FontStyleTools))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(CellRichTextTools))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(DataCardTools))]
+    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(EmbeddedTools))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(FontStyleOption))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(SearchTools))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(SearchRow))]
@@ -149,6 +150,7 @@ public partial class ExcelEditor : DocumentPane, ICellGridEditHost
         if (_addressBox is not null)
             _addressBox.KeyDown -= AddressKey;
         _tools.DataCards.Close();
+        _tools.Embedded.Close();
         ClearDrawingViews();
         base.OnApplyTemplate();
         BindPaneParts();
@@ -232,6 +234,7 @@ public partial class ExcelEditor : DocumentPane, ICellGridEditHost
     protected override void SessionChanged()
     {
         _tools.DataCards.Close();
+        _tools.Embedded.Close();
         _customFunctions = null;
         ObserveFunctionSession(SdkSession);
         ResetCellEdit();
@@ -554,6 +557,7 @@ public partial class ExcelEditor : DocumentPane, ICellGridEditHost
     {
         _tools.Navigation.Refresh();
         _tools.DataCards.Refresh();
+        _tools.Embedded.Refresh();
         if (_grid is not { } grid || ActiveSheet is not { } sheet)
         {
             ClearFormulaTarget();
@@ -976,6 +980,7 @@ public partial class ExcelEditor : DocumentPane, ICellGridEditHost
     public override void Dispose()
     {
         _tools.DataCards.Close();
+        _tools.Embedded.Close();
         ObserveFunctionSession(null);
         _customFunctions = null;
         CancelCut();
@@ -1095,6 +1100,7 @@ public partial class ExcelEditor : DocumentPane, ICellGridEditHost
             FontStyles = new FontStyleTools(owner);
             RichCells = new CellRichTextTools(owner);
             DataCards = new(owner);
+            Embedded = new(owner);
             Names = new DefinedNameTools(owner, () => { SortOpen = false; Validation.Close(); Conditions.Close(); Filters.Close(); Tables.Close(); Pivots.Close(); Print.Close(); Cleanup.Close(); Charts.Close(); CloseAnnotations(); Audit.Close(); Outline.Close(); GoalSeek.Close(); ArrayFormulas.Close(); Sparklines.Close(); });
             AddSheetCommand = new(owner.AddSheet, () => owner.CanEditStructure && owner._workbook?.Sheets.Length < WorksheetManagement.MaximumSheets);
             FillCommand = new(value => { if (value is string direction) owner.Fill(direction); }, _ => owner.CanEdit);
@@ -1186,6 +1192,7 @@ public partial class ExcelEditor : DocumentPane, ICellGridEditHost
         public FontStyleTools FontStyles { get; }
         public CellRichTextTools RichCells { get; }
         public DataCardTools DataCards { get; }
+        public EmbeddedTools Embedded { get; }
         public SortTools Sort { get; }
         public WorksCommand AddSheetCommand { get; }
         public ManagementTools Management { get; }
@@ -1306,6 +1313,7 @@ public partial class ExcelEditor : DocumentPane, ICellGridEditHost
         {
             Notes.Close();
             Comments.Close();
+            Embedded.Close();
         }
 
         internal void RefreshRowHeight(Worksheet sheet, int row)

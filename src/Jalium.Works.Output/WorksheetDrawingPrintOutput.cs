@@ -8,19 +8,22 @@ public static partial class DocumentOutput
     private sealed partial class PageRenderer
     {
         private sealed record WorksheetPrintObject(int Order, LogicalBounds Bounds, WorksheetChart? Chart = null,
-            WorksheetDrawing? Drawing = null, WorksheetAdvancedChart? Advanced = null)
+            WorksheetDrawing? Drawing = null, WorksheetAdvancedChart? Advanced = null, WorksheetEmbeddedView? Embedded = null)
         {
             internal LogicalBounds VisualBounds { get; } = Drawing is null ? Bounds : WorksheetDrawings.VisualBounds(Drawing, Bounds);
         }
 
-        private void DrawAdvancedWorksheetChart(WorksheetPageDrawing page, WorksheetAdvancedChart chart, LogicalBounds bounds,
-            ChartRect clip, bool monochrome)
+        private void DrawAdvancedWorksheetChart(WorksheetPageDrawing page, WorksheetAdvancedChart? chart, LogicalBounds bounds,
+            ChartRect clip, bool monochrome, WorksheetEmbeddedView? embedded = null)
         {
             var rect = FixedPageRect.Create(0, 0, (float)bounds.Width, (float)bounds.Height);
             page.Fill(rect, FixedPageColor.White);
             page.Stroke(rect, FixedPageColor.Rgb(216, 226, 219), .8f);
-            WorksheetChartGeometry.DrawAdvanced(new FixedChartDrawing(page, clip, monochrome), chart,
-                bounds.Width, bounds.Height, Image, culture);
+            var canvas = new FixedChartDrawing(page, clip, monochrome);
+            if (embedded is not null)
+                WorksheetChartGeometry.DrawEmbedded(canvas, embedded, bounds.Width, bounds.Height, Image);
+            else if (chart is not null)
+                WorksheetChartGeometry.DrawAdvanced(canvas, chart, bounds.Width, bounds.Height, Image, culture);
 
             bool Image(RasterAsset picture, ChartRect placement)
             {

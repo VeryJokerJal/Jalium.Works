@@ -50,6 +50,7 @@ public sealed record CopyWorksheet(Guid SourceSheetId, Guid NewSheetId, string? 
             })],
             Drawings = [.. source.Drawings.Select(item => item with { Id = Identity("drawing", item.Id) })],
             DrawingPassthrough = [.. source.DrawingPassthrough.Select(item => item with { Id = Identity("nativeDrawing", item.Id) })],
+            EmbeddedObjects = [.. source.EmbeddedObjects.Select(item => item with { Id = Identity("embedded", item.Id), VerifiedLink = false })],
             PivotTables = plan.Pivots,
             SparklineGroups = [.. source.SparklineGroups.Select(group => group with
             {

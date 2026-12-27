@@ -216,7 +216,7 @@ public static class WorksheetDrawings
 
     internal static Worksheet Rebase(Worksheet before, Worksheet after, WorksheetStructureChange? change = null)
     {
-        if (after.Drawings.IsEmpty && after.DrawingPassthrough.IsEmpty) return after;
+        if (after.Drawings.IsEmpty && after.DrawingPassthrough.IsEmpty && after.EmbeddedObjects.IsEmpty) return after;
         var original = new WorksheetGridLayout(before);
         var revised = new WorksheetGridLayout(after);
         var drawings = after.Drawings;
@@ -234,8 +234,19 @@ public static class WorksheetDrawings
             var rebase = RebaseAnchor(anchor);
             if (rebase != anchor) passthrough = passthrough.SetItem(index, item with { Anchor = rebase });
         }
-        return drawings == after.Drawings && passthrough == after.DrawingPassthrough ? after :
-            after with { Drawings = drawings, DrawingPassthrough = passthrough };
+        var embedded = after.EmbeddedObjects;
+        for (int index = 0; index < embedded.Length; index++)
+        {
+            var item = embedded[index];
+            var point = item.Anchor is { } location ? RebaseAnchor(location) : null;
+            CellAddress? linked = item.LinkedCell;
+            if (linked is { } target && change is { } edit)
+                linked = edit.MoveCoordinate(edit.Coordinate(target)) is null ? null : Move(new(target)).Cell;
+            if (point != item.Anchor || linked != item.LinkedCell)
+                embedded = embedded.SetItem(index, item with { Anchor = point, LinkedCell = linked, VerifiedLink = false });
+        }
+        return drawings == after.Drawings && passthrough == after.DrawingPassthrough && embedded == after.EmbeddedObjects ? after :
+            after with { Drawings = drawings, DrawingPassthrough = passthrough, EmbeddedObjects = embedded };
 
         WorksheetChartAnchor RebaseAnchor(WorksheetChartAnchor prior)
         {

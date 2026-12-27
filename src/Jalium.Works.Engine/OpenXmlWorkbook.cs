@@ -81,6 +81,7 @@ internal static partial class OpenXmlFormat
         var commentPeople = ReadWorkbookCommentPeople(package, part, notices);
         var commentBudget = new WorksheetCommentRules.Budget();
         var drawingBudget = new WorksheetDrawingReadBudget();
+        var embeddedBudget = new EmbeddedBudget();
         var pivotCharts = new PivotChartImport();
         long sharedFormulaCharacters = PackageReader.MaximumPatchedPartBytes;
         int totalArrays = 0, totalArrayCells = 0;
@@ -268,7 +269,9 @@ internal static partial class OpenXmlFormat
             var modeledDataTables = ReadDataTableResults(package, sheetPart, dataTables, cells, merges, nativeTables,
                 legacyArrays, dynamicCaches.Anchors.Values, ref totalDataTables, ref totalDataTableCells, notices);
             string sheetName = Attr(item, "name") ?? $"Sheet{sheets.Count + 1}";
-            var worksheetDrawing = ReadWorksheetDrawing(package, sheet, sheetPart, sheets.Count, drawingBudget, notices, pivotCharts: pivotCharts);
+            var embedded = ReadEmbeddedObjects(package, sheet, sheetPart, sheetId, sheetName, embeddedBudget, notices);
+            var worksheetDrawing = ReadWorksheetDrawing(package, sheet, sheetPart, sheets.Count, drawingBudget, notices,
+                pivotCharts: pivotCharts, embedded: embedded);
             var nativeFilter = Child(sheet, "autoFilter");
             var modeledFilter = ReadWorksheetFilter(nativeFilter, filterContext, sheetPart, notices);
             var annotations = ReadWorksheetAnnotations(package, sheet, sheetPart, sheets.Count, commentPeople, noteBudget, commentBudget, notices);
@@ -306,6 +309,7 @@ internal static partial class OpenXmlFormat
                 Charts = worksheetDrawing.Charts,
                 Drawings = worksheetDrawing.Drawings,
                 DrawingPassthrough = worksheetDrawing.Passthrough,
+                EmbeddedObjects = embedded,
                 Notes = annotations.Notes, CommentThreads = annotations.Threads,
                 DefaultRowHeight = defaultHeight, RowHeights = rowHeights.ToImmutable(), ColumnWidths = outline.ColumnWidths,
                 AutomaticRowHeights = automaticHeights.Count > 0 ? automaticHeights.ToImmutable() : null,

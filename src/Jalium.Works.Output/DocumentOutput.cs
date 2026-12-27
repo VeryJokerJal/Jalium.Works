@@ -1836,6 +1836,7 @@ public static partial class DocumentOutput
                 if (selectionOnly)
                     settings = (settings ?? DefaultObjectPrint) with { PrintAreas = selection };
                 if (!sheet.Charts.IsEmpty || !sheet.Drawings.IsEmpty || !WorksheetAdvancedCharts.Get(sheet).IsEmpty ||
+                    sheet.EmbeddedObjects.Any(item => item.CanDisplay && item.PrintWithSheet) ||
                     !sheet.RowHeights.IsEmpty || sheet.DefaultRowHeight.HasValue ||
                     sheet.AutomaticRowHeights is { Count: > 0 } || !sheet.ColumnWidths.IsEmpty || !columns.Hidden.IsEmpty ||
                     sheet.Merges.Any(merge => merge.Range.Top != merge.Range.Bottom) ||

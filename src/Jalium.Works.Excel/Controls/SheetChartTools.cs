@@ -29,6 +29,7 @@ public partial class ExcelEditor
         pane.Overlay?.Children.Clear();
         pane.Charts.Clear();
         pane.Drawings.Clear();
+        pane.Embedded.Clear();
         pane.SlicerCards.Clear();
     }
 
@@ -94,8 +95,13 @@ public partial class ExcelEditor
                 entry.Bar.Visibility = Visibility.Collapsed;
             }
             RefreshWorksheetDrawingViews(pane, overlay, layout, sheet, viewport);
+            RefreshEmbeddedViews(pane, overlay, layout, sheet, viewport);
         }
-        else RemoveDrawingViews(pane, overlay, []);
+        else
+        {
+            RemoveDrawingViews(pane, overlay, []);
+            RemoveEmbeddedViews(pane, overlay, []);
+        }
         RefreshSlicerCards(pane, overlay, ActiveSheet, grid.SheetLayout, viewport);
         foreach (var id in pane.Charts.Keys.Where(id => !visible.Contains(id)).ToArray())
         {
@@ -187,7 +193,7 @@ public partial class ExcelEditor
                 if (!Set(ref _open, value)) return;
                 Notify(nameof(Visibility));
                 Notify(nameof(AdvancedVisibility));
-                if (value) QueuePreview();
+                if (value) { _owner._tools.Embedded.Close(); QueuePreview(); }
                 else SetPreview(null, "");
                 _owner.RefreshChartOverlay();
             }

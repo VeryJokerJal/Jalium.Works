@@ -4642,6 +4642,41 @@ Console.WriteLine(projection.CountBubbles());
 
 XLSX 写入可编辑的原生 `bubbleChart` 和 `radarChart`，JWORK 保存绑定和样式。ODS 支持连续区域，气泡的自定义缩放、负值和直径映射等选项会在导出预览中提示简化。编辑器、PDF 和 PNG 共用图表几何。 [完整示例](../samples/Jalium.Works.Sdk.Headless/ExcelBubbleRadarExample.cs) · [Excel 气泡图数据排列](https://support.microsoft.com/en-us/excel/present-your-data-in-a-bubble-chart) · [OpenDocument 1.3 第 11.13 节](https://docs.oasis-open.org/office/OpenDocument/v1.3/os/part3-schema/OpenDocument-v1.3-os-part3-schema.pdf#page=227)
 
+## Excel 工作表对象与控件
+
+从 XLSX、XLSM 等工作簿打开含控件的工作表，调用 `ExcelSdk.GetEmbeddedObjects`。每一项的 `Object` 给出形状编号、类型、锚点、打印属性和可用的内嵌图片。工作表与固定版式输出共享预览绘制。只有设置为随表打印且可见、有有效锚点的对象会进入常规整表输出。草稿打印和仅打印选区会跳过这些对象。
+
+| 对象 | 显示 | 可确认的操作 | 原组件执行 |
+| --- | --- | --- | --- |
+| OLE 与链接对象 | 内嵌 PNG、JPEG 或缺图提示 | 查看、定位 | 关闭，不获取链接内容 |
+| ActiveX | 内嵌预览或类型提示 | 查看、定位 | 关闭，不装载二进制组件 |
+| 复选框、微调按钮、滚动条 | 链接单元格或缓存状态 | 对符合条件的本表链接更新一个布尔值或整数 | 关闭 |
+| 其他表单控件 | 标题、缓存或预览 | 查看、定位 | 关闭 |
+
+`CanDisplay` 只说明能否在工作表上定位和显示，`CanUpdateCell` 表示当前链接可以准备变更，`CanExecute` 始终为 `false`。数据验证仍会在提交时执行。以下示例假定已获得工作簿会话、工作表 ID 和用户选中的复选框 ID。
+
+```csharp
+var revision = session.GetSnapshot().Revision;
+var item = ExcelSdk.GetEmbeddedObjects(session, sheetId, revision)
+    .Single(candidate => candidate.Object.Id == objectId);
+if (item.CanUpdateCell && item.Object.Control == WorksheetFormKind.CheckBox)
+{
+    var change = ExcelSdk.PrepareControlChange(session, sheetId, objectId,
+        item.Value == 1 ? 0 : 1, revision);
+    // Confirm 由宿主实现，显示工作表、目标单元格与写入前后的值。
+    if (Confirm(sheetId, change.Target, change.Before, change.CellText))
+        ExcelSdk.ApplyControlChange(session, change);
+}
+```
+
+抓取预览和写入必须使用同一会话、同一修订。工作表受保护、链接存在歧义、动作非空、目标为公式、富值、合并区域、计算区域或其他工作表时，保留只读显示。复选框写入布尔值。微调按钮和滚动条写入范围内的整数，面板加减按钮采用原步长。支持正常撤销和重做。桌面端在「插入 → 对象」中提供相同操作，快捷键为 `Ctrl+Shift+F8`。
+
+### 保存与兼容性
+
+- 保存前用 `session.PreflightSave` 检查目标。可在同格式源包中修补单元格时，保留原有对象、关系和二进制部件，只同步已核对的控件值缓存。原文件若含活动内容，保存的副本仍可能含活动内容。
+- 重建另存、跨格式转换无法重建活动组件。`XLS-OBJECT-SOURCE` 提示需要保留原文件，JWORK 重开后只提供被动数据和可用预览。位置或预览受限时还可能出现 `XLS-OBJECT-LIMIT`。读取上限为每表 128 个、每工作簿 512 个对象，内嵌预览总计 24 MiB。
+- 读取规则参考微软的 [控件属性部件](https://learn.microsoft.com/en-us/openspecs/office_standards/ms-xlsx/3d054a6d-4f94-4082-837a-f939fd8d4a45)、[表单控件属性](https://learn.microsoft.com/en-us/openspecs/office_standards/ms-xlsx/8577637a-66c3-485b-ab6e-f8c85689a7c4)、[嵌入对象属性](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.spreadsheet.embeddedobjectproperties?view=openxml-3.0.1)和 [VML 锚点](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.vml.spreadsheet.anchor?view=openxml-3.0.1)。[可执行示例](../samples/Jalium.Works.Sdk.Headless/ExcelEmbeddedObjectExample.cs)用内存中的旧式表单复选框验证回读。
+
 ## Excel 高级图表
 
 假设 A1:B7 是阶段、净变动额两列，首行为标题，第 1 项和第 6 项为期初、期末余额。用 `ExcelSdk.PreviewAdvancedChart` 验证选区，再以相同版本提交快照。下面的 `session` 是已打开的 Excel 工作簿。
