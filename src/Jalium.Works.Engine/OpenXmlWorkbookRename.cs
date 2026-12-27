@@ -30,7 +30,7 @@ internal static partial class OpenXmlFormat
         foreach (var path in originalParts)
         {
             Patch(path);
-            foreach (var type in new[] { "table", "pivotTable", "chart", "chartEx" })
+            foreach (var type in new[] { "table", "pivotTable", "chart", "chartEx", WorksheetAdvancedCharts.Relationship })
                 foreach (var related in package.RelatedParts(path, type))
                 {
                     Patch(related);
@@ -38,7 +38,7 @@ internal static partial class OpenXmlFormat
                         foreach (var cache in package.RelatedParts(related, "pivotCacheDefinition")) Patch(cache);
                 }
             foreach (var drawing in package.RelatedParts(path, "drawing"))
-                foreach (var type in new[] { "chart", "chartEx" })
+                foreach (var type in new[] { "chart", "chartEx", WorksheetAdvancedCharts.Relationship })
                     foreach (var chart in package.RelatedParts(drawing, type)) Patch(chart);
         }
         foreach (var cache in package.RelatedParts(workbookPart, "pivotCacheDefinition")) Patch(cache);

@@ -23,6 +23,8 @@ public static partial class DocumentOutput
             var mergeLayout = sheet.Merges.IsEmpty ? null : new WorksheetPrintMergeLayout(layout);
             var objects = settings.Draft || selectionOnly ? [] : sheet.Charts.Where(chart => chart.PrintWithSheet)
                 .Select(chart => new WorksheetPrintObject(chart.DrawingOrder, layout.ChartBounds(chart.Anchor), Chart: chart))
+                .Concat(WorksheetAdvancedCharts.Get(sheet).Where(chart => chart.PrintWithSheet)
+                    .Select(chart => new WorksheetPrintObject(chart.DrawingOrder, layout.ChartBounds(chart.Anchor), Advanced: chart)))
                 .Concat(sheet.Drawings.Where(drawing => drawing.PrintWithSheet)
                     .Select(drawing => new WorksheetPrintObject(drawing.DrawingOrder, layout.ChartBounds(drawing.Anchor), Drawing: drawing)))
                 .OrderBy(item => item.Order)
@@ -111,6 +113,9 @@ public static partial class DocumentOutput
                             drawing.Scale((float)point);
                             if (item.Drawing is { } artwork)
                                 DrawWorksheetObject(drawing, artwork, bounds, settings.Monochrome);
+                            else if (item.Advanced is { } advanced)
+                                DrawAdvancedWorksheetChart(drawing, advanced, bounds, new(x.Begin / point - bounds.X, y.Begin / point - bounds.Y,
+                                    (x.End - x.Begin) / point, (y.End - y.Begin) / point), settings.Monochrome);
                             else if (item.Chart is { } chart)
                             {
                                 if (!projections.TryGetValue(chart.Id, out var projection))

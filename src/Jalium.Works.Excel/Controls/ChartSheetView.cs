@@ -50,6 +50,7 @@ public partial class ExcelEditor
         if (_chartSheetView is not { } view) return;
         if (ActiveTab is { IsChartSheet: true } sheet && sheet.Charts.FirstOrDefault() is { } chart && _calculation is { } calculation)
         {
+            view.AdvancedChart = null;
             if (view.Projection?.Chart != chart || _chartSheetCalculation != calculation)
                 view.Projection = calculation.CalculateChart(sheet.Id, chart);
             _chartSheetCalculation = calculation;
@@ -63,6 +64,13 @@ public partial class ExcelEditor
             _chartSheetCalculation = null;
             view.Projection = null;
             if (_chartSheetFields is { } bar) bar.Visibility = Visibility.Collapsed;
+            view.AdvancedChart = ActiveTab is { IsChartSheet: true } currentSheet ? WorksheetAdvancedCharts.Get(currentSheet).FirstOrDefault() : null;
+            if (view.AdvancedChart is { } advanced)
+            {
+                AutomationProperties.SetName(view, advanced.Title);
+                AutomationProperties.SetHelpText(view, advanced.Description + " " + advanced.PreviewDescription);
+                SizeChartSheet();
+            }
         }
     }
 
@@ -70,9 +78,9 @@ public partial class ExcelEditor
 
     private void SizeChartSheet()
     {
-        if (_chartSheetView is not { Projection.Chart: { } chart } view || _chartSheetViewport is not { } viewport ||
-            ActiveTab is not { } sheet) return;
-        var extent = new WorksheetGridLayout(sheet).ChartBounds(chart.Anchor);
+        if (_chartSheetView is not { } view || _chartSheetViewport is not { } viewport || ActiveTab is not { } sheet ||
+            (view.AdvancedChart?.Anchor ?? view.Projection?.Chart.Anchor) is not { } anchor) return;
+        var extent = new WorksheetGridLayout(sheet).ChartBounds(anchor);
         double ratio = extent.Height > 0 ? Math.Clamp(extent.Width / extent.Height, .5, 3.0) : 1.6;
         double width = Math.Min(Math.Max(280, viewport.ActualWidth - view.Margin.Left - view.Margin.Right - 16),
             Math.Max(210, viewport.ActualHeight - view.Margin.Top - view.Margin.Bottom - 16) * ratio);
@@ -85,8 +93,10 @@ public partial class ExcelEditor
     {
         public Visibility GridVisibility => UiState.Visible(_owner.ActiveTab?.IsChartSheet != true);
         public Visibility ChartSheetVisibility => UiState.Visible(_owner.ActiveTab?.IsChartSheet == true);
-        public Visibility ChartContentVisibility => UiState.Visible(_owner.ActiveTab is { IsChartSheet: true, Charts.IsEmpty: false });
-        public Visibility ChartEmptyVisibility => UiState.Visible(_owner.ActiveTab is { IsChartSheet: true, Charts.IsEmpty: true });
+        private bool HasChart => _owner.ActiveTab is { IsChartSheet: true } sheet &&
+            (!sheet.Charts.IsEmpty || !WorksheetAdvancedCharts.Get(sheet).IsEmpty);
+        public Visibility ChartContentVisibility => UiState.Visible(HasChart);
+        public Visibility ChartEmptyVisibility => UiState.Visible(_owner.ActiveTab is { IsChartSheet: true } && !HasChart);
         public string ChartEmptyTitle => _owner.ActiveTab is { DrawingPassthrough.IsEmpty: false } ? "原生图表已保留" : "空白图表工作表";
         public string ChartEmptyHelp => _owner.ActiveTab is { DrawingPassthrough.IsEmpty: false }
             ? "请在 Excel 中查看此图表。" : "在数据工作表选中数据后，可从「插入 → 图表」新建图表工作表。";

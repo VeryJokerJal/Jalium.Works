@@ -133,7 +133,7 @@ internal static partial class OpenXmlFormat
         Worksheet model, WorksheetStructureChange change, Dictionary<string, XElement> parts, ref bool stringsDeleted)
     {
         var drawing = native.DrawingPart is { } path ? parts.GetValueOrDefault(path) ?? package.Xml(path) : null;
-        var anchors = drawing?.Elements().ToArray() ?? [];
+        var anchors = drawing?.Elements().SelectMany(NativeAnchors).ToArray() ?? [];
         bool measure = anchors.Any(anchor => TryReadChartAnchor(anchor, out var bounds) && bounds.To is not null &&
             (bounds.Behavior != WorksheetChartAnchorBehavior.MoveAndResize || !change.Insert || change.Reorder is not null));
         var before = measure ? ReadStructureGrid(sheet, data, model) : null;

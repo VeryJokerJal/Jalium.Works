@@ -43,11 +43,12 @@ internal static partial class OpenXmlFormat
                 notices.Add(Loss("XLS-DRAWING-LIMIT", drawingPart, "工作表绘图数量超出预算。"));
                 break;
             }
-            var hasAnchor = TryReadChartAnchor(element, out var anchor) && WorkbookCharts.ValidAnchor(anchor);
+            var anchor = NativeAnchor(element);
+            bool hasExtended = element.Descendants(WorksheetAdvancedCharts.Cx + "chart").Any();
             bool print = Attr(Child(element, "clientData"), "fPrintsWithSheet") is not ("0" or "false");
             var frame = element.Element(WorksheetDrawing + "graphicFrame");
             var chartLink = frame?.Descendants(ChartXml + "chart").FirstOrDefault();
-            if (hasAnchor && chartLink is not null && charts.Count < (chartSheet ? 1 : WorkbookCharts.MaximumChartsPerSheet) &&
+            if (anchor is not null && !hasExtended && chartLink is not null && charts.Count < (chartSheet ? 1 : WorkbookCharts.MaximumChartsPerSheet) &&
                 budget.Charts < WorkbookCharts.MaximumCharts && RelationshipId(chartLink) is { } chartId &&
                 package.Related(drawingPart, "chart", chartId) is { } chartPart && package.TryXml(chartPart) is { } chartXml &&
                 ReadWorksheetChart(package, chartXml, chartPart, ChartIdentity(sheetIndex, order), anchor, print, notices, pivotCharts: pivotCharts) is { } chart)
@@ -64,7 +65,7 @@ internal static partial class OpenXmlFormat
                 notices.Add(Loss("XLS-DRAWING-LIMIT", drawingPart, "工作表绘图数量超出预算。"));
                 break;
             }
-            if (hasAnchor && TryReadWorksheetObject(package, element, drawingPart,
+            if (anchor is not null && !hasExtended && TryReadWorksheetObject(package, element, drawingPart,
                     package.Identity(DrawingIdentity(sheetIndex, order)), anchor, print, order) is { } item &&
                 budget.Bytes + (item.Picture?.Bytes.Length ?? 0) <= WorksheetDrawings.MaximumBytes)
             {
@@ -74,7 +75,7 @@ internal static partial class OpenXmlFormat
                 continue;
             }
             if (TryPreserveWorksheetObject(package, root, element, drawingPart,
-                    package.Identity(PassthroughIdentity(sheetIndex, order)), order, hasAnchor ? anchor : null,
+                    package.Identity(PassthroughIdentity(sheetIndex, order)), order, anchor,
                     WorksheetDrawings.MaximumBytes - budget.Bytes, out long retainedBytes) is { } passthrough)
             {
                 preserved.Add(passthrough);
@@ -85,8 +86,22 @@ internal static partial class OpenXmlFormat
             notices.Add(Loss("XLS-DRAWING-OBJECT", drawingPart, "绘图对象包含超出支持范围的内容或关系，需要在源文件中保留。"));
         }
         if (preserved.Count != 0)
-            notices.Add(new("XLS-DRAWING-PRESERVED", drawingPart, CompatibilityImpact.Limited, "原始绘图及其资源随工作簿保留。此类对象当前仅在兼容客户端显示。")
-                { Targets = [.. preserved.Select(item => new CompatibilityTarget(package.Identity($"sheet:{sheetIndex}"), item.Id))] });
+        {
+            var others = ImmutableArray.CreateBuilder<CompatibilityTarget>();
+            foreach (var item in preserved)
+            {
+                var target = new CompatibilityTarget(package.Identity($"sheet:{sheetIndex}"), item.Id);
+                if (WorksheetAdvancedCharts.Read(item) is not { } advanced)
+                    others.Add(target);
+                else
+                    notices.Add(new("XLS-ADVANCED-CHART", drawingPart, CompatibilityImpact.Limited,
+                        $"{advanced.Profile.Name}「{advanced.Title}」保留原始对象及资源。{advanced.PreviewDescription}")
+                        { Targets = [target] });
+            }
+            if (others.Count > 0)
+                notices.Add(new("XLS-DRAWING-PRESERVED", drawingPart, CompatibilityImpact.Limited, "原始绘图及其资源随工作簿保留。此类对象当前仅在兼容客户端显示。")
+                    { Targets = others.ToImmutable() });
+        }
         return new(charts.ToImmutable(), editable.ToImmutable(), preserved.ToImmutable());
     }
 
@@ -343,6 +358,19 @@ internal static partial class OpenXmlFormat
         }
     }
 
+    private static WorksheetChartAnchor? NativeAnchor(XElement element) =>
+        NativeAnchors(element).Select(node => TryReadChartAnchor(node, out var point) ? point : null)
+            .FirstOrDefault(point => point is not null && WorkbookCharts.ValidAnchor(point));
+
+    internal static IEnumerable<XElement> NativeAnchors(XElement element)
+    {
+        XNamespace mc = "http://schemas.openxmlformats.org/markup-compatibility/2006";
+        if (element.Name != mc + "AlternateContent") return [element];
+        return element.Elements(mc + "Choice").Concat(element.Elements(mc + "Fallback"))
+            .SelectMany(branch => branch.Elements()).Where(item => item.Name.Namespace == WorksheetDrawing &&
+                item.Name.LocalName is "oneCellAnchor" or "twoCellAnchor" or "absoluteAnchor");
+    }
+
     private static XElement WritePreservedWorksheetObject(PackageWriter package, XElement element, WorksheetDrawingPassthrough native, int order,
         List<(string Id, string Type, string Target)> local, List<(string Id, string Type, string Target)> external)
     {
@@ -367,15 +395,19 @@ internal static partial class OpenXmlFormat
         }
         foreach (var attribute in DrawingRelationshipAttributes(element))
             if (ids.TryGetValue(attribute.Value, out string? id)) attribute.Value = id;
-        if (native.Anchor is { } anchor && TryReadChartAnchor(element, out var original) && original != anchor)
+        if (native.Anchor is { } anchor && NativeAnchor(element) is { } original && original != anchor)
         {
-            var format = CreateWorksheetAnchor(anchor);
-            element.Name = format.Name;
-            element.Attribute("editAs")?.Remove();
-            if (format.Attribute("editAs") is { } editAs) element.Add(new XAttribute(editAs));
-            element.Elements().Where(child => child.Name.Namespace == WorksheetDrawing &&
-                child.Name.LocalName is "pos" or "from" or "to" or "ext").Remove();
-            element.AddFirst(format.Elements());
+            foreach (var node in NativeAnchors(element).ToArray())
+            {
+                if (!TryReadChartAnchor(node, out _)) continue;
+                var format = CreateWorksheetAnchor(anchor);
+                node.Name = format.Name;
+                node.Attribute("editAs")?.Remove();
+                if (format.Attribute("editAs") is { } editAs) node.Add(new XAttribute(editAs));
+                node.Elements().Where(child => child.Name.Namespace == WorksheetDrawing &&
+                    child.Name.LocalName is "pos" or "from" or "to" or "ext").Remove();
+                node.AddFirst(format.Elements());
+            }
         }
         return element;
     }

@@ -8,9 +8,26 @@ public static partial class DocumentOutput
     private sealed partial class PageRenderer
     {
         private sealed record WorksheetPrintObject(int Order, LogicalBounds Bounds, WorksheetChart? Chart = null,
-            WorksheetDrawing? Drawing = null)
+            WorksheetDrawing? Drawing = null, WorksheetAdvancedChart? Advanced = null)
         {
             internal LogicalBounds VisualBounds { get; } = Drawing is null ? Bounds : WorksheetDrawings.VisualBounds(Drawing, Bounds);
+        }
+
+        private void DrawAdvancedWorksheetChart(WorksheetPageDrawing page, WorksheetAdvancedChart chart, LogicalBounds bounds,
+            ChartRect clip, bool monochrome)
+        {
+            var rect = FixedPageRect.Create(0, 0, (float)bounds.Width, (float)bounds.Height);
+            page.Fill(rect, FixedPageColor.White);
+            page.Stroke(rect, FixedPageColor.Rgb(216, 226, 219), .8f);
+            WorksheetChartGeometry.DrawAdvanced(new FixedChartDrawing(page, clip, monochrome), chart,
+                bounds.Width, bounds.Height, Image, culture);
+
+            bool Image(RasterAsset picture, ChartRect placement)
+            {
+                page.Raster(FixedPageRect.Create((float)placement.X, (float)placement.Y, (float)placement.Width,
+                    (float)placement.Height), picture, null, monochrome);
+                return true;
+            }
         }
 
         private static void DrawWorksheetObject(WorksheetPageDrawing page, WorksheetDrawing drawing, LogicalBounds layout, bool monochrome)

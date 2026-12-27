@@ -213,25 +213,29 @@ internal static partial class OpenXmlFormat
         var anchors = drawing.Elements().ToArray();
         var modeled = patch.RebasedAnchors.ToHashSet();
         if (modeled.Any(order => order >= anchors.Length)) throw new InvalidDataException("原生绘图锚点位置无效。");
-        var (digit, defaultWidth) = NativeDrawingColumnMetrics(sheet, anchors, before, priorVisibility.Columns);
+        var (digit, defaultWidth) = NativeDrawingColumnMetrics(sheet, anchors.SelectMany(NativeAnchors).ToArray(), before, priorVisibility.Columns);
         var previousGrid = new WorksheetGridLayout(before, priorVisibility.Rows, priorVisibility.Columns, null, digit, defaultWidth);
         var currentGrid = new WorksheetGridLayout(after, updatedVisibility.Rows, updatedVisibility.Columns, null, digit, defaultWidth);
         bool changed = false;
         for (int index = 0; index < anchors.Length; index++)
         {
             package.CheckCancellation();
-            var target = anchors[index];
-            bool readable = TryReadChartAnchor(target, out var original) && WorkbookCharts.ValidAnchor(original);
-            if (modeled.Contains(index) && !readable)
-                throw new InvalidDataException("找不到需要更新的原生绘图锚点。");
-            if (!readable) continue;
-            var revised = WorkbookCharts.ResizeAnchor(original, original, previousGrid, currentGrid);
-            if (revised == original) continue;
-            if (!WorkbookCharts.ValidAnchor(revised)) throw new InvalidDataException("更改后原生绘图超出锚点坐标范围。");
-            var ns = target.Name.Namespace;
-            if (original.From != revised.From) SetNativeDrawingMarker(target.Element(ns + "from")!, revised.From);
-            if (original.To != revised.To && revised.To is { } to) SetNativeDrawingMarker(target.Element(ns + "to")!, to);
-            changed = true;
+            var branches = NativeAnchors(anchors[index]).ToArray();
+            if (branches.Length == 0 && modeled.Contains(index)) throw new InvalidDataException("找不到需要更新的原生绘图锚点。");
+            foreach (var target in branches)
+            {
+                bool readable = TryReadChartAnchor(target, out var original) && WorkbookCharts.ValidAnchor(original);
+                if (modeled.Contains(index) && !readable)
+                    throw new InvalidDataException("找不到需要更新的原生绘图锚点。");
+                if (!readable) continue;
+                var revised = WorkbookCharts.ResizeAnchor(original, original, previousGrid, currentGrid);
+                if (revised == original) continue;
+                if (!WorkbookCharts.ValidAnchor(revised)) throw new InvalidDataException("更改后原生绘图超出锚点坐标范围。");
+                var ns = target.Name.Namespace;
+                if (original.From != revised.From) SetNativeDrawingMarker(target.Element(ns + "from")!, revised.From);
+                if (original.To != revised.To && revised.To is { } to) SetNativeDrawingMarker(target.Element(ns + "to")!, to);
+                changed = true;
+            }
         }
         if (changed) parts[path] = drawing;
     }

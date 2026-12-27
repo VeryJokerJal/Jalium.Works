@@ -44,6 +44,8 @@ internal static partial class OpenDocumentSpreadsheet
             if (sheet.PrintSettings is { } print && (print.FitToPages || print.RepeatRows is not null || print.RepeatColumns is not null ||
                 print.PageBands is not null || print.Monochrome || print.Draft || print.FirstPageNumber is not null))
                 Loss("EXPORT-ODS-PRINT", location, "按页缩放、重复打印标题、页码起始值及页眉页脚需要源文件保留。");
+            foreach (var advanced in WorksheetAdvancedCharts.Get(sheet))
+                Loss("EXPORT-ODS-ADVANCED-CHART", $"{location} / {advanced.Title}", "高级图表及预览保留在源工作簿中，当前 ODS 副本无法保留此对象。");
             foreach (var chart in sheet.Charts)
             {
                 if (MixedGrouping(chart))

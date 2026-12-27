@@ -173,7 +173,7 @@ public static class WorksheetDrawings
                 throw new InvalidDataException("工作表绘图引用无效。");
     }
 
-    internal static bool PassiveRelationshipType(string type) => type is not null &&
+    internal static bool PassiveRelationshipType(string type) => type == WorksheetAdvancedCharts.Relationship || type is not null &&
         (type.StartsWith(OfficeRelationships, StringComparison.Ordinal) ||
             type.StartsWith("http://purl.oclc.org/ooxml/officeDocument/relationships/", StringComparison.Ordinal) ||
             type.StartsWith("http://schemas.microsoft.com/office/2011/relationships/", StringComparison.Ordinal)) &&
@@ -183,7 +183,7 @@ public static class WorksheetDrawings
     internal static bool PassiveContentType(string type) => type is not null && type.Length <= 200 &&
         (type.StartsWith("image/", StringComparison.OrdinalIgnoreCase) ||
          type.StartsWith("application/vnd.openxmlformats-officedocument.drawing", StringComparison.OrdinalIgnoreCase) ||
-         type is "application/vnd.ms-office.chartstyle+xml" or "application/vnd.ms-office.chartcolorstyle+xml" or
+         type is WorksheetAdvancedCharts.ContentType or "application/vnd.ms-office.chartstyle+xml" or "application/vnd.ms-office.chartcolorstyle+xml" or
              "application/vnd.ms-office.drawingml.diagramDrawing+xml");
 
     internal static bool SafePartPath(string value) => value is { Length: > 0 and <= 512 } &&

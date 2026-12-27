@@ -149,6 +149,8 @@ internal sealed class DocumentSessionClosedException() : InvalidOperationExcepti
 [JsonDerivedType(typeof(SetWorksheetChart), "setWorksheetChart")]
 [JsonDerivedType(typeof(MoveWorksheetChart), "moveWorksheetChart")]
 [JsonDerivedType(typeof(SetWorksheetDrawing), "setWorksheetDrawing")]
+[JsonDerivedType(typeof(InsertWorksheetAdvancedChart), "insertWorksheetAdvancedChart")]
+[JsonDerivedType(typeof(PlaceWorksheetAdvancedChart), "placeWorksheetAdvancedChart")]
 [JsonDerivedType(typeof(SetWorksheetSparklineGroup), "setWorksheetSparklineGroup")]
 [JsonDerivedType(typeof(DeleteWorksheetSparklines), "deleteWorksheetSparklines")]
 [JsonDerivedType(typeof(SetWorksheetNote), "setWorksheetNote")]

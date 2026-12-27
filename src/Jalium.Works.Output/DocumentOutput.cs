@@ -1835,7 +1835,8 @@ public static partial class DocumentOutput
                 var settings = sheet.PrintSettings;
                 if (selectionOnly)
                     settings = (settings ?? DefaultObjectPrint) with { PrintAreas = selection };
-                if (!sheet.Charts.IsEmpty || !sheet.Drawings.IsEmpty || !sheet.RowHeights.IsEmpty || sheet.DefaultRowHeight.HasValue ||
+                if (!sheet.Charts.IsEmpty || !sheet.Drawings.IsEmpty || !WorksheetAdvancedCharts.Get(sheet).IsEmpty ||
+                    !sheet.RowHeights.IsEmpty || sheet.DefaultRowHeight.HasValue ||
                     sheet.AutomaticRowHeights is { Count: > 0 } || !sheet.ColumnWidths.IsEmpty || !columns.Hidden.IsEmpty ||
                     sheet.Merges.Any(merge => merge.Range.Top != merge.Range.Bottom) ||
                     sheet.Cells.Values.Any(cell => cell.RichText is not null || WorksheetCellTextLayout.UsesLayout(cell.Style) ||

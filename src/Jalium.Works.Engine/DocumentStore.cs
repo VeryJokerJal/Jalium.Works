@@ -964,7 +964,7 @@ public static partial class DocumentStore
                 notices.Add(new("EXPORT-FILTER", firstVisible.Name, CompatibilityImpact.PotentialLoss, "分隔文本包含各行列的数据。筛选、大纲和隐藏状态随源工作簿保留。"));
             if (firstVisible.SortState is not null || firstVisible.Tables.Any(table => table.SortState is not null))
                 notices.Add(new("EXPORT-SORT", firstVisible.Name, CompatibilityImpact.PotentialLoss, "分隔文本按当前顺序导出，排序设置随源工作簿保留。"));
-            if (workbook.Sheets.Any(sheet => !sheet.Charts.IsEmpty))
+            if (workbook.Sheets.Any(sheet => !sheet.Charts.IsEmpty || !WorksheetAdvancedCharts.Get(sheet).IsEmpty))
                 notices.Add(new("EXPORT-CHARTS", firstVisible.Name, CompatibilityImpact.PotentialLoss, "分隔文本保存单元格数据。图表、系列引用和缓存随工作簿保留。"));
             if (workbook.Sheets.Any(sheet => !sheet.Drawings.IsEmpty || !sheet.DrawingPassthrough.IsEmpty))
                 notices.Add(new("EXPORT-XLS-DRAWINGS", firstVisible.Name, CompatibilityImpact.PotentialLoss, "分隔文本无法保留工作表图片、形状和文本框。"));

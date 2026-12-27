@@ -4642,6 +4642,49 @@ Console.WriteLine(projection.CountBubbles());
 
 XLSX 写入可编辑的原生 `bubbleChart` 和 `radarChart`，JWORK 保存绑定和样式。ODS 支持连续区域，气泡的自定义缩放、负值和直径映射等选项会在导出预览中提示简化。编辑器、PDF 和 PNG 共用图表几何。 [完整示例](../samples/Jalium.Works.Sdk.Headless/ExcelBubbleRadarExample.cs) · [Excel 气泡图数据排列](https://support.microsoft.com/en-us/excel/present-your-data-in-a-bubble-chart) · [OpenDocument 1.3 第 11.13 节](https://docs.oasis-open.org/office/OpenDocument/v1.3/os/part3-schema/OpenDocument-v1.3-os-part3-schema.pdf#page=227)
 
+## Excel 高级图表
+
+假设 A1:B7 是阶段、净变动额两列，首行为标题，第 1 项和第 6 项为期初、期末余额。用 `ExcelSdk.PreviewAdvancedChart` 验证选区，再以相同版本提交快照。下面的 `session` 是已打开的 Excel 工作簿。
+
+```csharp
+var revision = session.GetSnapshot().Revision;
+var sheet = ExcelSdk.GetDocument(session, revision).Sheets[0];
+var range = new CellRange(new(0, 0), new(6, 1));
+var options = new WorksheetAdvancedChartOptions
+{
+    Subtotals = [0, 5],
+    Description = "从期初余额到期末余额的四项净变动",
+    Anchor = new(new(new(0, 3)))
+};
+var kind = WorksheetAdvancedChartKind.Waterfall;
+var preview = ExcelSdk.PreviewAdvancedChart(session, sheet.Id, range, kind, "本期净额", options, revision);
+var id = Guid.NewGuid();
+ExcelSdk.InsertAdvancedChart(session, sheet.Id, id, range, kind, preview.Title, options, revision);
+var retained = ExcelSdk.GetAdvancedCharts(session, sheet.Id).Single(chart => chart.Id == id);
+```
+
+`WorksheetAdvancedCharts.Profiles` 按类型提供 `CanCreateSnapshot`、`CanRenderCache` 和选区说明。`PreviewKind` 指出单个对象可用的预览。优先读取原文件通过关系指定的 PNG/JPEG，其次尝试下面的缓存绘制，最后显示原件保留提示。`WorksheetChartView.AdvancedChart` 可放入自定义控件模板。编辑器、图表工作表和固定页共享 `WorksheetChartGeometry.DrawAdvanced`。
+
+| 图表 | 可创建的选区 | 有效缓存的预览 |
+| --- | --- | --- |
+| 瀑布 | 阶段与有符号金额 | 连接增减项，合计项从零线开始。SDK 的 `Subtotals` 从 0 计数，桌面输入从 1 计数，均跳过标题行 |
+| 直方 | 单列数值，`BinCount` 可指定 1–128 组 | 显式组数或组距，默认按样本数平方根向上取整，最多自动分 32 组 |
+| 帕累托 | 类别与非负值 | 分类合计降序，右轴标累计占比 |
+| 箱线 | 每列至少两个数值，最多 16 列 | 按上下半段中位数计算四分位，支持包含或排除中位数，按 1.5 倍四分位距标记异常值 |
+| 树状 | 1–4 列逐级分类与非负权重 | 按累计权重分割矩形 |
+| 旭日 | 同树状图 | 按层级逐环分配角度 |
+| 漏斗 | 阶段与非负值 | 保持行顺序，条宽正比于数值 |
+| 股价 | 日期或标签加最高、最低、收盘，可在最高前加开盘 | 高低区间及收盘标记，四列数值时绘制开收盘实体 |
+| 地图 | 只读原件 | 文件内预览，不请求地理服务 |
+| 曲面 | 只读原件 | 文件内预览 |
+| 三维柱形、条形、折线、面积、饼图 | 只读原件 | 文件内预览 |
+
+类别快照最多 128 行，直方图与箱线图合计最多 4,096 个数值。快照使用选区内所有行的当前计算值，包括隐藏行。单元格变化不会重算图表，修改数据后需要重新创建。缓存预览体现数据关系，原始样式、特殊分箱、扩展系列和不完整数据可能只保留在原件中。不能投影时不会补零或改用无关图片。
+
+`MoveAdvancedChart` 接受新的 `WorksheetChartAnchor`，`RemoveAdvancedChart` 显式删除，均支持预期版本和撤销。支持的被动绘图保存在 `Worksheet.DrawingPassthrough`，原生 XML 部件及其图片独立于预览。XLSX 和 JWORK 持久化这些部件，重建 XLSX 时包内路径与关系编号可能改变。带活动依赖、超出资源限额或不能安全重写的对象仍受保存预检限制。导出 CSV、TSV、ODS 会提示图表信息丢失。
+
+ChartEx 读写遵循微软的 [ChartEx 部件关系](https://learn.microsoft.com/en-us/openspecs/office_standards/ms-odrawxml/5d0d453e-adac-43be-a797-59b9916593dd)、[数据结构](https://learn.microsoft.com/en-us/openspecs/office_standards/ms-odrawxml/8a963284-245d-4c2a-935d-cc6aef448b09)、[系列](https://learn.microsoft.com/en-us/openspecs/office_standards/ms-odrawxml/86df19ea-8e94-49fc-9160-377c1b40b985)和[布局选项](https://learn.microsoft.com/en-us/openspecs/office_standards/ms-odrawxml/1ff5c9ad-828a-4d0c-be72-07754eba3588)。可运行的 Native AOT 示例见 [ExcelAdvancedChartExample.cs](../samples/Jalium.Works.Sdk.Headless/ExcelAdvancedChartExample.cs)。
+
 ## Excel 图表工作表
 
 `WorkbookDocument.Sheets` 按标签顺序返回数据表和图表工作表。用 `Worksheet.IsChartSheet` 判断类型。`ExcelSdk.AddChartSheet` 接收独立标签标识、名称和图表，可把 `CreateChart` 从数据选区生成的图表直接传入。用 `MoveChartToNewSheet` 将嵌入图表移至数据表之前的新标签。图表和系列的标识保持，局部地址及名称会限定到原数据表。用 `MoveChartToWorksheet` 将图表移至可见数据表并指定网格锚点，原图表页随同一次提交移除。图表依赖本页局部名称或含有附属绘图时，需要先整理来源数据或绘图才能嵌入。

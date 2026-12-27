@@ -115,9 +115,9 @@ internal static partial class OpenXmlFormat
                     drawingAppendOrder = drawing.Elements().Count();
                 if (Child(sheet, "sheetFormatPr") is { } format && Flag(format, "zeroHeight"))
                     gridBlock ??= WorkbookStructureSave.BlockGrid(part, "默认隐藏行中的绘图锚点需要另外保留。");
-                foreach (var anchor in drawing.Elements())
+                foreach (var anchor in drawing.Elements().SelectMany(element => NativeAnchors(element).DefaultIfEmpty()))
                 {
-                    if (!TryReadChartAnchor(anchor, out var bounds) || !WorkbookCharts.ValidAnchor(bounds))
+                    if (anchor is null || !TryReadChartAnchor(anchor, out var bounds) || !WorkbookCharts.ValidAnchor(bounds))
                     {
                         gridBlock ??= WorkbookStructureSave.BlockGrid(part, "源绘图含有无法确定的锚点。");
                         continue;
@@ -128,9 +128,11 @@ internal static partial class OpenXmlFormat
                 }
                 if (drawing.Descendants().Attributes().Any(attribute => attribute.Name.LocalName is "textlink" or "fmla" &&
                     !string.IsNullOrEmpty(attribute.Value)) ||
-                    package.RelationshipTypes(drawingPart).Any(type => type is not ("chart" or "image" or "hyperlink")))
+                    package.DrawingRelationships(drawingPart).Any(edge => edge.Type == WorksheetAdvancedCharts.Relationship
+                        ? edge.External : edge.Type.Split('/')[^1] is not ("chart" or "image" or "hyperlink")))
                     referenceBlock ??= WorkbookStructureSave.BlockReference(drawingPart, "源绘图含有链接单元格或其它无法重写的关系。");
-                charts = [.. package.RelatedParts(drawingPart, "chart").Distinct(StringComparer.OrdinalIgnoreCase)];
+                charts = [.. package.RelatedParts(drawingPart, "chart")
+                    .Concat(package.RelatedParts(drawingPart, WorksheetAdvancedCharts.Relationship)).Distinct(StringComparer.OrdinalIgnoreCase)];
                 foreach (string chart in charts)
                 {
                     if (package.TryXml(chart) is not { } chartXml || !CanRemapChartReferences(chartXml))
@@ -189,7 +191,8 @@ internal static partial class OpenXmlFormat
     private static bool CanRemapChartReferences(XElement chart)
     {
         var ns = chart.Name.Namespace;
-        if (chart.Name != ns + "chartSpace" || ns != ChartXml && ns != StrictChartXml) return false;
+        if (chart.Name != ns + "chartSpace" || ns != ChartXml && ns != StrictChartXml && ns != WorksheetAdvancedCharts.Cx) return false;
+        if (ns == WorksheetAdvancedCharts.Cx && chart.Descendants().Any(node => node.Name.LocalName is "nf" or "nfFormula" or "extLst")) return false;
         return !chart.Descendants().Any(node => node.Name.LocalName is "pivotSource" or "externalData" or "sqref" or "formulaRef" ||
             node.Name.LocalName == "f" && (node.Name.Namespace != ns || node.HasElements ||
                 !WorkbookReferences.CanRemapNativeStructureFormula(node.Value)));

@@ -18,7 +18,8 @@ public static partial class DocumentOutput
             double innerHeight = height - (margins.Top + margins.Bottom) * 72;
             var layout = new WorksheetGridLayout(sheet);
             var chart = sheet.Charts.FirstOrDefault();
-            var extent = layout.ChartBounds(chart?.Anchor ?? new WorksheetChartAnchor(default, Width: 9_144_000, Height: 5_943_600));
+            var advanced = chart is null ? WorksheetAdvancedCharts.Get(sheet).FirstOrDefault() : null;
+            var extent = layout.ChartBounds(chart?.Anchor ?? advanced?.Anchor ?? new WorksheetChartAnchor(default, Width: 9_144_000, Height: 5_943_600));
             if (extent.Width > 0 && extent.Height > 0)
             {
                 double scale = Math.Min(innerWidth / extent.Width, innerHeight / extent.Height);
@@ -32,11 +33,15 @@ public static partial class DocumentOutput
                 var objects = sheet.Drawings.Where(item => item.PrintWithSheet)
                     .Select(item => new WorksheetPrintObject(item.DrawingOrder, layout.ChartBounds(item.Anchor), Drawing: item));
                 if (chart is not null) objects = objects.Append(new(chart.DrawingOrder, extent, Chart: chart));
+                if (advanced is { PrintWithSheet: true } && !settings.Draft)
+                    objects = objects.Append(new(advanced.DrawingOrder, extent, Advanced: advanced));
                 foreach (var item in objects.OrderBy(item => item.Order))
                 {
                     if (item.Chart is { } model)
                         WorksheetChartGeometry.Draw(new FixedChartDrawing(drawing, clip, settings.Monochrome),
                             calculation.CalculateChart(sheet.Id, model), extent.Width, extent.Height, culture);
+                    else if (item.Advanced is { } preview)
+                        DrawAdvancedWorksheetChart(drawing, preview, extent, clip, settings.Monochrome);
                     else if (item.Drawing is { } artwork)
                     {
                         drawing.Save();

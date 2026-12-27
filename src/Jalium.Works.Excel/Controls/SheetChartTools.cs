@@ -42,13 +42,13 @@ public partial class ExcelEditor
         var visible = new HashSet<Guid>();
         if (ActiveSheet is { } sheet && _calculation is { } calculation && grid.SheetLayout is { } layout && !viewport.IsEmpty)
         {
-            foreach (var chart in sheet.Charts)
+            ChartPaneVisual? Position(Guid id, WorksheetChartAnchor anchor, int order, string title, string description)
             {
-                var bounds = grid.ProjectSheetBounds(layout.ChartBounds(chart.Anchor));
+                var bounds = grid.ProjectSheetBounds(layout.ChartBounds(anchor));
                 if (bounds.IsEmpty || bounds.Left >= viewport.Right || bounds.Right <= viewport.Left ||
-                    bounds.Top >= viewport.Bottom || bounds.Bottom <= viewport.Top) continue;
-                visible.Add(chart.Id);
-                if (!pane.Charts.TryGetValue(chart.Id, out var entry))
+                    bounds.Top >= viewport.Bottom || bounds.Bottom <= viewport.Top) return null;
+                visible.Add(id);
+                if (!pane.Charts.TryGetValue(id, out var entry))
                 {
                     var view = new WorksheetChartView { IsHitTestVisible = false };
                     var bar = new WorksheetPivotChartFieldBar { Visibility = Visibility.Collapsed };
@@ -57,24 +57,41 @@ public partial class ExcelEditor
                     host.Children.Add(bar);
                     host.Children.Add(view);
                     entry = new(host, view, bar);
+                    pane.Charts.Add(id, entry);
                     overlay.Children.Add(host);
                 }
-                if (entry.Calculation != calculation || entry.View.Projection?.Chart != chart)
-                {
-                    entry.View.Projection = calculation.CalculateChart(sheet.Id, chart);
-                    entry.Calculation = calculation;
-                    RefreshPivotChartBar(entry.Bar, chart);
-                }
-                pane.Charts[chart.Id] = entry;
-                AutomationProperties.SetName(entry.View, chart.Title.Length == 0 ? "工作表图表" : chart.Title);
-                AutomationProperties.SetHelpText(entry.View, chart.Formatting?.Description ?? "");
+                AutomationProperties.SetName(entry.View, title.Length == 0 ? "工作表图表" : title);
+                AutomationProperties.SetHelpText(entry.View, description);
                 Canvas.SetLeft(entry.Host, bounds.Left);
                 Canvas.SetTop(entry.Host, bounds.Top);
                 entry.Host.Width = bounds.Width;
                 entry.Host.Height = bounds.Height;
                 entry.View.LayoutScale = grid.Zoom;
-                entry.View.IsSelected = _tools.Charts.IsOpen && _tools.Charts.SelectedId == chart.Id;
-                Panel.SetZIndex(entry.Host, chart.DrawingOrder);
+                entry.View.IsSelected = _tools.Charts.IsOpen && _tools.Charts.SelectedId == id;
+                Panel.SetZIndex(entry.Host, order);
+                return entry;
+            }
+
+            foreach (var chart in sheet.Charts)
+            {
+                if (Position(chart.Id, chart.Anchor, chart.DrawingOrder, chart.Title, chart.Formatting?.Description ?? "") is not { } entry)
+                    continue;
+                if (entry.Calculation != calculation || entry.View.Projection?.Chart != chart)
+                {
+                    entry.View.AdvancedChart = null;
+                    entry.View.Projection = calculation.CalculateChart(sheet.Id, chart);
+                    entry.Calculation = calculation;
+                    RefreshPivotChartBar(entry.Bar, chart);
+                }
+            }
+            foreach (var chart in WorksheetAdvancedCharts.Get(sheet))
+            {
+                if (Position(chart.Id, chart.Anchor, chart.DrawingOrder, chart.Title, chart.Description + " " + chart.PreviewDescription)
+                    is not { } entry) continue;
+                entry.Calculation = null;
+                entry.View.Projection = null;
+                entry.View.AdvancedChart = chart;
+                entry.Bar.Visibility = Visibility.Collapsed;
             }
             RefreshWorksheetDrawingViews(pane, overlay, layout, sheet, viewport);
         }
@@ -105,6 +122,21 @@ public partial class ExcelEditor
         internal ChartTools(ExcelEditor owner)
         {
             _owner = owner;
+            PickAdvanced = new(value =>
+            {
+                if (value is string option && int.TryParse(option, NumberStyles.None, CultureInfo.InvariantCulture, out int index))
+                    AdvancedType = index;
+            });
+            SwitchAdvanced = new(SwitchSnapshot);
+            ToggleAdvancedOption = new(ToggleSnapshotOption);
+            OpenAdvanced = new(ToggleAdvanced, () => owner.ActiveSheet is not null);
+            OpenStandard = new(BackToStandard);
+            CloseAdvanced = new(DismissAdvanced);
+            ApplyAdvanced = new(ApplySnapshot, () => AdvancedOpen && CanWrite && AdvancedPreview is not null);
+            RemoveAdvanced = new(DeleteSnapshot, () => AdvancedOpen && CanWrite && _advancedId is not null);
+            LocateAdvanced = new(LocateSnapshot, () => AdvancedOpen && _advancedId is not null);
+            UseAdvancedSelection = new(() => { if (_owner.RequireSingleArea()) { LoadRange(); RefreshSnapshot(); } },
+                () => owner.ActiveSheet is not null && owner._grid is not null);
             Toggle = new(TogglePanel, () => owner.ActiveSheet is not null || owner.ActiveTab is { Charts.IsEmpty: false });
             CreatePivot = new(InsertPivotChart, () => CanWrite && owner._grid is { } grid && owner.ActiveSheet?.PivotAt(grid.Anchor) is not null);
             UseSelection = new(LoadRange, () => owner.ActiveSheet is not null && owner._grid is not null);
@@ -123,6 +155,7 @@ public partial class ExcelEditor
                 owner.ActiveTab is { IsChartSheet: true } && _embedIndex < _embedTargets.Length && _embedTargets[_embedIndex].Protection is null);
             PropertyChanged += (_, change) =>
             {
+                if (change.PropertyName == nameof(Range) && AdvancedOpen) RefreshSnapshot();
                 if (change.PropertyName is nameof(Kind) or nameof(Title) or nameof(Range) or nameof(Header) or nameof(Categories)
                     or nameof(BubbleScale) or nameof(BubbleMeasure) or nameof(ShowNegative) or nameof(RadarStyle)
                     or nameof(SeriesIndex) or nameof(SeriesName) or nameof(Values) or nameof(CategoryValues) or nameof(SizeValues)
@@ -153,13 +186,14 @@ public partial class ExcelEditor
             {
                 if (!Set(ref _open, value)) return;
                 Notify(nameof(Visibility));
+                Notify(nameof(AdvancedVisibility));
                 if (value) QueuePreview();
                 else SetPreview(null, "");
                 _owner.RefreshChartOverlay();
             }
         }
-        internal Guid? SelectedId => _id;
-        public Visibility Visibility => UiState.Visible(IsOpen);
+        internal Guid? SelectedId => AdvancedOpen ? _advancedId : _id;
+        public Visibility Visibility => UiState.Visible(IsOpen && !_advanced);
         public Visibility NewVisibility => UiState.Visible(_loaded is null);
         public Visibility DataSourceVisibility => UiState.Visible(DataSource() is not null);
         public Visibility EditVisibility => UiState.Visible(_loaded is not null);
@@ -266,11 +300,16 @@ public partial class ExcelEditor
         {
             _designRequests.Cancel();
             IsOpen = false;
+            _advanced = false;
+            _advancedCalculation = null;
+            AdvancedPreview = null;
         }
 
         internal void ResetSheet()
         {
             _id = null;
+            _advancedId = null;
+            _existing = [];
             _loaded = null;
             Close();
             Refresh();
@@ -297,12 +336,15 @@ public partial class ExcelEditor
             if (active != _loaded) Load(active);
             ShowSummary(active);
             if (!ReferenceEquals(_previewCalculation, _owner._calculation)) QueuePreview();
+            RefreshAdvanced();
             UpdateCommands();
         }
 
         internal void UpdateCommands()
         {
             Toggle.Requery();
+            OpenAdvanced.Requery();
+            UpdateAdvancedCommands();
             CreatePivot.Requery();
             UseSelection.Requery();
             Apply.Requery();

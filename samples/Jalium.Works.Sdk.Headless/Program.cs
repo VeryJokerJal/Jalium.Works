@@ -262,6 +262,7 @@ await PowerPointCaptionExample.RunAsync(token);
 await PowerPointVideoExample.RunAsync(token);
 await PowerPointDiagramExample.RunAsync(token);
 await ExcelRichValueExample.RunAsync(token);
+await ExcelAdvancedChartExample.RunAsync(token);
 await PowerPointEffectExample.RunAsync(token);
 await PdfPressExample.RunAsync(token);
 await WordWatermarkExample.VerifyAsync(token);

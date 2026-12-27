@@ -11,6 +11,8 @@ public sealed class WorksheetChartView : Control
 {
     public static readonly DependencyProperty ProjectionProperty = DependencyProperty.Register(nameof(Projection),
         typeof(WorksheetChartProjection), typeof(WorksheetChartView), new FrameworkPropertyMetadata(null));
+    public static readonly DependencyProperty AdvancedChartProperty = DependencyProperty.Register(nameof(AdvancedChart),
+        typeof(WorksheetAdvancedChart), typeof(WorksheetChartView), new FrameworkPropertyMetadata(null));
     public static readonly DependencyProperty IsSelectedProperty = DependencyProperty.Register(nameof(IsSelected),
         typeof(bool), typeof(WorksheetChartView), new FrameworkPropertyMetadata(false));
     public static readonly DependencyProperty LayoutScaleProperty = DependencyProperty.Register(nameof(LayoutScale),
@@ -23,6 +25,11 @@ public sealed class WorksheetChartView : Control
     {
         get => (WorksheetChartProjection?)GetValue(ProjectionProperty);
         set => SetValue(ProjectionProperty, value);
+    }
+    public WorksheetAdvancedChart? AdvancedChart
+    {
+        get => (WorksheetAdvancedChart?)GetValue(AdvancedChartProperty);
+        set => SetValue(AdvancedChartProperty, value);
     }
     public bool IsSelected { get => (bool)GetValue(IsSelectedProperty)!; set => SetValue(IsSelectedProperty, value); }
     public double LayoutScale { get => (double)GetValue(LayoutScaleProperty)!; set => SetValue(LayoutScaleProperty, value); }
@@ -38,6 +45,18 @@ public sealed class WorksheetChartView : Control
 
 public sealed class WorksheetChartSurface : FrameworkElement
 {
+    private RasterImageStore? _previews;
+    public WorksheetChartSurface() => Unloaded += (_, _) => _previews?.Clear();
+
+    public static readonly DependencyProperty AdvancedChartProperty = DependencyProperty.Register(nameof(AdvancedChart),
+        typeof(WorksheetAdvancedChart), typeof(WorksheetChartSurface),
+        new FrameworkPropertyMetadata(null, FrameworkPropertyMetadataOptions.AffectsRender));
+    public WorksheetAdvancedChart? AdvancedChart
+    {
+        get => (WorksheetAdvancedChart?)GetValue(AdvancedChartProperty);
+        set => SetValue(AdvancedChartProperty, value);
+    }
+
     public static readonly DependencyProperty ProjectionProperty = DependencyProperty.Register(nameof(Projection),
         typeof(WorksheetChartProjection), typeof(WorksheetChartSurface),
         new FrameworkPropertyMetadata(null, FrameworkPropertyMetadataOptions.AffectsRender));
@@ -68,15 +87,27 @@ public sealed class WorksheetChartSurface : FrameworkElement
     private static DependencyProperty Paint(string name, string initial) => DependencyProperty.Register(name, typeof(Brush),
         typeof(WorksheetChartSurface), new FrameworkPropertyMetadata(UiState.Brush(initial), FrameworkPropertyMetadataOptions.AffectsRender));
 
-
-
     protected override void OnRender(DrawingContext context)
     {
-        if (Projection is not { } projection) return;
+        if (Projection is null && AdvancedChart is null) return;
         double scale = double.IsFinite(LayoutScale) && LayoutScale > 0 ? LayoutScale : 1;
         context.PushTransform(new ScaleTransform(scale, scale));
-        WorksheetChartGeometry.Draw(new JaliumChartDrawing(context, PaintFor), projection, ActualWidth / scale, ActualHeight / scale);
-        context.Pop();
+        try
+        {
+            var drawing = new JaliumChartDrawing(context, PaintFor);
+            if (AdvancedChart is { } advanced)
+                WorksheetChartGeometry.DrawAdvanced(drawing, advanced, ActualWidth / scale, ActualHeight / scale, Image);
+            else if (Projection is { } projection)
+                WorksheetChartGeometry.Draw(drawing, projection, ActualWidth / scale, ActualHeight / scale);
+        }
+        finally { context.Pop(); }
+
+        bool Image(RasterAsset asset, ChartRect placement)
+        {
+            if ((_previews ??= new()).Get(asset) is not { } bitmap) return false;
+            context.DrawImage(bitmap, new Rect(placement.X, placement.Y, placement.Width, placement.Height));
+            return true;
+        }
     }
 
     private Brush PaintFor(WorksheetChartPaint paint) => paint switch
