@@ -28,6 +28,7 @@ public sealed partial class MailWorkspace : Control, IDisposable
 
     static MailWorkspace() => DefaultStyleKeyProperty.OverrideMetadata(typeof(MailWorkspace), new FrameworkPropertyMetadata(typeof(MailWorkspace)));
 
+    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(ProtectionTools))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(MigrationTools))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(MigrationRow))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(RuleTools))]
@@ -42,6 +43,7 @@ public sealed partial class MailWorkspace : Control, IDisposable
     public MailWorkspace()
     {
         _view = new(this);
+        IsVisibleChanged += (_, _) => { if (!IsVisible) _view.Protection.Clear(); };
         SetValue(TemplateStateKey, _view);
         PreviewKeyDown += MailKeys;
         SizeChanged += OnMailboxSize;
@@ -58,6 +60,7 @@ public sealed partial class MailWorkspace : Control, IDisposable
         if (_surface is not null) _surface.ClearValue(DataContextProperty);
         if (_search is not null) _search.KeyDown -= SearchKey;
         DetachRules();
+        DetachProtection();
         DetachMigration();
         DetachDelegation();
         base.OnApplyTemplate();
@@ -66,6 +69,7 @@ public sealed partial class MailWorkspace : Control, IDisposable
         if (_surface is not null) _surface.DataContext = TemplateState;
         if (_search is not null) _search.KeyDown += SearchKey;
         AttachRules();
+        AttachProtection();
         AttachMigration();
         AttachDelegation();
         _view.ResizeMailbox(ActualWidth);
@@ -77,6 +81,7 @@ public sealed partial class MailWorkspace : Control, IDisposable
         ArgumentException.ThrowIfNullOrWhiteSpace(path);
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token, cancellationToken);
         await ReadyAsync(linked.Token);
+        if (_view.Protection.IsOpen) throw new InvalidOperationException("请先关闭 S/MIME 面板。");
         if (_view.Delegating) throw new InvalidOperationException("请先退出共享与委派，再导入本地文件。");
         if (Path.GetExtension(path).ToLowerInvariant() is ".msg" or ".mbox" or ".mbx" or ".pst")
             await _view.PreviewMigrationAsync([Path.GetFullPath(path)]);
@@ -91,6 +96,7 @@ public sealed partial class MailWorkspace : Control, IDisposable
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token, cancellationToken);
         await ReadyAsync(linked.Token);
         if (_view.Migration.Busy) throw new InvalidOperationException("请等待当前归档迁移结束。");
+        if (_view.Protection.IsOpen) throw new InvalidOperationException("请先关闭 S/MIME 面板。");
         if (_view.Delegating) throw new InvalidOperationException("请先退出共享与委派，再打开本地邮件。");
         bool found = await _view.RevealMessageAsync(messageId, linked.Token);
         if (found) _view.Migration.Close();
@@ -105,6 +111,7 @@ public sealed partial class MailWorkspace : Control, IDisposable
         SizeChanged -= OnMailboxSize;
         PreviewKeyDown -= RulesKey;
         DetachRules();
+        DetachProtection();
         DetachMigration();
         DetachDelegation();
         Loaded -= OnLoaded;
@@ -124,6 +131,7 @@ public sealed partial class MailWorkspace : Control, IDisposable
     });
     private void OnUnloaded(object? sender, RoutedEventArgs e)
     {
+        _view.Protection.Clear();
         if (_view.Delegating)
         {
             _delegation?.Disconnect();

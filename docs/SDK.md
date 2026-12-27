@@ -602,6 +602,36 @@ if (synced.OnlineMeeting is { State: CalendarOnlineMeetingState.Ready } link)
 
 调用方应在失败后重新读取日历快照，按最新修订重试。服务必须为同一账号和外部标识提供幂等创建，并在更新及删除时校验所属关系。日历文件包含加入链接和组织者标识，请像保护日程内容一样限制访问。参见 [离线 SDK 示例](../samples/Jalium.Works.Sdk.Headless/CalendarOnlineMeetingExample.cs) 和 [模拟 Graph 协议测试](../tests/Jalium.Works.Tests/CalendarOnlineMeetingTests.cs)。这两组检查不会连接真实租户。
 
+### S/MIME 签名与加密
+
+在邮件阅读页打开「验证签名」或「解密与验签」。本机导入的 EML 需要选择收件账户，IMAP 同步的邮件只能使用其所属账户。加密邮件还需要该账户对应的个人证书（含私钥的 PFX 或 P12）。离开面板会关闭预览。普通邮件阅读、搜索和任务引用不会得到解密的正文或附件。
+
+在草稿中选择「签名与加密」，核对发件账户、收件地址、附件和延迟，再选择个人证书。仅签名时内容仍可读。加密时请为每个不同的收件人、抄送地址各选一张 DER 编码的 CER 或 CRT 公钥证书，最多 64 张。加密不支持密送，发件人需要持有对应的收件私钥才能解密副本。主题、外层地址、原始本地草稿和原附件文件仍可见。确认入队后，有可用凭证的账户会按发件箱的发送计划提交。
+
+```csharp
+// signingKey、recipientPublicKey 和 readerKey 由调用方加载、保管并释放。
+var protection = new MailSmimeProtection(
+    MailProtection.SignedAndEncrypted, signingKey, [recipientPublicKey]);
+var queued = await mailbox.QueueProtectedDraftAsync(
+    sender.Id, draft.Id, draft.Revision, protection, cancellationToken: token);
+
+// 收到邮件后，使用本地记录的 ID 和接收账户检查原始 EML。
+using var view = await mailbox.OpenSmimeAsync(
+    messageId, reader.Id, readerKey, cancellationToken: token);
+if (view.Signature == MailSignatureState.Verified && view.HasContent)
+    ShowText(view.Body);
+else
+    ShowStatus(view.Encryption, view.Signature, view.Detail);
+```
+
+- `MailSdk.WriteProtectedEmlAsync` 可直接写入流，无需入队，导出前须移除密送地址。入队会固定草稿版本和 MIME 字节，重试不再读取证书。同一版本不能改用其他保护方式重复提交。
+- 发送使用 SHA-256 的封装签名，可再用 AES-256-CBC 信封加密和 RSA-OAEP-SHA256 密钥传输。读取支持单签名人的 SHA-256、SHA-384、SHA-512 封装签名及保留原始字节的分离签名。暂不展开多层签名。格式边界见 [RFC 8551](https://www.rfc-editor.org/rfc/rfc8551.html)。
+- `Encryption` 和 `Signature` 分别表示解密与签名状态。损坏签名、发件地址不符或解密失败时不提供正文。证书不受信任或未签名的解密邮件只能在界面中预览纯文本。界面只允许对验签通过的附件手动另存明文。SDK 宿主应检查状态再调用 `CopyAttachmentAsync`。
+- 默认按系统信任链及离线吊销信息检查签名人和加密收件人，不下载证书，缺少吊销信息时可能无法确认信任。签名时要求发件地址、私钥、有效期和用途符合要求，接收方独立判断对发件证书的信任。宿主可传入 `X509ChainPolicy` 指定企业信任根。示例中的临时测试根与无吊销检查设置只用于本地测试。
+- 证书和密码不保存在邮箱中。用完请释放 `MailSmimeView`，并清除宿主自行保留的文本和附件副本。已写入文件的明文、托管字符串以及系统内存副本不保证安全擦除。
+
+[无界面示例](../samples/Jalium.Works.Sdk.Headless/MailSmimeExample.cs) 和 [本地送收测试](../tests/Jalium.Works.Tests/MailSmimeTests.cs) 使用临时证书，不修改系统证书库。已用 OpenSSL 独立验证示例生成的封装签名。真实企业证书链和第三方邮件客户端的双向收发仍待验证。
+
 ### 共享邮箱与委派日历
 
 在「邮件 → 共享与委派」填写当前工作账号及另一位用户或共享邮箱的登录名（UPN）。代发时该登录名会用作发件地址，请确认组织允许使用此地址。提供短期 Microsoft Graph 委托令牌，按 `Ctrl+Enter` 核对当前账号。当前接入全球云，要求 `User.Read`，仅在通过 [Graph 当前用户](https://learn.microsoft.com/en-us/graph/api/user-get?view=graph-rest-1.0) 核对身份后进入工作区。令牌不写入本地邮箱。

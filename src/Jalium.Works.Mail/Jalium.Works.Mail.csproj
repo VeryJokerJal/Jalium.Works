@@ -9,6 +9,7 @@
     <Compile Include="../Jalium.Works.Engine/CompoundFileReader.cs" Link="Storage/CompoundFileReader.cs" />
     <PackageReference Include="MimeKitLite" Version="[4.18.1]" />
     <PackageReference Include="MailKitLite" Version="[4.18.1]" />
+    <PackageReference Include="System.Security.Cryptography.Pkcs" Version="10.0.15" />
     <InternalsVisibleTo Include="Jalium.Works.Tests" />
   </ItemGroup>
   <ItemGroup Condition="'$(WorksJaliumUi)' == 'true'">

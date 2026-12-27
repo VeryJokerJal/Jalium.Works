@@ -13,7 +13,11 @@ public sealed record MailAttachment(int Index, string Name, string MediaType, st
 public sealed record MailMessage(string Id, string Subject, ImmutableArray<MailAddress> From, ImmutableArray<MailAddress> To,
     ImmutableArray<MailAddress> Cc, DateTimeOffset? Date, string? MessageId, string? InReplyTo, ImmutableArray<string> References,
     ImmutableArray<MailHeader> Headers, string Body, bool FromHtml, ImmutableArray<MailAttachment> Attachments,
-    ImmutableArray<string> Notices);
+    ImmutableArray<string> Notices)
+{
+    /// <summary>Outer MIME wrapper only. This flag never implies a verified signature or an accessible key.</summary>
+    public MailSmimeKind Smime { get; init; }
+}
 
 public sealed record MailItem(string Id, MailFolder Folder, bool IsRead, bool IsFlagged, ImmutableArray<string> Categories,
     DateTimeOffset ImportedAt)

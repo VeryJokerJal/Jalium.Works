@@ -44,12 +44,15 @@ internal static class MailMime
     {
         using var source = new MemoryStream(data, writable: false);
         using var native = await ParseAsync(source, token).ConfigureAwait(false);
+        var wrapper = MailSmime.Kind(native.Body);
         var attachments = FindAttachments(native).Select((part, index) => new MailAttachment(index,
             AttachmentName(part, index), part.ContentType.MimeType, part.ContentId, !part.IsAttachment)).ToImmutableArray();
         var notices = ImmutableArray.CreateBuilder<string>();
-        string? body = native.TextBody;
+        string? body = wrapper == MailSmimeKind.None ? native.TextBody : null;
+        if (wrapper != MailSmimeKind.None)
+            notices.Add(wrapper == MailSmimeKind.Signed ? "签名尚未验证，请先检查 S/MIME 签名。" : "受保护的 S/MIME 内容未打开。");
         bool html = false;
-        if (string.IsNullOrWhiteSpace(body) && native.HtmlBody is { Length: > 0 } formatted)
+        if (wrapper == MailSmimeKind.None && string.IsNullOrWhiteSpace(body) && native.HtmlBody is { Length: > 0 } formatted)
         {
             html = true;
             try
@@ -65,7 +68,7 @@ internal static class MailMime
         return new(id, SafeText(native.Subject, 4096, singleLine: true), Addresses(native.From), Addresses(native.To), Addresses(native.Cc),
             native.Date == default ? null : native.Date, native.MessageId, native.InReplyTo, native.References.Take(128).ToImmutableArray(),
             native.Headers.Take(MaximumHeaders).Select(header => new MailHeader(header.Field, SafeText(header.Value, 8192, singleLine: true))).ToImmutableArray(),
-            SafeText(body, MaximumBodyCharacters), html, attachments, notices.ToImmutable());
+            SafeText(body, MaximumBodyCharacters), html, attachments, notices.ToImmutable()) { Smime = wrapper };
     }
 
     internal static async Task CopyAttachmentAsync(Stream source, int index, Stream destination, CancellationToken token)
@@ -90,7 +93,7 @@ internal static class MailMime
     }
 
     internal static async Task<byte[]> BuildOutboxAsync(MailDraft draft, MailAccount account, string id, DateTimeOffset now,
-        ImmutableArray<MailAttachmentSource> attachments, CancellationToken token)
+        ImmutableArray<MailAttachmentSource> attachments, CancellationToken token, MailSmimeProtection? protection = null)
     {
         if (!attachments.IsDefault && attachments.Length > 20) throw new InvalidDataException("一封邮件最多可附加 20 个文件。");
         if (!string.IsNullOrWhiteSpace(draft.From) &&
@@ -124,6 +127,8 @@ internal static class MailMime
                 });
             }
         }
+        if (protection is not null)
+            await Task.Run(() => MailSmime.Protect(message, account, protection, token), token).ConfigureAwait(false);
         using var stream = new MemoryStream();
         await message.WriteToAsync(TransportFormat(), stream, token).ConfigureAwait(false);
         if (stream.Length > MaximumMessageBytes) throw new InvalidDataException("编码后的邮件超过 32 MB。");
@@ -207,6 +212,9 @@ internal static class MailMime
 
     private static List<MimeEntity> FindAttachments(MimeMessage message)
     {
+        // The ordinary attachment API must expose exactly the list returned by InspectAsync.
+        // S/MIME parts are available through the transient view or the original EML export.
+        if (MailSmime.Kind(message.Body) != MailSmimeKind.None) return [];
         var result = new List<MimeEntity>();
         var pending = new Stack<MimeEntity>();
         if (message.Body is { } body) pending.Push(body);

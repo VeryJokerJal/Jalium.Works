@@ -30,12 +30,22 @@ public sealed partial class MailWorkspace
             _owner = owner;
             Rules = new RuleTools(owner);
             Migration = new MigrationTools(owner, LeaveMigrationAsync);
+            Protection = new ProtectionTools(owner, QueueProtectedAsync);
+            Protection.PropertyChanged += (_, e) =>
+            {
+                if (e.PropertyName != nameof(Protection.IsOpen)) return;
+                Notify(nameof(MailPageVisibility));
+                Requery();
+            };
+            OpenSmime = Action(OpenSmimeAsync, () => Wrapper != MailSmimeKind.None && _owner._smimeSurface is not null);
+            ProtectDraft = Action(ProtectDraftAsync, () => _draft is not null && ActiveAccount is not null && _owner._smimeSurface is not null);
             Rules.PropertyChanged += (_, e) => { if (e.PropertyName == nameof(Rules.MailVisibility)) Notify(nameof(MailPageVisibility)); };
             Migration.PropertyChanged += (_, e) => { if (e.PropertyName == nameof(Migration.IsOpen)) Notify(nameof(MailPageVisibility)); };
             OpenMigration = Action(() => PreviewMigrationAsync(null));
             OpenDelegation = Action(OpenDelegationAsync);
             NavigateMailbox = Action(SwitchMailboxPage);
             ToggleReaderActions = Action(ToggleActions);
+            ToggleMailboxTools = Action(ToggleMailboxBar);
             OpenRulesCommand = Action(OpenRulesAsync);
             _autosave = new DispatcherTimer(DispatcherPriority.Background, owner.Dispatcher) { Interval = TimeSpan.FromMilliseconds(650) };
             _autosave.Tick += SaveTick;
@@ -113,7 +123,7 @@ public sealed partial class MailWorkspace
         public Visibility DraftVisibility => UiState.Visible(_draft is not null);
         public Visibility WelcomeVisibility => UiState.Visible(_draft is null && _selected is null);
         public Visibility EmptyVisibility => UiState.Visible(Rows.Count == 0);
-        public Visibility NoteVisibility => UiState.Visible(BodyNote.Length > 0);
+        public Visibility NoteVisibility => UiState.Visible(Wrapper == MailSmimeKind.None && BodyNote.Length > 0);
         public Visibility AttachmentVisibility => UiState.Visible(Attachments.Count > 0);
         public Visibility CcVisibility => UiState.Visible(CcLine.Length > 0);
         public Visibility RestoreVisibility => UiState.Visible(_selected is not null && _selected.Item.Folder != MailFolder.Inbox);
@@ -217,7 +227,7 @@ public sealed partial class MailWorkspace
                 var messages = await Session.SearchAsync(new(Search, Folder: _folder), token);
                 foreach (var item in messages)
                     Rows.Add(new(FormatAddresses(item.Message.From, compact: true) is { Length: > 0 } from ? from : "未知发件人",
-                        HeadingOrDefault(item.Message.Subject), Snippet(item.Message.Body), DraftDate(item.Message.Date ?? item.Item.ImportedAt),
+                        HeadingOrDefault(item.Message.Subject), item.Message.Smime == MailSmimeKind.None ? Snippet(item.Message.Body) : "S/MIME · 受保护的邮件", DraftDate(item.Message.Date ?? item.Item.ImportedAt),
                         !item.Item.IsRead, _selected?.Item.Id == item.Item.Id, Action(() => SelectMessageAsync(item.Item.Id)), item.Item.IsFlagged ? "\uE7C1" : "\uE715"));
             }
             Changed(nameof(Heading), nameof(EmptyVisibility), nameof(EmptyTitle), nameof(EmptyDescription));
@@ -339,6 +349,7 @@ public sealed partial class MailWorkspace
                     Attachments.Add(new(part.Name, part.IsInline ? "内嵌资源" : part.MediaType,
                         Action(() => SaveAttachmentAsync(message.Item.Id, part))));
             Changed(nameof(Subject), nameof(Sender), nameof(Recipients), nameof(CcLine), nameof(Avatar), nameof(Date), nameof(Body),
+                nameof(ProtectedVisibility), nameof(ProtectedLabel), nameof(ProtectionAction), nameof(NormalBodyVisibility),
                 nameof(BodyNote), nameof(ReadLabel), nameof(FlagLabel), nameof(IsFlagged), nameof(NoteVisibility), nameof(AttachmentVisibility),
                 nameof(CcVisibility), nameof(RestoreVisibility), nameof(ReaderVisibility), nameof(WelcomeVisibility));
             Requery();
@@ -362,7 +373,7 @@ public sealed partial class MailWorkspace
         }
 
         private WorksCommand Action(Func<Task> action, Func<bool>? enabled = null) =>
-            new(() => _ = ExecuteAsync(action), () => _session is not null && !_busy && (enabled?.Invoke() ?? true));
+            new(() => _ = ExecuteAsync(action), () => _session is not null && !_busy && !Protection.IsOpen && (enabled?.Invoke() ?? true));
 
         private async Task ExecuteAsync(Func<Task> action)
         {
@@ -375,7 +386,7 @@ public sealed partial class MailWorkspace
 
         private void Requery()
         {
-            foreach (var command in new[] { OpenDelegation, OpenMigration, NavigateMailbox, ToggleReaderActions, OpenRulesCommand, NewDraftCommand, ImportCommand, SearchCommand, ClearSearchCommand, ArchiveCommand, JunkCommand,
+            foreach (var command in new[] { OpenSmime, OpenDelegation, OpenMigration, NavigateMailbox, ToggleMailboxTools, ToggleReaderActions, OpenRulesCommand, NewDraftCommand, ImportCommand, SearchCommand, ClearSearchCommand, ArchiveCommand, JunkCommand,
                 TrashCommand, InboxCommand, ReadCommand, FlagCommand, ExportCommand, SaveDraftCommand, ExportDraftCommand, CloseDraftCommand,
                 ToggleRecipientsCommand, RememberSenderCommand, CreateTaskCommand, ToggleTaskCommand, ShowTaskCommand }) command.Requery();
             foreach (var row in Folders) row.Open.Requery();

@@ -10,6 +10,13 @@ public sealed partial class MailWorkspace
     private void MailKeys(object sender, KeyEventArgs e)
     {
         if (e.Handled || InputMethod.IsComposing || _view.Rules.IsOpen || _view.Delegating) return;
+        if (_view.Protection.IsOpen)
+        {
+            if (e.OriginalSource is Jalium.UI.Controls.ComboBox { IsDropDownOpen: true }) return;
+            if (e.Key == Key.Escape) _view.Protection.Back.Execute(null);
+            if (e.Key == Key.Escape || e.Key == Key.Enter && e.IsControlDown) e.Handled = true;
+            return;
+        }
         WorksCommand? action = null;
         if (_view.Migration.IsOpen)
         {
@@ -23,6 +30,7 @@ public sealed partial class MailWorkspace
                 _ => null
             };
         }
+        else if (e.Key == Key.Escape && _view.ExpandedTools) action = _view.ToggleMailboxTools;
         else if (e.Key == Key.Escape && _view.MoreReaderActions) action = _view.ToggleReaderActions;
         else if (e.Key == Key.Escape && _view.CanReturnToList) action = _view.NavigateMailbox;
         if (action is null || !action.CanExecute(null)) return;
@@ -42,6 +50,21 @@ public sealed partial class MailWorkspace
         public WorksCommand NavigateMailbox { get; }
         public WorksCommand ToggleReaderActions { get; }
         private double ReaderWidth => Single ? _width : _width - MessageListWidth - (HideRail ? 0 : NavigationWidth);
+        public WorksCommand ToggleMailboxTools { get; }
+        public bool ExpandedTools { get; private set; }
+        private bool CompactDraft => _width < 620 && _draft is not null && Reading && !NavOpen && !_outboxOpen;
+        public Visibility DraftToolsVisibility => UiState.Visible(CompactDraft);
+        public Visibility TopActionsVisibility => UiState.Visible(!CompactDraft || ExpandedTools);
+        public string MailToolLabel => ExpandedTools ? "收起工具" : "邮箱工具";
+
+        private Task ToggleMailboxBar()
+        {
+            ExpandedTools = !ExpandedTools;
+            RefreshMailboxLayout();
+            _owner.FocusMailPart("DraftTools");
+            return Task.CompletedTask;
+        }
+
         public bool MoreReaderActions { get; private set; }
         public string MoreLabel => MoreReaderActions ? "收起" : "更多";
         public double MailSubjectSize => ReaderWidth < 460 ? 21 : 25;
@@ -62,7 +85,7 @@ public sealed partial class MailWorkspace
         public string MailNavName => NavOpen ? "返回邮件" : CanReturnToList ? "返回邮件列表" : "文件夹与邮箱账户";
         public double NavigationWidth => HideRail ? _width : 155;
         public double MessageListWidth => Single ? _width : 290;
-        public Visibility MailPageVisibility => UiState.Visible(!Rules.IsOpen && !Migration.IsOpen && !Delegating);
+        public Visibility MailPageVisibility => UiState.Visible(!Rules.IsOpen && !Migration.IsOpen && !Protection.IsOpen && !Delegating);
         public Visibility MailNavVisibility => UiState.Visible(HideRail);
         public Visibility FolderRailVisibility => UiState.Visible(!HideRail || NavOpen);
         public Visibility ListVisibility => UiState.Visible(!NavOpen && !_outboxOpen && (!Single || !Reading));
@@ -73,6 +96,7 @@ public sealed partial class MailWorkspace
             if (width <= 0 || !double.IsFinite(width)) return;
             _width = width;
             if (ReaderWidth >= 895) MoreReaderActions = false;
+            if (!CompactDraft) ExpandedTools = false;
             Migration.Resize(width);
             if (!HideRail) _navigation = false;
             if (!Single) _preferList = false;
@@ -91,7 +115,7 @@ public sealed partial class MailWorkspace
 
         private void RevealMailbox()
         {
-            _navigation = _preferList = MoreReaderActions = false;
+            _navigation = _preferList = MoreReaderActions = ExpandedTools = false;
             RefreshMailboxLayout();
         }
 
@@ -99,6 +123,7 @@ public sealed partial class MailWorkspace
             nameof(NavigationWidth), nameof(MessageListWidth), nameof(FolderRailVisibility), nameof(ListVisibility),
             nameof(ReadingVisibility), nameof(OutboxVisibility), nameof(MailSubjectSize), nameof(ArchiveVisibility),
             nameof(MoreReaderActions), nameof(MoreLabel), nameof(ExtraActions), nameof(MoreVisibility),
-            nameof(QuickTasksVisibility), nameof(OtherTasksVisibility));
+            nameof(QuickTasksVisibility), nameof(OtherTasksVisibility), nameof(ExpandedTools), nameof(DraftToolsVisibility),
+            nameof(TopActionsVisibility), nameof(MailToolLabel));
     }
 }

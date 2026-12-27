@@ -17,7 +17,10 @@ public sealed record MailAttachmentSource(string FileName, Stream Content);
 
 public sealed record MailOutboxItem(Guid Id, Guid AccountId, Guid DraftId, long DraftRevision, string Subject,
     string MessageId, DateTimeOffset QueuedAt, DateTimeOffset DueAt, MailOutboxStatus Status, int Attempts,
-    DateTimeOffset? AcceptedAt = null, string? StatusDetail = null);
+    DateTimeOffset? AcceptedAt = null, string? StatusDetail = null)
+{
+    public MailProtection Protection { get; init; }
+}
 
 public sealed record MailDeliverySnapshot(long Revision, ImmutableArray<MailAccount> Accounts, ImmutableArray<MailOutboxItem> Outbox);
 

@@ -349,7 +349,7 @@ public sealed partial class MailWorkspaceSession
             categories.Distinct(StringComparer.OrdinalIgnoreCase).Count() != categories.Length) throw new InvalidDataException("邮件类别的名称或数量无效。");
     }
 
-    private static void ValidateDraft(MailDraft draft)
+    internal static void ValidateDraft(MailDraft draft)
     {
         if (draft.Id == Guid.Empty || draft.Revision < 1 || draft.Body is null || draft.Body.Length > MailMime.MaximumBodyCharacters ||
             new[] { draft.From, draft.To, draft.Cc, draft.Bcc, draft.Subject }.Any(field => field is null || field.Length > 4096 || field.Any(char.IsControl)))

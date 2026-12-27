@@ -470,25 +470,27 @@
               <TextBlock Style="{StaticResource Works.SectionTitle}" FontSize="19" Text="邮件" VerticalAlignment="Center" Margin="1,0,12,0" />
               <sdk:WorkButton x:Name="PART_MailboxNav" Command="{Binding NavigateMailbox}" Content="{Binding MailNavLabel}" Height="35"
                               AccessibleName="{Binding MailNavName}" Visibility="{Binding MailNavVisibility}" Style="{StaticResource Works.Outline}" />
-              <sdk:WorkButton Style="{StaticResource Works.Primary}" Content="新建邮件" Icon="&#xE710;" Height="35"
+              <sdk:WorkButton x:Name="PART_DraftTools" Visibility="{Binding DraftToolsVisibility}" Command="{Binding ToggleMailboxTools}" Content="{Binding MailToolLabel}"
+                              IsCurrent="{Binding ExpandedTools}" AccessibleName="展开或收起邮箱工具" Height="35" Style="{StaticResource Works.Outline}" />
+              <sdk:WorkButton Visibility="{Binding TopActionsVisibility}" Style="{StaticResource Works.Primary}" Content="新建邮件" Icon="&#xE710;" Height="35"
                               Command="{Binding NewDraftCommand}" AccessibleName="新建邮件" />
-              <sdk:WorkButton Style="{StaticResource Works.Outline}" Content="导入 EML" Icon="&#xE8E5;" Height="35"
+              <sdk:WorkButton Visibility="{Binding TopActionsVisibility}" Style="{StaticResource Works.Outline}" Content="导入 EML" Icon="&#xE8E5;" Height="35"
                               Command="{Binding ImportCommand}" AccessibleName="导入 EML 邮件" />
-              <sdk:WorkButton x:Name="PART_OpenMigration" Height="35" Command="{Binding OpenMigration}" AccessibleName="本地邮件归档迁移">
+              <sdk:WorkButton Visibility="{Binding TopActionsVisibility}" x:Name="PART_OpenMigration" Height="35" Command="{Binding OpenMigration}" AccessibleName="本地邮件归档迁移">
                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                   <Path Data="M1,2 L18,2 L18,6 L1,6 Z M3,6 L3,16 L16,16 L16,6 M7,9 L12,9" Stroke="{DynamicResource Works.Accent}" StrokeThickness="1.45" Width="20" Height="18" />
                   <TextBlock Style="{StaticResource Works.BodyText}" Text="归档迁移" Margin="7,0,0,0" VerticalAlignment="Center" />
                 </StackPanel>
               </sdk:WorkButton>
-              <sdk:WorkButton Style="{StaticResource Works.Outline}" Content="收取邮件" Icon="&#xE72C;" Height="35"
+              <sdk:WorkButton Visibility="{Binding TopActionsVisibility}" Style="{StaticResource Works.Outline}" Content="收取邮件" Icon="&#xE72C;" Height="35"
                               Command="{Binding RefreshInboxCommand}" AccessibleName="收取邮件" />
-              <sdk:WorkButton x:Name="PART_OpenRules" Height="35" Command="{Binding OpenRulesCommand}" AccessibleName="收件规则与自动回复">
+              <sdk:WorkButton Visibility="{Binding TopActionsVisibility}" x:Name="PART_OpenRules" Height="35" Command="{Binding OpenRulesCommand}" AccessibleName="收件规则与自动回复">
                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                   <Path Data="M1,2 L17,2 L11,9 L11,15 L7,17 L7,9 Z" Stroke="{DynamicResource Works.Accent}" StrokeThickness="1.5" Width="18" Height="19" />
                   <TextBlock Style="{StaticResource Works.BodyText}" Text="收件规则" Margin="7,0,0,0" VerticalAlignment="Center" />
                 </StackPanel>
               </sdk:WorkButton>
-              <sdk:WorkButton x:Name="PART_OpenDelegation" Height="35" Command="{Binding OpenDelegation}" AccessibleName="共享邮箱与委派日历">
+              <sdk:WorkButton Visibility="{Binding TopActionsVisibility}" x:Name="PART_OpenDelegation" Height="35" Command="{Binding OpenDelegation}" AccessibleName="共享邮箱与委派日历">
                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                   <Path Data="M12,5 A3,3 0 1 1 6,5 A3,3 0 1 1 12,5 M2,16 C2,8 16,8 16,16 M14,3 C18,3 18,8 15,8 M16,10 C19,11 20,13 20,15"
                         Stroke="{DynamicResource Works.Accent}" StrokeThickness="1.5" Width="22" Height="18" />
@@ -617,10 +619,24 @@
                         <TextBlock Style="{StaticResource Works.SecondaryText}" TextWrapping="Wrap" Text="{Binding CcLine, StringFormat='抄送 {0}'}" Visibility="{Binding CcVisibility}" Margin="0,3,0,0" />
                       </StackPanel>
                     </Grid>
+                    <Border Visibility="{Binding ProtectedVisibility}" Background="{DynamicResource Works.BlueTint}" CornerRadius="10" Padding="15,15" Margin="0,0,0,12">
+                      <StackPanel>
+                        <DockPanel LastChildFill="True">
+                          <Border DockPanel.Dock="Left" Width="27" Margin="0,0,10,0">
+                            <Path Data="M12,1 L22,5 L22,12 C22,18 18,22 12,25 C6,22 2,18 2,12 L2,5 Z M12,11 L12,16 M14,10 A2,2 0 1 1 10,10 A2,2 0 1 1 14,10" Width="24" Height="26"
+                              Stroke="{DynamicResource Works.Blue}" StrokeThickness="1.7" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                          </Border>
+                          <TextBlock Style="{StaticResource Works.SectionTitle}" Text="{Binding ProtectedLabel}" FontSize="17" TextWrapping="Wrap" VerticalAlignment="Center" />
+                        </DockPanel>
+                        <TextBlock Style="{StaticResource Works.BodyText}" Text="S/MIME · 在本机检查证书和内容。" TextWrapping="Wrap" LineHeight="21" Margin="0,10,0,12" />
+                        <sdk:WorkButton x:Name="PART_OpenSmime" Command="{Binding OpenSmime}" Style="{StaticResource Works.Primary}" Content="{Binding ProtectionAction}"
+                                        AccessibleName="{Binding ProtectionAction}" Height="36" HorizontalAlignment="Left" Padding="13,0" />
+                      </StackPanel>
+                    </Border>
                     <Border Visibility="{Binding NoteVisibility}" Background="{DynamicResource Works.Selection}" CornerRadius="6" Padding="10,7" Margin="0,0,0,12">
                       <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding BodyNote}" TextWrapping="Wrap" />
                     </Border>
-                    <Border BorderBrush="{DynamicResource Works.Line}" BorderThickness="1" Background="{DynamicResource Works.Surface}" CornerRadius="8" Padding="16,14">
+                    <Border Visibility="{Binding NormalBodyVisibility}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="1" Background="{DynamicResource Works.Surface}" CornerRadius="8" Padding="16,14">
                       <TextBlock Style="{StaticResource Works.BodyText}" FontSize="14" Text="{Binding Body}" TextWrapping="Wrap" LineHeight="23"
                                  automation:AutomationProperties.Name="邮件正文" />
                     </Border>
@@ -634,14 +650,16 @@
 
               <DockPanel Visibility="{Binding DraftVisibility}" LastChildFill="True">
                 <Border DockPanel.Dock="Top" Background="{DynamicResource Works.Surface}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,0,0,1" Padding="15,8">
-                  <WrapPanel>
-                    <sdk:WorkButton Style="{StaticResource Works.Primary}" Content="加入发件箱" Icon="&#xE724;" Height="32"
-                                    Command="{Binding QueueDraftCommand}" Margin="0,0,5,0" />
-                    <sdk:WorkButton Style="{StaticResource Works.Outline}" Content="保存草稿" Height="32" Command="{Binding SaveDraftCommand}"
-                                    Margin="0,0,5,0" automation:AutomationProperties.Name="保存本地草稿" />
-                    <sdk:WorkButton Style="{StaticResource Works.Outline}" Content="导出草稿 EML" Height="32" Command="{Binding ExportDraftCommand}" Margin="0,0,5,0" />
-                    <sdk:WorkButton Style="{StaticResource Works.Outline}" Content="选取联系人" Icon="&#xE779;" Height="32" Command="{Binding ToggleRecipientsCommand}" Margin="0,0,5,0" />
-                    <sdk:WorkButton Height="32" Content="关闭草稿" Command="{Binding CloseDraftCommand}" />
+                  <WrapPanel VerticalSpacing="5">
+                    <sdk:WorkButton Style="{StaticResource Works.Primary}" Content="加入发件箱" Icon="&#xE724;" Height="34" Padding="7,0"
+                                    Command="{Binding QueueDraftCommand}" Margin="0,0,3,0" />
+                    <sdk:WorkButton x:Name="PART_ProtectDraft" Command="{Binding ProtectDraft}" Content="签名与加密" Style="{StaticResource Works.Outline}"
+                                    Height="34" Padding="7,0" Margin="0,0,3,0" AccessibleName="为草稿添加 S/MIME 签名或加密" />
+                    <sdk:WorkButton Style="{StaticResource Works.Outline}" Content="保存草稿" Height="34" Padding="7,0" Command="{Binding SaveDraftCommand}"
+                                    Margin="0,0,3,0" automation:AutomationProperties.Name="保存本地草稿" />
+                    <sdk:WorkButton Style="{StaticResource Works.Outline}" Content="导出 EML" AccessibleName="导出草稿 EML" Height="34" Padding="7,0" Command="{Binding ExportDraftCommand}" Margin="0,0,3,0" />
+                    <sdk:WorkButton Style="{StaticResource Works.Outline}" Content="选取联系人" Icon="&#xE779;" Height="34" Padding="7,0" Command="{Binding ToggleRecipientsCommand}" Margin="0,0,3,0" />
+                    <sdk:WorkButton Height="34" Padding="7,0" Content="关闭草稿" Command="{Binding CloseDraftCommand}" />
                   </WrapPanel>
                 </Border>
                 <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
@@ -726,6 +744,99 @@
           </Border>
 
           <mail:MailDelegationPane x:Name="PART_Delegation" Grid.RowSpan="3" Visibility="{Binding DelegationVisibility}" />
+
+          <Grid x:Name="PART_SmimeSurface" Grid.RowSpan="3" Background="{DynamicResource Works.Paper}" Visibility="{Binding PanelVisibility}">
+            <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="*" /><RowDefinition Height="Auto" /></Grid.RowDefinitions>
+            <Border Background="{DynamicResource Works.Surface}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,0,0,1" Padding="12,8">
+              <WrapPanel HorizontalSpacing="13" VerticalSpacing="4">
+                <sdk:WorkButton x:Name="PART_SmimeBack" Command="{Binding Back}" AccessibleName="{Binding BackLabel}" ToolTip="返回 (Esc)" Padding="8,0" Height="34">
+                  <StackPanel Orientation="Horizontal">
+                    <Path Data="M8,1 L2,7 L8,13 M2,7 L15,7" Stroke="{DynamicResource Works.Accent}" StrokeThickness="1.6" Width="16" Height="15" VerticalAlignment="Center" />
+                    <TextBlock Style="{StaticResource Works.BodyText}" Text="{Binding BackLabel}" Foreground="{DynamicResource Works.Accent}" Margin="7,0,0,0" />
+                  </StackPanel>
+                </sdk:WorkButton>
+                <TextBlock Style="{StaticResource Works.SectionTitle}" FontSize="18" Text="{Binding Title}" VerticalAlignment="Center" />
+                <TextBlock Style="{StaticResource Works.GroupLabel}" Foreground="{DynamicResource Works.Secondary}" Text="S/MIME" VerticalAlignment="Center" />
+              </WrapPanel>
+            </Border>
+            <ScrollViewer x:Name="PART_SmimeScroll" Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+              <StackPanel MaxWidth="740" Margin="16,21,16,24">
+                <Border Background="{DynamicResource Works.Surface}" CornerRadius="13" BorderBrush="{DynamicResource Works.Line}" BorderThickness="1" Padding="18,17">
+                  <StackPanel>
+                    <DockPanel LastChildFill="True">
+                      <Border DockPanel.Dock="Left" Background="{DynamicResource Works.BlueTint}" CornerRadius="11" Width="44" Height="44" Margin="0,0,13,0">
+                        <Path Data="M12,1 L22,5 L22,12 C22,18 18,22 12,25 C6,22 2,18 2,12 L2,5 Z M12,11 L12,16 M14,10 A2,2 0 1 1 10,10 A2,2 0 1 1 14,10" Width="24" Height="26"
+                              Stroke="{DynamicResource Works.Blue}" StrokeThickness="1.7" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                      </Border>
+                      <TextBlock Style="{StaticResource Works.SectionTitle}" Text="{Binding Subject}" FontSize="19" VerticalAlignment="Center" TextWrapping="Wrap" />
+                    </DockPanel>
+                    <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Summary}" TextWrapping="Wrap" LineHeight="21" Margin="0,12,0,0" />
+                    <WrapPanel Visibility="{Binding ModeVisibility}" HorizontalSpacing="6" VerticalSpacing="6" Margin="0,14,0,0">
+                      <sdk:WorkButton x:Name="PART_SmimeSign" Command="{Binding Sign}" IsCurrent="{Binding SigningOnly}" Style="{StaticResource Works.Outline}"
+                                      Content="仅签名" AccessibleName="仅签名，不加密" Height="34" Padding="16,0" />
+                      <sdk:WorkButton x:Name="PART_SmimeEncrypt" Command="{Binding Encrypt}" IsCurrent="{Binding Encrypting}" Style="{StaticResource Works.Outline}"
+                                      Content="签名并加密" AccessibleName="签名并加密" Height="34" Padding="16,0" />
+                    </WrapPanel>
+                    <Border CornerRadius="9" Padding="13,12" Margin="0,14,0,0">
+                      <Border.Style>
+                        <Style TargetType="Border">
+                          <Setter Property="Background" Value="{DynamicResource Works.BlueTint}" />
+                          <Style.Triggers>
+                            <DataTrigger Binding="{Binding Verified}" Value="True"><Setter Property="Background" Value="{DynamicResource Works.GreenTint}" /></DataTrigger>
+                            <DataTrigger Binding="{Binding Caution}" Value="True"><Setter Property="Background" Value="{DynamicResource Works.WarnTint}" /></DataTrigger>
+                          </Style.Triggers>
+                        </Style>
+                      </Border.Style>
+                      <StackPanel>
+                        <TextBlock x:Name="PART_SmimeStatus" Style="{StaticResource Works.BodyText}" Text="{Binding Status}" FontWeight="SemiBold" FontSize="15" TextWrapping="Wrap" />
+                        <TextBlock Style="{StaticResource Works.BodyText}" Text="{Binding Details}" LineHeight="21" Margin="0,5,0,0" TextWrapping="Wrap" />
+                        <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Fingerprint}" TextWrapping="Wrap" LineHeight="19" Margin="0,8,0,0"
+                                   Visibility="{Binding FingerprintVisibility}" automation:AutomationProperties.Name="签名证书 SHA-256 指纹" />
+                      </StackPanel>
+                    </Border>
+                    <StackPanel Visibility="{Binding AccountVisibility}" Margin="0,14,0,0">
+                      <TextBlock Style="{StaticResource Works.GroupLabel}" Text="收件账户" Margin="0,0,0,5" />
+                      <ComboBox x:Name="PART_SmimeAccount" Style="{StaticResource Works.ComboBox}" Height="36" ItemsSource="{Binding AccountNames}"
+                                SelectedIndex="{Binding AccountIndex, Mode=TwoWay}" IsEnabled="{Binding Editable}" automation:AutomationProperties.Name="收件账户" />
+                    </StackPanel>
+                    <StackPanel Visibility="{Binding KeyVisibility}">
+                      <StackPanel Visibility="{Binding RecipientVisibility}" Margin="0,15,0,0">
+                        <sdk:WorkButton x:Name="PART_SmimeRecipients" Command="{Binding ChooseRecipients}" Style="{StaticResource Works.Outline}" Content="选择收件人证书"
+                                        AccessibleName="选择收件人和抄送人的公钥证书" HorizontalAlignment="Left" Height="35" Padding="12,0" />
+                        <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding RecipientLabel}" TextWrapping="Wrap" LineHeight="19" Margin="0,5,0,0" />
+                      </StackPanel>
+                      <StackPanel Margin="0,15,0,0">
+                        <sdk:WorkButton x:Name="PART_SmimePersonal" Command="{Binding ChoosePersonal}" Style="{StaticResource Works.Outline}" Content="选择个人证书"
+                                        AccessibleName="选择个人证书和私钥" HorizontalAlignment="Left" Height="35" Padding="12,0" />
+                        <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding PersonalLabel}" TextWrapping="Wrap" LineHeight="19" Margin="0,5,0,0" />
+                      </StackPanel>
+                      <TextBlock Style="{StaticResource Works.GroupLabel}" Text="个人证书密码" Margin="0,14,0,5" />
+                      <PasswordBox x:Name="PART_SmimePassword" Style="{StaticResource Works.Secret}" Height="37" MaxLength="4096"
+                                   IsEnabled="{Binding Editable}" automation:AutomationProperties.Name="个人证书密码" />
+                      <TextBlock Style="{StaticResource Works.SecondaryText}" Text="密码仅用于本次操作，私钥不导入系统证书库。" TextWrapping="Wrap" LineHeight="19" Margin="0,6,0,0" />
+                      <sdk:WorkButton x:Name="PART_SmimeApply" Command="{Binding Apply}" Style="{StaticResource Works.Primary}" Content="{Binding ApplyLabel}"
+                                      AccessibleName="{Binding ApplyLabel}" Height="38" Padding="14,0" HorizontalAlignment="Left" Margin="0,15,0,0" />
+                    </StackPanel>
+                  </StackPanel>
+                </Border>
+                <Border Visibility="{Binding BodyVisibility}" Background="{DynamicResource Works.Surface}" CornerRadius="13" BorderBrush="{DynamicResource Works.Line}"
+                        BorderThickness="1" Padding="18,17" Margin="0,13,0,0">
+                  <StackPanel>
+                    <TextBlock Style="{StaticResource Works.GroupLabel}" Text="正文 · 纯文本预览" Margin="0,0,0,9" />
+                    <TextBlock x:Name="PART_SmimeBody" Style="{StaticResource Works.BodyText}" FontSize="14" Text="{Binding Body}" LineHeight="23" TextWrapping="Wrap"
+                               automation:AutomationProperties.Name="受保护邮件正文" />
+                    <StackPanel Visibility="{Binding AttachmentVisibility}" Margin="0,15,0,0">
+                      <TextBlock Style="{StaticResource Works.GroupLabel}" Text="附件 · 另存后将不再加密" TextWrapping="Wrap" Margin="0,0,0,7" />
+                      <sdk:WorkItemsControl ItemsSource="{Binding Attachments}" ItemTemplate="{StaticResource Mail.AttachmentRow}" />
+                    </StackPanel>
+                  </StackPanel>
+                </Border>
+              </StackPanel>
+            </ScrollViewer>
+            <Border x:Name="PART_SmimeNotice" Grid.Row="2" Visibility="{Binding NoticeVisibility}" Padding="14,10" Background="{DynamicResource Works.WarnTint}">
+              <TextBlock Style="{StaticResource Works.BodyText}" Text="{Binding Notice}" TextWrapping="Wrap" LineHeight="21" MaxWidth="740" />
+            </Border>
+          </Grid>
 
           <Grid x:Name="PART_MigrationSurface" Grid.RowSpan="3" Background="{DynamicResource Works.Paper}" Visibility="{Binding PanelVisibility}">
             <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="*" /><RowDefinition Height="Auto" /></Grid.RowDefinitions>

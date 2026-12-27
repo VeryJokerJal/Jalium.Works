@@ -111,7 +111,7 @@ public sealed partial class MailWorkspace
         private void RequeryDelivery()
         {
             foreach (var command in new[] { AddAccountCommand, RemoveAccountCommand, CredentialCommand, RefreshInboxCommand, SubmitDueCommand,
-                OpenOutboxCommand, AttachFilesCommand, ClearFilesCommand, QueueDraftCommand }) command.Requery();
+                OpenOutboxCommand, AttachFilesCommand, ClearFilesCommand, QueueDraftCommand, ProtectDraft }) command.Requery();
             foreach (var row in AccountRows) row.Select.Requery();
             foreach (var row in OutboxRows)
             {
@@ -249,20 +249,23 @@ public sealed partial class MailWorkspace
             Changed(nameof(AttachmentSummary), nameof(ClearFilesVisibility));
         }
 
-        private async Task QueueCurrentDraftAsync()
+        private async Task QueueCurrentDraftAsync() => await QueueAsync(await PrepareQueueAsync(), null, Token);
+
+        private async Task QueueAsync(QueueRequest request, MailSmimeProtection? protection, CancellationToken token)
         {
-            if (ActiveAccount is not { } account) return;
-            if (!int.TryParse(DelayMinutes, out int delay) || delay is < 0 or > 10_080)
-                throw new InvalidDataException("请输入 0 至 10080 分钟的发送延迟。");
-            await FlushAsync(Token);
-            if (_saved is not { } draft) return;
+            var (account, draft, delay, paths) = request;
             var attachments = ImmutableArray.CreateBuilder<MailAttachmentSource>();
             try
             {
-                foreach (string path in _attachmentPaths)
+                foreach (string path in paths)
+                {
+                    token.ThrowIfCancellationRequested();
                     attachments.Add(new(Path.GetFileName(path), new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 65536, useAsync: true)));
-                var item = await Session.QueueDraftAsync(account.Id, draft.Id, draft.Revision, DateTimeOffset.UtcNow.AddMinutes(delay),
-                    attachments.ToImmutable(), Token);
+                }
+                var due = DateTimeOffset.UtcNow.AddMinutes(delay);
+                var item = protection is null
+                    ? await Session.QueueDraftAsync(account.Id, draft.Id, draft.Revision, due, attachments.ToImmutable(), token)
+                    : await Session.QueueProtectedDraftAsync(account.Id, draft.Id, draft.Revision, protection, due, attachments.ToImmutable(), token);
                 await RefreshDeliveryAsync(Token);
                 Report($"发件箱 · {HeadingOrDefault(item.Subject)} · {OutboxRow.Label(item.Status)}");
             }
@@ -346,7 +349,12 @@ public sealed partial class MailWorkspace
             MailOutboxStatus.Sent => $"服务器接收 {Item.AcceptedAt?.LocalDateTime:MM-dd HH:mm}",
             _ => $"加入于 {Item.QueuedAt.LocalDateTime:MM-dd HH:mm}"
         };
-        public string Detail => Item.StatusDetail ?? "";
+        public string Detail => (Item.Protection switch
+        {
+            MailProtection.Signed => "S/MIME · 已签名",
+            MailProtection.SignedAndEncrypted => "S/MIME · 已签名并加密",
+            _ => ""
+        }) + (Item.StatusDetail is { Length: > 0 } detail ? (Item.Protection == MailProtection.None ? "" : "　") + detail : "");
         public Visibility DetailVisibility => UiState.Visible(Detail.Length > 0);
         public Visibility RetryVisibility => UiState.Visible(Item.Status is MailOutboxStatus.RetryScheduled or MailOutboxStatus.Rejected);
         public Visibility CancelVisibility => UiState.Visible(Item.Status is MailOutboxStatus.Queued or MailOutboxStatus.RetryScheduled or MailOutboxStatus.Rejected);

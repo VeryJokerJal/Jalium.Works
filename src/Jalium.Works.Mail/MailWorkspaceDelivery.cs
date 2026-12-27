@@ -58,8 +58,22 @@ public sealed partial class MailWorkspaceSession
     }
 
     /// <summary>Queues a frozen draft revision and its attachments. Repeating the same request returns its existing item.</summary>
-    public async Task<MailOutboxItem> QueueDraftAsync(Guid accountId, Guid draftId, long draftRevision, DateTimeOffset? notBefore = null,
-        ImmutableArray<MailAttachmentSource> attachments = default, CancellationToken cancellationToken = default)
+    public Task<MailOutboxItem> QueueDraftAsync(Guid accountId, Guid draftId, long draftRevision, DateTimeOffset? notBefore = null,
+        ImmutableArray<MailAttachmentSource> attachments = default, CancellationToken cancellationToken = default) =>
+        QueueDraftCoreAsync(accountId, draftId, draftRevision, notBefore, attachments, null, cancellationToken);
+
+    /// <summary>Freezes the signed or signed-and-encrypted MIME message before queueing it. No key material is persisted.</summary>
+    public Task<MailOutboxItem> QueueProtectedDraftAsync(Guid accountId, Guid draftId, long draftRevision,
+        MailSmimeProtection protection, DateTimeOffset? notBefore = null, ImmutableArray<MailAttachmentSource> attachments = default,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(protection);
+        return QueueDraftCoreAsync(accountId, draftId, draftRevision, notBefore, attachments, protection, cancellationToken);
+    }
+
+    private async Task<MailOutboxItem> QueueDraftCoreAsync(Guid accountId, Guid draftId, long draftRevision,
+        DateTimeOffset? notBefore, ImmutableArray<MailAttachmentSource> attachments, MailSmimeProtection? protection,
+        CancellationToken cancellationToken)
     {
         await using var handle = await AcquireAsync(cancellationToken).ConfigureAwait(false);
         var state = await ReadAsync(cancellationToken).ConfigureAwait(false);
@@ -70,6 +84,8 @@ public sealed partial class MailWorkspaceSession
         {
             if (previous.AccountId != accountId)
                 throw new InvalidOperationException("该草稿修订已由另一个账户加入发件箱。");
+            if (previous.Protection != (protection?.Mode ?? MailProtection.None))
+                throw new InvalidOperationException("该修订已按不同的保护方式提交，请先核对发件箱。");
             return previous;
         }
         var draft = FindDraft(state, draftId);
@@ -80,11 +96,12 @@ public sealed partial class MailWorkspaceSession
         var now = DateTimeOffset.UtcNow;
         var id = Guid.NewGuid();
         var messageId = $"{id:N}@{account.Address[(account.Address.LastIndexOf('@') + 1)..]}";
-        var bytes = await MailMime.BuildOutboxAsync(draft, account, messageId, now, attachments, cancellationToken).ConfigureAwait(false);
+        var bytes = await MailMime.BuildOutboxAsync(draft, account, messageId, now, attachments, cancellationToken, protection).ConfigureAwait(false);
         if (state.Outbox.Sum(entry => (long)entry.Size) + bytes.Length > MaximumStoredBytes)
             throw new InvalidDataException("本地发件箱已达到 512 MB。");
         var item = new MailOutboxItem(id, accountId, draftId, draftRevision, draft.Subject, messageId, now,
-            notBefore is { } due && due > now ? due.ToUniversalTime() : now, MailOutboxStatus.Queued, 0);
+            notBefore is { } due && due > now ? due.ToUniversalTime() : now, MailOutboxStatus.Queued, 0)
+        { Protection = protection?.Mode ?? MailProtection.None };
         Directory.CreateDirectory(_outbox);
         var file = OutboxPath(id);
         await MailLocalFiles.WriteAtomicAsync(file, (stream, token) => stream.WriteAsync(bytes.AsMemory(), token).AsTask(),
@@ -289,13 +306,13 @@ public sealed partial class MailWorkspaceSession
         var submittedDrafts = new HashSet<Guid>();
         foreach (var item in state.RecordedSubmissions)
             if (item is not { Status: MailOutboxStatus.Sent or MailOutboxStatus.Unconfirmed } || item.Id == Guid.Empty ||
-                !entryIds.Add(item.Id) || item.AccountId == Guid.Empty || !submittedDrafts.Add(item.DraftId) ||
+                !entryIds.Add(item.Id) || item.AccountId == Guid.Empty || !Enum.IsDefined(item.Protection) || !submittedDrafts.Add(item.DraftId) ||
                 !state.Drafts.Any(draft => draft.Id == item.DraftId && draft.Revision == item.DraftRevision))
                 throw new InvalidDataException("草稿的投递记录无效。");
         foreach (var entry in state.Outbox)
         {
             if (entry?.Item is not { } item || item.Id == Guid.Empty || !entryIds.Add(item.Id) || item.AccountId == Guid.Empty ||
-                item.DraftId == Guid.Empty || item.DraftRevision < 1 || !Enum.IsDefined(item.Status) || item.Attempts < 0 ||
+                item.DraftId == Guid.Empty || item.DraftRevision < 1 || !Enum.IsDefined(item.Status) || !Enum.IsDefined(item.Protection) || item.Attempts < 0 ||
                 IsPending(item.Status) && !accountIds.Contains(item.AccountId) ||
                 entry.Size is <= 0 or > MailMime.MaximumMessageBytes || !IsId(entry.Digest))
                 throw new InvalidDataException("发件箱记录无效。");
